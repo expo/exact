@@ -68,6 +68,7 @@ private final class SelectionPart {
   let start: Int
   let source: NSAttributedString
   let width: CGFloat
+  let vertical: Bool
   var origin: CGPoint
   var length: Int { source.length }
   var end: Int { start + length }
@@ -78,6 +79,7 @@ private final class SelectionPart {
     self.start = start
     source = text
     width = label.bounds.width
+    vertical = hasColumns(label)
     origin = label.convert(CGPoint.zero, to: input)
   }
 
@@ -209,6 +211,13 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard index < parts.count else { return true }
       let old = parts[index]
       index += 1
+      if old.label === label, old.vertical != hasColumns(label),
+        let source = shownText(label), source.string.utf16.elementsEqual(old.source.string.utf16)
+      {
+        parts[index - 1] = SelectionPart(label, source, old.start, in: self)
+        moved = true
+        return false
+      }
       // A later drag can extend the selection into a paragraph that moved.
       let origin = label.convert(CGPoint.zero, to: self)
       if old.origin != origin {
@@ -468,6 +477,7 @@ private func articleSelection(_: some UIView, _: UInt32, _: UIView) -> Bool? { n
 }
 
 // The vertical presenter links the concrete overload for a paragraph with runs.
+@inline(__always) private func hasColumns(_: some UILabel) -> Bool { false }
 @inline(__always) private func columnSelection(_: some UILabel) -> SelectionLayout? { nil }
 
 @inline(__always) private func columnFragments(_: some UILabel, _: NSRange, _: UIView)

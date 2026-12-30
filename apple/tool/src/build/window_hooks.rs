@@ -1272,7 +1272,8 @@ pub(crate) fn attach_text_selection(
     }
     if reloadable || selection::selection_labels(plan) {
         hooks.selected_labels = true;
-        sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
+        sources.swift(true, "swift/TextSelection");
+        crate::build::swift_link::link_label_layout(sources);
     }
 }
 

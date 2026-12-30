@@ -117,3 +117,20 @@ fn embedded_vertical_selection_links_the_reader_but_decoration_is_refused() {
         "{message}"
     );
 }
+
+#[test]
+fn embedded_vertical_menu() {
+    let source = include_str!("../../tests/fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let files = host_without("")
+        .emit(&contract::compile(&source).unwrap())
+        .unwrap()
+        .required_sources;
+    for name in ["ParagraphMenu.swift", "ActionButtons.swift"] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
+        );
+    }
+}

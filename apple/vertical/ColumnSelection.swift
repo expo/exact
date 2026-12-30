@@ -108,6 +108,15 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
     return input.selectionRects(for: range).reduce(CGRect.null) { $0.union($1.rect) }
   }
 
+  func editMenuInteraction(
+    _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+    suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    guard let reader = view as? UITextView else { return nil }
+    return reader.delegate?.textView?(
+      reader, editMenuForTextIn: reader.selectedRange, suggestedActions: suggestedActions)
+  }
+
   func detach() {
     menu.view?.removeInteraction(menu)
     view?.removeGestureRecognizer(self)

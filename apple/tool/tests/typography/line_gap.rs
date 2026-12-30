@@ -1,7 +1,7 @@
 //! Labels, paragraphs, editors and the worker agree on the lines of a font with a gap.
 
 use super::{compile_swift_with, repo_root, HARNESS};
-use exact_apple_tool::simulator::{simctl, Simulator};
+use exact_apple_tool::simulator::{simctl, simctl_output, Simulator};
 use std::fs;
 use std::path::PathBuf;
 
@@ -390,6 +390,19 @@ fn every_line_has_the_height_that_its_fonts_give() {
 fn vertical_selection() {
     let mut sources = line_sources("static func main() {\n    verticalSelection()");
     sources[7] += include_str!("VerticalSelection.swift");
+    let source = include_str!("../fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let plan = contract::compile(&source).unwrap();
+    let embedded = exact_apple_tool::build::native_session::Host::default()
+        .appearance()
+        .heading()
+        .text_styles()
+        .typography()
+        .button()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
     let apple = repo_root().join("apple");
     let tmp = tempfile::tempdir().unwrap();
     let mut paths: Vec<_> = sources
@@ -401,18 +414,18 @@ fn vertical_selection() {
             path
         })
         .collect();
-    for name in [
-        "vertical/VerticalText",
-        "vertical/UIKitColumns",
-        "swift/TextSelection",
-        "selection/ParagraphStorage",
-        "selection/NoParagraphLinks",
-        "selection/SelectableParagraph",
-        "selection/ParagraphSelection",
-        "vertical/ColumnSelection",
-        "vertical/ColumnReader",
-    ] {
-        paths.push(apple.join(format!("{name}.swift")));
+    // The harness supplies the scene and label presenters. Compile the reader
+    // and its menu from the sources selected for the embedded app.
+    paths.push(apple.join("swift/TextSelection.swift"));
+    for path in embedded.required_sources {
+        if path.starts_with(apple.join("vertical"))
+            || path.starts_with(apple.join("selection"))
+            || path.ends_with("ActionButtons.swift")
+        {
+            let copy = tmp.path().join(path.file_name().unwrap());
+            fs::copy(path, &copy).unwrap();
+            paths.push(copy);
+        }
     }
     let bundle = tmp.path().join("Reader.app");
     fs::create_dir(&bundle).unwrap();
@@ -433,9 +446,46 @@ fn vertical_selection() {
     .unwrap();
     let bin = bundle.join("Reader");
     let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
-    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
     let sim = Simulator::fresh_named("f3-vertical-select-ios").unwrap();
-    simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
-    let output = simctl(&["launch", "--console", &sim.id, id]).unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD", "NATIVE_HINTS"], &files, &bin);
+        simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
+        let output = simctl_output(
+            &["launch", "--console", &sim.id, id],
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+    };
+    let output = run();
     assert!(output.contains("SELECTION_PASSED"), "{output}");
+    for (file, find, replacement, expected) in [
+        (
+            "ColumnSelection",
+            "CGFloat(index) * step",
+            "CGFloat(index) * 0",
+            "column positions",
+        ),
+        (
+            "ColumnSelection",
+            "input.selectedTextRange = span",
+            "",
+            "drag down",
+        ),
+        (
+            "ColumnReader",
+            "clearColumns()\n      textContainerInset",
+            "clearColumns()\n      selectedRange = NSRange()\n      textContainerInset",
+            "horizontal restoration",
+        ),
+    ] {
+        let path = tmp.path().join(format!("{file}.swift"));
+        let original = fs::read_to_string(&path).unwrap();
+        let seed = original.replace(find, replacement);
+        assert_ne!(seed, original);
+        fs::write(&path, seed).unwrap();
+        let output = run();
+        assert!(output.contains(&format!("FAIL: {expected}")), "{output}");
+        fs::write(path, original).unwrap();
+    }
 }

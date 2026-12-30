@@ -455,6 +455,8 @@ impl Host {
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
         if exact_apple_stamp::classify::vertical_selection(plan) {
+            hooks.selection_actions = selection::selection_actions(plan);
+            sources.swift(hooks.selection_actions, "scene/ActionButtons");
             swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
         }
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
