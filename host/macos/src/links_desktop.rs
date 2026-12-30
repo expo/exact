@@ -619,6 +619,9 @@ struct NativeGradient {
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);
+    swift_sources!(swift; selected.share_template => [
+        include_str!("../swift/ShareTemplate.swift")
+    ]);
     let files = selected.archive_plan.share_files;
     let observe = selected.archive_plan.share_results || files;
     hooks! { swift, observe;
