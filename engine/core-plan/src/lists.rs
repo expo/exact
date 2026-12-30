@@ -77,13 +77,13 @@ pub(crate) fn directional_lead(
         return None;
     }
     let ramp = (step.abs() / threshold).min(RAMP_LIMIT);
-    // A step away from an edge can jump past the largest quiet band.
-    // Keep a page of quiet travel until another step confirms the fling.
+    // A second equal step will need a report even at maximum lead.
+    // Keep its viewport mounted while the worker prepares that reply.
     let lead = if cfg!(all(target_os = "linux", not(exact_host_appkit)))
         && step.abs() > height * (MAX_LEAD - QUIET_MARGIN)
         && (previous == 0. || previous == maximum)
     {
-        1. + QUIET_MARGIN
+        step.abs() / height
     } else {
         (step.abs() / height * FAST_LEAD).clamp(ramp, MAX_LEAD)
     };

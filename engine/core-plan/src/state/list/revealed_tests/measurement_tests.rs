@@ -1031,7 +1031,7 @@ fn hidden_percentage_rows_leave_no_gap() {
 
 #[cfg(all(target_os = "linux", not(any(exact_host_appkit, exact_core_no_std))))]
 #[test]
-fn a_long_step_away_from_either_edge_keeps_one_page_of_quiet_travel() {
+fn a_long_step_away_from_either_edge_covers_the_next_step() {
     let mut s = boot(
         r#"component App
   view
@@ -1045,13 +1045,17 @@ fn a_long_step_away_from_either_edge_keeps_one_page_of_quiet_travel() {
         settle(&mut s, id, start);
         let at = start + direction * 270.;
         settle(&mut s, id, at);
-        assert_eq!(mounted_rows(&s, id).len(), 73);
+        let rows = mounted_rows(&s, id);
+        let next = at + direction * 270.;
+        let first = (next / 5.) as usize;
+        assert!((first..first + 20).all(|i| rows.contains(&i)), "{rows:?}");
+        assert_eq!(rows.len(), 94);
         assert_eq!(
             s.window_quiet_interval(id),
             crate::lists::fixed_row_interval(start, at, 100., 2500., 5.)
         );
-        assert!(s.move_quiet_window(id, at + direction * 99.));
-        settle(&mut s, id, at + direction * 270.);
+        assert!(s.move_quiet_window(id, at + direction * 204.));
+        settle(&mut s, id, next);
         assert_eq!(mounted_rows(&s, id).len(), 104);
     }
 }
