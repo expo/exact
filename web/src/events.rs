@@ -361,6 +361,11 @@ pub(crate) fn on_node(
             Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
         };
     }
+    if matches!(kind, EventKind::Copy | EventKind::Cut | EventKind::Paste)
+        && exact_core_plan::paste_items_required(plan)
+    {
+        return Err("The web cannot read session-private `ClipboardEvent.items`. Read the public text with `e.text`.".into());
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());

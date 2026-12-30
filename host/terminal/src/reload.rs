@@ -147,10 +147,10 @@ impl<
         &mut self,
         staged: StagedPlanReload<DATA, EDITS, ROUTES, SELECT>,
     ) -> Result<ReloadReport, String> {
-        let focus_key = self
-            .focus
-            .and_then(|nid| NodeKey::from_companion(&self.companion, nid));
-        let openers: Vec<Option<NodeKey>> = (self.dialogs.iter().flat_map(|open| &open.0))
+        let lost = self.trail.lost.take().map(|lost| lost.node);
+        let focus_key =
+            (self.focus.or(lost)).and_then(|nid| NodeKey::from_companion(&self.companion, nid));
+        let openers: Vec<Option<NodeKey>> = (self.trail.dialogs.iter())
             .map(|(_, before)| NodeKey::from_companion(&self.companion, (*before)?))
             .collect();
         let prev_caret = self.caret;
@@ -214,8 +214,7 @@ impl<
             }
         }
 
-        let dialogs = self.dialogs.iter_mut().flat_map(|open| &mut open.0);
-        for ((_, before), key) in dialogs.zip(openers) {
+        for ((_, before), key) in self.trail.dialogs.iter_mut().zip(openers) {
             *before = key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
         }
         self.focus = focus_key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
@@ -235,6 +234,8 @@ impl<
         let saved_focus = self.focus;
         let saved_caret = self.caret;
         self.settle()?;
+        // The new plan can have disabled the control.
+        self.reconcile_focus();
         if let Some(f) = saved_focus.filter(|&f| self.focus == Some(f)) {
             let text_len = self
                 .field_text

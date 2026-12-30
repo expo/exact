@@ -381,6 +381,35 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
+    // The list shares rotation's clock. A gesture or a keyframe player owns its own sample.
+    use exact_core_plan::presentation::{transition_properties, LIST_TRANSITION};
+    let mut conflicts = BTreeSet::new();
+    for (i, node) in p.nodes.iter().enumerate() {
+        let bindings = || exact_core_plan::node_bindings(p, &node);
+        if exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+            .is_some_and(|ty| ty.svg_tag().is_some())
+            || !bindings().any(|b| b.is_style(StyleId::Transform))
+        {
+            continue;
+        }
+        let bits = bindings().fold(0, |bits, b| bits | transition_properties(p, &b));
+        if bits & LIST_TRANSITION == 0 {
+            continue;
+        }
+        let animates = bindings().any(|b| {
+            b.is_style(StyleId::Animation)
+                && binding_closed_values(p, &b, |v| {
+                    transition_text(&v)?
+                        .eq_ignore_ascii_case("none")
+                        .then_some(())
+                })
+                .is_none()
+        });
+        if bits & 128 != 0 || animates {
+            conflicts.extend(node.bindings.iter());
+        }
+        moving.insert(NodesId(i as u32));
+    }
     if !moving.is_empty() {
         use exact_core_plan::vocab::NodeType;
         let mut cache = Default::default();
@@ -475,7 +504,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     .rev()
                     .find(|row| matches!(row.property, All | Transform))
                     .is_some_and(|row| {
-                        row.starts() && (row.property == Transform || listed.contains(&id))
+                        row.starts()
+                            && (row.property == Transform || listed.contains(&id))
+                            && (!carries(p, &b)
+                                || conflicts.contains(&id)
+                                || gestured.contains(&id)
+                                || photos.contains(&id))
                     })
                 {
                     record(Gap::ListTransition, site);
@@ -514,13 +548,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             ),
             Gap::ListControl(kind) => (
                 "host.android.animation.transform".into(),
-                format!("Android cannot move this `{kind}` with `transform` keyframes."),
+                format!("Android cannot move this `{kind}` with a moving `transform` list."),
                 "Place the control outside the animated box.".into(),
             ),
             Gap::ListTransition => (
                 "host.android.transition.transform".into(),
-                "Android cannot transition `transform`.".into(),
-                "Transition `translate`, `rotate` and `scale` by name.".into(),
+                "Android cannot transition `transform` on this box.".into(),
+                "Use `transition=\"transform 300ms ease\"` on a canvas box. Put gestures, keyframes and a separate `rotate` transition on a surrounding box.".into(),
             ),
             Gap::OpenAnimation => (
                 "host.android.animation".into(),
