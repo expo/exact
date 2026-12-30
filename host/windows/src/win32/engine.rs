@@ -3,8 +3,12 @@ use super::*;
 
 pub(super) fn tick(window: &Targets, sender: &Option<std::sync::Weak<Sender<Message>>>) {
     if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
+        let turn = window.capture(Input::Tick);
+        #[cfg(feature = "fields")]
+        tx.wake(turn);
         // A full channel already has a turn waiting to drain the mailbox.
-        let _ = tx.try_send(window.capture(Input::Tick));
+        #[cfg(not(feature = "fields"))]
+        let _ = tx.try_send(turn);
     }
 }
 
@@ -258,10 +262,11 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
-                if files.finish(&mut display.host)?
-                    && unsafe { PostMessageW(handle as HWND, options::FAILED, 0, 0) } == 0
-                {
-                    return Err(error("posting a file import error"));
+                if let Some(why) = files.finish(&mut display.host)? {
+                    let why = options::failure(why);
+                    if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
+                        return Err(error("posting a file import error"));
+                    }
                 }
             }
             #[cfg(feature = "system-theme")]
