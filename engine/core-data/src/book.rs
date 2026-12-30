@@ -1090,8 +1090,11 @@ book! {
             Target::Member { family, id } => {
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
-                } else if let Some(family) = self.resources[family].family_mut() {
-                    family.live.end_stream(id, cap);
+                } else if outcome.is_ok() {
+                    // A failed read ends its iterator as its reply lands.
+                    if let Some(family) = self.resources[family].family_mut() {
+                        family.live.end_stream(id, cap);
+                    }
                 }
             }
             Target::Mutation { index, .. } => {

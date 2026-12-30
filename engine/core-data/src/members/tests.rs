@@ -11,6 +11,7 @@ fn members(size: usize) -> Live {
                     asked: Asked::default(),
                     value: Value::Number(0.),
                     failure: None,
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
                     stream: None,
                 }))
             })
@@ -94,5 +95,46 @@ fn one_member_delivery_touches_only_its_record() {
                 );
             }
         }
+    }
+}
+
+/// The next number an open iterator expects is state, even when its values repeat.
+#[cfg(any(exact_data_actor, not(exact_core_product)))]
+#[test]
+fn an_open_iterator_and_its_count_are_part_of_the_encoded_state() {
+    use exact_core::door::{CapabilityClass, CapabilityRecord, OwnerKind, ScopeId};
+    let cap = Capability {
+        ticket: 0,
+        record: CapabilityRecord {
+            session_id: 1,
+            ticket_slot: 0,
+            ticket_gen: 0,
+            owner_kind: OwnerKind::Ui,
+            scope_id: ScopeId::UiGeneration(0),
+            class: CapabilityClass::Resource,
+            expected_seq: None,
+        },
+    };
+    let encoded = |live: &Live| {
+        let mut out = Vec::new();
+        live.canonical_encode(false, &mut BTreeMap::new(), &mut out);
+        out
+    };
+    let mut live = members(2);
+    live.member_mut(1).asked.active = Some(cap);
+    let mut states = vec![encoded(&live)];
+    assert!(live.open_stream(1, cap));
+    states.push(encoded(&live));
+    for _ in 0..2 {
+        let mut land = Land::new(&live);
+        land.add(&live, 1, Ok(Value::Number(0.)), 0);
+        live.install_reply(land);
+        states.push(encoded(&live));
+    }
+    assert_eq!(live.stream(1, cap), Some(2));
+    live.end_stream(1, cap);
+    states.push(encoded(&live));
+    for (index, state) in states.iter().enumerate() {
+        assert!(!states[..index].contains(state), "state {index}");
     }
 }

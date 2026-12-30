@@ -718,7 +718,8 @@ test('each screen and each item of a list follows its own iterator', async () =>
 
 component App:
   state rooms = ["x"]
-  resource feeds = list(room) for room in rooms key=room as shape string
+  state user = ""
+  resource feeds = list(room + user) for room in rooms key=room as shape string
   mutation saved as shape string
   action save(text: string):
     send saved = add(text)
@@ -730,6 +731,9 @@ component App:
     nav = go(nav, url)
   action leave:
     nav = reset(nav, path("chat", "c"))
+  action switch:
+    user = "z"
+    nav = reset(nav, path("chat", "c"))
   view:
     main navigationKey=\`\${top(nav).id}\` navigate=follow:
       text feeds.join(" ") testId="items"
@@ -740,6 +744,7 @@ component App:
       button "Again" press=save("three")
       button "More" press=more
       button "Leave" press=leave
+      button "Switch" press=switch
       outlet
 
 component Home:
@@ -756,7 +761,7 @@ component Chat:
     'app.ts': `const open = new Map<string, (text: string) => void>()
 let starts = 0
 export function list(room: string): AsyncIterator<string> {
-  const id = room + ++starts, ready = room === "quiet" ? [] : [id]
+  const id = room + ++starts, ready = room.startsWith("quiet") ? [] : [id]
   let wake = () => {}
   open.set(id, text => { ready.push(id + text); wake() })
   return {
@@ -819,9 +824,45 @@ export function add(text: string) {
     // The new client has these four subscriptions alone.
     await page.getByTestId('saved').getByText(/^\w+\d,\w+\d,\w+\d,\w+\d two$/).waitFor();
     expect(stops.length).toBe(5);
+    // New arguments in the action of the reset do not keep the old values either.
+    await press('Switch');
+    await until('another user', async () => /^yz\d+ xz\d+ $/.test(await items()));
     expect(errors).toEqual([]);
   });
 }, 15000);
+
+test('a list does not start from the open iterator of another', async () => {
+  site = published(app('iterator-peer', {
+    dataActor: { scope: 'session-reset', sources: ['list'] },
+  }, {
+    'app.contract': `component App:
+  state rooms: string[] = []
+  resource first = list(room) for room in ["x"] key=room as shape string
+  resource second = list(room) for room in rooms key=room as shape string
+  action more:
+    rooms = ["x"]
+  view:
+    column:
+      text \`\${first.join(" ")}, \${second.join(" ")} \${pending(second)}\` testId="items"
+      button "More" press=more
+`,
+    // Only the first call has an answer.
+    'app.ts': `let starts = 0
+export async function* list(room: string) {
+  if (starts++) await new Promise<void>(() => {})
+  yield room + starts
+  await new Promise<void>(() => {})
+}
+`,
+  }));
+  await open(async ({ press, items, errors }) => {
+    await until('the first list', async () => await items() === 'x1,  false');
+    await press('More');
+    await until('the second list', async () => (await items()).endsWith('true'));
+    expect(await items()).toBe('x1,  true');
+    expect(errors).toEqual([]);
+  });
+});
 
 test('an iterator must answer an actor resource with its declared shape', () => {
   for (const [name, sources, script, source] of [

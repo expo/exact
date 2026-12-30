@@ -12,7 +12,7 @@ function notes(room) {
     async next() {
       const n = ++reads;
       if (n > 1 || room === "late") await new Promise(resolve => setTimeout(resolve, 10));
-      if (room === "short" && n > 2) return { done: true };
+      if (room === "none" || room === "short" && n > 2) return { done: true };
       if (room === "bad" && n > 1) throw Error("read failed");
       return { value: room === "odd" && n > 1 ? n : id + "/" + n, done: false };
     },
@@ -144,6 +144,8 @@ component App:
       text `${feeds.join(" ")} ${pending(feeds)} ${failed(feeds)} ${current(feeds)}` testId="feeds"
       button("Swap", press=change("b,a"), testId="swap")
       button("Bad", press=change("a,bad"), testId="bad")
+      button("Turned", press=change("bad,a"), testId="turned")
+      button("None", press=change("a,none"), testId="none")
       button("Odd", press=change("a,odd"), testId="odd")
       button("Late", press=change("late,a"), testId="late")
       button("Reload", press=reload, testId="reload")
@@ -172,6 +174,19 @@ test "a failed read ends one iterator":
   expect text "feeds" == "a1/3 bad3/1 false true false"
   tap "check"
   expect state gone == "bad3,short2"
+  tap "turned"
+  expect text "feeds" == "bad3/1 a1/3 false true false"
+test "a refresh after a failed read is current again":
+  tap "bad"
+  clock +10
+  expect text "feeds" == "a1/2 bad3/1 false true false"
+  tap "reload"
+  expect text "feeds" == "a4/1 bad5/1 false false true"
+test "an iterator without a value fails its item":
+  tap "none"
+  expect text "feeds" == "a1/1  false true false"
+  clock +10
+  expect text "feeds" == "a1/2  false true false"
 test "a value of another shape ends one iterator":
   tap "odd"
   clock +10
@@ -225,6 +240,31 @@ component App:
   expect text "feeds" == "a2/1  true false login"
   clock +10
   expect no failures
+"#,
+    );
+}
+
+#[test]
+fn a_list_does_not_start_from_the_open_iterator_of_another() {
+    passes(
+        r#"component App:
+  state rooms = ["a"]
+  resource first = notes(room) for room in ["late"] key=room as shape string
+  resource second = notes(room) for room in rooms key=room as shape string
+  action more:
+    rooms = ["late"]
+  view:
+    column:
+      text `${first.join(" ")}, ${second.join(" ")} ${pending(second)} ${current(second)}` testId="feeds"
+      button("More", press=more, testId="more")
+"#,
+        r#"test "the second list waits for its own value":
+  clock +10
+  expect text "feeds" == "late1/1, a2/2 false true"
+  tap "more"
+  expect text "feeds" == "late1/1,  true false"
+  clock +10
+  expect text "feeds" == "late1/2, late3/1 false true"
 "#,
     );
 }
