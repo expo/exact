@@ -661,7 +661,7 @@ fn read(libs: &mut Libraries, package: &str, elements: &str) {
 fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
     let libs = selected(app, inputs)?;
     exact_module_schema::android::assemble_android_manifest(
-        &crate::hybrid_verify::hybrid_manifest(29),
+        &crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK),
         &libs.approvals.selected,
     )
 }

@@ -699,11 +699,12 @@ pub(super) fn check_report(
                 );
             }
         }
-        if matches!(host, "linux" | "windows") {
+        if host == "windows" {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint =
-                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
+                let hint = format!(
+                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Linux."
+                );
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -711,8 +712,6 @@ pub(super) fn check_report(
                     [AdmissionSite::Binding(id)].into(),
                 );
             }
-        }
-        if host == "windows" {
             for refusal in windows::check(
                 app_dir,
                 map,
@@ -1048,7 +1047,7 @@ fn check_rust_app_code(
     } else {
         contract::root::checkout()
     };
-    let work = check_app_code_work_dir(app);
+    let work = exact_library_build::check_work_dir(app);
     let target = check_rust_target(host);
     exact_library_build::Package {
         app,
@@ -1062,31 +1061,8 @@ fn check_rust_app_code(
     .check(release)
 }
 
-fn check_app_code_work_dir(app: &Path) -> std::path::PathBuf {
-    for apps in app.ancestors().filter(|p| p.ends_with("apps")) {
-        let Some(root) = apps.parent() else { continue };
-        if root.join("loop/tables/units.toml").is_file()
-            && root.join("cli/tables/operations.toml").is_file()
-        {
-            if let Ok(rel) = app.strip_prefix(root) {
-                return root.join("target/app-code-check").join(rel);
-            }
-        }
-    }
-    app.join(".exact/app-code-check")
-}
-
 fn check_rust_target(host: Option<&str>) -> String {
-    let native = format!(
-        "{}-{}",
-        std::env::consts::ARCH,
-        match std::env::consts::OS {
-            "macos" => "apple-darwin",
-            "linux" => "unknown-linux-gnu",
-            "windows" => "pc-windows-msvc",
-            _ => "unknown-unknown",
-        }
-    );
+    let native = exact_library_build::host_target();
     let want = match host {
         Some("ios") if cfg!(target_os = "macos") => Some(if cfg!(target_arch = "aarch64") {
             "aarch64-apple-ios-sim"

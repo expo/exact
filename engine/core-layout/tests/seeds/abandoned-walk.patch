@@ -1,4 +1,4 @@
-# test: exact-core-layout incremental_boundary a_revalidation_under_a_deep_chain_is_the_same_polled_a_unit_and_whole_and_rolls_back
+# test: exact-core-layout all incremental_boundary::a_revalidation_under_a_deep_chain_is_the_same_polled_a_unit_and_whole_and_rolls_back
 # expect: dropped after
 --- a/layout/api/src/incremental.rs
 +++ b/layout/api/src/incremental.rs

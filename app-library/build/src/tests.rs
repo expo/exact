@@ -413,7 +413,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
 }
 
 #[test]
-fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
+fn detect_refuses_multiple_compiled_files() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(detect(dir.path()).unwrap(), None);
 

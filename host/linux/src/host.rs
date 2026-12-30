@@ -236,7 +236,8 @@ pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for
     feature = "pages",
     feature = "range-text",
     feature = "native-fields",
-    feature = "reader"
+    feature = "reader",
+    feature = "videos"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -398,6 +399,9 @@ pub struct Host<
     /// What actions asked of an `iframe`, with its `id`.
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
+    /// Where actions moved a video with `fastSeek`, with its `id`.
+    #[cfg(feature = "videos")]
+    seeks: Vec<(String, f64)>,
     /// The web addresses that presses asked the GTK window to open.
     #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,

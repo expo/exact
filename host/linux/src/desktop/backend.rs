@@ -100,6 +100,11 @@ pub(super) trait Backend {
     fn take_links(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// The seconds to which actions moved videos with `fastSeek`, each with its node.
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        Vec::new()
+    }
     /// The texts of `postMessage`, oldest first.
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
@@ -266,6 +271,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_links(&mut self) -> Vec<String> {
         std::mem::take(&mut self.links)
     }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        self.take_seeks()
+    }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
@@ -376,6 +385,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => {
+                event.apply(&mut self.engine)?;
+                self.settle()
+            }
+            #[cfg(feature = "videos")]
+            Action::Played(event) => {
                 event.apply(&mut self.engine)?;
                 self.settle()
             }

@@ -139,7 +139,6 @@ impl Package<'_> {
 
         if self.target.contains("windows-msvc") {
             let cl_tool = find_msvc_tool(self.target, "cl.exe")?;
-            let lib_tool = find_msvc_tool(self.target, "lib.exe")?;
             let include_roots = msvc_include_roots(&cl_tool);
             let obj = msvc_path(&out_dir.join("app_c.obj"));
             let lib_msvc = msvc_path(&library);
@@ -176,11 +175,34 @@ impl Package<'_> {
                 return Err(format!("compile app.c:\n{detail}"));
             }
             let _ = fs::remove_file(&library);
-            let mut lib_out = OsString::from("/OUT:");
-            lib_out.push(&lib_msvc);
-            let mut ar = lib_tool.to_command();
-            ar.arg("/nologo").arg(&lib_out).arg(&obj);
-            run(ar, "archive app.c")?;
+            if self.crate_type == crate::CrateType::Cdylib {
+                let link_tool = find_msvc_tool(self.target, "link.exe")?;
+                let implib_msvc = msvc_path(&out_dir.join("app_c.imp.lib"));
+                let pdb_msvc = msvc_path(&out_dir.join("app_c.pdb"));
+                let mut out_arg = OsString::from("/OUT:");
+                out_arg.push(&lib_msvc);
+                let mut implib_arg = OsString::from("/IMPLIB:");
+                implib_arg.push(&implib_msvc);
+                let mut pdb_arg = OsString::from("/PDB:");
+                pdb_arg.push(&pdb_msvc);
+                let mut link = link_tool.to_command();
+                link.args(["/nologo", "/DLL", "/EXPORT:exact_library_app"])
+                    .args(release.then_some("/OPT:REF"))
+                    .args(release.then_some("/OPT:ICF"))
+                    .arg(&out_arg)
+                    .arg(&implib_arg)
+                    .arg(&pdb_arg)
+                    .arg(&obj)
+                    .arg("kernel32.lib");
+                run(link, "link app.c")?;
+            } else {
+                let lib_tool = find_msvc_tool(self.target, "lib.exe")?;
+                let mut lib_out = OsString::from("/OUT:");
+                lib_out.push(&lib_msvc);
+                let mut ar = lib_tool.to_command();
+                ar.arg("/nologo").arg(&lib_out).arg(&obj);
+                run(ar, "archive app.c")?;
+            }
             let mut files = parse_show_includes(&stdout, &include_roots, &app_msvc);
             if !files.contains(&source_msvc) {
                 files.push(source_msvc);
@@ -211,8 +233,25 @@ impl Package<'_> {
             .arg(&obj);
             run(cc, "compile app.c")?;
             let _ = fs::remove_file(&library);
-            ar.arg("rcs").arg(&library).arg(&obj);
-            run(ar, "archive app.c")?;
+            if self.crate_type == crate::CrateType::Cdylib {
+                let (mut link, _) = c_compiler(self.target, self.env, &out_dir)?;
+                if self.target.contains("-apple-") {
+                    link.args(["-dynamiclib", "-O1"])
+                        .arg(&obj)
+                        .args([
+                            "-Wl,-adhoc_codesign",
+                            "-Wl,-exported_symbol,_exact_library_app",
+                            "-o",
+                        ])
+                        .arg(&library);
+                } else {
+                    link.arg("-shared").arg(&obj).arg("-o").arg(&library);
+                }
+                run(link, "link app.c")?;
+            } else {
+                ar.arg("rcs").arg(&library).arg(&obj);
+                run(ar, "archive app.c")?;
+            }
         } else {
             cc.arg(if release { "-O2" } else { "-O0" })
                 .args(["-Wl,--no-entry", "-Wl,--gc-sections"])

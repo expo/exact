@@ -87,16 +87,9 @@ pub(super) fn build_app_code(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
     };
-    let host_name = match host {
-        exact_library_build::Host::Linux => "linux",
-        exact_library_build::Host::Windows => "windows",
-        exact_library_build::Host::Macos => "macos",
-        exact_library_build::Host::Ios => "ios",
-        exact_library_build::Host::Android => "android",
-        exact_library_build::Host::Web => "web",
-    };
+    let host_name = (host != exact_library_build::Host::Hostless).then_some(host.id());
     let plans = if root.join("app.rs").is_file() {
-        Some(contract::app_code_plans(root, Some(plan), Some(host_name))?)
+        Some(contract::app_code_plans(root, Some(plan), host_name)?)
     } else {
         None
     };

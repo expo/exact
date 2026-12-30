@@ -3,9 +3,8 @@ use exact_game_asset::skeleton::{compose, Matrix};
 use exact_game_asset_bake::gltf;
 use exact_game_core::math::{Pose, Vec3};
 
-mod models;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::models;
+use crate::skin;
 
 fn shared(equal: bool) -> (String, Vec<u8>) {
     let (json, bin) = skin::source();

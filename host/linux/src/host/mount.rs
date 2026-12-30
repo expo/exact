@@ -185,6 +185,8 @@ impl<
             replacement: None,
             #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
+            #[cfg(feature = "videos")]
+            seeks: Vec::new(),
             #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),
             #[cfg(feature = "pages")]

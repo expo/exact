@@ -2,7 +2,7 @@
 //! solids that draw the baked art, as shelving the catalogue adds them, nine
 //! times; each run's nanoseconds. A measurement, not a check.
 
-mod support;
+use crate::support;
 
 use exact_game_plant_life::{art, host, Drawn};
 use exact_game_web::WebGame;

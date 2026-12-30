@@ -787,7 +787,7 @@
   },
   {
    "property": "videoStart",
-   "reason": "Remove `-exact-video-start` outside iOS and macOS."
+   "reason": "Remove `-exact-video-start` on the web."
   }
  ],
  "View": {

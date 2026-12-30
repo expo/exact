@@ -234,10 +234,15 @@ pub(super) fn header_flags<const SELECT: u32>(
 }
 
 pub(super) fn custom_segments<const SELECT: u32>(role: u32, row: &TextNode) -> bool {
-    use exact_scene::Role::{Radiogroup, Tablist};
+    use exact_scene::Role;
+    let none = |mask| row.layout.is_some_and(|l| l.appearance & mask == mask & 10);
     SELECT & exact_core_plan::PROPERTY_WORDS != 0
-        && (role == Radiogroup as u32 || role == Tablist as u32)
-        && row.layout.is_some_and(|layout| layout.appearance & 3 == 2)
+        && match Role::of(role) {
+            Some(Role::Radiogroup | Role::Tablist) => none(3),
+            // A tab with a layout of its own computes to none too. Bit 3 says that the app wrote it.
+            Some(Role::Tab) => none(11),
+            _ => false,
+        }
 }
 
 // A product for one app selects its pickers, as every Android host does. An Apple host for any

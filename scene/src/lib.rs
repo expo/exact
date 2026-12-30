@@ -64,6 +64,11 @@ pub mod motion {
 }
 
 #[cfg(feature = "native_headers")]
+pub const HOVER_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/HoverFeedback.h"));
+#[cfg(feature = "native_headers")]
+pub const FOCUS_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/FocusFeedback.h"));
+
+#[cfg(feature = "native_headers")]
 pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.swift"));
 
 #[cfg(feature = "native_headers")]

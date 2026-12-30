@@ -776,7 +776,10 @@ pub enum Input {
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
-    Physical(&'static str, bool),
+    Physical(display::surface_worker::Key),
+    /// What points from now on and the modifiers with it, in the flags of a surface's point.
+    #[cfg(feature = "surfaces")]
+    Pointing(u8),
     #[cfg(feature = "surfaces")]
     BlurCanvas,
     /// A key that types a character, outside a field.

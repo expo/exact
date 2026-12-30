@@ -1,0 +1,157 @@
+import ExactAppModules
+import Foundation
+
+import enum ExactModules.ModuleCallError
+
+final class ReadingEditorModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Editor.tag: Editor.factory { _, events in Editor(events: events) }]
+  }
+}
+
+final class Editor: LocalReadingEditor_ReadingEditor {
+  private let field = ReadingView.make()
+  private lazy var container = field.containerView()
+  override var view: ExactNativeView { container }
+
+  #if os(macOS)
+    override var keyView: ExactNativeView? { field }
+  #endif
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    // Register whole documents so a conversion takes one undo step.
+    history.groupsByEvent = false
+    field.prepare(self)
+  }
+
+  override func update(_ props: Props) throws {
+    try receive(props.document)
+    field.setReturnKey(props.returnKey)
+  }
+
+  override func perform(_ command: Command) throws {
+    switch command {
+    case .correctReading(let revision, let start, let end, let reading):
+      correct(Reading(start: start, end: end, reading: reading), revision: revision)
+    }
+  }
+
+  override func destroy() {
+    field.owner = nil
+    field.storage.delegate = nil
+    field.detach()
+    history.removeAllActions()
+  }
+
+  let history = UndoManager()
+  private var document: ReadingDocument?
+  private var untouched: (prefix: Int, suffix: Int)?
+  private var deferred: ReadingDocument?
+
+  private func receive(_ next: ReadingDocument) throws {
+    if let current = deferred ?? document, next.revision <= current.revision { return }
+    guard next.isValid else {
+      throw ModuleCallError.invalidArgument(
+        field: "document",
+        detail:
+          "Use an integer revision and ordered, nonoverlapping readings on whole characters in UTF-16 offsets."
+      )
+    }
+    if field.isConverting {
+      deferred = next
+      return
+    }
+    reset(next)
+  }
+
+  private func correct(_ replacement: Reading, revision: Double) {
+    guard let before = document, before.revision == revision,
+      !field.isConverting, untouched == nil, deferred == nil,
+      !replacement.reading.isEmpty,
+      let index = before.readings.firstIndex(where: {
+        $0.start == replacement.start && $0.end == replacement.end
+      }), before.readings[index].reading != replacement.reading
+    else { return }
+
+    var readings = before.readings
+    readings[index] = replacement
+    let next = ReadingDocument(text: before.text, readings: readings, revision: revision + 1)
+    remember(before, selection: field.selection)
+    annotate(next)
+    try? emitChanged(next)
+  }
+
+  private func reset(_ next: ReadingDocument) {
+    history.removeAllActions()
+    if history.isUndoRegistrationEnabled { history.disableUndoRegistration() }
+    display(next, selection: field.selection)
+  }
+
+  private func annotate(_ next: ReadingDocument) {
+    document = next
+    next.annotate(field.storage)
+    field.invalidateFit()
+  }
+
+  private func display(_ next: ReadingDocument, selection: NSRange) {
+    untouched = nil
+    deferred = nil
+    let textStorage = field.storage
+    textStorage.delegate = nil
+    field.clearMark()
+    if document == nil || !textStorage.string.utf16.elementsEqual(next.text.utf16) {
+      field.updateStyle(replacingText: next.text)
+    }
+    let length = textStorage.length
+    field.selection = NSMaxRange(selection) <= length ? selection : NSRange(length..<length)
+    annotate(next)
+    textStorage.delegate = field
+  }
+
+  // A conversion can grow in either direction. Distances from the ends
+  // identify its original range even after the candidate changes length.
+  func edited(prefix: Int, suffix: Int) {
+    field.invalidateFit()
+    untouched = (
+      min(untouched?.prefix ?? prefix, prefix), min(untouched?.suffix ?? suffix, suffix)
+    )
+  }
+
+  @discardableResult func commit() -> ReadingDocument? {
+    guard !field.isConverting, let before = document else { return nil }
+    if let incoming = deferred {
+      reset(incoming)
+      return incoming
+    }
+    guard let (prefix, suffix) = untouched else { return before }
+    let textStorage = field.storage
+    untouched = nil
+    let range = NSRange(prefix..<(before.text.utf16.count - suffix))
+    if range.length == 0 && textStorage.string.utf16.elementsEqual(before.text.utf16) {
+      return before
+    }
+    let next = before.applying(range, text: textStorage.string)
+    remember(before, selection: range)
+    textStorage.setAttributes(field.base, range: NSRange(prefix..<(textStorage.length - suffix)))
+    annotate(next)
+    try? emitChanged(next)
+    return next
+  }
+
+  private func remember(_ previous: ReadingDocument, selection: NSRange) {
+    if !history.isUndoRegistrationEnabled { history.enableUndoRegistration() }
+    history.beginUndoGrouping()
+    history.registerUndo(withTarget: self) { editor in
+      guard let current = editor.document else { return }
+      editor.remember(current, selection: editor.field.selection)
+      let restored = ReadingDocument(
+        text: previous.text, readings: previous.readings,
+        revision: (editor.deferred ?? current).revision + 1)
+      editor.display(restored, selection: selection)
+      try? editor.emitChanged(restored)
+    }
+    history.endUndoGrouping()
+    history.disableUndoRegistration()
+  }
+}
