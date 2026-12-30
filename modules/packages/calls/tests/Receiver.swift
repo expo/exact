@@ -107,18 +107,23 @@ struct CallEvent: Sendable {
       module,
       open: {
         order.append(kit.reports.count)
-        return order.count > 1
+        return order.count > 2
       }, audio: { _, active in audio.append(active) })
-    for _ in 0..<2 {
+    for rejected in [false, true, false] {
       let id = UUID()
       await withCheckedContinuation { done in
         receiver.registry.send(["id": id.uuidString, "displayName": "Caller", "video": false]) {
           done.resume()
         }
-        kit.reports.last!.2(nil)
+        precondition(kit.ended.count == (order.count == 1 ? 0 : 1), "end before acceptance")
+        kit.reports.last!.2(rejected ? CancellationError() : nil)
+      }
+      guard kit.ended == [kit.reports[0].0] else {
+        print("Only the accepted call without a session should end as failed.")
+        exit(1)
       }
     }
-    precondition(order == [1, 2] && kit.ended == [kit.reports[0].0])
+    precondition(order == [1, 2, 3])
     let session = AVAudioSession()
     receiver.provider(kit, didActivate: session)
     receiver.provider(kit, didDeactivate: session)

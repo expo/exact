@@ -84,8 +84,6 @@ func openedWithoutWindow(_ view: SessionView) -> Bool {
 
 @MainActor private func saveWidgetValues<T>(_: T, immediately: Bool) {}
 
-@MainActor private func pumpWindowlessModules<T>(_: T) {}
-
 @MainActor func finishWindowlessTurn(_ host: SessionView) {
   pumpWindowlessModules(host)
   #if CLOCK && !RESIDENT

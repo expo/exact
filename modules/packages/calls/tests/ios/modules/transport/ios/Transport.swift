@@ -6,13 +6,18 @@ import UIKit
 
 final class TransportModule: ExactModule, ExactCallAudio {
   private var last: Task<Void, Error>?
-  private var audioActive = false
+  private var audio = [Bool]()
   func callAudio(_ session: AVAudioSession, active: Bool) {
-    audioActive = active
+    audio.append(active)
   }
 
   func signalCall(context: CallContext, args: LocalTransport_SignalCallArgs) async throws {
-    precondition(audioActive)
+    switch args.kind {
+    case "answer": precondition(audio.isEmpty)
+    case "decline": precondition(audio == [true])
+    case "end": precondition(audio == [true, false])
+    default: break
+    }
     let port = CommandLine.arguments.last!
     let scenes = UIApplication.shared.connectedScenes.count
     let url = URL(string: "http://127.0.0.1:\(port)/\(args.kind)/\(args.id)/\(scenes)")!

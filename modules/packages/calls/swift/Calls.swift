@@ -163,12 +163,15 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 
   private func report(_ id: UUID, _ update: CXCallUpdate, _ completion: @escaping () -> Void) {
     let call = calls[id]
-    let failed = call == nil
+    // CallKit can complete on another queue. Decide the outcome on this actor before
+    // the completion returns here, even if the provider calls back synchronously.
+    @MainActor final class Report { var delivered = false }
+    let report = Report()
     let finish: @MainActor @Sendable (Bool) -> Void = { [self] rejected in
-      if failed && !rejected {
+      if report.delivered {
+        if rejected { end(id) }
+      } else if !rejected {
         provider.reportCall(with: id, endedAt: nil, reason: .failed)
-      } else if rejected {
-        end(id)
       }
       completion()
     }
@@ -179,9 +182,9 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     guard open?() != false else {
       NSLog("Cannot open the app session for an incoming call. Ending the call.")
       calls.removeValue(forKey: id)
-      provider.reportCall(with: id, endedAt: nil, reason: .failed)
       return
     }
+    report.delivered = true
     pending.append(call)
     wake()
   }

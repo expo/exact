@@ -186,6 +186,15 @@ component App:
     };
     let pkg = ios(&plan, app).unwrap();
     assert!(pkg.launches() && !pkg.push_notifications());
+    use crate::build::resident::{links_whole_apps, InteractiveHost, Resident};
+    if links_whole_apps() {
+        let preview = Resident::preflight_interactive("calls", app).unwrap();
+        assert!(
+            matches!(preview.host, InteractiveHost::Standalone(_)),
+            "{preview:?}"
+        );
+    }
+    assert!(!pkg.can_register());
     for (sdk, value) in [
         (exact_apple_stamp::SdkTarget::Device, "production"),
         (exact_apple_stamp::SdkTarget::Simulator, "development"),
@@ -236,6 +245,11 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
+    let fault = provider.replace("guard open?() != false", "guard open?() != false || live");
+    let (_dir, mut seeded) = build_provider(&fixture, &fault);
+    let output = seeded.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("without a session"));
 }
 
 #[cfg(target_os = "macos")]

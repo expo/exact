@@ -98,6 +98,8 @@ pub(super) fn link(
             sources.push(folder.join("Windowless.swift"));
         }
         sources.push(folder.join("CallSession.swift"));
+    } else if ctx.own.tools.is_some() {
+        sources.push(root().join("apple/intents/NoCallSession.swift"));
     }
     let files = app_sources(ctx);
     if !files.is_empty() || ctx.manifest.json.get("controls").is_some() {
