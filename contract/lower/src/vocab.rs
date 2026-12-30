@@ -515,6 +515,8 @@ pub fn attributes<'a>(
             tags::HEAD_FIELDS.contains(name)
         } else if tag == "datalist" {
             crate::options::datalist_attr(name)
+        } else if tag == "template" {
+            matches!(*name, "id" | "width" | "scale")
         } else if !ordinary {
             false
         } else {

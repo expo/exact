@@ -3,9 +3,6 @@
 use exact_apple_tool::build::{delivery, world_table_name};
 use exact_apple_tool::swift_sources;
 
-/// The world of a `canvas` that names none.
-pub(crate) const DEFAULT_WORLD: &str = "world";
-
 /// Selection flags that shape the build or the window, not what a plan can call. `styled_measure`
 /// follows the archive choice that the core flags already name. A native store or data actor
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
@@ -39,7 +36,7 @@ pub(crate) fn host_features(
     let routes = delivery::table_name("routes#", &routes);
     let worlds = selected
         .worlds
-        .then(|| world_table_name("worlds:", plan, DEFAULT_WORLD));
+        .then(|| world_table_name("worlds:", plan, &selected.default_world));
     linked
         .map(str::to_owned)
         .chain(bits.map(|bit| format!("tables.{bit}")))
@@ -378,6 +375,21 @@ fn a_mac_update_keeps_the_canvas_worlds_of_the_installed_app() {
     assert!(refused.contains(reason), "{refused}");
     let text = source.replace("Below", "Under");
     assert_eq!(stage(&installed, recorded(&text, true)), "staged");
+
+    // Another first world matters only to a canvas that names none.
+    let listed = |source: &str, first: &str| {
+        let plan = contract::compile(source).unwrap();
+        let mut config = crate::MacosAppConfig::defaults_for("mail");
+        config.default_world = Some(first.into());
+        let mut selected = crate::select::select_for_plan(&plan, &config, true);
+        selected.worlds = true;
+        let mut names = host_features(&selected, &plan);
+        names.retain(|name| name.starts_with("worlds:"));
+        names
+    };
+    let unnamed = source.replace(" surface=garden()", "");
+    assert_ne!(listed(&unnamed, "arena"), listed(&unnamed, "alps"));
+    assert_eq!(listed(source, "arena"), listed(source, "alps"));
 }
 
 #[test]
