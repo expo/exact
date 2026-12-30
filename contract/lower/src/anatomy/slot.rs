@@ -122,6 +122,25 @@ fn length(text: &str) -> Option<f64> {
     number(text).or_else(|| exact_kernel_style::style::scale::fold(text).map(f64::from))
 }
 
+/// Check literal styles on a caption and its ancestors. A token or runtime
+/// expression alone supplies no evidence that the caption vanishes.
+pub(crate) fn hides_caption(row: &str, value: &Expr) -> bool {
+    if !ROWS.contains(&row) {
+        return false;
+    }
+    match value {
+        Expr::Number(n, _) => denied(row, &exact_num::Shortest(*n).to_string()).is_some(),
+        Expr::Str(v, _)
+            if matches!(row, "display" | "visibility")
+                || length(v).is_some()
+                || row == "scale" && exact_kernel_style::style::space::scale(v).is_some() =>
+        {
+            denied(row, v).is_some()
+        }
+        _ => false,
+    }
+}
+
 /// Why `value` on chain row `row` (a deny-list row, `font`, `transform`, or
 /// one of its attributes) hides the slot's fill, or why the check can't
 /// tell ([`UNFOLDED`], a text it can't read); `None` when it doesn't (LLP
@@ -238,9 +257,7 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
                 Node::Use { children, .. } => walk(
                     children,
                     path,
-                    why.or(Some(
-                        "passed into another component's slot (no forwarding in v1)",
-                    )),
+                    why.or(Some("passed into another component's slot")),
                     found,
                 ),
                 Node::When {
@@ -299,7 +316,7 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     }
     if let Some(why) = found[0].why {
         out.push(refuse(
-            format!("`children` in `{comp}` is {why}: a library component places its slot unconditionally"),
+            format!("`children` in `{comp}` is {why}. Place it once outside any branch, loop or component call. For conditional or forwarded content, declare `@content: view` in place of `slot`, place `@content` in the body and fill `@content:` at the call."),
             found[0].span,
         ));
     }

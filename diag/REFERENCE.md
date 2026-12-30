@@ -2238,13 +2238,13 @@ Failing input:
       text "Hello"
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"},"worlds":{"w":"exact-world"}}
-  $ exact build ios --unsigned
+  $ exact build ios --unsigned --sdk simulator
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
     [build.stamp-refused] The prebuilt iOS host cannot run this app: build a standalone app on macOS to link the Rust crates in `worlds`
     lost      No iOS development bundle was stamped.
-    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout: python3 -B toolchain/mobile_worker.py ios-payload /app --version 1.0.0 --build-number 1 --out /app-ipa [a step to complete]
+    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the app's directory and without a host pack: exact build ios --sdk simulator [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.
