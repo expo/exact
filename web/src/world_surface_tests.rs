@@ -157,6 +157,32 @@ fn a_colour_of_a_canvas_alone_gives_the_page_its_scheme() {
     }
 }
 
+#[test]
+fn only_a_canvas_that_passes_a_colour_ships_the_code_that_reads_one() {
+    let embed = |args: &str| {
+        let source = APP.replace("name=\"a\"", args);
+        let (_, files) = build(MANIFEST, &source, compile).unwrap();
+        let (_, bytes) = files
+            .iter()
+            .find(|(name, _)| name.ends_with("/embed.mjs"))
+            .unwrap();
+        String::from_utf8(bytes.clone()).unwrap()
+    };
+    let (plain, coloured) = (embed("name=\"a\""), embed("ink=color(\"#fff\")"));
+    for part in [
+        "registerProperty",
+        "getPropertyValue",
+        "getAnimations",
+        "transitionrun",
+    ] {
+        assert!(!plain.contains(part) && coloured.contains(part), "{part}");
+    }
+    assert!(
+        !plain.contains("colors") && !coloured.contains("/*colors"),
+        "{plain}"
+    );
+}
+
 /// The page of `source` with a design.
 fn designed(design: &str, source: &str) -> String {
     build_design(MANIFEST, source, Some(design), compile, publish_raw)

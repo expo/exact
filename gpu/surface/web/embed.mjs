@@ -19,7 +19,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const posts=[];
   const send=(name,text,...numbers)=>worker?.postMessage([name,text,...numbers]);
 
-  // The canvas's style holds each colour among the arguments. The browser resolves it for the
+  /*colors{*/// The canvas's style holds each colour among the arguments. The browser resolves it for the
   // canvas's place, and a transition tells of a new value.
   const property=i=>`--exact-surface-${i}`;
   const colors=args.flatMap(([,kind],i)=>kind==='color'?[i]:[]);
@@ -32,20 +32,20 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     if(!numbers)return known[i];
     const [r,g,b,a=1]=numbers.split(/[,/ ]+/).map(Number),unit=space==='color(srgb'?1:255;
     return known[i]=[r/unit,g/unit,b/unit,a].map(n=>Math.round(Math.min(1,Math.max(0,n))*255));
-  };
+  };/*}else{*//*}colors*/
   const pass=()=>{
     const live=JSON.parse(given);
-    if(!worker||!args.length||live.length+colors.length<args.length)return;
-    // While a transition runs, a browser can write its color as oklab().
+    if(!worker||!args.length||live.length/*colors{*/+colors.length/*}else{*//*}colors*/<args.length)return;
+    /*colors{*/// While a transition runs, a browser can write its color as oklab().
     if(colors.length)for(const move of canvas.getAnimations())
       if(move.transitionProperty?.startsWith('--exact-surface-'))move.cancel();
-    const style=colors.length&&getComputedStyle(canvas);
-    const text=JSON.stringify(args.map((_,i)=>colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):live.shift()));
+    const style=colors.length&&getComputedStyle(canvas);/*}else{*//*}colors*/
+    const text=JSON.stringify(args.map((_,i)=>/*colors{*/colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):/*}else{*//*}colors*/live.shift()));
     if(text===passed)return;
     passed=text;
     send('args',text);
   };
-  if(colors.length)on(canvas,'transitionrun',pass);
+  /*colors{*/if(colors.length)on(canvas,'transitionrun',pass);/*}else{*//*}colors*/
 
   // A ResizeObserver answers a canvas's size in the pixels of the display where the browser knows it.
   const sized=new ResizeObserver(([{devicePixelContentBoxSize:[pixels]=[],contentRect}])=>{
@@ -60,8 +60,8 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const seen=new IntersectionObserver(entries=>{
     visible=entries.at(-1).isIntersecting;
     if(visible&&!worker)return open();
-    // A canvas in a hidden box has no transitions.
-    if(visible&&colors.length)pass();
+    /*colors{*/// A canvas in a hidden box has no transitions.
+    if(visible&&colors.length)pass();/*}else{*//*}colors*/
     visibility();
   });
   seen.observe(canvas);

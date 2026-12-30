@@ -3,9 +3,9 @@
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
 use crate::projection::styles::Sides;
-use crate::{plan::Plan, ResolveInput};
+use crate::{plan::Plan, routes::select_template, ResolveInput};
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingKind, BindingsRow, Code, NodesId, Value as PlanValue};
+use exact_plan::{BindingKind, BindingsRow, Code, NodesId, SurfacesId, Value as PlanValue};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,8 +38,9 @@ pub(crate) struct Compiler {
     module: Option<Rc<Module>>,
 }
 
-const RUNTIME: [(&str, &str); 3] = [
-    ("embed.mjs", include_str!("../../gpu/surface/web/embed.mjs")),
+/// Its `colors` parts are only for an app that passes a surface a colour.
+const EMBED: &str = include_str!("../../gpu/surface/web/embed.mjs");
+const RUNTIME: [(&str, &str); 2] = [
     (
         "worker.mjs",
         include_str!("../../gpu/surface/web/worker.mjs"),
@@ -64,14 +65,10 @@ impl super::Worlds {
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         let input = |why: String| input_error("Correct \"surfaces\" in app.json")(why);
         let declared = &manifest["surfaces"];
-        let coloured = |id: exact_plan::SurfacesId| {
-            let mut args = plan.surface(id).args.iter();
-            args.any(|arg| plan.is_surface_color(arg))
-        };
         let mut surfaces = plan.nodes.iter().filter_map(|node| node.surface);
-        if let Some(id) = surfaces
-            .find(|&id| coloured(id) && declared.get(plan.str(plan.surface(id).name)).is_none())
-        {
+        if let Some(id) = surfaces.find(|&id| {
+            coloured(plan, id) && declared.get(plan.str(plan.surface(id).name)).is_none()
+        }) {
             let name = plan.str(plan.surface(id).name);
             return Err(input(contract::surfaces::takes_no_colour(name)));
         }
@@ -141,6 +138,9 @@ impl super::Worlds {
         }
         let runtime = RUNTIME.iter().chain(&shader::RING);
         files.extend(runtime.map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec())));
+        let colors = sites.iter().any(|(_, id, ..)| coloured(plan, *id));
+        let embed = select_template(EMBED, "colors", colors);
+        files.insert("embed.mjs".into(), embed.into_bytes());
         let url = shader::publish("embed.mjs", files, assets);
         let fonts = fonts(plan);
         for (site, id, name, row) in sites {
@@ -216,6 +216,11 @@ impl Compiler {
             .get_or_insert_with(|| Rc::new(compile()))
             .clone()
     }
+}
+
+fn coloured(plan: &Plan, id: SurfacesId) -> bool {
+    let mut args = plan.surface(id).args.iter();
+    args.any(|arg| plan.is_surface_color(arg))
 }
 
 /// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme. A token
