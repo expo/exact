@@ -993,10 +993,18 @@ fn build_mobile(
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
         if exact_android_tool::app_code::present(&request.cwd) {
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CHECK_FINDING,
-                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
-            )]);
+            let message = match exact_android_tool::app_code::detect_for(
+                &request.cwd,
+                exact_android_tool::app_code::Host::Android,
+            ) {
+                Ok(Some((lang, _))) => format!(
+                    "Android cannot use {} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+                    lang.file_name()
+                ),
+                Ok(None) => unreachable!(),
+                Err(why) => why,
+            };
+            return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, message)]);
         }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
@@ -1310,6 +1318,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "statuses",
         "regions",
         "head_policies",
+        "permissions_policy",
         "reader_policies",
         "reader_worker",
         "local_workers",

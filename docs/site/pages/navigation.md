@@ -898,7 +898,7 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 - A `navigationSelectedDetent` that is not offered is ignored.
 - The page stays open and keeps its text and scroll position.
 - In a browser at least 840 pixels wide the sheet is a centered card, and the list changes nothing.
-- In a browser, a page that computes `navigationPresentation`, or sets it on a `modal-on-compact` route, has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
+- In a browser, a page that computes `navigationPresentation` has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 

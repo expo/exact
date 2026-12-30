@@ -10,7 +10,8 @@ use crate::plan::Plan;
 use exact_plan::asm::Expansion;
 use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId};
-use std::collections::{BTreeMap, HashMap};
+use std::cell::LazyCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A body in the place where a call left it.
 #[derive(Clone)]
@@ -30,6 +31,7 @@ struct Body {
     ops: Vec<Instruction>,
     params: Vec<TypeKind>,
     result: TypeKind,
+    push_work: ListWork,
     /// The calls inside it, in order of their starts, an outer one before those inside it.
     calls: Vec<Call>,
 }
@@ -59,7 +61,7 @@ pub(crate) fn target(op: Opcode) -> bool {
 }
 
 /// Whether an operation reads nothing but its operands.
-fn closed(i: &Instruction) -> bool {
+fn closed(i: &Instruction, push: bool) -> bool {
     use Opcode::*;
     match i.op {
         Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
@@ -69,6 +71,7 @@ fn closed(i: &Instruction) -> bool {
         }
         Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
             f == Stdlib::EncodeRouteSegment
+                || push && matches!(f, Stdlib::Stack | Stdlib::Top | Stdlib::Push)
                 || matches!(super::function(f), super::Disposition::Lowered(_))
         }),
         _ => false,
@@ -86,7 +89,7 @@ fn calls_stdlib(ops: &[Instruction], f: Stdlib) -> bool {
 
 impl Body {
     /// `ops` as a body of its own. `None` if it reads anything but its parameters.
-    fn new(ops: &[Instruction], note: &Expansion, inner: &[Call]) -> Option<Self> {
+    fn new(ops: &[Instruction], note: &Expansion, inner: &[Call], push: bool) -> Option<Self> {
         let arity = note.params.len() as u64;
         let param = |op, id| (note.params.iter()).position(|p| (p.0, u64::from(p.1)) == (op, id));
         let base = u64::from(note.locals);
@@ -106,7 +109,7 @@ impl Body {
                     i.args[0] -= start as u64;
                 }
                 i.pc -= start;
-                closed(&i).then_some(i)
+                closed(&i, push).then_some(i)
             })
             .collect::<Option<_>>()?;
         body.push(Instruction {
@@ -131,12 +134,14 @@ impl Body {
             ops: body,
             params: note.params.iter().map(|p| p.2).collect(),
             result: note.result,
+            push_work: ListWork::None,
             calls: outer_first(calls),
         })
     }
 
     fn equals(&self, other: &Self) -> bool {
         (&self.params, self.result) == (&other.params, other.result)
+            && self.push_work == other.push_work
             && self.ops.len() == other.ops.len()
             && self.ops.iter().zip(&other.ops).all(|(a, b)| same(a, b))
     }
@@ -159,11 +164,19 @@ fn outer_first(mut calls: Vec<Call>) -> Vec<Call> {
 }
 
 impl Bodies {
-    fn read(notes: &contract_lower::Expansions) -> Self {
+    fn read(plan: &Plan, notes: &contract_lower::Expansions) -> Self {
         let mut bodies = Self::default();
+        let actions = LazyCell::new(|| {
+            plan.actions
+                .iter()
+                .map(|a| plan.code(a.body))
+                .collect::<HashSet<_>>()
+        });
         for (code, notes) in notes {
             let ops: Result<Vec<_>, _> = exact_plan::bytecode::instructions(code).collect();
             let Ok(ops) = ops else { continue };
+            let action = LazyCell::new(|| actions.contains(code.as_slice()));
+            let counted = LazyCell::new(|| ops.iter().any(super::printer::joins_lists));
             // A body is noted when it ends, so those inside it are the last ones found.
             let mut calls: Vec<Call> = Vec::new();
             for note in notes {
@@ -174,14 +187,28 @@ impl Bodies {
                 let last = ops.partition_point(|i| i.pc < end);
                 let slice = &ops[first..last];
                 let encodes_segment = calls_stdlib(slice, Stdlib::EncodeRouteSegment);
+                // Only count pushes in actions. A view can preview the same
+                // move but must print it inline outside the action's checks.
+                // Leave a wrapper around another call inline. If its arguments
+                // require the caller, it must not hide uses of the inner builder.
+                let push = encodes_segment
+                    && note.result == TypeKind::Record
+                    && inner == calls.len()
+                    && calls_stdlib(slice, Stdlib::Push)
+                    && *action;
                 // A function can compare a path and return an unchecked field.
                 // Sharing it would let typed() certify the field from its declared type.
-                if encodes_segment && note.result != TypeKind::String {
+                if encodes_segment && note.result != TypeKind::String && !push {
                     continue;
                 }
-                let Some(body) = Body::new(slice, note, &calls[inner..]) else {
+                let Some(mut body) = Body::new(slice, note, &calls[inner..], push) else {
                     continue;
                 };
+                // A push that spends list steps takes the action's counter.
+                // Count calls with and without that parameter separately.
+                if push && *counted {
+                    body.push_work = list_work(slice);
+                }
                 calls[inner..]
                     .iter_mut()
                     .for_each(|call| call.outer = false);
@@ -216,7 +243,8 @@ fn bodies<'a>(plan: &'a Plan) -> Option<&'a Bodies> {
         return None;
     }
     let notes = plan.expansions.filter(|notes| !notes.is_empty())?;
-    Some(plan.facts.view.fns.get_or_init(|| Bodies::read(notes)))
+    let fns = &plan.facts.view.fns;
+    Some(fns.get_or_init(|| Bodies::read(plan, notes)))
 }
 
 /// Whether a page prints `code` as script: an expression over constants is only in its markup.
@@ -308,12 +336,11 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
             let uses = prints[id];
             // A call without arguments is always printed in place.
             if uses > 1 && !body.params.is_empty() {
-                let length = function(&probe, bodies, id, ordered, ListWork::None)
-                    .map_or(0, |(name, _)| {
-                        probe.facts.printed_fns.borrow()[&name].definition.len()
-                    });
-                let call = "f00(),".len() + 2 * body.params.len();
-                let wrapper = "const f00=()=>;".len() + 2 * body.params.len();
+                let length = function(&probe, bodies, id, ordered, body.push_work)
+                    .map_or(0, |(_, f)| f.definition.len());
+                let args = 2 * body.params.len() + body.push_work.parameters().len();
+                let call = "f00(),".len() + args;
+                let wrapper = "const f00=()=>;".len() + args;
                 if (uses - 1) * length.saturating_sub(wrapper) > wrapper + uses * call {
                     selected[id] = Some(count);
                     count += 1;
@@ -486,6 +513,10 @@ impl Call {
         use std::fmt::Write;
         let bodies = bodies(plan).expect("a noted call");
         let body = &bodies.all[self.body];
+        // A router move must stay in the order of the caller's checks.
+        if self.encodes_segment && body.result == TypeKind::Record && !ordered {
+            return Ok(None);
+        }
         let mut args = String::new();
         let mut known = true;
         let mut projected = false;
