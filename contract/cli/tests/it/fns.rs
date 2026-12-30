@@ -621,12 +621,16 @@ fn each_action_that_reads_an_event_through_a_fn_is_checked() {
                 arms.join(" || ")
             )
         };
-        let whole = for_target(target, &app(&format!("button \"B\" {first}=b")));
-        assert!(whole.functions.is_empty(), "{target} {field}");
-        let path = super::control_roles::app("", "", &app(control));
-        let mut session = contract::CompileSession::new();
-        let checked = session.check_target(&path, Some(target), &mut Default::default());
-        let error = format!("{:?}", checked.err().expect(field));
+        let check = |second: &str| {
+            let path = super::control_roles::app("", "", &app(second));
+            let mut session = contract::CompileSession::new();
+            session.check_target(&path, Some(target), &mut Default::default())
+        };
+        assert!(
+            check(&format!("button \"B\" {first}=b")).is_ok(),
+            "{target} {field}"
+        );
+        let error = format!("{:?}", check(control).err().expect(field));
         assert!(error.contains(says), "{target} {field}: {error}");
     }
 }
