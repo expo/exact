@@ -4,6 +4,14 @@ import UIKit
   SelectableParagraph.self
 }
 
+// UIKit resizes the container with the view. A rounded height can discard the last line.
+private final class ParagraphContainer: NSTextContainer {
+  override var size: CGSize {
+    get { super.size }
+    set { super.size = CGSize(width: newValue.width, height: .greatestFiniteMagnitude) }
+  }
+}
+
 @MainActor class SelectableParagraph: UITextView {
   weak var readingHost: SessionView?
 
@@ -46,7 +54,16 @@ import UIKit
   }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
-    super.init(frame: frame, textContainer: textContainer)
+    if let textContainer {
+      super.init(frame: frame, textContainer: textContainer)
+    } else {
+      let storage = NSTextContentStorage()
+      let layout = NSTextLayoutManager()
+      storage.addTextLayoutManager(layout)
+      layout.textContainer = ParagraphContainer(size: frame.size)
+      super.init(frame: frame, textContainer: layout.textContainer)
+      withExtendedLifetime(storage) {}
+    }
     isAccessibilityElement = true
     accessibilityTraits = .staticText
     isEditable = false

@@ -70,7 +70,7 @@ import UIKit
         let button = host.views[child] as? SceneButton, button.superview != nil,
         !button.isHidden, !button.bounds.isEmpty,
         button.faceSignature?.face.map({
-          $0.style == 0 && $0.controlSize == 0 && $0.cornerStyle == 0
+          $0.style == 0 && $0.cornerStyle == 0
             && $0.flags & ((1 << 4) | (1 << 5)) == 0 && $0.tintPair == nil
         }) ?? true,
         button.configuration?.image == nil, button.currentImage == nil,
@@ -86,7 +86,8 @@ import UIKit
       if let previous = items.last {
         let a = previous.frame
         let b = button.frame
-        guard previous.superview === button.superview, a.minY == b.minY, a.height == b.height,
+        guard previous.segmentSize == button.segmentSize, previous.superview === button.superview,
+          a.minY == b.minY, a.height == b.height,
           min(abs(a.maxX - b.minX), abs(b.maxX - a.minX)) < 1,
           items.count == 1 || (items[0].frame.minX < a.minX) == (a.minX < b.minX)
         else { return [] }
@@ -103,6 +104,13 @@ import UIKit
   func dispose() {
     for control in groups.values { control.detach() }
     groups.removeAll()
+  }
+}
+
+extension SceneButton {
+  fileprivate var segmentSize: UInt32 {
+    let size = faceSignature?.face?.controlSize ?? 0
+    return size == 0 ? 3 : size
   }
 }
 
@@ -183,7 +191,8 @@ final class RadioSegments: RepeatTapSegments {
       if isEnabledForSegment(at: i) != enabled { setEnabled(enabled, forSegmentAt: i) }
     }
     restoreSelection()
-    let height = intrinsicContentSize.height
+    // UIKit has no controlSize. The large and extra-large pickers measure 48 points.
+    let height = min(row.height, first.segmentSize >= 4 ? 48 : intrinsicContentSize.height)
     frame = CGRect(x: row.minX, y: row.midY - height / 2, width: row.width, height: height)
   }
 }

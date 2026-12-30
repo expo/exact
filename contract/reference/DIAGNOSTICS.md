@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `permission-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -11441,6 +11441,12 @@ component App:
 
 ```text
 This plan is for another platform. Rebuild it for ….
+```
+
+### `permission-target`
+
+```text
+`…` does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake. Call it only where the `platform` field of `exactPage()` is `"web"`.
 ```
 
 ### `screenshot-target`

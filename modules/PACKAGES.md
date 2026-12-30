@@ -4175,10 +4175,32 @@ the iOS client ID as the token audience for this flow. Changing either
 Google client ID requires a new build. A sandboxed Mac App Store build
 includes outgoing network access for the token exchange.
 
-On Android, `signInWithGoogle` shows the accounts on the device in the
-system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
-It needs Android 14 or later with Google Play services and adds no library
-to the app. In one Google Cloud project, create two OAuth clients:
+On Android 14 and later, `signInWithGoogle` uses the system's
+[Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
+By default the app links no sign-in library and the call reports
+`Unavailable` on Android 10 through 13.
+
+To offer the same sheet on Android 10 through 13, set
+`google.androidLegacy` to `"play-services"` and rebuild the app. This links
+AndroidX Credential Manager and its Google Play services provider.
+Android 14 and later still use the system API. Keep the same Contract
+call and server exchange.
+
+```json
+{
+  "packages": ["@exact/sign-in"],
+  "grants": ["signin.google"],
+  "config": {
+    "@exact/sign-in": {
+      "google.serverClientId": "1234-server.apps.googleusercontent.com",
+      "google.androidLegacy": "play-services"
+    }
+  }
+}
+```
+
+The device needs up-to-date Google Play services. Create two OAuth clients in one
+Google Cloud project.
 
 - A **Web application** client for your server. Set its ID as
   `google.serverClientId`. The token names it as its audience.

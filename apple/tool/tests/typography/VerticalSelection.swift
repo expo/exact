@@ -163,6 +163,24 @@ extension MultilineLineHeightMain {
     check(
       reader.textContainerInset == plain.textContainerInset,
       "padding \(reader.textContainerInset) vs \(plain.textContainerInset)")
+
+    scene.insets = nil
+    scene.words =
+      "The quick brown fox jumps over the lazy dog, then it runs along the river until the evening."
+    host.font = .systemFont(ofSize: 17)
+    scene.style = ExactSceneTextStyle(line_height_set: 1, line_height: 22.95)
+    host.addSubview(plain)
+    for (width, limit, expected): (CGFloat, UInt32, Int) in [(300, 0, 3), (240, 0, 4), (300, 2, 2)]
+    {
+      scene.style.clamp = limit
+      applySelectableParagraph(host, 1, plain)
+      plain.frame = CGRect(x: 0, y: 0, width: width, height: 68.84)
+      plain.layoutIfNeeded()
+      let layout = plain.textLayoutManager!
+      layout.ensureLayout(for: layout.documentRange)
+      let lines = layout.textLayoutFragment(for: layout.documentRange.location)!.textLineFragments
+      check(lines.count == expected, "\(lines.count) lines in \(plain.bounds) with limit \(limit)")
+    }
     print("SELECTION_PASSED")
     exit(0)
   }

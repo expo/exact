@@ -69,6 +69,13 @@ extension ExactMacAppDelegate {
     // The look of a source list.
     let backing = effects(host, .sidebar)
     check(backing.count == 1 && backing[0].frame.width == 260, "the material of the column")
+    // A change of backing scale can move a page edge without a new list revision.
+    let column = backing[0].superview!
+    let size = column.frame.size
+    for delta: CGFloat in [0, 0.5, 0] {
+      column.setFrameSize(NSSize(width: size.width, height: size.height + delta))
+      check(backing[0].frame == column.bounds, "material \(backing[0].frame) in \(column.bounds)")
+    }
     check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
     let frame = row(0).convert(row(0).bounds, to: list)
     check(frame.height == 32 && frame.minX == 10 && frame.width == 240, "a row at \(frame)")

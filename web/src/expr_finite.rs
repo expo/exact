@@ -765,7 +765,7 @@ pub(super) fn finite_lower(
         visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
     };
     if let Some(pending) = scope.pending_derives {
-        crate::derive::define_used(plan, pending, &js)?;
+        crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
     Ok((js, traps))
 }
