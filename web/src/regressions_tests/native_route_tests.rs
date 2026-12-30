@@ -140,15 +140,35 @@ component App:
         let computed = format!("(count == 0 ? \"{pane}\" : \"0\")");
         // The author chooses the key of a pane.
         for source in [source, &source.replace(".id}", ".name}")] {
-            let proved = prove_in(source, "", &computed, text, "/detail");
-            assert_eq!(proved, *expected);
+            for url in ["/detail", "/"] {
+                let proved = prove_in(source, "", &computed, text, url);
+                assert_eq!(proved, *expected, "{pane} {url}");
+            }
         }
     }
+    // The computed list of another tab is not on the page.
+    let tabs =
+        "tab other \"/other\" render=build:\n    deep \"/other/deep\" render=build\n  tab home";
+    let tabs = source
+        .replace("home \"/\"", &format!("{tabs} \"/\""))
+        .replace(
+            "      for visit in stack(nav)",
+            "      for tab in nav.tabs key=tab.name:\n       for visit in tab.stack",
+        );
+    let computed = "(count == 0 ? \"280\" : \"none\")";
+    for (url, expected) in [
+        ("/detail", &width),
+        ("/other", &Proof::Static),
+        ("/other/deep", &Proof::Static),
+    ] {
+        let proved = prove_in(&tabs, "", computed, text, url);
+        assert_eq!(proved, *expected, "{url}");
+    }
     // No one can use a list that hides its column or lies under a sheet.
-    assert_eq!(
-        proof(resized, "\"collapsed\"", button, "/detail"),
-        Proof::Static
-    );
+    for source in [source, &source.replace(".id}", ".name}")] {
+        let hidden = prove_in(source, resized, "\"collapsed\"", button, "/detail");
+        assert_eq!(hidden, Proof::Static);
+    }
     assert_eq!(proof(resized, "\"none\"", button, "/sheet"), Proof::Static);
 }
 

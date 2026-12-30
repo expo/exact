@@ -2,7 +2,7 @@ use crate::control_emission::pick;
 use crate::events::Template;
 pub(crate) use crate::plan::literal_string as literal_value;
 use crate::{census::Census, native_route::Reason, plan::Plan, projection::props};
-use exact_core_engine::{DevStyleSnapshot, SsrNode, SsrViewId};
+use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot, SsrNode, SsrViewId};
 use exact_kernel_style::PropId;
 use exact_plan::{Items, RouteSplitsRow, Value};
 
@@ -73,6 +73,14 @@ pub(crate) fn cold_visit_key(
         }
     }
     None
+}
+
+/// The visit of a pane, else the key its author gave it.
+fn cold_pane_key(plan: &Plan, runner: &DevStyleSnapshot, pane: &SsrNode<'_>) -> Option<String> {
+    let site = runner.view_site(pane.id);
+    let visit = site.and_then(|site| cold_visit_key(plan, runner, pane, site));
+    let key = visit.as_ref().and_then(|visit| visit.as_str());
+    Some(key.or(pane.props.str(PropId::NavigationKey))?.to_owned())
 }
 
 pub(crate) fn cold_top(plan: &Plan, runner: &DevStyleSnapshot, visit: &str) -> bool {
@@ -1095,7 +1103,7 @@ fn cold_column<'a>(
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
-    collapsed: &[&str],
+    collapsed: &[String],
     empty: bool,
     modal: Option<usize>,
 ) -> Option<ColdColumn<'a>> {
@@ -1116,7 +1124,7 @@ fn cold_column<'a>(
             })
     };
     // A pane that hides its column opens none beside it.
-    let hidden = |visit: &str| collapsed.contains(&visit);
+    let hidden = |visit: &str| collapsed.iter().any(|key| key == visit);
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
     let mut previous = None;
@@ -1162,11 +1170,15 @@ fn cold_column<'a>(
 }
 
 /// The visits beside `node` whose panes hide their column.
-pub(crate) fn cold_collapsed<'a>(runner: &'a DevStyleSnapshot, node: &SsrNode<'a>) -> Vec<&'a str> {
+pub(crate) fn cold_collapsed(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+) -> Vec<String> {
     let parent = node.parent.and_then(|id| runner.view_node(id));
     (parent.iter().flat_map(|parent| parent.child_nodes()))
         .filter(|pane| pane.props.str(PropId::NavigationSplit) == Some(COLLAPSED))
-        .filter_map(|pane| pane.props.str(PropId::NavigationKey))
+        .filter_map(|pane| cold_pane_key(plan, runner, &pane))
         .collect()
 }
 
@@ -1185,7 +1197,7 @@ pub(crate) fn append_cold_split_attrs(
     embed: bool,
     covered: bool,
     list: Option<f64>,
-    collapsed: &[&str],
+    collapsed: &[String],
     empty: bool,
     modal: Option<usize>,
     attrs: &mut String,
@@ -1251,32 +1263,49 @@ fn cold_list<'a>(
     if cold_top(plan, page, key) && !empty || cold_modal(plan, &node, page).is_some() {
         return None;
     }
-    let collapsed = cold_collapsed(page, &node);
+    let collapsed = cold_collapsed(plan, page, &node);
     cold_column(plan, page, key, false, &collapsed, empty, None)?.list
 }
 
-/// Why the columns of this page need a script: a list has a divider or a width of its own.
+/// Why the columns of this page need a script: a list has a divider or a pane a width of its own.
 pub(crate) fn scripted_width(plan: &Plan, page: &DevStyleSnapshot) -> Option<Reason> {
-    let bound = bound(plan);
-    if !bound && plan.route_splits.is_empty() {
+    if !bound(plan) && plan.route_splits.is_empty() {
         return None;
     }
-    let covered = bound && cold_root(plan, page).is_some_and(|key| !cold_top(plan, page, &key));
-    let scripted = |id| {
-        let props = page.view_node(id)?.props;
+    // The cold page leaves out a computed width on a stack without a declared split.
+    let stack = selected_stack(plan, page)
+        .into_iter()
+        .flat_map(|stack| stack.iter());
+    let stack: Vec<_> = stack.filter_map(visit_key).collect();
+    let elsewhere = |step| match step {
+        SsrOccurrence::Row(region, Value::Number(visit), _) => {
+            crate::route_scroll::entries(plan, region, false).is_some()
+                && !stack.contains(&visit.to_string())
+        }
+        _ => false,
+    };
+    let computed = |id| {
+        (page.view_site(id)).is_some_and(|site| bound_width(plan, site.0 as usize))
+            && !page.view_occurrences(id).any(elsewhere)
+    };
+    let scripted = |&id: &SsrViewId| {
+        let list = cold_list(plan, page, id);
+        if list.is_some_and(|split| split.max_pane > split.min_pane) {
+            return true;
+        }
         let asked = || {
+            let props = page.view_node(id)?.props;
             let width = props.str(PropId::NavigationSplit)?.trim().parse::<f64>();
             width.ok().filter(|w| *w > 0. && w.is_finite())
         };
-        let resized = cold_list(plan, page, id).map(|split| split.max_pane > split.min_pane);
-        // The cold page leaves out a computed list of a stack without a declared split.
-        let absent = covered && bound_width(plan, page.view_site(id)?.0 as usize);
-        Some(resized == Some(true) || (absent || resized.is_some()) && asked().is_some())
+        (list.is_some() || computed(id)) && asked().is_some()
     };
-    let mut views = page.visible_views(|_, _| true).into_iter();
-    (views.any(|id| scripted(id) == Some(true))).then_some(Reason::Unproved {
-        why: "split column width",
-    })
+    page.visible_views(|id, _| computed(id) || cold_list(plan, page, id).is_some())
+        .iter()
+        .any(scripted)
+        .then_some(Reason::Unproved {
+            why: "split column width",
+        })
 }
 
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.
@@ -1293,12 +1322,7 @@ pub(crate) fn cold_modal(
             let mode = pane.props.str(PropId::NavigationPresentation);
             matches!(mode, Some("modal" | "sheet" | "fullscreen"))
         })
-        .filter_map(|pane| {
-            let site = runner.view_site(pane.id);
-            let visit = site.and_then(|site| cold_visit_key(plan, runner, &pane, site));
-            let key = visit.as_ref().and_then(|visit| visit.as_str());
-            Some(key.or(pane.props.str(PropId::NavigationKey))?.to_owned())
-        })
+        .filter_map(|pane| cold_pane_key(plan, runner, &pane))
         .collect();
     let declared = |visit| {
         let name = visit_route_name(visit);
