@@ -22,6 +22,9 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
+    swift_sources!(swift; selected.selection_groups && selected.native_hints => [
+        "  var selectionGroup: MacSelectionGroup?\n"
+    ]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
@@ -515,6 +518,18 @@ struct TextLanguage: Hashable {}
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
+        if selected.text_decorations {
+            include_str!("../swift/TextHighlights.swift")
+        } else {
+            r#"struct MacHighlights: Hashable {
+  init() {}
+  init(_: SessionView, _: Snapshot, _: UInt32) {}
+  var isEmpty: Bool { true }
+  func collapse(_: String, to _: String) {}
+  func apply(_: NSMutableAttributedString, _: Bool) {}
+}
+"#
+        },
         optional(
             !selected.archive_plan.inline_atoms,
             "typealias MacAtoms = Void\ntypealias MacJoinedText = String\n",
@@ -592,6 +607,8 @@ extension SceneLinkTextView {
         } else {
             "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
+        optional(selected.selection_groups, include_str!("../swift/SelectionGroup.swift")),
+        &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {

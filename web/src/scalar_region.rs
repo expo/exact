@@ -293,7 +293,10 @@ pub(super) fn script(
     let encoder = crate::routes::encoder(plan, encodes);
     let maximum =
         crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::ScalarRegion);
-    Ok(Some(format!("{finite}{helpers}{encoder}{maximum}{js}")))
+    let fns = crate::expr::fns::definitions(plan, &mut js, |_| {});
+    Ok(Some(format!(
+        "{finite}{helpers}{encoder}{maximum}{fns}{js}"
+    )))
 }
 
 fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
