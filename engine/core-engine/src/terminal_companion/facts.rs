@@ -614,12 +614,29 @@ pub struct TerminalCompanion {
     /// The top, right, bottom and left distances from a box to its text. A field that has none
     /// gets the host's own margins.
     pub insets: BTreeMap<u32, [f32; 4]>,
-    pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
+    pub(super) presentation: Option<Box<Presentation>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Presentation {
+    pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
+    pub custom_sidebar: Option<u32>,
 }
 
 impl TerminalCompanion {
+    /// The visible aside selected for this revision.
+    pub fn custom_sidebar(&self) -> Option<u32> {
+        self.presentation.as_ref()?.custom_sidebar
+    }
+
+    pub fn has_colour_scopes(&self) -> bool {
+        self.presentation
+            .as_ref()
+            .is_some_and(|p| !p.scopes.is_empty())
+    }
+
     pub fn colour_scope(&self, id: u32) -> Option<exact_core_plan::paint::ColourScope> {
-        self.scopes.as_ref()?.get(&id).copied()
+        self.presentation.as_ref()?.scopes.get(&id).copied()
     }
 
     #[cfg(any(windows, test))]

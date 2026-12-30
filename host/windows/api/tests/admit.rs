@@ -348,6 +348,19 @@ fn a_sidebar_for_another_host_is_admitted() {
     };
     assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
     assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+
+    // The compiler shares the literal between the two bindings.
+    let aside = r#"aside toolbarPlacement="sidebar""#;
+    let one = view(aside);
+    let mixed = view(&format!(
+        "{aside}\n      column toolbarPlacement=\"sidebar\""
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let linux = |p: &Plan| exact_linux_api::describe(root.path(), p, false).map(drop);
+    assert_eq!(refused(&one), "");
+    linux(&one).unwrap();
+    assert!(refused(&mixed).contains("ToolbarPlacement"));
+    assert!(linux(&mixed).unwrap_err().contains("toolbarPlacement"));
 }
 
 #[test]

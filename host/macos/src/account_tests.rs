@@ -256,6 +256,47 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
     }
 }
 
+/// Such an app draws the aside in its page, and its session has no owner for a pane.
+#[test]
+fn collection_windows_keep_a_custom_sidebar_in_the_page() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    for (name, owner) in [("fixtures/local", "origin"), ("release", "account")] {
+        let notes = super::root().join("apps/notes").join(name);
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let links = |look: &str| {
+            let app = tempfile::tempdir().unwrap();
+            fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+            let column = "  view:\n    column gap=8:\n";
+            assert_eq!(source.matches(column).count(), 1);
+            let aside = format!(
+                "{column}      aside toolbarPlacement=\"sidebar\"{look}:\n        button \"Side\" press=pick\n"
+            );
+            let source = source.replace(column, &aside);
+            let (types, body) = source.split_once("component ").unwrap();
+            let (head, body) = body.split_once('\n').unwrap();
+            let source = format!(
+                r#"{types}type Size = {{ width: number }}
+component {head}
+  state presses = 0
+  resource size = exactViewport() as shape Size
+  action pick:
+    presses = presses + 1
+{body}"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let presented = compile_presented_app(app.path(), None, false).unwrap();
+            assert!(exact_core_link::plan_uses_custom_sidebar(&presented.plan) == look.is_empty());
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, true);
+            assert!(selected.origin && !selected.archive_plan.mac_custom_sidebar);
+            assert_eq!(selected.account.is_some(), owner == "account");
+            emit_links(&selected)
+        };
+        // Equal sources also name the same symbols.
+        assert!(links("") == links(" appearance=\"none\""), "{owner}");
+    }
+}
+
 /// An app with a collection reports the insets of its scroll views to its own view.
 #[test]
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {

@@ -25,7 +25,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.authored_test() {
             sites.dialogs = false;
         }
-        sites.drawn_bars = self.view.sites.drawn_bars;
+        sites.set_drawn_bars(self.view.sites.drawn_bars());
         #[cfg(exact_canvas_images)]
         {
             sites.portable_symbols = self.view.sites.portable_symbols;

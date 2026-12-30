@@ -2669,6 +2669,7 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "exact-session",
+ "exact-slab",
  "serde",
  "serde_json",
  "tempfile",
