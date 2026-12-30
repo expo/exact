@@ -14,7 +14,7 @@ impl MeasureLeaf for Taking {
     }
 }
 
-fn image(source: i32) -> Node {
+pub fn image(source: i32) -> Node {
     let sizing = LeafSizing::Replaced {
         ratio_from_host: true,
     };
@@ -122,5 +122,26 @@ fn a_box_in_a_column_follows_what_edits_make_of_the_boxes_in_it() {
             tree.clone(),
             &[page(200.), edit, page(280.), plain, page(180.)],
         );
+    }
+}
+
+/// At the height of the bar the second image is wider than its natural size, and the first is
+/// narrower.
+#[test]
+fn an_image_in_a_bar_is_as_wide_as_the_height_of_the_bar_makes_it() {
+    let bar = |height| BoxStyle {
+        size: [LengthValue::Auto, height],
+        ..flex(FlexDirection::Row)
+    };
+    let (low, square) = (loaded(2, 1), loaded(4, 4));
+    let line = node(flex(FlexDirection::Row), vec![image(square)]);
+    let page = block(vec![node(bar(px(20.)), vec![line])]);
+    let height = |height| Edit::Style(1, bar(height));
+    for edits in [
+        [Edit::Text(3, low), Edit::Text(3, square)],
+        [Edit::Text(3, low), height(LengthValue::Auto)],
+        [height(LengthValue::Auto), height(px(20.))],
+    ] {
+        assert_fresh(page.clone(), &edits);
     }
 }

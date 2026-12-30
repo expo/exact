@@ -507,7 +507,7 @@ pub(crate) fn try_answer_cold_grid(
         || s.block.is_some()
         || s.has_intrinsic_bounds(0)
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
-        || intrinsic_row_bounds(s, kind) != [false; 2]
+        || intrinsic_row_bounds(s, kind, tree.calc_table()) != [false; 2]
         || info.has_text
         || info.has_leaf
         || tree.text_style(node).properties.is_some()

@@ -245,7 +245,10 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
-    let fault = provider.replace("guard open?() != false", "guard open?() != false || live");
+    let fault = provider.replace(
+        "guard open?(failed) != false",
+        "guard open?(failed) != false || live",
+    );
     let (_dir, mut seeded) = build_provider(&fixture, &fault);
     let output = seeded.output().unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -256,23 +259,219 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
 #[test]
 #[ignore = "launches a standalone app in the iOS Simulator"]
 fn ios_answer_before_scene() -> crate::Result<()> {
+    run_incoming(
+        "calls",
+        &root().join("modules/packages/calls/tests/ios/app.contract"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "launches a collection app in the iOS Simulator"]
+fn ios_answer_before_scene_with_history() -> crate::Result<()> {
+    let dir = history_app()?;
+    run_incoming("call-history", &dir.path().join("app.contract"))
+}
+
+#[test]
+fn collection_call_events_do_not_enable_clipboard_reads() -> crate::Result<()> {
+    let clipboard = local::clipboard::PACKAGE_ID;
+    let dir = history_app()?;
+    let entry = dir.path().join("app.contract");
+    let path = dir.path().join("app.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    manifest["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push(clipboard.into());
+    manifest["grants"]
+        .as_array_mut()
+        .unwrap()
+        .push("clipboard.read".into());
+    fs::write(path, manifest.to_string())?;
+    let source = fs::read_to_string(&entry)?
+        .replace(
+            "component App:",
+            r#"component App:
+  mutation linked as shape bool
+  action menu:
+    send linked = hasProbableWebURL()"#,
+        )
+        .replace("  view:", "  view:\n    button \"Import\" press=menu");
+    fs::write(
+        &entry,
+        format!("use hasProbableWebURL from \"{clipboard}\"\n{source}"),
+    )?;
+    let errors = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(|e| e
+            .message
+            .contains(&format!("hasProbableWebURL from {clipboard}"))
+            && e.message.contains("standalone")),
+        "{errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn collection_call_transport_admission() -> crate::Result<()> {
+    let dir = history_app()?;
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let compile = || {
+        let contract::PortCompiled::Collection(app) = contract::CompileSession::new()
+            .compile_path_ported_for_target(&entry, "ios")
+            .unwrap()
+        else {
+            panic!("expected the history collection")
+        };
+        app
+    };
+    let compiled = compile();
+    contract::check_plan_target(compiled.plan.plan(), "ios", Some(&compiled.map), &entry).unwrap();
+    let check = || crate::admit::check_ios_plan(compiled.plan.plan(), app, true, true);
+    let advice = check().unwrap();
+    let path = app.join("app.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let apple = manifest.as_object_mut().unwrap().remove("apple").unwrap();
+    fs::write(&path, manifest.to_string())?;
+    let missing = check();
+    manifest["apple"] = apple;
+    manifest["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/other".into());
+    fs::write(&path, manifest.to_string())?;
+    fs::create_dir_all(app.join("modules/other/ios"))?;
+    fs::write(app.join("modules/other/ios/Other.swift"), "")?;
+    fs::write(
+        app.join("modules/other/module.contract"),
+        "module:\n  requires media.microphone\n  requires device.calls\n  async second() -> unit\n",
+    )?;
+    let source =
+        fs::read_to_string(&entry)?.replace("  action forward:", "  action forward:\n    second()");
+    fs::write(&entry, format!("use second from \"local/other\"\n{source}"))?;
+    let two = compile();
+    let duplicate = crate::admit_ios_plan(two.plan.plan(), app, true);
+    assert!(
+        advice.unused.is_empty() && missing.is_err() && duplicate.is_err(),
+        "{advice:?} missing={missing:?} duplicate={duplicate:?}"
+    );
+    let missing = missing.unwrap_err();
+    assert!(missing
+        .iter()
+        .any(|e| e.message.contains("NSMicrophoneUsageDescription")));
+    assert!(
+        !missing.iter().any(|e| e
+            .message
+            .contains("cannot run in an iOS app with a collection")),
+        "{missing:?}"
+    );
+    assert!(duplicate
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("device.calls")));
+    fs::write(
+        app.join("modules/other/module.contract"),
+        "module:\n  async second() -> unit\n",
+    )?;
+    let other = compile();
+    let plan = other.plan.plan();
+    let refusals = crate::admit_ios_plan(plan, app, true).unwrap_err();
+    assert!(
+        refusals.iter().any(|e| e.message.contains("local/other")),
+        "{refusals:?}"
+    );
+    let mut product = crate::build::core_product::Selected::of(&crate::build::BuildAction::Link);
+    let error = product
+        .select_plan_providers(plan, &manifest, app, (false, false, true))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Local Swift providers require a standalone UIKit app"),
+        "{error}"
+    );
+    Ok(())
+}
+
+fn history_app() -> crate::Result<tempfile::TempDir> {
+    let app = root().join("modules/packages/calls/tests/ios");
+    let dir = tempfile::tempdir_in(&app)?;
+    let history = dir.path();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(app.join("app.json"))?)?;
+    manifest.as_object_mut().unwrap().remove("intents");
+    fs::write(history.join("app.json"), manifest.to_string())?;
+    fs::create_dir_all(history.join("modules/transport/ios"))?;
+    for file in [
+        "modules/transport/module.contract",
+        "modules/transport/ios/Transport.swift",
+    ] {
+        fs::copy(app.join(file), history.join(file))?;
+    }
+    let entry = history.join("app.contract");
+    fs::copy(app.join("history.contract"), &entry)?;
+    Ok(dir)
+}
+
+#[cfg(target_os = "macos")]
+fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::time::{Duration, Instant};
-    let entry = root().join("modules/packages/calls/tests/ios/app.contract");
-    let product = crate::build::build_simulator_app("calls", &entry)?;
+    let product = crate::build::build_path(
+        crate::build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        entry,
+        true,
+    )?;
     let server = std::net::TcpListener::bind("127.0.0.1:0")?;
     server.set_nonblocking(true)?;
-    let mut device = crate::simulator::Simulator::fresh_named("f3-answer-call-without-window")?;
+    let mut device = crate::simulator::Simulator::fresh_named("f3-calls-collection-ios")?;
+    let mut child = None;
     let result = (|| -> crate::Result<()> {
         device.install(&product)?;
-        device.start(&product, &[&server.local_addr()?.port().to_string()])?;
+        let port = server.local_addr()?.port().to_string();
+        if name == "call-history" {
+            // Launch without SpringBoard's foreground scene request. The fixture
+            // mounts the window only after the server receives Decline.
+            let bundle = crate::sdk_tool(
+                "xcrun",
+                &[
+                    "simctl".into(),
+                    "get_app_container".into(),
+                    device.id.clone(),
+                    product.identifier.clone(),
+                    "app".into(),
+                ],
+            )?;
+            let executable =
+                std::path::Path::new(bundle.trim()).join(product.executable.file_name().unwrap());
+            let home = device.documents(&product)?;
+            child = Some(
+                crate::tool_command("xcrun")
+                    .args(["simctl", "spawn", &device.id])
+                    .arg(executable)
+                    .args(["--call-history", &port])
+                    .env("SIMCTL_CHILD_HOME", home.parent().unwrap())
+                    .spawn()?,
+            );
+        } else {
+            device.start(&product, &[&port])?;
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         for (kind, suffix, scenes) in [
             ("incoming", 29, 0),
             ("answer", 29, 0),
             ("incoming", 30, 0),
             ("decline", 30, 0),
-            ("end", 29, 1),
+            ("end", 29, usize::from(child.is_none())),
         ] {
             let mut socket = loop {
                 match server.accept() {
@@ -309,5 +508,8 @@ fn ios_answer_before_scene() -> crate::Result<()> {
         Ok(())
     })();
     device.delete()?;
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
     result
 }

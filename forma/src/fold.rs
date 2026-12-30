@@ -188,12 +188,19 @@ impl Half {
     pub(crate) fn clipped(&self) -> Rgba8 {
         match self {
             Half::Legacy(c, _) => *c,
-            // Reading CSS back clamps a relative colour's negative chroma.
+            half => half.rendered().srgb8(),
+        }
+    }
+
+    /// [`Half::wide`] as a host renders it: reading a wide colour's CSS back
+    /// clamps a relative colour's negative chroma.
+    pub(crate) fn rendered(&self) -> Wide {
+        match self {
             Half::Wide(w) => match exact_color::parse(&w.css()) {
-                Some(Parsed::Wide(read)) => read.srgb8(),
-                _ => w.srgb8(),
+                Some(Parsed::Wide(read)) => read,
+                _ => *w,
             },
-            Half::Dial(f) => f.now.srgb8(),
+            half => half.wide(),
         }
     }
 }

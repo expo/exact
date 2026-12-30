@@ -152,8 +152,8 @@ impl PreparedCore {
     /// Walks one exact line starting at `cursor` using the single authoritative
     /// break-selection core (`P11`).
     ///
-    /// Fires the zero-allocation, zero-shaper fast path strictly on the proven
-    /// Wave 9 simple-LTR cached subset (`paint/fast.rs`); all other lines run
+    /// Fires the zero-allocation, zero-shaper fast path strictly on lines of
+    /// plain cached runs (`paint/fast.rs`); all other lines run
     /// `LineJob`'s exact `PaintJob` / `Attempt::Probe` refit without double
     /// shaping.
     pub fn next_line_exact(
@@ -167,8 +167,8 @@ impl PreparedCore {
     }
 
     /// Walks one line without a `Shaper`. Returns `WalkOutcome::Exact` strictly
-    /// when the line is proven exact under the Wave 9 simple-LTR cached subset
-    /// (`self.shaper_caps`); otherwise returns `WalkOutcome::Estimated` (`P13`).
+    /// when the line is proven exact from its cached runs under
+    /// `self.shaper_caps`; otherwise returns `WalkOutcome::Estimated` (`P13`).
     pub fn next_line_fast(
         &self,
         cursor: &mut LineCursor,

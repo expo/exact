@@ -230,6 +230,8 @@ impl LayoutJob {
         // Check if any root is newly added or changed its ConstraintSpace/Solver.
         for &(r, ref space, solver) in roots {
             slices.charge().await;
+            let first = *self.state.first_env.get_or_insert(space.env);
+            self.state.several_envs |= first != space.env;
             if !self.tree.contains(r) {
                 continue;
             }
@@ -441,11 +443,13 @@ impl LayoutJob {
                     let parent = obs.parent()?;
                     let refused = walked == Some(true)
                         || obs.missed != Missed::Nothing
-                        || obs.questions.as_slice().first().is_none_or(|old| {
-                            // The texts no longer answer a question of an earlier environment.
-                            let env = old.env(&self.state.arena);
-                            roots.iter().any(|(_, now, _)| now.env != env)
-                        })
+                        || obs.questions.as_slice().is_empty()
+                        // The texts no longer answer a question of an earlier environment.
+                        || self.state.several_envs
+                            && obs.questions.as_slice().iter().any(|old| {
+                                let env = old.env(&self.state.arena);
+                                roots.iter().any(|(_, now, _)| now.env != env)
+                            })
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)
@@ -694,7 +698,12 @@ impl LayoutJob {
                     }
                     self.queue_above((depth, node), parent, &mut heap, slices)
                         .await;
-                    self.state.txn.walked.get_or_insert((parent, false));
+                    if core::mem::take(&mut self.state.txn.by_answers) {
+                        // Nothing is known yet of the widths above.
+                        self.state.txn.walked = None;
+                    } else {
+                        self.state.txn.walked.get_or_insert((parent, false));
+                    }
                 }
             }
             while let Some((node, run)) = answered.pop() {
