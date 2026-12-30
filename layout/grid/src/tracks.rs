@@ -680,7 +680,7 @@ pub(crate) struct Spread {
     flexible: bool,
     group: usize,
     space: i64,
-    affected: usize,
+    affected: bool,
     factor_sum: i128,
     weight: i128,
     next_weight: i128,
@@ -718,7 +718,7 @@ impl Spread {
             flexible,
             group,
             space,
-            affected: 0,
+            affected: false,
             factor_sum: 0,
             weight: 0,
             next_weight: 0,
@@ -821,7 +821,7 @@ impl Spread {
         self.space -= size;
         let weight = weight * count as i128;
         if affected {
-            self.affected += count;
+            self.affected = true;
             self.factor_sum += weight;
         }
         entries.push(SpreadEntry {
@@ -853,10 +853,11 @@ impl Spread {
     }
 
     fn weight_for(&self, entry: &SpreadEntry) -> i128 {
-        if self.flexible && self.factor_sum < ONE_FR {
-            entry.weight * self.affected as i128 + entry.count * (ONE_FR - self.factor_sum)
-        } else {
-            entry.weight
+        // Factors that sum to less than 1 share all of the space, as in the pinned browser. CSS
+        // Grid 2 §12.5 has the tracks share a part of it alike.
+        match self.factor_sum {
+            0 => entry.count,
+            _ => entry.weight,
         }
     }
 
@@ -890,7 +891,7 @@ impl Spread {
 
     fn finish_round(&mut self) -> bool {
         self.space -= core::mem::take(&mut self.applied);
-        if self.space <= 0 || self.affected == 0 {
+        if self.space <= 0 || !self.affected {
             return true;
         }
         self.cursor = 0;
