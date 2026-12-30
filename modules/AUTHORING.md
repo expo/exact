@@ -628,6 +628,40 @@ On iOS, playback uses the app's current audio session. The default
 respects Silent mode. If the engine stops before playback finishes,
 the clock resets to zero.
 
+**Play a declared WAV on a beat.** On iOS and Android, `performanceNow()`
+counts milliseconds since the session started, including sleep. The audio,
+MIDI and microphone modules use a device clock that stops during sleep.
+Apple uses host time and Android uses `System.nanoTime()`. A MIDI note's
+`clockMs` and the first microphone sample's `clockMs` already agree with
+`startClockMs`. Subtract the start to score either one.
+
+For `playSound(at=)`, read `performanceNow()` just before sending
+`transportTime()` and again when its answer arrives. Call those readings
+`sent` and `received`. The answer's `clockMs` samples the device clock
+during that interval. Once `startClockMs` has a value, schedule a future
+cue like this, with `start` set to that value and `beatMs` measured from
+the start of the take.
+
+```text
+let shift = (sent + received) / 2 - p.clockMs
+playSound("assets/tick.wav", at=start + beatMs + shift, group="piano")
+```
+
+The [keyboard drill](schema/src/local/install/audio/drill.contract) uses
+the same conversion on iOS, macOS, Android and web. Put a declared note
+in `assets/tick.wav` and use the same `samples.json` as above. Press
+**Start**, then **Add note** to play a note one second into the next bar.
+If your installed copy lacks `clockMs`, save any edits, move `modules/audio`
+aside, remove `local/audio` from `packages` and reinstall it.
+
+The drill accepts a round trip of at most 8 ms. While the device stays
+awake, that limits the uncertainty from waiting for the answer to 4 ms
+either way. Retry a slow read. You can reuse the shift for later cues
+while the app stays active. Measure again on resume. Output latency,
+clock resolution and playback stalls can still affect what you hear.
+The mobile hosts refuse a computed `animation-delay`, so this conversion
+alone cannot start keyframes on a beat.
+
 ### Read notes from a MIDI keyboard
 
 Run `exact module install midi` for standalone iOS, Android or web and
