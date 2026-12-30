@@ -36,6 +36,8 @@ final class SceneAdmissionObserver {
   private var materialViews: [UInt32: UIView] = [:]
   private var materialChanges = 0
   private var pairSteps = 0
+  private var windowCorners = [[CGFloat]]()
+  private var cornerRescheduled: Bool?
   private var groupReads = 0
   private var innerHits = [Bool]()
   private var openedAlert = false
@@ -120,6 +122,53 @@ final class SceneAdmissionObserver {
         if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
       }
     #endif
+    if #available(iOS 26, *), CommandLine.arguments.contains("--window-corners"),
+      let session = controller.sessions.first, let move = control("Move", in: session),
+      let glass = session.views.values.lazy.flatMap({ $0.subviews }).compactMap({
+        $0 as? UIVisualEffectView
+      }).first(where: { $0.effect is UIGlassEffect }), let panel = glass.superview
+    {
+      let frame = glass.convert(glass.bounds, to: window)
+      let gap = window.bounds.maxY - frame.maxY
+      guard abs(gap - (windowCorners.count == 1 ? 96 : 8)) < 0.5 else { return true }
+      let reference = UIView(frame: frame)
+      reference.cornerConfiguration = .corners(radius: .containerConcentric(minimum: 24))
+      reference.isHidden = true
+      window.addSubview(reference)
+      reference.layoutIfNeeded()
+      let radius = reference.effectiveRadius(corner: .bottomLeft)
+      reference.removeFromSuperview()
+      let clip = panel.layer
+      let matches: Bool
+      if let path = (clip.mask as? CAShapeLayer)?.path {
+        let h = panel.bounds.height
+        matches =
+          !path.contains(CGPoint(x: radius * 0.25, y: h - radius * 0.25))
+          && path.contains(CGPoint(x: radius * 0.35, y: h - radius * 0.35))
+      } else {
+        matches = clip.masksToBounds && clip.cornerRadius == radius
+      }
+      windowCorners.append([
+        radius, glass.effectiveRadius(corner: .bottomLeft), glass.effectiveRadius(corner: .topLeft),
+        matches ? 1 : 0,
+      ])
+      if windowCorners.count < 3 {
+        move.sendActions(for: .touchUpInside)
+      } else {
+        #if VIEWPORT
+          // A synchronous resize reads the new radii during the pending pass.
+          session.bounds.size.width -= 100
+          session.publishingLayout = true
+          session.viewportUpdatePending = true
+          session.publishPendingViewport()
+          session.publishingLayout = false
+          cornerRescheduled = session.viewportUpdatePending
+        #endif
+        observer.write(name, controller)
+        observer.link?.invalidate()
+      }
+      return true
+    }
     #if BUTTON
       if #available(iOS 26, *), CommandLine.arguments.contains("--glass-pair"),
         let session = controller.sessions.first, let prev = control("Previous", in: session),
@@ -477,7 +526,10 @@ final class SceneAdmissionObserver {
     var row: [String: Any] = [
       "admission": session.admissionObservation(window), "rotationError": rotationError as Any,
     ]
-    if CommandLine.arguments.contains("--glass-pair") {
+    if !windowCorners.isEmpty {
+      row["windowCorners"] = windowCorners
+      row["cornerRescheduled"] = cornerRescheduled
+    } else if CommandLine.arguments.contains("--glass-pair") {
       row["pairSteps"] = pairSteps
     } else if CommandLine.arguments.contains("--glass-group") {
       row["groupChanges"] = groupReads - 1
