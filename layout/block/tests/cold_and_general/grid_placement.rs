@@ -903,6 +903,58 @@ fn a_ratio_reads_shares_that_round_again_in_a_column() {
     );
 }
 
+/// A track of factor 0 that is as large as its content sets the size of `1fr`, as one of factor 1
+/// does. An item over two of them gives them nothing. The boxes are Chromium's. Firefox lets the
+/// clipped content of `minmax(0px, 0fr)`, and that of the item over two, size a `1fr` beside them.
+#[test]
+fn content_in_a_track_of_factor_0_sizes_the_other_flexible_tracks() {
+    use GridTrackSize::{Fr, Length, MinMax};
+    let none = || MinMax(Box::new((Length(px(0.)), Fr(0.))));
+    let content = |over| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[1] = [GridLine::Span(over), GridLine::Auto];
+        let mut inner = style(Display::Block);
+        inner.size = [px(40.); 2];
+        node(item, vec![node(inner, vec![])])
+    };
+    for (rows, over, height, item) in [
+        (vec![Fr(0.), Fr(1.)], 1, 80., 40.),
+        (vec![Fr(0.), Fr(0.5)], 1, 60., 40.),
+        (vec![Fr(0.), Fr(0.), Fr(2.)], 1, 120., 40.),
+        (vec![none(), Fr(1.)], 1, 0., 0.),
+        (vec![Fr(0.), Fr(1.)], 2, 40., 40.),
+        (vec![Fr(0.), Fr(0.), Fr(1.)], 2, 0., 0.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.rows = rows;
+        assert_boxes(
+            node(grid, vec![content(over)]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., 320., item],
+                [0., 0., 40., 40.],
+            ],
+        );
+    }
+    for (columns, width, item) in [
+        (vec![Fr(0.), Fr(1.)], 80., 40.),
+        (vec![Fr(0.), Fr(0.5)], 60., 40.),
+        (vec![none(), Fr(1.)], 0., 0.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = columns;
+        assert_boxes(
+            node(style(Display::Flex), vec![node(grid, vec![content(1)])]),
+            &[
+                [0., 0., 320., 40.],
+                [0., 0., width, 40.],
+                [0., 0., item, 40.],
+                [0., 0., 40., 40.],
+            ],
+        );
+    }
+}
+
 /// An item over two rows clips its 100px. A `min-content` or `max-content` row takes all that the
 /// other row's 10px leave of them. Two automatic rows share them. As in Chromium and Firefox.
 #[test]

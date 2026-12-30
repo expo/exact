@@ -1085,7 +1085,8 @@ impl TrackFit {
             self.base_sum = self.base_sum.add_unit(t.base);
             self.growth_count += usize::from(t.limit() > t.base);
             self.auto_count += usize::from(t.max == Breadth::Auto);
-            if t.weight() > 0 {
+            // A factor of 0 counts as 1 here, as every factor below 1 does (CSS Grid 2 §12.7.1).
+            if matches!(t.max, Breadth::Flex(_)) {
                 // Only the full sizing pass collects intrinsic flex contributions.
                 self.flexible |= self.basis.is_some();
                 let (mut base, mut weight) = (i64::from(t.base.raw()), t.weight().max(ONE_FR));
