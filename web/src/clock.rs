@@ -152,6 +152,8 @@ pub(crate) fn wire(
     gate_scope.shares_fns = true;
     let mut expr_scope = Scope::default();
     expr_scope.shares_fns = true;
+    let mut row_specs: Vec<(String, u8, String)> = Vec::with_capacity(root);
+    let mut fn_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -160,24 +162,26 @@ pub(crate) fn wire(
         scope.timer_clock = timer_clock;
         scope.action = Some(t.action);
         scope.shares_fns = true;
-        rows.push(format!(
-            "{{d:{},{}k:null,at:Infinity,f:({})=>{{{}{}}}}}",
-            if t.frame {
-                "Infinity".into()
-            } else {
-                t.interval_ms.to_string()
-            },
-            if t.frame {
-                "frame:true,epoch:0,"
-            } else if t.once || t.change {
-                ""
-            } else {
-                "repeat:true,"
-            },
+        let delay = if t.frame {
+            "Infinity".into()
+        } else {
+            t.interval_ms.to_string()
+        };
+        let mode = if t.frame {
+            2u8
+        } else if t.once || t.change {
+            0u8
+        } else {
+            1u8
+        };
+        let fn_expr = format!(
+            "({})=>{{{}{}}}",
             crate::window_mode::argument(plan),
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
-        ));
+        );
+        *fn_counts.entry(fn_expr.clone()).or_insert(0) += 1;
+        row_specs.push((delay, mode, fn_expr));
         let gate = crate::expr::lower(plan, t.gate, &gate_scope)?;
         keys.push(match (gate.as_str(), t.keyed) {
             ("false", _) => "null".into(),
@@ -342,8 +346,52 @@ pub(crate) fn wire(
         )
     });
     let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
+    let mut shared_fns = String::new();
+    let mut fn_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut shared_idx = 0usize;
+    for (_, _, fn_expr) in &row_specs {
+        if fn_names.contains_key(fn_expr) {
+            continue;
+        }
+        let count = fn_counts[fn_expr];
+        if count >= 2 {
+            let name = format!("$tf{shared_idx}");
+            let saved = (count - 1) * fn_expr.len();
+            let cost = "const =;".len() + (count + 1) * name.len();
+            if saved > cost {
+                shared_fns.push_str(&format!("const {name}={fn_expr};"));
+                fn_names.insert(fn_expr.clone(), name);
+                shared_idx += 1;
+            }
+        }
+    }
+    let use_row_helper = row_specs.len() >= 8;
+    if use_row_helper {
+        shared_fns.push_str(
+            "const $tr=(d,f,m)=>({d,...(m===1?{repeat:true}:m===2?{frame:true,epoch:0}:{}),k:null,at:Infinity,f});",
+        );
+    }
+    for (delay, mode, fn_expr) in row_specs {
+        let f_ref = fn_names
+            .get(&fn_expr)
+            .map_or(fn_expr.as_str(), String::as_str);
+        if use_row_helper {
+            if mode == 0 {
+                rows.push(format!("$tr({delay},{f_ref})"));
+            } else {
+                rows.push(format!("$tr({delay},{f_ref},{mode})"));
+            }
+        } else {
+            let extra = match mode {
+                2 => "frame:true,epoch:0,",
+                1 => "repeat:true,",
+                _ => "",
+            };
+            rows.push(format!("{{d:{delay},{extra}k:null,at:Infinity,f:{f_ref}}}"));
+        }
+    }
     Ok(format!(
-        "const T=[{}];{helper}{origin}{bridge}{runtime}",
+        "{shared_fns}const T=[{}];{helper}{origin}{bridge}{runtime}",
         rows.join(",")
     ))
 }

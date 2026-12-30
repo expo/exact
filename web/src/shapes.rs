@@ -279,10 +279,75 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
     }
 }
 
+fn parse_bv_index(dep: &str) -> Option<usize> {
+    let rest = dep.strip_prefix("$bv[")?.strip_suffix(']')?;
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+pub(crate) fn compact_bv_deps(deps: Vec<String>) -> Vec<String> {
+    if deps.len() < 4 {
+        return deps;
+    }
+    let mut out = Vec::with_capacity(deps.len());
+    let mut i = 0usize;
+    while i < deps.len() {
+        if parse_bv_index(&deps[i]).is_none() {
+            out.push(deps[i].clone());
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut nums = Vec::new();
+        while i < deps.len() {
+            if let Some(n) = parse_bv_index(&deps[i]) {
+                nums.push(n);
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if nums.len() >= 4 {
+            let raw_len: usize =
+                deps[start..i].iter().map(String::len).sum::<usize>() + (nums.len() - 1);
+            let mut args = String::new();
+            let mut j = 0usize;
+            while j < nums.len() {
+                let mut k = j + 1;
+                while k < nums.len() && nums[k] == nums[k - 1] + 1 {
+                    k += 1;
+                }
+                if !args.is_empty() {
+                    args.push(',');
+                }
+                let run = k - j;
+                if run >= 2 {
+                    use std::fmt::Write;
+                    let _ = write!(args, "{},{run}", -(nums[j] as isize) - 1);
+                } else {
+                    use std::fmt::Write;
+                    let _ = write!(args, "{}", nums[j]);
+                }
+                j = k;
+            }
+            let encoded = format!("...$br({args})");
+            if encoded.len() < raw_len {
+                out.push(encoded);
+                continue;
+            }
+        }
+        out.extend_from_slice(&deps[start..i]);
+    }
+    out
+}
+
 pub(crate) fn inputs(plan: &Plan, scope: &crate::expr::Scope, mut deps: Vec<String>) -> String {
     if scope.flat {
         deps.extend(environment(plan, scope));
     }
+    let deps = compact_bv_deps(deps);
     format!("[{}]", deps.join(","))
 }
 

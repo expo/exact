@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
 
+/// Hoisted development derive work counter helper (`$wd(id, value)`).
+pub(crate) const WORK_DERIVE_HELPER: &str =
+    "const $wd=(i,v)=>($work.derives[i]=($work.derives[i]||0)+1,v);";
+
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
 }

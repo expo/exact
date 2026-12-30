@@ -604,8 +604,12 @@ pub(super) fn regions(
                         let key = format!("{param}=>{open}{}{close}", key()?);
                         if scope.qualified_keys {
                             let comma = choose(joined, ",", "");
+                            let qk = census.view_functions.declare(
+                                "p,r,k",
+                                "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                            );
                             format!(
-                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})({values}{comma}k))"
+                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={qk}(parentKey,{id},key);return {a}}})({values}{comma}k))"
                             )
                         } else if plan.facts.each_prefix.get() {
                             let prefix = if crate::viewport_list::nested_each(plan, id) {

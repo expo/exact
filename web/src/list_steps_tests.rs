@@ -46,8 +46,9 @@ fn limits(source: &str, development: bool, cached: bool) -> (usize, usize) {
         .collect();
     let helpers = plan.facts.expr_helpers.get();
     let helpers = helpers.definitions(&plan, development, true).unwrap();
+    let work_derive = if development { WORK_DERIVE_HELPER } else { "" };
     let script = format!(
-        "const k='',$work={{derives:{{}}}};let s0=0;{}{}{}{helpers}{}{functions}\
+        "const k='',$work={{derives:{{}}}};{work_derive}let s0=0;{}{}{}{helpers}{}{functions}\
         const accepts=size=>{{s0=size;try{{{reads}return true}}catch(error){{\
         if(!error.message.startsWith('IterationLimit'))throw error;return false}}}};\
         let low=0,high={MOST}+1;while(high-low>1){{const middle=(low+high)>>1;\

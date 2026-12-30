@@ -473,3 +473,56 @@ component App:
         assert_eq!(page.matches("(p0);})(2);").count(), 1);
     }
 }
+
+#[test]
+fn compact_bv_deps_encodes_runs_and_matches_br_runtime() {
+    let deps: Vec<String> = vec![
+        "s0".into(),
+        "$bv[0]".into(),
+        "$bv[1]".into(),
+        "$bv[2]".into(),
+        "$bv[3]".into(),
+        "$bv[7]".into(),
+        "$bv[10]".into(),
+        "$bv[11]".into(),
+        "$bv[12]".into(),
+        "k".into(),
+    ];
+    let compacted = compact_bv_deps(deps.clone());
+    assert_eq!(compacted, vec!["s0", "...$br(-1,4,7,-11,3)", "k"]);
+    let short: Vec<String> = vec!["$bv[0]".into(), "$bv[1]".into(), "$bv[2]".into()];
+    assert_eq!(compact_bv_deps(short.clone()), short);
+    let script = format!(
+        "const $bv=Array.from({{length:20}},(_,i)=>i*10+1),s0=99,k=42;\
+         function $br(...a){{const o=[];for(let i=0;i<a.length;i++){{const x=a[i];if(x<0){{const s=~x,n=a[++i];for(let j=0;j<n;j++)o.push($bv[s+j]);}}else o.push($bv[x]);}}return o;}}\
+         const raw=[{}],comp=[{}];\
+         if(JSON.stringify(raw)!==JSON.stringify(comp))throw Error(JSON.stringify({{raw,comp}}));",
+        deps.join(","),
+        compacted.join(",")
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
+fn dev_derive_counter_uses_wd_helper_and_counts_evaluations() {
+    let source = r#"component App:
+  state n = 0
+  derive doubled = n * 2
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      text `${doubled}`
+"#;
+    let dir = app(source);
+    let dev = document(&dir, true);
+    assert!(dev.contains(crate::derive::WORK_DERIVE_HELPER), "{dev}");
+    assert!(dev.contains("$wd(0,"), "{dev}");
+    assert!(
+        !dev.contains("$work.derives[0]=($work.derives[0]||0)+1"),
+        "{dev}"
+    );
+    let rel = document(&dir, false);
+    assert!(!rel.contains("$wd("), "{rel}");
+}

@@ -249,7 +249,7 @@ pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: boo
         *body = format!("{check}({body},{})", crate::resource::quote(name));
     }
     if plan.facts.development {
-        *body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+        *body = format!("$wd({id},{body})");
     }
     checked
 }

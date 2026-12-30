@@ -16,8 +16,13 @@ fn prelude(plan: &Plan) -> String {
     let helpers = helpers
         .definitions(plan, plan.facts.development, true)
         .unwrap();
+    let work_derive = if plan.facts.development {
+        WORK_DERIVE_HELPER
+    } else {
+        ""
+    };
     format!(
-        "{}{}{}{helpers}{definitions}",
+        "{}{}{}{work_derive}{helpers}{definitions}",
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js")
