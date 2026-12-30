@@ -1,6 +1,6 @@
 use crate::gltf::model_fault;
 use crate::gltf_accessor::Accessor;
-use crate::gltf_json::Json;
+use crate::gltf_json::{Json, Within};
 use crate::gltf_motion::no;
 use crate::Fault;
 use exact_game_asset::model::MAX_BYTES;
@@ -33,6 +33,7 @@ impl Budget {
         for (a, animation) in json
             .get("animations")
             .optional_list()
+            .within("animations")
             .map_err(model_fault)?
             .iter()
             .enumerate()
@@ -43,17 +44,26 @@ impl Budget {
             let name = animation
                 .get("name")
                 .text()
-                .map_err(|w| no("A-model-clip-name", &location, w))?;
+                .map_err(|w| no("A-model-clip-name", &format!("{location}.name"), w))?;
             self.charge(name.len(), 1, &location)?;
-            let samplers = animation.get("samplers").list().map_err(model_fault)?;
+            let samplers = animation
+                .get("samplers")
+                .list()
+                .within(format_args!("{location}.samplers"))
+                .map_err(model_fault)?;
             for (c, channel) in animation
                 .get("channels")
                 .list()
+                .within(format_args!("{location}.channels"))
                 .map_err(model_fault)?
                 .iter()
                 .enumerate()
             {
-                let s = channel.get("sampler").index().map_err(model_fault)?;
+                let s = channel
+                    .get("sampler")
+                    .index()
+                    .within(format_args!("{location}.channels[{c}].sampler"))
+                    .map_err(model_fault)?;
                 let location = format!("{location}.channels[{c}].samplers[{s}]");
                 let sampler = samplers
                     .get(s)
@@ -61,9 +71,9 @@ impl Budget {
                 let index = sampler
                     .get("input")
                     .index()
-                    .map_err(|w| no("A-model-keys", &location, w))?;
+                    .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
                 let input = Accessor::read(json, bin, index)
-                    .map_err(|w| no("A-model-keys", &location, w))?;
+                    .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
                 self.charge(input.count, 56, &location)?;
             }
             for marker in animation
@@ -71,6 +81,7 @@ impl Budget {
                 .get("exact")
                 .get("markers")
                 .optional_list()
+                .within(format_args!("{location}.extras.exact.markers"))
                 .map_err(model_fault)?
             {
                 self.charge(1, 24, &location)?;
