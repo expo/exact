@@ -750,15 +750,14 @@ pub fn passes(substitute: &str, option: &str) -> bool {
         .is_ok_and(|v| v["declared"][option][0] == true)
 }
 
-/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
-/// calls pass, for target admission.
-pub fn without_clipboard_options(substitute: &str) -> String {
+/// Keep declared options for target admission when a provider omits them from its record.
+pub fn without_options(substitute: &str, omitted: &[&str]) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
         return substitute.into();
     };
     for part in ["bounds", "schemaWire"] {
         if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
-            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+            fields.retain(|name, _| !omitted.contains(&name.as_str()));
         }
     }
     value.to_string()

@@ -13,6 +13,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/url/ShowFile.kt"
     fi
     case "$base" in
+        ReminderClicksStub.kt) [ "$has_reminder_clicks" = 0 ] || f="$host_dir/local/ReminderClicks.kt" ;;
         AppCodeStub.kt)
             if [ "$has_app_code" = 1 ]; then
                 set -- "$@" "$host_dir/appcode/AppCodeNative.kt"

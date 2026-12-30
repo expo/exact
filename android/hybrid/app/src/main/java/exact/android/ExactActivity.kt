@@ -179,6 +179,7 @@ open class ExactActivity : SourcePictureActivity() {
         preloadCache = ExactPreloadCache(assets::open)
         if (EVENT_STREAMS) streams = eventStreams(this, preloadCache::rewriteOrigin)
         val reserved = preloadCache.startExlsPreload(httpTransport, keptStore::execute)
+        val launchTap = if (REMINDER_CLICKS && savedInstanceState == null) intent else null
         postBoot {
             Native.ensureLoaded()
             true
@@ -299,6 +300,7 @@ open class ExactActivity : SourcePictureActivity() {
                 if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
+                if (REMINDER_CLICKS && launchTap != null) ReminderClicks.deliver(launchTap, h, nowMs())
                 drainOwner()
                 preloadCache.finishLaunch()
             }
@@ -782,6 +784,16 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (REMINDER_CLICKS && ReminderClicks.matches(intent)) {
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L) {
+                    ReminderClicks.deliver(intent, h, nowMs())
+                    drainOwner()
+                }
+            }
+            return
+        }
         setIntent(intent)
         val appHost = application as? ExactAppHost
         val url = resolveNewIntentUrl(intent, appHost) ?: return

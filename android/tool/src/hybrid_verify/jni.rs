@@ -199,6 +199,11 @@ fn bridge_classes(
         ("SettingsNative", settings, &["createApp"]),
         ("ExactDelivery", delivery, &["bindRelease"]),
         ("RefusalNative", refusals, &["set", "show"]),
+        (
+            "ReminderClicks",
+            exact_module_schema::local::notification_clicks(plan),
+            &["activate"],
+        ),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
         (

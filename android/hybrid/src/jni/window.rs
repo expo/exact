@@ -446,6 +446,22 @@ session_jni!(Java_exact_android_QuietPush_matches(
     u8::from(root as u32 == if in_sheet { page } else { 0 })
 });
 
+#[cfg(exact_reminder_clicks)]
+session_jni!(Java_exact_android_ReminderClicks_activate(
+    env, session: &mut Session,
+    event: JString,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    let text = read_jstring(env, event);
+    let verdict = session.engine.module_activation("@exact/notifications", "notificationclick", |plan, ty| {
+        let shape = exact_js_value::Shape::from_plan(plan, ty).ok()?;
+        exact_js_value::from_json_text(&text, &shape).ok()
+    });
+    session.activate_input(verdict);
+    session.pump_loader(now_ms.max(0) as u64);
+    u8::from(verdict == exact_engine_api::Verdict::Accepted)
+});
+
 session_jni!(Java_exact_android_Native_open(
     env, session: &mut Session,
     url: JString,

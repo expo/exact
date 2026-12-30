@@ -1383,6 +1383,8 @@ fn verify_folder(
         tools,
     )?;
     let (components, host) = component_tree(&tree);
+    reject_if!(host.matches(r#"name(0x01010003)="exact.android.ReminderTap""#).count() != usize::from(local::notification_clicks(&decoded_plan)) =>
+        "The private reminder tap entry must match notificationclick. Rebuild the APK.");
     native_views::check_release_class(
         &dex_classes,
         modules,

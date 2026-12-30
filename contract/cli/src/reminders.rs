@@ -2,7 +2,30 @@
 
 use crate::{modules::calls, CompileError, Manifest};
 use contract_syntax::{Expr, File, Span, TemplatePart};
-use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+use exact_module_schema::local::{self, provider_interface, NOTIFICATIONS};
+use std::collections::HashSet;
+
+/// Plain providers read ten fields. Keep the full declaration for checking
+/// explicit `none` and `[]`, but omit the unused field from the wire record.
+pub(super) fn plain_providers(file: &mut File) -> HashSet<String> {
+    let schedules = |m: &contract_syntax::ModuleDecl| {
+        provider_interface(&m.package) == NOTIFICATIONS && m.declared == local::SCHEDULE
+    };
+    if file
+        .modules
+        .iter()
+        .any(|m| schedules(m) && local::passes(&m.substitute, local::REMINDER_ACTIONS))
+    {
+        return HashSet::new();
+    }
+    let mut plain = HashSet::new();
+    for m in file.modules.iter_mut().filter(|m| schedules(m)) {
+        m.options.retain(|f| f.name != local::REMINDER_ACTIONS);
+        m.substitute = local::without_options(&m.substitute, &[local::REMINDER_ACTIONS]);
+        plain.insert(m.name.clone());
+    }
+    plain
+}
 
 /// The channel that a reminder without `channelId` posts on.
 const DEFAULT: &str = "default";

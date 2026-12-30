@@ -3210,7 +3210,7 @@ On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declare
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
+[run an action](#hear-a-reminder-tap) on iOS, macOS and Android. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -3322,11 +3322,11 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android and web | The person activates a local reminder without a destination |
 
 #### Hear a reminder tap
 
-On iOS, macOS and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3335,8 +3335,13 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. `exact check` refuses `notificationclick` on Android, Linux and
-Windows. On Android and Linux, use `tapUrl` to open a page instead.
+the action. On Linux use `tapUrl` to open a page. Windows refuses the package.
+
+On Android a reminder with a handler stays available after the activity
+finishes. A tap starts the app if needed and runs the action once the root
+is ready. It counts as a user action. For the example above, tapping Visitor
+gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
+The body defaults to an empty string, as do `action` and `reply` on Android.
 
 In standalone iOS and macOS apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.

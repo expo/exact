@@ -235,6 +235,17 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
         if queries {
             host.push_str(&block);
         }
+        if tag == Some("activity-alias") && block.lines().count() == 4 {
+            let attr = |key| verify::attribute(&block, "          E: activity-alias ", key);
+            let value = |key| attr(key)?.first().and_then(|v| verify::quoted(v));
+            if value("name(0x01010003)") == Some("exact.android.ReminderTap")
+                && value("targetActivity(0x01010202)") == Some(HYBRID_ACTIVITY)
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+            {
+                host.push_str(&block);
+                continue;
+            }
+        }
         if tag == Some("activity") {
             let attr = |key| verify::attribute(&block, "          E: activity ", key);
             let name = attr("name(0x01010003)");
