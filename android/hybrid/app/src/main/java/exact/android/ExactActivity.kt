@@ -67,7 +67,7 @@ open class ExactActivity : SourcePictureActivity() {
     @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     internal lateinit var httpCoordinator: OwnerHttpCoordinator
-    private lateinit var keptStore: ExactKeptStore
+    internal lateinit var keptStore: ExactKeptStore
     internal lateinit var preloadCache: ExactPreloadCache
     internal val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
