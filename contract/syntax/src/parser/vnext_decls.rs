@@ -543,7 +543,7 @@ impl Parser<'_> {
         let value = self.apply_physical_unit(value)?;
         self.unquoted_unit(&aname, &value)?;
         if !allow_expr {
-            let timeline = matches!(aname.as_str(), "animation-timeline" | "animationTimeline")
+            let timeline = matches!(aname.as_ref(), "animation-timeline" | "animationTimeline")
                 && matches!(value, Expr::Ident(..));
             if !timeline && !matches!(value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
                 return Err(SyntaxError {
@@ -558,7 +558,7 @@ impl Parser<'_> {
         }
         self.record_extent(aspan);
         Ok(Attr {
-            name: aname,
+            name: aname.into_owned(),
             value,
             span: aspan,
             written: true,
@@ -772,7 +772,7 @@ impl Parser<'_> {
                         loop {
                             match q.peek_kind().clone() {
                                 TokenKind::Str(s) => words.push(SourceWord::Quoted(s)),
-                                TokenKind::Ident(w) => words.push(SourceWord::Bare(w)),
+                                TokenKind::Ident(w) => words.push(SourceWord::Bare(w.into_owned())),
                                 TokenKind::Number(_) => {
                                     let spelling = q.number_spelling(q.peek().span).to_owned();
                                     words.push(SourceWord::Number(spelling));
@@ -827,7 +827,7 @@ impl Parser<'_> {
                 loop {
                     match p.peek_kind().clone() {
                         TokenKind::Str(s) => words.push(SourceWord::Quoted(s)),
-                        TokenKind::Ident(w) => words.push(SourceWord::Bare(w)),
+                        TokenKind::Ident(w) => words.push(SourceWord::Bare(w.into_owned())),
                         TokenKind::Number(_) => {
                             let spelling = p.number_spelling(p.peek().span).to_owned();
                             words.push(SourceWord::Number(spelling));

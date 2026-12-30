@@ -22,7 +22,7 @@ use crate::item::keeps_width_at_a_height;
 use crate::no_std_prelude::*;
 use core::hint::cold_path;
 
-use abs::{place_simple_abs_children, solve_abs_only_flex};
+use abs::{place_absolute_boxes, solve_abs_only_flex};
 use entry::solve_simple_flex;
 pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
@@ -38,8 +38,8 @@ use support::{
     fill_minimum, height_sets_width, held_max_content_width, is_fit_content, leaf_widths,
     measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
     row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
-    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
-    ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_ORDER,
+    MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -337,12 +337,11 @@ fn solve_simple_flex_items(
                 } else if a == 1 {
                     // Measured only here, the boxes in it would be laid out twice at each level.
                     let id = line::content_height_before(it, n, prev, m, space.env, ctx, cold)?;
-                    guard.set(n, id);
                     it.set_obs_content_main(true);
                     it.set_needs_auto_min(false);
                     it.set_reads_definite_main(info_may_read_basis(&cinfo, 1));
-                    let settled = it.read_layout(ctx.arena, id, cs);
-                    if !settled || it.prebuilt_proof == HeightProof::Unproved {
+                    it.take_layout(guard, n, id, cs);
+                    if it.prebuilt_proof == HeightProof::Unproved {
                         return None;
                     }
                     let height = it.prebuilt_size[1];
@@ -493,11 +492,7 @@ fn solve_simple_flex_items(
                         budget,
                         depth,
                     )?;
-                    guard.set(n, child_id);
-                    let settled = it.read_layout(ctx.arena, child_id, cs);
-                    if !settled {
-                        return None;
-                    }
+                    it.take_layout(guard, n, child_id, cs);
                     // The probe holds the item to its maximum, so its flex base size is unknown.
                     let sz = it.prebuilt_size;
                     if a == 1 && max[1].is_some_and(|m| sz[1] >= m) {
@@ -816,10 +811,7 @@ fn solve_simple_flex_items(
                     );
                     cold.general_held = held;
                     let child_id = child_id?;
-                    guard.set(idx, child_id);
-                    if !it.read_layout(ctx.arena, child_id, tree.style(it.node)) {
-                        return None;
-                    }
+                    it.take_layout(guard, idx, child_id, tree.style(it.node));
                     it.cross_used = it.prebuilt_size[b];
                 }
             } else if !it.is_leaf() {
@@ -956,9 +948,8 @@ fn solve_simple_flex_items(
                 depth,
             )?;
             let content = it.prebuilt_size[1];
-            guard.set(idx, child_id);
-            let settled = it.read_layout(ctx.arena, child_id, tree.style(it.node));
-            if !settled || (content_height && it.prebuilt_size[1] != content) {
+            it.take_layout(guard, idx, child_id, tree.style(it.node));
+            if content_height && it.prebuilt_size[1] != content {
                 return None;
             }
         }
@@ -1220,16 +1211,17 @@ fn solve_simple_flex_items(
         baselines.last = lines.last().and_then(at).or(baselines.last);
     }
 
-    if m.abs_count > 0 {
+    let mut out_of_flow = OutOfFlows::default();
+    if m.abs_count > 0 || guard.hands_up {
         cold_path();
-        let done = place_simple_abs_children(
-            node,
-            my_serial,
-            s,
-            space.env,
+        can_bookmark &= !guard.hands_up;
+        let done = place_absolute_boxes(
+            (node, my_serial),
+            (s, info.children),
+            space,
             size,
             physical_sides(c_pad),
-            kids,
+            guard.hands_up,
             ctx,
             cold,
             budget,
@@ -1237,12 +1229,13 @@ fn solve_simple_flex_items(
             &mut placed,
             &mut bounds,
         );
-        if done.is_none() {
+        let Some(handed_up) = done else {
             cold.keep_children(tree, placed.iter().take(n).map(|c| c.fragment));
             return None;
-        }
+        };
+        out_of_flow = handed_up;
     }
-    let total_children = n + m.abs_count;
+    let total_children = placed.len();
     budget.charge((total_children as u32).saturating_mul(3).saturating_add(3));
     #[cfg(debug_assertions)]
     {
@@ -1260,6 +1253,7 @@ fn solve_simple_flex_items(
     };
     let frag = Fragment {
         node,
+        out_of_flow,
         key: key.unwrap_or_default(),
         size,
         overflow,

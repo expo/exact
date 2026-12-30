@@ -12,8 +12,9 @@ mod intersect;
 pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
+pub(super) use crate::host::motion_ends::Ended;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};

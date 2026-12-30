@@ -22,7 +22,7 @@
 //! # Ok::<(), String>(())
 //! ```
 
-use super::{Calls, Host, Http, Pictures, WindowFacts};
+use super::{motion::Motion, Calls, Host, Http, Pictures, WindowFacts};
 use crate::frame::{Frame as Picture, Grid};
 pub use crate::{Held, Rect};
 use exact_engine_api::{Engine as _, Verdict};
@@ -35,7 +35,6 @@ type Engine = exact_core_engine::CoreEngine;
 
 mod admit;
 mod labels;
-mod motion;
 
 /// The picture's size in its own pixels, and how many of them make a layout pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,7 +139,7 @@ pub struct Frame<'a> {
 pub struct Frames<C: Calls = (), H: Http = ()> {
     host: Host<C, H>,
     labels: labels::Labels,
-    motion: Option<motion::Motion>,
+    motion: Option<Motion>,
     /// Where the session's clock is, and the milliseconds that it reads there.
     at: Duration,
     clock: Rc<Cell<f64>>,
@@ -174,7 +173,7 @@ impl<C: Calls, H: Http> Frames<C, H> {
         let layout = size.layout()?;
         admit::scrollers(&mut app)?;
         admit::admit(&app)?;
-        let motion = motion::Motion::of(&app)?;
+        let motion = Motion::of(&app, admit::transitions)?;
         let font = crate::shaped::Font {
             row: 0.,
             edges: 0.,

@@ -233,10 +233,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // by number. Charge the extra comparison and paint checks to updates.
         let based = allowed
             && self.view.last.as_ref().is_some_and(|last| {
+                let edits = core.pending_edit_count() as usize;
+                // A large page swap can cost more to stage and copy than to
+                // project from the live tree. Keep size-stable list splices.
+                if EDITS && sites.navigation && edits > last.tables.items.len() / 2 {
+                    let old = last.tables.items.len();
+                    let live = core.reader().len() as usize;
+                    if live * 2 < old || old * 2 < live {
+                        return false;
+                    }
+                }
                 if !sites.snap {
                     return true;
                 }
-                let edits = core.pending_edit_count() as usize;
                 let compared = if sites.stacking {
                     edits
                 } else {
@@ -310,7 +319,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         // Number a staged copy on fallback walks: a refused publication leaves host numbers intact.
         let mut restack = None;
-        let (mut projection, numbers) = match (change, &self.view.last, stacking) {
+        let (projection, numbers) = match (change, &self.view.last, stacking) {
             (Some(change), Some(last), mut fresh_stacking) if structural => {
                 let pushed = &entries.pushed;
                 let plan = &sites.plan;
@@ -412,7 +421,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut numbers = self.view.numbers.clone();
                 let kept =
                     sites.check_stacking_updates(core, Some(&numbers), last, &change.updated);
-                let mut next = sites.update(core, &mut numbers, last, change.updated, entries)?;
+                let mut next = last.clone();
+                core.table_work()
+                    .count(|c| c.bytes_copied += last.tables.extent().1);
+                sites.update(core, &mut numbers, &mut next, change.updated, entries)?;
                 if publication::Sites::<SELECT>::MOVES {
                     next.tables.sides.merge(moves);
                 }
@@ -425,6 +437,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => self.view.project::<EDITS>(core)?,
         };
+        self.resolve_navigation(allowed, retry, projection, numbers, restack)
+    }
+
+    #[cfg(exact_native)]
+    fn resolve_navigation(
+        &mut self,
+        allowed: bool,
+        retry: bool,
+        mut projection: Projection,
+        mut numbers: exact_core::scene_names::NodeNumbers,
+        restack: Option<Option<Vec<SlotId>>>,
+    ) -> Result<Option<Revision>, String> {
+        let session = self.session.as_ref().expect("a booted session");
+        let core = &session.style_reader();
+        let sites = &self.view.sites;
+        #[cfg(exact_host_appkit)]
+        let history = sites.history_policy || self.view.entries.history.is_some();
         let coverage = (SELECT & exact_core_plan::NATIVE_BAR != 0 && sites.navigation).then(|| {
             let reader = core.reader();
             projection
@@ -436,7 +465,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .collect::<alloc::collections::BTreeSet<_>>()
         });
         if let Some(removed) = restack {
-            // A coverage change requires a new layout and projection. Validate the staged
+            // A coverage change requires a new layout. Validate the staged
             // rows before changing the session, but rank only the scene we can publish.
             let discard = coverage
                 .as_ref()
@@ -485,21 +514,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     next_covered.difference(prior).copied().collect(),
                 )
             };
-            if session
-                .set_navigation_coverage(&leaving, &entering, bars)
+            let (changed, resized) = session
+                .set_navigation_coverage_with_resize(&leaving, &entering, bars)
                 .map_err(|error| match error {
                     CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
                         session.layout_refusal(key)
                     }
                     error => format!("navigation coverage: {error:?}"),
-                })?
-            {
+                })?;
+            if changed {
                 self.view.covered_headers = next_covered;
                 if retry {
                     return Err("navigation coverage did not settle".into());
                 }
-                drop(projection);
-                return self.walk_navigation(allowed, true);
+
+                // Covering a header only changes layout. A controller resize can also
+                // restyle the pane, so rebuild from the pending edits in that case.
+                let Some(mut updates) = (allowed && self.view.last.is_some() && !resized)
+                    .then(|| session.reader().layout_updates_since(&reader))
+                    .flatten()
+                else {
+                    drop(projection);
+                    return self.walk_navigation(allowed, true);
+                };
+                let settled = &session.style_reader();
+                if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
+                    sites.add_concentric(settled, &numbers, Some((&projection, &mut updates)));
+                    #[cfg(exact_accent_roles)]
+                    sites.add_accented(settled, &numbers, &projection, &mut updates);
+                }
+                sites.update(
+                    settled,
+                    &mut numbers,
+                    &mut projection,
+                    updates,
+                    &self.view.entries,
+                )?;
+                let restack =
+                    (SELECT & exact_core_plan::PAINT_ORDER != 0 && sites.stacking).then_some(None);
+                return self.resolve_navigation(allowed, true, projection, numbers, restack);
             }
         }
         let core = session.core();

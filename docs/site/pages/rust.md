@@ -1,6 +1,6 @@
 # Write app logic in Rust
 
-An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone and Android, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
+An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
 
@@ -71,34 +71,31 @@ struct App {
 }
 
 impl App {
-    async fn trips(&self) -> Result<Vec<Trip>, Error> {
-        let mut trips = vec![trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
-        trips.extend(self.added.get());
-        Ok(trips)
+    async fn trips(&self) -> Result<Table<Trip>, Error> {
+        let trips = [trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
+        Ok(trips.into_iter().chain(self.added.get()).collect())
     }
 
     async fn summarize(&self, trips: Table<Trip>, least: f64) -> Result<Summary, Error> {
-        Ok(trips.rows(|rows| {
-            let mut summary = Summary {
-                count: 0.0,
-                km: 0.0,
-                fastest: "none".into(),
-            };
-            let mut best = 0.0;
-            for trip in rows {
-                if trip.km() < least {
-                    continue;
-                }
-                summary.count += 1.0;
-                summary.km += trip.km();
-                let speed = trip.km() / trip.minutes();
-                if speed > best {
-                    best = speed;
-                    summary.fastest = trip.name().into();
-                }
+        let mut summary = Summary {
+            count: 0.0,
+            km: 0.0,
+            fastest: "none".into(),
+        };
+        let mut best = 0.0;
+        for trip in trips.iter() {
+            if trip.km() < least {
+                continue;
             }
-            summary
-        }))
+            summary.count += 1.0;
+            summary.km += trip.km();
+            let speed = trip.km() / trip.minutes();
+            if speed > best {
+                best = speed;
+                summary.fastest = trip.name().into();
+            }
+        }
+        Ok(summary)
     }
 
     async fn add_trip(&self, name: String, km: f64) -> Result<Saved, Error> {
@@ -159,10 +156,11 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
-| `T[]` as a result | `Vec<T>` |
-| `T[]` as a parameter | `Table<T>` if `T` is a record of numbers, booleans and strings, otherwise `Vec<T>` |
+| `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
-A `Table` is a list that Exact shares without making a Rust value for each row. `trips.rows(|rows| ..)` lends you the rows, and `trips.to_vec()` copies them. The rows are gone at the next `.await`. To use them after it, call `trips.keep().await?`, which keeps the same memory until you drop it.
+A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
+
+You can keep a `Table` across an `.await`, in a `State`, or on another thread. A clone shares the same rows. A table holds up to 4 GiB in an installed app. On the web, one call passes at most 16 MiB of tables, and `app.rs` keeps at most 256 MiB.
 
 ## Keep values between calls
 
@@ -216,7 +214,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{http, Error};
+use exact_app::{http, Error, Table};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -227,7 +225,7 @@ const NOTES: &str = "http://127.0.0.1:4801/notes";
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
+    async fn notes(&self) -> Result<Table<Note>, Error> {
         http::get(NOTES).send().await?.json()
     }
 
@@ -273,7 +271,7 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone, Linux, Windows and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
 
 ### Allow web pages
 
@@ -307,7 +305,7 @@ Exact adds the rest, so the file can hold only `[dependencies]` and dependencies
 
 ## Use threads and the system
 
-On a Mac, an iPhone and Android, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
+On a Mac, an iPhone, Android, Linux and Windows, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
 
 `grants` cover what the code asks Exact to do, such as `http::get`. They do not confine what native code or its crates do by themselves, so choose crates as you would for any native app.
 
@@ -315,7 +313,7 @@ On the web, `app.rs` runs on the page's own thread, without threads or sockets. 
 
 ## Call Rust from TypeScript
 
-`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings and rows, and returns a number, a boolean, or a record of them.
+`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
 
 ```json app.json
 {
@@ -383,17 +381,22 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 
 ## Where it runs
 
-| Host | `app.rs` |
-| --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
-| Apple Watch | No |
-| `exact test`, `exact test web` | Yes |
+| Host | `app.rs` | What you need |
+| --- | --- | --- |
+| Mac, iPhone, Android, web | Yes | [Rust](https://rust-lang.org/tools/install) and the host's usual Exact tools |
+| Linux | Yes | Rust, a C compiler (`cc`), GTK 4 (`libgtk-4-1 >= 4.14`), and `libsoup-3.0-0` when `app.json` grants `net.fetch` (pre-installed on GNOME/GTK desktops and declared automatically in `.deb` packages) |
+| Windows | Yes | Rust and Visual Studio's "Desktop development with C++" build tools (MSVC). Standalone `app.rs` builds need no `clang-cl`; combining `app.rs` with `app.ts` also needs `clang-cl` (`CC_x86_64_pc_windows_msvc`) when building a host from source |
+| Apple Watch | No | — |
+| `exact test`, `exact test web` | Yes | Rust (hostless `exact test` builds and runs `app.rs` natively) |
+
+On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2 and HTTP/3, system certificates and Windows proxy settings.
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a crate in `rust.module.package`
 - on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
 - on the web, a page that is rendered when you build it
+
+On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.
