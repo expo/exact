@@ -511,8 +511,9 @@ fn call(
             .position(|(n, _)| *n == f.name)
             .map(|i| given.remove(i).1)
             .unwrap_or(Expr::None(span));
-        if optional {
-            optional_argument(&mut value);
+        if optional && !matches!(value, Expr::None(_)) {
+            let at = value.span();
+            value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![value], at);
         }
         Expr::NamedArg(f.name.clone(), Box::new(value), span)
     };
@@ -538,28 +539,6 @@ fn call(
         fields = vec![Expr::NamedArg("text".into(), Box::new(text), span)];
     }
     Ok(vec![Expr::Call(options_record(m), fields, span)])
-}
-
-/// A choice with a `none` arm needs the option conversion before its arms
-/// unify. The parser represents `a ?? b` as a match on `a`.
-fn optional_argument(value: &mut Expr) {
-    match value {
-        Expr::None(_) => return,
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
-            some: a, none: b, ..
-        } => {
-            if matches!(**a, Expr::None(_)) {
-                optional_argument(b);
-            } else if matches!(**b, Expr::None(_)) {
-                optional_argument(a);
-            }
-        }
-        _ => {}
-    }
-    let at = value.span();
-    let inner = std::mem::replace(value, Expr::None(at));
-    *value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![inner], at);
 }
 
 /// A literal outside what the declaration admits for `option` (LLP 1133.013
@@ -813,7 +792,7 @@ pub(crate) const HOST_OPTIONS: &[HostOption] = &[
         refusal: |host, present| {
             (present && host != "ios").then(|| {
                 format!(
-                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or pass `null` in TypeScript."
+                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or TypeScript."
                 )
             })
         },

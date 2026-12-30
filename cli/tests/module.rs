@@ -1422,8 +1422,10 @@ fn optional_module_arguments() {
     run(&["module", "install", "speech-synthesis"]);
     let mut page = String::from(
         r#"use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+enum Mode = Auto | Manual
 type Preferences = { voice: string? }
 component Reader:
+  state mode = Mode.Auto
   state policy: string? = none
   state saved = Preferences(voice=some("first"))
   state enabled = true
@@ -1434,6 +1436,14 @@ component Reader:
     let mut test = String::from("test \"voices\":\n  answer call \"speak\" with {\"id\": \"a\"}\n");
     for (i, (value, expected)) in [
         ("policy", "none"),
+        (r#"enabled ? policy : "second""#, "none"),
+        ("policy ?? saved.voice", r#""first""#),
+        ("saved.voice ?? policy ?? none", r#""first""#),
+        (r#"enabled ? "x" : enabled ? "y" : none"#, r#""x""#),
+        (
+            r#"match mode { case Auto => "x", case Manual => none }"#,
+            r#""x""#,
+        ),
         ("saved.voice", r#""first""#),
         ("saved.voice ?? none", r#""first""#),
         ("policy ?? none", "none"),
