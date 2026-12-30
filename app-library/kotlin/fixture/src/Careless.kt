@@ -19,8 +19,7 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
-private const val WASM_MAX_WORK_BYTES = 16 shl 20
-private const val OVER_16_MIB = 18 shl 20
+private const val MAX_WORK_BYTES = 16 shl 20
 
 internal class Careless(afterFailure: Boolean) : App {
     private var heldTable: Table? = null
@@ -128,22 +127,12 @@ internal class Careless(afterFailure: Boolean) : App {
                 Value.Number(0.0)
             }
 
-            "large" -> Value.Text("x".repeat(OVER_16_MIB))
+            "large" -> Value.Text("x".repeat(MAX_WORK_BYTES))
 
-            "large boundary" -> Value.Text("x".repeat(WASM_MAX_WORK_BYTES - 64 - 28 - 2))
+            "large boundary" -> Value.Text("x".repeat(MAX_WORK_BYTES - 64 - 28 - 2))
 
             "large post" -> {
-                val body = ByteArray(OVER_16_MIB) { 42 }
-                try {
-                    val reply = Http.post("https://notes.test/", body).send()
-                    Value.Number(reply.status.toDouble())
-                } catch (_: ExactError) {
-                    Value.Number(1.0)
-                }
-            }
-
-            "large post boundary" -> {
-                val body = ByteArray(WASM_MAX_WORK_BYTES - 64 - 80 - 2)
+                val body = ByteArray(MAX_WORK_BYTES)
                 try {
                     Http.post("https://notes.test/", body).send()
                     Value.Number(0.0)
@@ -152,10 +141,13 @@ internal class Careless(afterFailure: Boolean) : App {
                 }
             }
 
-            "keep large" -> {
-                tables[0].keep().use { kept ->
-                    Http.get("https://notes.test/").send()
-                    Value.Number(kept.length.toDouble())
+            "large post boundary" -> {
+                val body = ByteArray(MAX_WORK_BYTES - 64 - 80 - 2)
+                try {
+                    Http.post("https://notes.test/", body).send()
+                    Value.Number(0.0)
+                } catch (_: ExactError) {
+                    Value.Number(1.0)
                 }
             }
 

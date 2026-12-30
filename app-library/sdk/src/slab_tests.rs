@@ -1,13 +1,7 @@
 use super::*;
-use crate::{Table, TableBuilder};
 use std::panic::catch_unwind;
 
-#[derive(Debug, Clone, PartialEq)]
-struct Order {
-    price: f64,
-    active: bool,
-    name: String,
-}
+struct Order;
 
 #[derive(Clone, Copy)]
 struct OrderRow<'a> {
@@ -40,27 +34,14 @@ unsafe impl Row for Order {
             pool,
         }
     }
-    fn to_owned(row: Self::Ref<'_>) -> Self {
-        Self {
-            price: row.price(),
-            active: row.active(),
-            name: row.name().to_owned(),
-        }
-    }
-    fn str_bytes(&self) -> usize {
-        self.name.len()
-    }
-    fn write_row<S: RowSink>(&self, sink: &mut S) -> Result<(), &'static str> {
-        sink.write_f64(0, self.price)?;
-        sink.write_bool(8, self.active);
-        sink.write_str(12, &self.name)?;
-        Ok(())
+    fn to_owned(_: Self::Ref<'_>) -> Self {
+        Order
     }
 }
 
 fn view_of(bytes: &[u8]) -> abi::View {
     abi::View {
-        handle: 0,
+        handle: 1,
         bytes: abi::Bytes {
             data: bytes.as_ptr(),
             length: bytes.len(),
@@ -118,7 +99,7 @@ fn direct_open_reads_golden_table_and_refuses_damaged_inputs() {
         );
     }
     let null_view = abi::View {
-        handle: 0,
+        handle: 1,
         bytes: abi::Bytes {
             data: core::ptr::null(),
             length: good.len(),
@@ -135,121 +116,6 @@ fn direct_open_reads_golden_table_and_refuses_damaged_inputs() {
     oob[rows_off + 16..rows_off + 20].copy_from_slice(&99u32.to_le_bytes());
     let opened = unsafe { Rows::<Order>::open(&oob) }.unwrap();
     assert!(catch_unwind(|| opened.get(0).unwrap().name()).is_err());
-}
-
-#[test]
-fn table_builders_from_vec_iter_edit_in_place_and_direct_zero_copy() {
-    let items = vec![
-        Order {
-            price: 12.5,
-            active: true,
-            name: "hi".into(),
-        },
-        Order {
-            price: 4.0,
-            active: false,
-            name: "ok".into(),
-        },
-    ];
-
-    // 1. From Vec matches golden bytes.
-    let from_vec = Table::from(items.clone());
-    assert_eq!(from_vec.as_bytes(), &exact_slab::GOLDEN_ORDER_BYTES);
-    assert_eq!(from_vec.to_vec(), items);
-
-    // 2. FromIterator matches golden bytes.
-    let from_iter: Table<Order> = items.clone().into_iter().collect();
-    assert_eq!(from_iter.as_bytes(), &exact_slab::GOLDEN_ORDER_BYTES);
-
-    // 3. TableBuilder pushing rows matches golden bytes and refuses NaN atomically.
-    let mut builder = TableBuilder::<Order>::with_capacity(2);
-    builder.push(&items[0]).unwrap();
-    assert!(builder
-        .push(Order {
-            price: f64::NAN,
-            active: true,
-            name: "bad".into(),
-        })
-        .is_err());
-    assert_eq!(builder.len(), 1);
-    builder.push(&items[1]).unwrap();
-    let built = builder.finish();
-    assert_eq!(built.as_bytes(), &exact_slab::GOLDEN_ORDER_BYTES);
-
-    // 4. Clone counts a reference (same pointer); edit() copies only when shared.
-    let cloned = built.clone();
-    assert_eq!(built.data_ptr(), cloned.data_ptr());
-    let mut ed_shared = built.edit();
-    ed_shared
-        .update(0, |o| {
-            o.price = 99.0;
-            o.active = false;
-        })
-        .unwrap();
-    let edited_shared = ed_shared.finish();
-    assert_ne!(edited_shared.data_ptr(), cloned.data_ptr());
-    assert_eq!(cloned.get(0).unwrap().price(), 12.5);
-    assert_eq!(edited_shared.get(0).unwrap().price(), 99.0);
-
-    // 5. Unique edit() mutates in place with ZERO copy (same backing buffer pointer!).
-    let orig_ptr = edited_shared.data_ptr();
-    let mut ed_unique = edited_shared.edit();
-    ed_unique
-        .set(
-            1,
-            Order {
-                price: 7.5,
-                active: true,
-                name: "ok".into(),
-            },
-        )
-        .unwrap();
-    // Atomic rollback on NaN inside unique edit leaves row 1 intact.
-    assert!(ed_unique
-        .set(
-            1,
-            Order {
-                price: f64::INFINITY,
-                active: false,
-                name: "nope".into(),
-            },
-        )
-        .is_err());
-    let edited_unique = ed_unique.finish();
-    assert_eq!(edited_unique.data_ptr(), orig_ptr);
-    assert_eq!(edited_unique.get(1).unwrap().price(), 7.5);
-    assert!(edited_unique.get(1).unwrap().active());
-
-    // 6. Pushing rows on edit() works and preserves existing rows across threads.
-    let mut ed_push = edited_unique.edit();
-    ed_push
-        .push(Order {
-            price: 1.25,
-            active: true,
-            name: "café".into(),
-        })
-        .unwrap();
-    let pushed = ed_push.finish();
-    let handle = std::thread::spawn(move || {
-        assert_eq!(pushed.len(), 3);
-        assert_eq!(pushed.get(2).unwrap().name(), "café");
-        pushed
-    });
-    let back = handle.join().unwrap();
-    assert_eq!(back.len(), 3);
-
-    // 7. Direct view handoff + round-trip back into `Table::from_direct` costs zero copies.
-    let ptr_before = back.data_ptr();
-    let view = back.into_direct_view();
-    assert_ne!(view.handle, 0);
-    assert_eq!(view.bytes.data, ptr_before);
-    let round_trip = unsafe { Table::<Order>::from_direct(&view) }.unwrap();
-    assert_eq!(round_trip.data_ptr(), ptr_before);
-    assert_eq!(round_trip.get(2).unwrap().name(), "café");
-    // Drop host view once; `round_trip` stays valid and frees the buffer when it drops.
-    unsafe { crate::table::drop_view(view.handle) };
-    assert_eq!(round_trip.get(2).unwrap().name(), "café");
-    drop(round_trip);
 }
 
 #[test]

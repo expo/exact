@@ -25,7 +25,7 @@ struct Abi {
     version: u32,
     session: u64,
     session_doc: String,
-    wasm_limit: Vec<LimitConst>,
+    limit: Vec<LimitConst>,
     export: Vec<NamedConst>,
     event: Vec<NamedConst>,
     work: Vec<NamedConst>,
@@ -325,16 +325,11 @@ fn emit(table: &Table) -> String {
         table.abi.session_doc
     )
     .unwrap();
-    for lim in &table.abi.wasm_limit {
-        writeln!(
-            out,
-            "pub const WASM_LIMIT_{}: usize = {};",
-            lim.name, lim.value
-        )
-        .unwrap();
+    for lim in &table.abi.limit {
+        writeln!(out, "pub const LIMIT_{}: usize = {};", lim.name, lim.value).unwrap();
     }
-    out.push_str("\npub const ABI_WASM_LIMITS: &[AbiLimit] = &[\n");
-    for lim in &table.abi.wasm_limit {
+    out.push_str("\npub const ABI_LIMITS: &[AbiLimit] = &[\n");
+    for lim in &table.abi.limit {
         writeln!(
             out,
             "    AbiLimit {{ name: {:?}, c_name: {:?}, js_name: {:?}, kt_name: {:?}, value: {}, doc: {:?}, reason: {:?} }},",

@@ -1,6 +1,6 @@
 //! The app's compiled code behind the off-main engine of a Mac app (LLP 1279 D2).
 use super::window::{Window, LIMIT};
-use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
+use exact_app::__private::{Answering, App, RawTable as Table, Value};
 use exact_app::abi;
 use exact_apple_session::mac_calls::{exact_app_libraries_install, exact_mac_calls_idle};
 use std::{
@@ -38,7 +38,7 @@ impl App for Probe {
                 let _held = Held;
                 std::future::pending::<()>().await;
             }
-            Ok(Answer::Value(args[0].clone()))
+            Ok(args[0].clone())
         })
     }
 }

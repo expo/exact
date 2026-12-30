@@ -1,6 +1,6 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 
-const LIBRARY_SIZE = 44;
+const LIBRARY_SIZE = 40;
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
@@ -30,8 +30,6 @@ const WORK_KEEP = 4;
 const WORK_RELEASE = 5;
 const WORK_AGAIN = 6;
 const WORK_REOPEN = 7;
-const WORK_ANSWER_VIEW = 8;
-const WORK_ANSWER_HANDLE = 9;
 
 const TAG_NUMBER = 0;
 const TAG_BOOL = 1;
@@ -334,7 +332,7 @@ function decodeWork(records, views) {
   const reader = new Reader(records);
   if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
   const count = reader.u32();
-  if (count > LIMIT_RECORDS) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
+  if (count > LIMIT_RECORDS) throw new Error('too many records');
   if (count > reader.left()) throw new Error('truncated work');
   const out = new Array(count);
   const expectWhole = () => {
@@ -356,18 +354,6 @@ function decodeWork(records, views) {
       case WORK_ANSWER:
         if (fields !== 3) throw new Error('wrong answer record');
         out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
-        break;
-      case WORK_ANSWER_VIEW: {
-        if (fields !== 3) throw new Error('wrong answer view record');
-        const call = expectWhole();
-        const place = expectWhole();
-        if (place >= views.length) throw new Error('view index out of range');
-        out[i] = { kind, call, value: views[place] };
-        break;
-      }
-      case WORK_ANSWER_HANDLE:
-        if (fields !== 3) throw new Error('wrong answer handle record');
-        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
         break;
       case WORK_FAIL:
         if (fields !== 4) throw new Error('wrong fail record');
@@ -547,7 +533,7 @@ function copyWorkOut(memory, workPtr) {
   const viewCount = dv.getUint32(workPtr + 12, true);
 
   let room = LIMIT_BYTES;
-  if (recLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
+  if (recLen > room) return { error: 'too many bytes' };
   room -= recLen;
   let records;
   if (recLen === 0) {
@@ -558,9 +544,7 @@ function copyWorkOut(memory, workPtr) {
     }
     records = new Uint8Array(buf, recData, recLen).slice();
   }
-  if (viewCount > LIMIT_RECORDS) {
-    return { error: 'WebAssembly memory limit: too many views in batch' };
-  }
+  if (viewCount > LIMIT_RECORDS) return { error: 'too many views' };
   const views = new Array(viewCount);
   if (viewCount > 0) {
     const viewsBytes = viewCount * VIEW_SIZE;
@@ -573,7 +557,7 @@ function copyWorkOut(memory, workPtr) {
       if (handle !== 0n) return { error: 'a view in work with a handle' };
       const vData = dv.getUint32(off + 8, true);
       const vLen = dv.getUint32(off + 12, true);
-      if (vLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
+      if (vLen > room) return { error: 'too many bytes' };
       room -= vLen;
       if (vLen === 0) {
         views[i] = new Uint8Array(0);
@@ -824,16 +808,8 @@ export function start(module, services) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
       switch (item.kind) {
         case WORK_ANSWER:
-        case WORK_ANSWER_VIEW:
         case WORK_FAIL:
           if (!waits(item.call)) return 'an answer to a call that does not wait';
-          answered.add(item.call);
-          break;
-        case WORK_ANSWER_HANDLE:
-          if (!waits(item.call)) return 'an answer to a call that does not wait';
-          if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
-            return 'it answers with a handle that it does not hold';
-          }
           answered.add(item.call);
           break;
         case WORK_SEND:
@@ -857,20 +833,11 @@ export function start(module, services) {
 
   function startWorkItem(state, item, events) {
     switch (item.kind) {
-      case WORK_ANSWER:
-      case WORK_ANSWER_VIEW: {
+      case WORK_ANSWER: {
         state.answered = true;
         const call = state.calls.get(item.call);
         state.calls.delete(item.call);
         call?.resolve?.(item.value);
-        break;
-      }
-      case WORK_ANSWER_HANDLE: {
-        state.answered = true;
-        const call = state.calls.get(item.call);
-        state.calls.delete(item.call);
-        const bytes = state.kept.get(item.handle) ?? events.viewed(item.handle);
-        call?.resolve?.(bytes);
         break;
       }
       case WORK_FAIL: {
@@ -1015,13 +982,7 @@ export function start(module, services) {
     const reopen = work.some((item) => item.kind === WORK_REOPEN);
     for (const item of work) {
       if (closed) break;
-      if (
-        !reopen
-        || item.kind === WORK_ANSWER
-        || item.kind === WORK_ANSWER_VIEW
-        || item.kind === WORK_ANSWER_HANDLE
-        || item.kind === WORK_FAIL
-      ) {
+      if (!reopen || item.kind === WORK_ANSWER || item.kind === WORK_FAIL) {
         startWorkItem(state, item, events);
       }
     }
