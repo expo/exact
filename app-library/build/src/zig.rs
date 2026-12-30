@@ -356,50 +356,70 @@ impl Package<'_> {
 
         if needs_repack {
             let _ = fs::remove_file(&library);
+            // Zig 0.15.2 emits `.a` archives whose members have mode `0000` and are not always
+            // 8-byte aligned for 64-bit Mach-O, so extract objects, restore `0644` permissions,
+            // and repack with Apple `libtool -static` (or `ar rcs` elsewhere).
+            let extract = out_dir.join("merge_objs");
+            let _ = fs::remove_dir_all(&extract);
+            fs::create_dir_all(&extract).map_err(|e| format!("{}: {e}", extract.display()))?;
+            let mut to_extract = vec![raw_out.clone()];
+            if !self.target.contains("-apple-") {
+                to_extract.extend(deps.archives.iter().cloned());
+            }
+            let lower = self.target.replace('-', "_");
+            let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
+            let mut members = Vec::new();
+            for (i, arc) in to_extract.iter().enumerate() {
+                if arc.extension().and_then(|s| s.to_str()) == Some("o") {
+                    members.push(arc.clone());
+                } else {
+                    let sub = extract.join(format!("a{i}"));
+                    fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
+                    let mut ex = Command::new(ar_bin);
+                    ex.current_dir(&sub).arg("x").arg(arc);
+                    run(ex, "extract Zig archive")?;
+                    if let Ok(entries) = fs::read_dir(&sub) {
+                        let mut ms: Vec<PathBuf> = entries
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| {
+                                p.is_file()
+                                    && p.file_name().and_then(|s| s.to_str()) != Some("__.SYMDEF")
+                                    && p.file_name().and_then(|s| s.to_str())
+                                        != Some("__.SYMDEF SORTED")
+                            })
+                            .collect();
+                        ms.sort();
+                        for m in &ms {
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = fs::set_permissions(m, fs::Permissions::from_mode(0o644));
+                            }
+                        }
+                        members.extend(ms);
+                    }
+                }
+            }
+            if members.is_empty() {
+                return Err(format!(
+                    "Zig archive {} contained no object files.",
+                    raw_out.display()
+                ));
+            }
             if self.target.contains("-apple-") {
                 let mut libtool = Command::new("xcrun");
                 libtool
                     .args(["libtool", "-static", "-o"])
                     .arg(&library)
-                    .arg(&raw_out);
+                    .args(&members);
                 for arc in &deps.archives {
                     libtool.arg(arc);
                 }
                 run(libtool, "archive app.zig")?;
             } else {
-                let lower = self.target.replace('-', "_");
-                let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
-                let extract = out_dir.join("merge_objs");
-                let _ = fs::remove_dir_all(&extract);
-                fs::create_dir_all(&extract).map_err(|e| format!("{}: {e}", extract.display()))?;
-                let mut to_extract = vec![raw_out.clone()];
-                to_extract.extend(deps.archives.iter().cloned());
-                let mut members = Vec::new();
-                for (i, arc) in to_extract.iter().enumerate() {
-                    if arc.extension().and_then(|s| s.to_str()) == Some("o") {
-                        members.push(arc.clone());
-                    } else {
-                        let sub = extract.join(format!("a{i}"));
-                        fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
-                        let mut ex = Command::new(ar_bin);
-                        ex.current_dir(&sub).arg("x").arg(arc);
-                        run(ex, "extract Zig archive")?;
-                        if let Ok(entries) = fs::read_dir(&sub) {
-                            let mut ms: Vec<PathBuf> = entries
-                                .flatten()
-                                .map(|e| e.path())
-                                .filter(|p| p.is_file())
-                                .collect();
-                            ms.sort();
-                            members.extend(ms);
-                        }
-                    }
-                }
                 let mut ar = Command::new(ar_bin);
-                ar.arg("rcs").arg(&library);
-                for m in &members {
-                    ar.arg(m);
-                }
+                ar.arg("rcs").arg(&library).args(&members);
                 run(ar, "archive app.zig")?;
             }
         }

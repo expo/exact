@@ -400,10 +400,22 @@ pub const App = struct {
         plans: Some(&plans),
     };
     pkg.check_all(false).unwrap();
-    let built = pkg.build_lang(Language::Zig, false).unwrap();
+    let built = pkg.build_lang(Language::Zig, true).unwrap();
     assert!(built.library.is_file());
     assert!(built.files.iter().any(|p| p.ends_with("helper.zig")));
     assert!(built.files.iter().any(|p| p.ends_with("vendor/math.zig")));
+    // Verify the repacked static archive contains `exact_library_zig` (regression for Zig 0.15.2
+    // unaligned archive members being dropped by Apple `libtool -static`).
+    let nm = Command::new("nm")
+        .arg(&built.library)
+        .output()
+        .expect("nm on Zig staticlib");
+    assert!(nm.status.success());
+    let syms = String::from_utf8_lossy(&nm.stdout);
+    assert!(
+        syms.contains("exact_library_zig"),
+        "Zig static archive missing exact_library_zig:\n{syms}"
+    );
 
     // Type error in app.zig is caught by check_all.
     fs::write(
