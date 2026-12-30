@@ -108,6 +108,8 @@ library! {
 pub(super) enum Text {
     Args = 0,
     Message = 1,
+    Draft = 2,
+    Commit = 3,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Told {
@@ -115,6 +117,7 @@ pub(super) enum Told {
     Record = 1,
     Description = 2,
     Error = 3,
+    Caret = 4,
 }
 
 /// When to ask for the next frame.
