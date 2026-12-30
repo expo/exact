@@ -312,5 +312,14 @@
       {"bytes": 666, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
     ],
     "tierAllowance": {"bytes": 12288, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
+  },
+  "model-preview-nightly": {
+    "total": 217414,
+    "grow": []
+  },
+  "model-preview-stable": {
+    "total": 237752,
+    "grow": [],
+    "tierAllowance": {"bytes": 10240, "for": "the lit renderer and the catalogue reader are what a previewer is for"}
   }
 }
