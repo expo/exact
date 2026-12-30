@@ -1693,12 +1693,26 @@ component Editor:
   action edit(value: ReadingDocument):
     doc = value
   view:
-    reading-editor(document=doc, changed=edit, width="100%", height=180)
+    reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
 ```
 
 Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
+
+To correct an existing reading, save its range and the document revision
+when the prompt opens. Send those values with the new reading. For example,
+after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+
+```contract
+  action correct(savedRevision: number, value: string):
+    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+```
+
+The editor sends one `changed` document. Undo restores the old reading
+before it undoes the insertion. The editor ignores corrections during
+conversion, for an older revision, or without an exact range match.
+An empty or unchanged reading also leaves history alone.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
