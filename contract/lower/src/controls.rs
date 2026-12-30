@@ -437,7 +437,10 @@ pub(crate) fn separate_tab(
 pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
     tag == "select"
         || tag == "input"
-            && contract_syntax::input_control(tag, attrs).is_none()
+            && matches!(
+                contract_syntax::input_control(tag, attrs),
+                None | Some("checkbox")
+            )
             && !crate::menu_rows::literal(attrs, "type")
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("color"))
 }
@@ -490,7 +493,7 @@ pub(crate) fn control(
         if a.name == "-exact-control-size" {
             return err(
                 "lower-button-style-attr",
-                "Set `-exact-control-size` on a container, a native button, a single-line text input or a select.",
+                "Set `-exact-control-size` on a container, a native button, a single-line text input, a checkbox, a switch or a select.",
                 a.span,
             );
         }
@@ -632,7 +635,7 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On iOS, macOS, Linux and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
 use exact_kernel_style::control::file_filter;
 

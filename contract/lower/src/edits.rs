@@ -179,10 +179,9 @@ pub(crate) fn value_edit(
     if let Some(edit) = (name == "display").then(|| display_edit(text)).flatten() {
         return Some(edit);
     }
-    if let Some(edit) = (name == "font-size")
-        .then(|| font_size_edit(text))
-        .flatten()
-    {
+    // A calculation that is out of range is still a length.
+    let no_length = name == "font-size" && !matches!(error, StyleValueError::OutOfRange { .. });
+    if let Some(edit) = no_length.then(|| font_size_edit(text)).flatten() {
         return Some(edit);
     }
     match error {

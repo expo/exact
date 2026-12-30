@@ -400,7 +400,7 @@ fn the_first_window_adopts_the_windowless_session_once() {
     let mount = &APP[APP
         .find("  @inline(__always) final func mountSessions")
         .unwrap()..APP.find("  /// Called at each layout").unwrap()];
-    let defaults = &APP[APP.find("private func deferIntentURL<").unwrap()
+    let defaults = &APP[APP.find("private func adoptPendingSession<").unwrap()
         ..APP
             .find("@inline(__always)\nprivate func ownsScene(")
             .unwrap()];
@@ -415,10 +415,33 @@ fn the_first_window_adopts_the_windowless_session_once() {
     )
     .replace("import UIKit", "")
     .replace("import AppIntents", "");
+    let native = include_str!("../native-views/NativeCalls.swift");
+    let turn = |condition: &str| {
+        native
+            .lines()
+            .find(|line| line.trim_start().starts_with(condition))
+            .unwrap()
+    };
+    let source = format!(
+        "{source}
+@MainActor extension SessionView {{
+  func publish() {{
+    let needsTake = true
+    {}
+  }}
+  func reply() {{
+    let accepted = true
+    {}
+  }}
+}}",
+        turn("if needsTake"),
+        turn("if accepted &&")
+    );
+    let calls = include_str!("../intents/CallSession.swift").replace("import UIKit", "");
     let run = |name, source: &str| {
         compile_and_run(
             name,
-            &[("Check.swift", source)],
+            &[("Check.swift", source), ("CallSession.swift", &calls)],
             &["-parse-as-library", "-D", "CLOCK"],
         )
     };
@@ -429,6 +452,30 @@ fn the_first_window_adopts_the_windowless_session_once() {
         String::from_utf8_lossy(&output.stdout)
     );
     for (name, guard, fault, failure) in [
+        (
+            "call-timer",
+            "if !finishWindowlessWake(host) { host.take() }",
+            "host.take()",
+            "timer pump",
+        ),
+        (
+            "call-publish",
+            "needsTake && !finishPendingModuleTurn(self)",
+            "needsTake",
+            "pending frame",
+        ),
+        (
+            "call-reply",
+            "accepted && !finishPendingModuleTurn(self)",
+            "accepted",
+            "pending frame",
+        ),
+        (
+            "call-replay",
+            "session = pending",
+            "session = pending\n        session.actions.append(\"answer\")",
+            "action order",
+        ),
         (
             "intent-no-adoption",
             "adoptPendingSession(appDelegate, frame(i))",
@@ -446,5 +493,62 @@ fn the_first_window_adopts_the_windowless_session_once() {
         let seeded = run(name, &source.replace(guard, fault));
         assert_eq!(seeded.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&seeded.stdout).contains(failure));
+    }
+}
+
+#[test]
+fn silent_pushes_finish_once_for_their_own_sends_or_deadline() {
+    let delegate = include_str!("../../modules/packages/notifications/swift/PushWake.swift")
+        .replace("import UIKit", "import Foundation")
+        .replace("DispatchTime.now() + 25", "DispatchTime.now() + 0.2");
+    let transport = include_str!("../transport/TransportHost.swift")
+        .replace("import ExactTransport", "")
+        .replace("import UIKit", "import Foundation");
+    let windowless =
+        include_str!("../intents/Windowless.swift").replace("import UIKit", "import Foundation");
+    let run = |name, delegate: &str, transport: &str| {
+        compile_and_run(
+            name,
+            &[
+                ("Push.swift", include_str!("screen/Push.swift")),
+                ("Delegate.swift", delegate),
+                ("Windowless.swift", &windowless),
+                ("TransportHost.swift", transport),
+            ],
+            &["-parse-as-library", "-D", "TRANSPORT"],
+        )
+    };
+    let output = run("push-wake", &delegate, &transport);
+    assert!(output.status.success(), "{output:?}");
+    for (name, guard, fault, failure) in [
+        (
+            "push-publish",
+            "!finishPushTurn(host)",
+            "true",
+            "published before adoption",
+        ),
+        (
+            "push-adopt",
+            "openedWithoutWindow(view), let current",
+            "false, let current",
+            "lost transport",
+        ),
+        (
+            "push-early",
+            "!exact_push_pending(raw, first, end)",
+            "true",
+            "newData",
+        ),
+    ] {
+        let seeded = run(
+            name,
+            &delegate.replace(guard, fault),
+            &transport.replace(guard, fault),
+        );
+        assert_eq!(seeded.status.code(), Some(1), "{name}: {seeded:?}");
+        assert!(
+            String::from_utf8_lossy(&seeded.stdout).contains(failure),
+            "{name}: {seeded:?}"
+        );
     }
 }

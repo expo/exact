@@ -111,6 +111,7 @@ fn terminal_kind(kind: LayoutKind) -> LayoutKind {
         | LayoutKind::NativeView
         | LayoutKind::Canvas
         | LayoutKind::Svg => LayoutKind::Container,
+        LayoutKind::ScrollPopover => LayoutKind::Scroll,
         other if other.is_form_control() => LayoutKind::Container,
         other => other,
     }

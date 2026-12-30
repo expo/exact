@@ -5,6 +5,8 @@ extension ExactMacAppDelegate {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
     defer { window.orderOut(nil) }
+    // The test locates dark ink. In Dark Mode an inactive switch has a white track.
+    window.appearance = NSAppearance(named: .aqua)
     window.layoutIfNeeded()
     func check(_ passed: Bool, _ message: String) {
       let arabic = NSApp.userInterfaceLayoutDirection == .rightToLeft

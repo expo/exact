@@ -480,7 +480,7 @@ impl GridFrame {
             && style.leaf_sizing.is_replaced()
             && (style.size[0].reads_basis(calc) || style.max_size[0].reads_basis(calc));
         let MinMaxSizes {
-            min_content,
+            mut min_content,
             max_content,
         } = if axis == 1 && orthogonal {
             let content = self.orthogonal_row_content(ctx, item, axis_edges, content)?;
@@ -523,6 +523,14 @@ impl GridFrame {
             }
             sizes
         };
+        // By CSS Sizing 3 §2.1 such a maximum is the narrowest content width in this question.
+        // Browsers take the widest here.
+        if axis == 0
+            && style.size[child_axis] == LengthValue::Keyword(SizeKeyword::MaxContent)
+            && style.max_size[child_axis] == LengthValue::Keyword(SizeKeyword::FitContent)
+        {
+            min_content = max_content;
+        }
         let mut baseline = None;
         let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
         let last = align == AlignSelf::LastBaseline;

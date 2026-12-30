@@ -1062,7 +1062,7 @@ fn standalone_actions_match_recorded_turns() {
             json!([""]),
             json!(["yes"]),
             r#"(((s0==="")?"":"")+((s0==="")?"yes":"no"))"#,
-            r#"$concat(((s0==="")?"":""),((s0==="")?"yes":"no"),67108864)"#,
+            r#"$concat(((s0==="")?"":""),((s0==="")?"yes":"no"))"#,
         ),
         (
             option_argument,
@@ -1077,8 +1077,8 @@ fn standalone_actions_match_recorded_turns() {
             r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: Trap(StringTooLong { pc: 6 }), retry: false, detail: None })"#,
             json!(["false"]),
             json!(["false"]),
-            "var p0=e.target.value;var c6=$concat(p0,p0,67108864);var v0=true;s0=v0;",
-            "var l0=$concat(p0,p0,67108864);write(0,true);",
+            "var p0=e.target.value;var c6=$concat(p0,p0);var v0=true;s0=v0;",
+            "var l0=$concat(p0,p0);write(0,true);",
         ),
         (
             refused_edit,

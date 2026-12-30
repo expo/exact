@@ -67,7 +67,8 @@ fn an_image_list_opens_at_the_end_with_its_own_publisher() {
     assert!(header.contains("ExactSceneScrollPlacement"));
     assert!(swift.contains("case `scrollplacement`"));
     let (mut header, mut swift) = super::images::image_api(false, false).unwrap();
-    super::emit(inputs.unwrap(), companion, &mut header, &mut swift);
+    let publisher = super::CapturedInputs::publisher(companion);
+    super::emit(publisher, inputs.unwrap().prefix(), &mut header, &mut swift);
     assert!(header.contains("bool exact_images_clock_shown_placed("));
     assert!(swift.contains("let exact_snapshot_row = exact_images_snapshot_row\n"));
     assert!(
@@ -81,69 +82,61 @@ fn an_image_list_opens_at_the_end_with_its_own_publisher() {
 }
 
 #[test]
-fn a_product_without_the_consumer_refuses_a_list_that_starts_at_its_end() {
-    let end = plan("scroll-start=\"end\"");
-    let follow = plan("scrollFollowEnd=true");
-    for (captured, resident) in [(true, true), (false, false)] {
-        let mut sources = Vec::new();
-        let refused = super::select(&end, captured, resident, &mut sources).unwrap_err();
-        assert!(
-            refused.to_string().contains("list.window-policy"),
-            "{refused}"
-        );
-        assert!(!super::select(&follow, captured, resident, &mut sources).unwrap());
-        assert!(sources.is_empty());
-    }
-}
-
-#[test]
-fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
+fn an_app_with_a_canvas_or_a_collection_places_its_lists() {
     let dir = list_app();
-    let app = dir.path();
-    for (attr, end) in [
-        ("scrollFollowEnd=true", false),
-        ("scroll-start=\"end\"", true),
+    for list in ["", "scrollFollowEnd=true", "scroll-start=\"end\""] {
+        let plan = plan(list);
+        let mut sources = Vec::new();
+        assert!(super::select(&plan, false, false, &mut sources).unwrap());
+        assert_eq!(sources.len(), 2);
+        std::fs::write(dir.path().join("app.contract"), source(list)).unwrap();
+        crate::admit_ios_plan(&plan, dir.path(), true).unwrap();
+        super::super::resident::Resident::preflight("list", dir.path()).unwrap();
+    }
+    for prefix in [
+        "exact_session_",
+        "exact_origin_view_",
+        "exact_account_view_",
     ] {
-        std::fs::write(app.join("app.contract"), source(attr)).unwrap();
-        let resident = super::super::resident::Resident::preflight("list", app);
-        let origin = crate::admit_ios_plan(&plan(attr), app, true);
-        if end {
-            let error = resident.unwrap_err();
-            assert!(error.to_string().contains("scroll-start"), "{error}");
-            assert!(origin
-                .unwrap_err()
-                .iter()
-                .any(|r| r.key.as_deref() == Some("list.window-policy")));
-        } else {
-            resident.unwrap();
-            origin.unwrap();
+        let (mut header, mut swift) = (String::new(), String::new());
+        super::emit(prefix, prefix, &mut header, &mut swift);
+        for call in ["placed", "place_lists", "windowed_list", "list_coast"] {
+            assert!(header.contains(&format!(" {prefix}{call}(")), "{call}");
+            // The session of a Canvas app has the names that Swift calls.
+            let alias = swift.contains(&format!("exact_session_{call} = {prefix}{call}\n"));
+            assert_eq!(alias, prefix != "exact_session_", "{prefix}{call}");
         }
     }
 }
 
 #[test]
-fn an_origin_reports_both_unavailable_list_features() {
+fn a_prebuilt_host_places_the_lists_of_the_apps_it_will_run() {
+    let host = include_str!("../../../development/app.contract");
+    let host = contract::compile(host).unwrap();
+    assert!(!exact_core_plan::lists::places(&host));
+    let mut sources = Vec::new();
+    assert!(super::select(&host, true, true, &mut sources).unwrap());
+    let names: Vec<_> = sources.iter().map(|s| s.file_name().unwrap()).collect();
+    assert_eq!(names, ["ListPlacement.swift", "AppliedPlacement.swift"]);
+}
+
+#[test]
+fn an_app_with_a_collection_refuses_only_a_strip() {
     let app = list_app();
     let plan = contract::compile(
         r#"component App
   view
-    column
-      list virtualized=true display="flex" height=96 estimated-item-width=96
-        for i in range(2000) key=i
-          text `${i}` width=96
-      list virtualized=true height=200 scroll-start="end"
-        for i in range(40) key=i
-          text `${i}` height=40
+    list virtualized=true display="flex" height=96 estimated-item-width=96
+      for i in range(2000) key=i
+        text `${i}` width=96
 "#,
     )
     .unwrap();
     let errors = crate::admit_ios_plan(&plan, app.path(), true).unwrap_err();
     let keys: Vec<_> = errors.iter().filter_map(|e| e.key.as_deref()).collect();
-    assert_eq!(keys, ["list.window-axis", "list.window-policy"]);
+    assert_eq!(keys, ["list.window-axis"]);
     let build = super::select(&plan, false, false, &mut Vec::new()).unwrap_err();
-    for key in keys {
-        assert!(build.to_string().contains(key), "{build}");
-    }
+    assert!(build.to_string().contains("list.window-axis"), "{build}");
 }
 
 #[cfg(target_os = "macos")]
@@ -169,8 +162,8 @@ fn seeded_late_gesture_callbacks_cannot_move_a_recycled_list() {
 #[test]
 fn the_hooks_call_the_captured_entries() {
     let (mut header, mut swift) = (String::new(), String::new());
-    let inputs = super::CapturedInputs::CLOCK_SHOWN;
-    super::emit(inputs, false, &mut header, &mut swift);
+    let prefix = super::CapturedInputs::CLOCK_SHOWN.prefix();
+    super::emit(prefix, prefix, &mut header, &mut swift);
     assert!(header.contains("bool exact_clock_shown_placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);"));
     assert!(swift.contains("let exact_session_place_lists = exact_clock_shown_place_lists\n"));
     assert!(swift.contains(

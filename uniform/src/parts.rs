@@ -46,16 +46,22 @@ pub(crate) enum Part {
     Edge,
     /// And of the rest.
     Mixed,
+    /// `Whole` and `Core` of those that nothing under them shows through.
+    WholeOpaque,
+    CoreOpaque,
 }
 
 impl Part {
     /// The vertex shader and fragment shader of each pipeline, in the order of their handles.
-    pub const ENTRIES: [[&str; 2]; 4] = [
+    pub const ENTRIES: [[&str; 2]; 5] = [
         ["vs_main", "fs_main"],
         ["vs_core", "fs_core"],
         ["vs_edge", "fs_box"],
         ["vs_edge", "fs_main"],
+        ["vs_core", "fs_core"],
     ];
+    /// The pipeline that does not blend. A GPU then leaves out what is under what it draws.
+    pub const OPAQUE: u32 = 4;
 
     /// Its pipeline, and how many vertices that makes of an instance.
     pub fn drawn(self) -> (u32, u32) {
@@ -65,6 +71,17 @@ impl Part {
             Part::Core => (1, 14),
             Part::Edge => (2, 26),
             Part::Mixed => (3, 26),
+            Part::WholeOpaque => (Self::OPAQUE, 4),
+            Part::CoreOpaque => (Self::OPAQUE, 14),
+        }
+    }
+
+    /// The same for what nothing under it shows through.
+    pub fn opaque(self) -> Self {
+        match self {
+            Part::Whole => Part::WholeOpaque,
+            Part::Core => Part::CoreOpaque,
+            other => other,
         }
     }
 }
@@ -245,8 +262,8 @@ impl Making {
                 self.waiting.push((*cross, texels, part, instances));
                 return;
             }
-            Part::All | Part::Whole => [cross.hull; 2],
-            Part::Core => [cross.rows, cross.columns],
+            Part::All | Part::Whole | Part::WholeOpaque => [cross.hull; 2],
+            Part::Core | Part::CoreOpaque => [cross.rows, cross.columns],
         };
         if !self
             .waiting

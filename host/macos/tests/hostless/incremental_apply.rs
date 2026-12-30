@@ -33,7 +33,7 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
 
     // 2. Focus follows scene ancestry. Layout-only listeners participate in document order.
-    let keys = read("src/links_optional.rs");
+    let keys = read("src/links_optional.rs") + &read("src/links_toolbar.rs");
     let tier_skip = applier.find("if tier == .nothing").unwrap();
     assert!(applier.find("syncMacKeyListeners(").unwrap() < tier_skip);
     assert!(keys.contains("for row in revision.nodes where row.flags & macKeyFlags"));

@@ -141,6 +141,41 @@ fn check_read_update(mac: bool, share: bool) {
 }
 
 #[test]
+fn an_ios_file_share_update_needs_the_reader_and_grants_for_unguarded_paths() {
+    let source = r#"type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    share(files=["app:/data/words.csv"])
+  view:
+    button "Send" press=send
+"#;
+    let plan = contract::compile(source).unwrap();
+    let guarded = source.replace("    share(", "    if page.canShareFiles:\n      share(");
+    let prior = contract::compile(&guarded).unwrap();
+    let fixture = signed::Fixture::new();
+    let mut installed = fixture.manifest(&[("hello.plan", &prior.encode())]);
+    installed.linked_capabilities = ios_needs(&prior);
+    check_ios_update(None, &prior, &installed).unwrap();
+
+    let mut update = fixture.manifest(&[("hello.plan", &plan.encode())]);
+    update.linked_capabilities = installed.linked_capabilities;
+    let error = check_ios_update(Some(&prior), &plan, &update).unwrap_err();
+    assert!(error.contains("ExactShareReads.json"), "{error}");
+
+    // Quick Look alone can install grants without the share reader.
+    update.linked_capabilities.clear();
+    update.linked_capabilities.insert(format!(
+        "host.ios.v1.file:ExactShareReads.json#{}",
+        digest(r#"["app:/data"]"#)
+    ));
+    let error = check_ios_update(None, &plan, &update).unwrap_err();
+    assert!(error.contains("share(files="), "{error}");
+    update.linked_capabilities.extend(ios_needs(&plan));
+    check_ios_update(None, &plan, &update).unwrap();
+}
+
+#[test]
 fn an_ios_file_preview_needs_quick_look_and_the_read_table() {
     let before = contract::compile("component App:\n  view:\n    text \"Plan\"\n").unwrap();
     let plan = contract::compile("component App:\n  action read:\n    showFile(\"app:/data/plan.pdf\")\n  view:\n    button \"Read\" press=read\n").unwrap();
@@ -155,4 +190,36 @@ fn an_ios_file_preview_needs_quick_look_and_the_read_table() {
         digest("[]")
     ));
     check(&update).unwrap();
+}
+
+#[test]
+fn an_ios_update_needs_the_share_template_renderer() {
+    let source = r##"component App:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      template id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##;
+    let (prior, installed) = drawing(&source.replace("template", "column"));
+    let (plan, update) = drawing(source);
+    let why = check_ios_update(Some(&prior), &plan, &installed).unwrap_err();
+    assert!(why.contains("template") && why.contains("binary"), "{why}");
+    check_ios_update(None, &plan, &update).unwrap();
+
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.linked_capabilities;
+    let mut manifest = fixture.manifest(&[("hello.plan", &plan.encode())]);
+    manifest.linked_capabilities = update.linked_capabilities;
+    let candidate = fixture.signed(1, &manifest);
+    let staged = fixture
+        .open()
+        .stage_update(candidate.input(), signed::SCHEMA);
+    assert!(
+        matches!(staged, Err(exact_delivery::Error::Envelope(ref reason))
+        if reason == "capability host.ios.v1.share_template"),
+        "{staged:?}"
+    );
 }

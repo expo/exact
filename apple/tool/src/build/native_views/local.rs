@@ -30,14 +30,17 @@ pub(in crate::build) use editor::publish as publish_commands;
 
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
+pub use provider_inputs::fixture;
 
-#[path = "local_widgets.rs"]
-mod widgets;
-pub use widgets::MacWidgets;
+#[path = "local_mac.rs"]
+mod mac;
+pub use mac::{macos, macos_mapped, MacWidgets};
 
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    preview_database: Option<String>,
+    pub(crate) call_transport: Option<String>,
     #[cfg(target_os = "macos")]
     pub(in crate::build) editor: Option<PathBuf>,
     #[cfg(target_os = "macos")]
@@ -49,7 +52,8 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
-    launch_file: bool,
+    pub launch_file: bool,
+    pub(super) mac_viewers: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -87,8 +91,10 @@ pub struct Packages {
     pub reminder_paths: bool,
     notification_clicks: bool,
     notification_shows: bool,
+    push_wakes: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    call_launch: String,
     push_handlers: String,
     /// The only package allowed to resolve a Spotlight selection.
     pub(super) spotlight: Option<String>,
@@ -149,10 +155,23 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
+pub fn pastes_private_items(plan: &Plan) -> bool {
+    exact_core_plan::paste_items_required(plan)
+        && exact_core_plan::lists::uses_paste(plan)
+        && calls(plan).any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::clipboard::PACKAGE_ID
+                && plan.str(m.declared) == local::clipboard::WRITE_ITEMS
+        })
+}
+
 pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
-    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
-        .into_iter()
-        .any(|call| local::sanitizes_clipboard(plan, call))
+    [
+        local::clipboard::WRITE_HTML,
+        local::clipboard::WRITE_PNG,
+        local::clipboard::READ_IMAGE,
+    ]
+    .into_iter()
+    .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -224,22 +243,6 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Ios)
 }
 
-pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    macos_mapped(plan, app, None)
-}
-
-pub fn macos_mapped(
-    plan: &Plan,
-    app: &Path,
-    map: Option<&contract::SourceMap>,
-) -> Result<Packages, String> {
-    let mut packages = check_macos(plan, app, map).map_err(messages)?;
-    packages.documents = contract::Manifest::read(app)?
-        .host("macos")
-        .contains_key("document");
-    Ok(packages)
-}
-
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
     match resolve(plan, app, target)?.receipt {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -305,11 +308,12 @@ pub fn check_macos(
         Target::Macos,
         legacy_requests(plan, Target::Macos),
         map,
+        None,
     )
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    check_with_requests(plan, app, target, legacy_requests(plan, target), None)
+    check_with_requests(plan, app, target, legacy_requests(plan, target), None, None)
 }
 
 pub(crate) fn check_with_requests(
@@ -321,6 +325,7 @@ pub(crate) fn check_with_requests(
         hatches: reachable_hatches,
     }: LegacyRequests<'_>,
     map: Option<&contract::SourceMap>,
+    bundles: Option<&mut local::IosBundles>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
     if target == Target::Ios {
@@ -334,13 +339,13 @@ pub(crate) fn check_with_requests(
         views: has_views(plan) || !uses.is_empty(),
         reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
         notification_clicks: local::notification_clicks(plan),
+        push_wakes: local::push_messages(plan),
         notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()
     };
     if target == Target::Macos {
-        result.mac_widgets = widgets::package(app, plan, map).map_err(general)?;
         result
-            .check_widget_scheme("protocol_handlers", result.routes.keys())
+            .select_mac_handlers(app, plan, map)
             .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -370,7 +375,8 @@ pub(crate) fn check_with_requests(
                 .collect());
         }
     }
-    let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
+    let result =
+        resolve_packages(plan, app, target, result, bundles).map_err(|error| vec![error])?;
     result
         .check_widget_scheme("host.macos.urlSchemes", result.callbacks.iter())
         .map_err(general)?;
@@ -394,6 +400,8 @@ mod notifications;
 
 #[path = "local_packages.rs"]
 mod packages;
+#[path = "local_sharing.rs"]
+mod sharing;
 use packages::resolve_packages;
 
 /// The app links one defining image for shared SDK types. A package is its own
@@ -614,6 +622,16 @@ impl Packages {
             .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
     }
 
+    pub(in crate::build) fn only_call_providers(&self, plan: &Plan) -> bool {
+        self.call_transport.as_deref().is_some_and(|transport| {
+            !has_views(plan)
+                && calls(plan).all(|row| {
+                    let id = local::provider_interface(plan.str(row.package));
+                    id == local::calls::PACKAGE_ID || id == transport
+                })
+        })
+    }
+
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {
         self.providers.iter().any(|p| p.module == name)
     }
@@ -742,7 +760,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, callEvents, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -952,71 +970,6 @@ impl Packages {
         Ok(None)
     }
 
-    pub fn macos_icloud(&self, id: &str, development: bool) -> BTreeMap<String, serde_json::Value> {
-        let mut signed = BTreeMap::new();
-        for (name, container) in &self.signing_grants {
-            Entitlements::add_grant(&mut signed, name, id, container.as_deref(), development);
-        }
-        signed
-    }
-
-    pub fn refuses_dev_host(&self) -> bool {
-        self.apple_sign_in
-            || local::ICLOUD_GRANTS
-                .iter()
-                .any(|name| self.signing_grants.contains_key(*name))
-    }
-
-    /// A Mac app needs a provisioning profile for these entitlements.
-    pub fn needs_profile(&self) -> bool {
-        self.refuses_dev_host()
-            || self.passkey_domain.is_some()
-            || self
-                .declared_widgets()
-                .is_some_and(|w| w.requires_secrets())
-    }
-
-    pub fn can_reuse_host(&self) -> bool {
-        !self.providers.is_empty() && self.can_register() && !self.launches()
-    }
-
-    fn can_register(&self) -> bool {
-        !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
-            && !self.playback_level
-            // The host imports the provider for the path of a tap.
-            && !self.reminder_paths && !self.notification_shows
-            // The app links the coordinator that this module reaches.
-            && !self.has_module("ExactBackground")
-            && !self.has_module("ExactLoginItem")
-            && self.push_handlers.is_empty()
-            && self.spotlight.is_none()
-            && self.legacy.is_empty()
-            && self.legacy_root.is_none()
-    }
-
-    pub(in crate::build) fn has_swift_packages(&self) -> bool {
-        self.graph.has_packages()
-    }
-
-    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
-    /// Rust module or the `#include` of a shader can name files that neither folder has.
-    pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
-        let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
-        self.shares_compiler_work()
-            && self.graph.shaders.is_empty()
-            && self.providers.iter().all(|provider| {
-                provider.library.is_none()
-                    && inside(&provider.directory)
-                    && provider.sources.iter().all(inside)
-            })
-    }
-
-    /// SwiftPM keeps its own checkout and build directory with the app.
-    pub fn shares_compiler_work(&self) -> bool {
-        self.legacy.is_empty() && self.legacy_root.is_none() && !self.graph.has_packages()
-    }
-
     pub fn attach_development(
         &self,
         ctx: &Build<'_>,
@@ -1198,6 +1151,14 @@ impl Packages {
 
     fn emit_registration(&self, registry: &mut String, mode: Composition<'_>) {
         let installed = matches!(mode, Composition::Installed(_));
+        if installed || self.installed_abi || self.preview_database.is_some() {
+            let prepare = if self.preview_database.is_some() {
+                "preparePreviewDatabase(owner, context, type)"
+            } else {
+                ""
+            };
+            writeln!(registry, "@MainActor public func prepareRegisteredPreview(_ owner: AnyObject, _ context: ExactModuleContext, _ type: ExactModule.Type) {{ {prepare} }}").unwrap();
+        }
         let separate = mode.separate();
         if self.calls || installed {
             super::calls::registry(
@@ -1235,7 +1196,11 @@ impl Packages {
             )
             .unwrap();
             if !separate {
-                registry.push_str(LAUNCH_HOST);
+                if self.call_launch.is_empty() {
+                    registry.push_str(LAUNCH_HOST);
+                } else {
+                    writeln!(registry, "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n  let resolve = host.module\n  launchRegisteredModules(resolve)\n{}}}", self.call_launch).unwrap();
+                }
             }
         }
         if self.push_registration() {
@@ -1434,6 +1399,8 @@ impl Packages {
             }
             if mac && !mac_release {
                 sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
+            } else if self.installed_abi && ctx.sdk_name == "iphonesimulator" {
+                sdk_flags.extend(strings(&["-D", "EXACT_SIMULATOR_DEVELOPMENT"]));
             }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
@@ -1470,6 +1437,11 @@ impl Packages {
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.preview_database.is_some()
+            || self.installed_abi && ctx.sdk_name == "iphonesimulator"
+        {
+            registry.push_str("@MainActor func prepareProviderPreview(_ host: AppModuleHost, _ context: ExactModuleContext, _ type: ExactModule.Type) { prepareRegisteredPreview(host, context, type) }\n");
         }
         if self.has_module("ExactLoginItem") {
             registry.push_str(

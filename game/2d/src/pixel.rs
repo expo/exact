@@ -83,6 +83,10 @@ impl PixelState {
 }
 
 impl Kind2d for PixelState {
+    fn pixel_placement(&self) -> Option<crate::report::Placement> {
+        Some(|view, posed, source| place_one(view, posed, source))
+    }
+
     fn register(
         &mut self,
         r: &mut Registrar<'_>,

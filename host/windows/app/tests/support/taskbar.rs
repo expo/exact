@@ -15,7 +15,7 @@ use windows_core::{w, HSTRING, PCWSTR};
 pub const CLICK: u32 = NIN_SELECT;
 pub const MENU: u32 = WM_CONTEXTMENU;
 
-type Icons = Arc<Mutex<BTreeMap<u32, Icon>>>;
+type Icons = Mutex<BTreeMap<(u32, u32), Icon>>;
 
 #[derive(Clone)]
 pub struct Icon {
@@ -29,7 +29,7 @@ pub struct Icon {
 
 pub struct Taskbar {
     window: u32,
-    icons: Icons,
+    icons: Arc<Icons>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -84,7 +84,7 @@ impl Icon {
 
 impl Taskbar {
     pub fn open(desktop: &HSTRING) -> Self {
-        let icons = Icons::default();
+        let icons = Arc::new(Icons::default());
         let (shared, name) = (icons.clone(), desktop.clone());
         let (ready, opened) = mpsc::channel();
         let thread = std::thread::spawn(move || unsafe {
@@ -172,7 +172,7 @@ pub unsafe fn listed(menu: HMENU) -> Vec<String> {
 }
 
 /// A request is a signature, an action and a `NOTIFYICONDATAW` with 32-bit handles.
-unsafe fn request(icons: &Mutex<BTreeMap<u32, Icon>>, words: &[u32]) -> Option<bool> {
+fn request(icons: &Icons, words: &[u32]) -> Option<bool> {
     let &[_, action, _, owner, id, _, callback, picture, ref rest @ ..] = words else {
         return None;
     };
@@ -181,7 +181,9 @@ unsafe fn request(icons: &Mutex<BTreeMap<u32, Icon>>, words: &[u32]) -> Option<b
         .iter()
         .flat_map(|w| [*w as u16, (*w >> 16) as u16]);
     let tip: Vec<_> = tip.take_while(|c| *c != 0).collect();
-    let version = icons.get(&id).map(|icon| icon.version);
+    // Each window numbers its own icons, including a second launch of the same app.
+    let key = (owner, id);
+    let version = icons.get(&key).map(|icon| icon.version);
     let known = version.is_some();
     match NOTIFY_ICON_MESSAGE(action) {
         NIM_ADD if known => return Some(false),
@@ -194,10 +196,10 @@ unsafe fn request(icons: &Mutex<BTreeMap<u32, Icon>>, words: &[u32]) -> Option<b
                 tip: String::from_utf16_lossy(&tip),
                 version: version.unwrap_or(0),
             };
-            icons.insert(id, icon);
+            icons.insert(key, icon);
         }
-        NIM_DELETE => return Some(icons.remove(&id).is_some()),
-        NIM_SETVERSION => icons.get_mut(&id)?.version = rest[194],
+        NIM_DELETE => return Some(icons.remove(&key).is_some()),
+        NIM_SETVERSION => icons.get_mut(&key)?.version = rest[194],
         _ => return Some(false),
     }
     Some(true)
@@ -206,8 +208,7 @@ unsafe fn request(icons: &Mutex<BTreeMap<u32, Icon>>, words: &[u32]) -> Option<b
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_COPYDATA => {
-            let icons =
-                GetWindowLongPtrW(window, GWLP_USERDATA) as *const Mutex<BTreeMap<u32, Icon>>;
+            let icons = GetWindowLongPtrW(window, GWLP_USERDATA) as *const Icons;
             let data = &*(l.0 as *const COPYDATASTRUCT);
             let words = std::slice::from_raw_parts(data.lpData.cast(), data.cbData as usize / 4);
             let done = data.dwData == 1 && request(&*icons, words).unwrap_or(false);
@@ -219,4 +220,67 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         }
         _ => DefWindowProcW(window, message, w, l),
     }
+}
+
+#[test]
+fn two_windows_can_use_the_same_icon_number() {
+    let icons = Icons::default();
+    let send = |owner, action: NOTIFY_ICON_MESSAGE| {
+        let mut words = [0; 8 + 195];
+        words[1] = action.0;
+        words[3] = owner;
+        words[4] = 1;
+        words[8 + 194] = 4;
+        request(&icons, &words).unwrap_or(false)
+    };
+    assert!(send(10, NIM_ADD));
+    assert!(send(10, NIM_SETVERSION));
+    assert!(!send(11, NIM_MODIFY));
+    assert!(send(11, NIM_ADD));
+    assert!(send(11, NIM_DELETE));
+    assert!(send(10, NIM_MODIFY));
+    assert_eq!(icons.lock().unwrap()[&(10, 1)].version, 4);
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_hidden_start_with_only_a_status_item() -> windows_core::Result<()> {
+    use super::{ended, isolated, packaged, process, until, Path, Window};
+    const PAGE: &str = r#"type Page = { visibilityState: string, restores: number }
+component App:
+  resource page = exactPage() as shape Page
+  action show:
+    focus()
+  action quit:
+    close()
+  view:
+    column:
+      button "Open" -exact-menu="status" press=show
+      text `${page.visibilityState} ${page.restores}`
+      button "Quit" press=quit
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> windows_core::Result<()> {
+        assert!(isolated::private(desktop)?);
+        let taskbar = Taskbar::open(desktop);
+        let exe = program.to_str().unwrap();
+        for click in [false, true] {
+            let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+            let window = Window::found(process, pid, false)?;
+            let icon = until("the icon", || taskbar.icon());
+            window.shows("hidden 0");
+            assert!(!IsWindowVisible(window.hwnd).as_bool());
+            if click {
+                icon.send(CLICK);
+            } else {
+                ended(&process::start(desktop, exe, "")?.0)?;
+            }
+            window.wait_visible(true);
+            window.shows("visible 1");
+            window.press("Quit")?;
+            ended(&window.process)?;
+            assert!(taskbar.icon().is_none());
+        }
+        Ok(())
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }

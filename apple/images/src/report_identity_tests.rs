@@ -185,7 +185,7 @@ fn a_self_moving_inset_reports_the_layout_refusal_after_rollback() {
     main width="100%" height="100%" viewport-fit="cover" position="relative":
       button "Show" testId="show" press=show
       if visible:
-        view position="absolute" top="calc(var(--exact-safe-area-inset-top) + 8px)" width=80 height=40
+        view position="relative" top="calc(var(--exact-safe-area-inset-top) + 8px)" width=80 height=40
 "#,
     ).unwrap().encode();
     let mut host = Host::new(&plan, 1);

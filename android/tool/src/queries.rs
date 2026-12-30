@@ -11,6 +11,9 @@ pub fn select(
     standalone: bool,
     origin: bool,
 ) -> Result<Option<live::Selection>> {
+    if crate::app_code::present(app) && exact_library_build::drawing_only_module(app) {
+        return Ok(None);
+    }
     let Some(package) = manifest
         .json
         .pointer("/rust/module/package")
@@ -30,14 +33,14 @@ pub fn select(
             "Remove dataActor for rust.module.package `{package}` or export {sources} from app.ts."
         ));
     }
-    if let Some(line) = contract::data_grants(app)?.lines().next() {
-        return Err(format!(
-            "Android cannot serve `{line}` to a Rust data source. Answer {sources} from app.ts."
-        ));
+    let grants = contract::data_grants(app)?;
+    let mut selected = live::admit(app, package, origin)
+        .map_err(|why| format!("Android cannot answer {sources}. {why}"))?;
+    selected.grants = grants;
+    if selected.keeps_secrets() {
+        crate::check_secret_owner(Some(&manifest.json))?;
     }
-    live::resource_queries(app, package, plan, origin)
-        .map(Some)
-        .map_err(|why| format!("Android cannot answer {sources}. {why}"))
+    Ok(Some(selected))
 }
 
 pub(crate) fn needs_bytecode(
@@ -111,14 +114,29 @@ crate-type = ["cdylib"]
     fs::write(dir.join("Cargo.toml"), inputs.manifest()).map_err(|e| e.to_string())?;
     let names = exact_core_plan::app_sources(&plan);
     let make = exact_engine_carrier::construct(&selected.constructor);
+    let mut host = if selected.keeps_secrets() {
+        format!("exact_android::query_secrets({:?})", selected.grants)
+    } else {
+        "exact_engine_carrier::Nothing".into()
+    };
+    let (paths, binding) = if selected.keeps_files() {
+        host = format!(
+            "exact_android::query_files({:?}, folders, {host})",
+            selected.grants
+        );
+        (", folders: [String; 2]", ", folders")
+    } else {
+        ("", "")
+    };
     let link = format!(
         r#"#![allow(dead_code, non_upper_case_globals, unused_imports)]
-exact_android::register_rust_sources!({names:?}, |wake| {{
-    exact_android::query_worker(wake, |wake| {{
+exact_android::register_rust_sources!({names:?}, |wake{paths}| {{
+    exact_android::query_worker(wake, move |wake| {{
         let mut source = exact_engine_carrier::Waking::new({make}, move || wake());
-        move |name, args| source.answer(name, args)
+        let mut host = {host};
+        move |name, args, waits| source.answer_with(name, args, &mut exact_engine_carrier::While(&mut host, waits))
     }})
-}});
+}}{binding});
 "#
     );
     fs::write(dir.join("link.rs"), link).map_err(|e| e.to_string())?;
@@ -159,7 +177,7 @@ fn both_arm_targets_can_stage_the_same_data_crate() {
 }
 
 #[test]
-fn a_grant_that_android_cannot_serve_is_refused_by_name() {
+fn rust_query_grants_select_services_and_require_a_secret_owner() {
     let app = tempfile::tempdir().unwrap();
     let file = |name: &str, text: &str| {
         let path = app.path().join(name);
@@ -176,10 +194,62 @@ fn a_grant_that_android_cannot_serve_is_refused_by_name() {
     );
     file(
         "data/src/lib.rs",
-        "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n",
+        "fn grants(&self) -> &str {\n    \"fs.read app:/outside\"\n}\n",
     );
     let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
     let manifest = contract::Manifest::read(app.path()).unwrap();
     let refusal = select(app.path(), &manifest, &plan, true, false).unwrap_err();
-    assert!(refusal.contains("`secret.keep token`"), "{refusal}");
+    assert!(refusal.contains("`fs.read app:/outside`"), "{refusal}");
+
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    file(
+        "logic/Cargo.toml",
+        &format!(
+            r#"[package]
+name="keeps-logic"
+version="0.1.0"
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+keeps={{path="../data"}}
+exact-logic-abi={{path={:?}}}
+"#,
+            sdk.join("logic/abi")
+        ),
+    );
+    file(
+        "logic/src/lib.rs",
+        "exact_logic_abi::export!(keeps::Reader, keeps::Reader::default());",
+    );
+    file(
+        "data/Cargo.toml",
+        &format!(
+            r#"[package]
+name="keeps"
+version="0.1.0"
+[dependencies]
+exact-data-seam={{path={:?}}}
+"#,
+            sdk.join("data/seam")
+        ),
+    );
+    for grant in [
+        "fs.read app:/data",
+        "fs.write app:/tmp",
+        "secret.keep reader.token",
+    ] {
+        file(
+            "data/src/lib.rs",
+            &format!("fn grants(&self) -> &str {{\n    {grant:?}\n}}\n"),
+        );
+        let selected = select(app.path(), &manifest, &plan, true, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.keeps_files(), grant.starts_with("fs."));
+        assert_eq!(selected.keeps_secrets(), grant.starts_with("secret."));
+    }
+    let mut anonymous = manifest;
+    anonymous.json["app"]["id"] = serde_json::Value::Null;
+    let error = select(app.path(), &anonymous, &plan, true, false).unwrap_err();
+    assert!(error.contains("app identity"), "{error}");
 }

@@ -94,6 +94,9 @@ pub(crate) fn render_plan_plist(
     use exact_plan::BindingKind::Prop;
     use exact_schema::PropId;
     let mut menus = String::new();
+    if plan.has_restoration_state() {
+        menus.push_str("  <key>ExactRestoreWindows</key>\n  <true/>\n");
+    }
     if let Some(digest) = digest {
         let key = "ExactPlanSHA256";
         writeln!(menus, "  <key>{key}</key><string>{digest}</string>").unwrap();
@@ -243,6 +246,9 @@ fn render(
         &mut xml,
         config.transport_security.allows_local_networking,
         config.transport_security.allows_arbitrary_loads,
+        config
+            .transport_security
+            .allows_arbitrary_loads_in_web_content,
     );
     if languages.is_empty() {
         let region = config

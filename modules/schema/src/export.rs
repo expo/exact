@@ -118,16 +118,25 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
         "views": views, "publishedValues": published, "targetRefusals": refusals,
     });
     if schema.package_id == crate::local::NOTIFICATIONS {
+        let mut events = Vec::new();
         if let Some(stream) = schema.streams.iter().find(|s| s.name == "actions") {
             let crate::StreamContract::Lossless { capacity } = stream.contract else {
                 return Err("notification actions must keep every delivery".into());
             };
-            doc["events"] = json!([{
+            events.push(json!({
                 "event": crate::local::NOTIFICATION_CLICK, "slice": stream.slice,
                 "raised": "activation", "on": "root", "args": ["NotificationEvent"],
                 "hold": capacity, "grants": stream.grants,
-            }]);
+            }));
         }
+        if let Some(wake) = schema.streams.iter().find(|s| s.name == "silentPush") {
+            events.push(json!({
+                "event": crate::local::PUSH_MESSAGE, "slice": wake.slice,
+                "raised": "wake", "on": "root", "args": ["PushMessage"],
+                "hold": 1, "budget": 25_000, "grants": wake.grants,
+            }));
+        }
+        doc["events"] = json!(events);
     }
     for stream in schema.streams.iter().filter(|s| !s.args.is_empty()) {
         doc["streams"][&stream.name]["options"] = json!(fields(&stream.args)?);
@@ -221,7 +230,13 @@ pub fn type_string(ty: &TypeRef, enums: &BTreeMap<&str, &[String]>) -> Result<St
         TypeRef::Bytes { .. } => "bytes".into(),
         TypeRef::Handle { handle_kind, .. } => format!("handle<{handle_kind}>"),
         TypeRef::Option { inner } => format!("option<{}>", type_string(inner, enums)?),
-        TypeRef::List { item, .. } => format!("{}[]", type_string(item, enums)?),
+        TypeRef::List { item, max_len } => {
+            let item = type_string(item, enums)?;
+            match max_len {
+                Some(n) => format!("{item}[{n}]"),
+                None => format!("{item}[]"),
+            }
+        }
         TypeRef::Named { name } => match enums.get(name.as_str()) {
             Some(m) => format!("enum<{}>", m.join("|")),
             None => name.clone(),

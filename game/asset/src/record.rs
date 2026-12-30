@@ -127,6 +127,11 @@ impl Refused {
     pub const fn fix(self) -> &'static str {
         use Refused::*;
         match self {
+            #[cfg(debug_assertions)]
+            Version => {
+                "bake the assets again with this build's tool, and draw models with morph targets through `morphed_models` or `morphed_socket_models`"
+            }
+            #[cfg(not(debug_assertions))]
             Version => "bake the assets again with this build's tool",
             Absent => "serve every record the catalogue names beside it, or bake again",
             Bound => "raise the bytes written a frame (`layer_bound`), or use a narrower picture",
@@ -134,7 +139,7 @@ impl Refused {
                 "bake an RGBA8 fallback or a compressed variant this device supports"
             }
             AnimationRows => {
-                "set `rows` in `animated_models` or `socket_models` to at least `node_count() + joint_count()` for every model"
+                "set `rows` where `Solids` takes its models to at least `node_count() + joint_count()` for every model"
             }
             _ => "this is not a record the bake wrote; bake the assets again",
         }

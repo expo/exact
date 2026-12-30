@@ -950,6 +950,7 @@ fn main() {
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
     let mut layouts = vec![String::new(); wire_count];
+    let mut widths = vec![0u8; 256];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -966,28 +967,45 @@ fn main() {
             })
             .collect();
         layouts[op.wire_id] = ops.join(", ");
+        let operands = op
+            .operands
+            .iter()
+            .map(|o| codec_width(&parse_codec(o)))
+            .sum::<usize>();
+        widths[op.wire_id] = (1 + operands).try_into().unwrap();
     }
     for layout in layouts {
         let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
+    let _ = writeln!(w, "    pub(crate) const WIDTHS: [u8; 256] = {widths:?};");
     w.push_str(
         "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
+    #[inline(always)]
     pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
-        let op = Self::from_wire(r.u8().ok()?)?;
-        let args = match op {
+        r.consume(|bytes| {
+            Some(match *bytes.split_off_first()? {
 ",
     );
     for op in &schema.opcodes {
         let mut args = vec!["0".to_owned(); 3];
         for (i, operand) in op.operands.iter().enumerate() {
-            let bits = codec_width(&parse_codec(operand)) * 8;
-            assert!(bits != 64 || (op.name == "Number" && i == 0));
-            args[i] = format!("r.u{bits}().ok()? as u64");
+            let n = codec_width(&parse_codec(operand));
+            assert!(n != 8 || (op.name == "Number" && i == 0));
+            args[i] = format!(
+                "u{}::from_le_bytes(bytes.split_off(..{n})?.try_into().unwrap()) as u64",
+                n * 8
+            );
         }
-        let _ = writeln!(w, "            Self::{} => [{}],", op.name, args.join(", "));
+        let _ = writeln!(
+            w,
+            "                {} => (Self::{}, [{}]),",
+            op.wire_id,
+            op.name,
+            args.join(", ")
+        );
     }
-    w.push_str("        };\n        Some((op, args))\n    }\n");
+    w.push_str("                _ => return None,\n            })\n        })\n    }\n");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 
@@ -1033,6 +1051,7 @@ fn main() {
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"
             );
+            let _ = writeln!(w, "    #[inline] fn get(bytes: &[u8], i: usize) -> Option<Self> {{ Some(Self::read(bytes.as_chunks::<{width}>().0.get(i)?)) }}");
             let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{");
             let _ = writeln!(
                 w,
@@ -1192,6 +1211,31 @@ fn main() {
                 let _ = write!(
                     w,
                     " for r in self.{}.iter() {{ f(StrId(r.{}.0)); }}",
+                    t.name, fl.name
+                );
+            }
+        }
+    }
+    let _ = writeln!(w, " }}");
+    let _ = writeln!(
+        w,
+        "    /// Visit interned string ids in table fields for pool compaction."
+    );
+    let _ = write!(
+        w,
+        "    pub fn each_table_string_mut(&mut self, f: &mut dyn FnMut(&mut u32)) {{"
+    );
+    for t in &schema.tables {
+        for fl in &t.fields {
+            if matches!(parse_codec(&fl.codec), Codec::Str) {
+                let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
+                    ".to_mut()"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}.0); }}",
                     t.name, fl.name
                 );
             }

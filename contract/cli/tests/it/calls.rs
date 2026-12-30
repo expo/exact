@@ -6,6 +6,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
@@ -814,25 +815,34 @@ fn each_call_refusal_says_what_to_write() {
 
 #[test]
 fn an_action_that_grows_past_the_bound_is_refused_before_it_is_built() {
-    // Each action calls the next twice: 2^12 copies of the last, were they
-    // built.
-    let mut src = String::from("component App\n  state n = 0\n  action a12\n    n = n + 1\n");
-    for i in (0..12).rev() {
-        src += &format!("  action a{i}\n    a{}()\n    a{}()\n", i + 1, i + 1);
-    }
-    src += "  view\n    button press=a0 testId=\"go\"\n      text \"go\"\n";
-    // `a3` is the first, in declaration order, whose expansion passes the
-    // bound: it would hold 1,534 statements (`a4`'s 766, twice, and its two
-    // calls).
-    let errors =
-        contract::compile_path_source_all(std::path::Path::new("app.contract"), &src, false)
+    // Each action calls the next twice, so the first holds 2^levels copies of
+    // the last. No machine could build the 60 levels.
+    for levels in [12, 60] {
+        let mut src = format!("component App\n  state n = 0\n  action a{levels}\n    n = n + 1\n");
+        for i in (0..levels).rev() {
+            src += &format!("  action a{i}\n    a{0}()\n    a{0}()\n", i + 1);
+        }
+        src += "  view\n    button press=a0 testId=\"go\"\n      text \"go\"\n";
+        let path = std::path::Path::new("app.contract");
+        let errors = contract::compile_path_source_all(path, &src, false)
             .err()
             .unwrap();
-    let [error] = errors.as_slice() else {
-        panic!("expected one expansion refusal, got {}", errors.len());
-    };
-    assert_eq!(error.id, "syntax-call-size");
-    assert_eq!(error.message, "`a3` expands to 1534 statements. The limit is 1024. The 2 calls to `a4` add 766 each. Call `a4` from fewer places or shorten its body.");
+        let [error] = errors.as_slice() else {
+            panic!("expected one expansion refusal, got {}", errors.len());
+        };
+        assert_eq!(error.id, "syntax-call-size");
+        // The three actions before it hold 1,534, 3,070 and 6,142.
+        let (over, next) = (levels - 12, levels - 11);
+        assert_eq!(error.message, format!("`a{over}` expands to 12286 statements. With the actions before it that expand past 1024, that makes 23032. The limit is 16384. The 2 calls to `a{next}` add 6142 each. Call `a{next}` from fewer places or shorten its body."));
+    }
+
+    // No link of this chain passes the bound alone. The first 15 pass it together.
+    let links: String = (0..1100)
+        .map(|i| format!("  action a{i}\n    a{}()\n", i + 1))
+        .collect();
+    let src = format!("component App\n  state n = 0\n{links}  action a1100\n    n = 1\n  view\n    button press=a0\n      text \"go\"\n");
+    let error = contract::compile(&src).unwrap_err();
+    assert_eq!(error.message, "`a14` expands to 1087 statements. With the actions before it that expand past 1024, that makes 16410. The limit is 16384. Shorten the call chain or reduce the work in its actions.");
 }
 
 #[test]
@@ -899,8 +909,7 @@ component Viewer
     button press=swiped testId="swipe"
       text "x"
 "#;
-    let dir = std::env::temp_dir().join(format!("contract-ambiguous-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let all = contract::compile_path_all(&path, false)
@@ -939,7 +948,6 @@ component Viewer
     let all = contract::compile_path_all(&path, false)
         .map(|_| ())
         .expect_err("refused");
-    std::fs::remove_dir_all(&dir).unwrap();
     let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(
         ids, ["syntax-call-ambiguous"; 3],
@@ -1068,14 +1076,12 @@ component Trigger(run: action):
         "cannot infer the type of what `note` carries from this binding into `spare`, which calls it: bind `spare` to a handler or call it from one"
     );
     assert_eq!((e.span.line, e.span.col), (15, 23), "{e}");
-    let dir = std::env::temp_dir().join(format!("contract-capture-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, &unbound).unwrap();
     let all = contract::compile_path_all(&path, false)
         .map(|_| ())
         .expect_err("refused");
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(all.len(), 1, "{all:#?}");
 }
 

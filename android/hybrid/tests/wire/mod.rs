@@ -204,7 +204,7 @@ pub struct Mirror {
     pub leaving: Vec<(Node, String)>,
     pub entries: Vec<Entry>,
     pub reveals: Vec<[u32; 6]>,
-    /// The command and argument of each `format`, whose row names the bytes.
+    /// Each toolbar row names its text in the tail.
     pub formats: Vec<String>,
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
@@ -809,6 +809,13 @@ impl Mirror {
                 assert_eq!(node.solid >> 24, 255);
             }
         }
+        if bytes[r.at..].starts_with(b"DROP") {
+            r.take(4);
+            for _ in 0..r.u32() {
+                assert!(self.nodes.contains_key(&r.u32()));
+                assert!(!r.string().is_empty());
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
         {
@@ -952,7 +959,8 @@ impl Mirror {
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == TRANSFORM_TAIL_MAGIC
         {
             let _ = r.u32();
-            let angles = r.u8() & 2 != 0;
+            let flags = r.u8();
+            assert!(flags <= 7);
             let rems = r.u32() as usize;
             for _ in 0..rems {
                 let _ = r.u32();
@@ -961,8 +969,14 @@ impl Mirror {
             for _ in 0..upserts {
                 let _id = r.u32();
                 let _ = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32());
-                if angles {
+                if flags & 2 != 0 {
                     r.f32();
+                }
+                if flags & 4 != 0 {
+                    assert!(r.u32() <= 1);
+                    for _ in 0..8 {
+                        assert!(r.f32().is_finite());
+                    }
                 }
             }
         }
@@ -1011,7 +1025,7 @@ impl Mirror {
             for _ in 0..count {
                 self.reveals.push(std::array::from_fn(|_| r.u32()));
             }
-            for row in self.reveals.iter().filter(|row| row[1] == 7) {
+            for row in self.reveals.iter().filter(|row| (7..=11).contains(&row[1])) {
                 assert_eq!(row[2] as usize, r.at - rows);
                 let text = String::from_utf8(r.take(row[3] as usize).to_vec());
                 self.formats.push(text.unwrap());

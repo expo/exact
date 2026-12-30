@@ -508,20 +508,27 @@ impl OutOfFlow {
         } else {
             let style = tree.style(fragment.node);
             if style.contains_positioned(tree.style(self.node).position) {
-                let border = style.padding_edge_inset();
-                self.containing_block = Some(PositioningContainer {
-                    padding_box: LayoutRect {
-                        x: offset.x + border.left,
-                        y: offset.y + border.top,
-                        width: fragment.size.width - border.left - border.right,
-                        height: fragment.size.height - border.top - border.bottom,
-                    },
-                    writing: style.writing,
-                    scrolls: style.scrolls_to_low_edge(),
-                });
+                self.containing_block = Some(PositioningContainer::new(offset, fragment, style));
             }
         }
         self
+    }
+}
+
+impl PositioningContainer {
+    /// The padding box of `fragment` at `offset`.
+    pub fn new(offset: LayoutPoint, fragment: &crate::Fragment, style: &crate::BoxStyle) -> Self {
+        let border = style.padding_edge_inset();
+        Self {
+            padding_box: LayoutRect {
+                x: offset.x + border.left,
+                y: offset.y + border.top,
+                width: fragment.size.width - border.left - border.right,
+                height: fragment.size.height - border.top - border.bottom,
+            },
+            writing: style.writing,
+            scrolls: style.scrolls_to_low_edge(),
+        }
     }
 }
 

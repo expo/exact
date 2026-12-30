@@ -82,6 +82,8 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         const val TEMPLATE_PREVIEW = 1
     }
 
+    var maxMovieWidth = Int.MAX_VALUE
+    var maxAnalysisWidth = Int.MAX_VALUE
     var refusePair = false
     var onConfigure: () -> Unit = {}
     var closed = false
@@ -97,7 +99,10 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         rate = session.sessionParameters?.rate
         val next = CameraCaptureSession(this, session.outputs.map { it.surface })
         session.executor.execute {
-            if (refusePair && session.outputs.size == 2) session.callback.onConfigureFailed(next)
+            val unsupported = session.outputs.size == 3 && session.outputs.any {
+                it.surface.readerWidth > maxAnalysisWidth || it.surface.movieWidth > maxMovieWidth
+            }
+            if (unsupported || (refusePair && session.outputs.size == 2)) session.callback.onConfigureFailed(next)
             else session.callback.onConfigured(next)
         }
     }
@@ -128,7 +133,7 @@ class CameraCaptureSession(private val device: CameraDevice, private val outputs
     }
 }
 
-class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
+class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>, private val defaultRate: Range<Int>? = null) {
     class Key<T>
     companion object {
         val CONTROL_AE_TARGET_FPS_RANGE = Key<Range<Int>>()
@@ -136,6 +141,7 @@ class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
         val JPEG_ORIENTATION = Key<Int>()
     }
 
+    operator fun get(key: Key<Range<Int>>) = rate ?: defaultRate
     class Builder {
         private var rate: Range<Int>? = null
         private val targets = mutableListOf<Surface>()
@@ -143,6 +149,6 @@ class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
         fun set(key: Key<Int>, value: Int) { check(value == 0) }
         fun set(key: Key<Byte>, value: Byte) { check(value.toInt() == 100) }
         fun set(key: Key<Range<Int>>, value: Range<Int>) { rate = value }
-        fun build() = CaptureRequest(rate, targets)
+        fun build() = CaptureRequest(rate, targets, Range(30, 30))
     }
 }

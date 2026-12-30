@@ -2,6 +2,9 @@
 //! Build it once with the pinned toolchain, never on an app author's machine.
 use std::{env, path::PathBuf, process::Command};
 fn main() {
+    // SAFETY: Cargo passes its jobserver descriptors to the build script.
+    // Read them before opening files or starting threads.
+    let jobs = unsafe { jobserver::Client::from_env_ext(true) }.client.ok();
     println!("cargo:rerun-if-changed=../markdown/src");
     println!("cargo:rerun-if-changed=src/live_reader.rs");
     println!("cargo:rerun-if-changed=src/markup_tree.rs");
@@ -34,7 +37,7 @@ fn main() {
             .success(),
         "Install the workspace wasm32-unknown-unknown target"
     );
-    for (name, parts) in [
+    let readers = [
         ("reader", &["reader"][..]),
         ("mapped", &["mapped"]),
         ("editor", &["editor"]),
@@ -52,7 +55,8 @@ fn main() {
             "handles-read",
             &["editor", "atoms", "moves", "handles", "read"],
         ),
-    ] {
+    ];
+    let build = |name: &str, parts: &[&str]| {
         let mut host = compile();
         for part in parts {
             host.args(["--cfg", part]);
@@ -66,7 +70,21 @@ fn main() {
             .status()
             .expect("compile Markdown host")
             .success());
-    }
+    };
+    std::thread::scope(|scope| {
+        for (name, parts) in readers {
+            // Use the build script's own job whenever Cargo has none to spare.
+            if let Some(token) = jobs.as_ref().and_then(|j| j.try_acquire().ok().flatten()) {
+                let build = &build;
+                scope.spawn(move || {
+                    let _token = token;
+                    build(name, parts);
+                });
+            } else {
+                build(name, parts);
+            }
+        }
+    });
     // The library holds the path it was compiled in, and only the hosts above need it.
     std::fs::remove_file(library).expect("remove the intermediate library");
 }

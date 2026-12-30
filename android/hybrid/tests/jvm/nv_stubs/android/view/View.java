@@ -136,6 +136,9 @@ public class View {
     public int getLeft() { return left; }
     public int getTop() { return top; }
     public Matrix getMatrix() { return matrix; }
+    private Matrix animationMatrix;
+    public Matrix getAnimationMatrix() { return animationMatrix; }
+    public void setAnimationMatrix(Matrix value) { animationMatrix = value; }
     public boolean onFilterTouchEventForSecurity(MotionEvent ev) { return true; }
     public void setSizeForTest(int w, int h) {
         int ow = this.width;

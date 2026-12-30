@@ -70,7 +70,7 @@ fn usage() -> String {
   contract previews <file.contract>
   contract why <file.contract> <name>
   contract gallery <app> -o <dir>  (<app>: a directory or app.contract; <dir>: a build cache, never the app's tree)
-  contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
+  contract forma check <app> | eval <app> [--mode <axis>=<value>] [--json] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
 
 fn main() -> ExitCode {
@@ -496,14 +496,15 @@ fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, Str
         }
         contract::rust_with_options(&plan, &records, &options)
     } else {
-        // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
-        let advised = contract::compile_path_advised(path, false, contract_lower::Profile::Web);
+        let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
         advice(advised.surfaces.ok(), advised.clocks);
-        let (plan, _) = advised
+        let (plan, map) = advised
             .compiled
             .0
             .map_err(|mut all| all.swap_remove(0).to_string())?;
-        contract::typescript_exporting(&plan, contract::design_exports(path).as_deref(), &[])
+        map.expect("requested source map")
+            .publication_declarations(&plan, true, false)
+            .map(|decl| decl.expect("requested TypeScript declarations").text)
     }
     .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -882,8 +883,9 @@ fn check_cmd(args: &[String]) -> ExitCode {
     } else if report.ok && report.diagnostics.is_empty() {
         println!("{}: ok", report.file);
     } else {
-        for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, session.excerpt(&d.error));
+        for places in report.diagnostics.chunk_by(|a, b| a.error.same(&b.error)) {
+            let places: Vec<_> = places.iter().map(|d| &d.error).collect();
+            eprintln!("{}", session.said(&places));
         }
     }
     if report.ok {

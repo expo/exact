@@ -195,6 +195,7 @@ fn guards_reuse_fixed_and_unknown_row_subjects() {
         assert_eq!(read(), expected);
         assert!(spent.get() - first < first, "repeated row subject {id}");
     }
+    assert!(plan.facts.joined.get().is_none());
 }
 
 #[test]

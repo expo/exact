@@ -4,6 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
+use crate::components_slots;
 use crate::scroll_bounds::Parents;
 use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
@@ -298,6 +299,7 @@ impl<'a> Lowerer<'a> {
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
         owners: &[contract_syntax::Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -309,7 +311,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
-        let styled = self.styled_defs(&comp_by_name, defs, owners)?;
+        let styled = self.styled_defs(&comp_by_name, defs, owners, keyed)?;
         let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
@@ -872,6 +874,13 @@ impl<'a> Lowerer<'a> {
             let outer = std::mem::replace(&mut self.parents, parents);
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
+            let outer_radio = std::mem::take(&mut self.in_radio_row);
+            let places = {
+                let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+                components_slots::places(component, &self.file.components, &style)
+            };
+            let in_list = places.iter().any(|place| place.rows);
+            let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
@@ -882,12 +891,14 @@ impl<'a> Lowerer<'a> {
                 &mut 0,
                 scope,
                 locals,
-                parent_tag,
+                components_slots::parent(&places, parent_tag),
             );
+            self.row_depth = outer_rows;
             self.inherited_styles.pop();
             self.fills.pop();
             self.parents = outer;
             self.parent_horizontal_flex = outer_flex;
+            self.in_radio_row = outer_radio;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

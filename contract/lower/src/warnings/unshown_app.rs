@@ -5,7 +5,7 @@
 //! root. A component that is unused for another reason is not named, and neither is one of
 //! another file.
 
-use crate::lint::reached;
+use crate::lint::{reached, shown};
 use crate::LowerError;
 use contract_syntax::Node;
 use contract_types::Checked;
@@ -19,10 +19,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     if below.is_empty() || root.declared_name() == APP {
         return;
     }
-    let screens = file.routes.iter().flat_map(|routes| routes.components());
-    let screens =
-        screens.filter_map(|(name, _)| file.components.iter().position(|c| c.name == name));
-    let shown = reached(file, std::iter::once(0).chain(screens).collect());
+    let shown = shown(file);
     let own = |i: &usize| !shown[*i] && file.components[*i].span.source_id == root.span.source_id;
     let used = |name: &str| {
         (file.components.iter().flat_map(|c| Node::walk(&c.view)))

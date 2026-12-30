@@ -418,6 +418,20 @@ impl Records<'_> {
         }
     }
 
+    /// Replace a producer's shared boxes in one pass through live records.
+    pub fn set_bounds(&mut self, bounds: &[(BoundId, Vec3, Vec3)]) {
+        if bounds.is_empty() {
+            return;
+        }
+        assert!(
+            bounds
+                .iter()
+                .all(|(id, _, _)| (id.0, id.1) == (self.renderer, self.owner)),
+            "use this producer's bounds"
+        );
+        self.store.arriving_bounds(bounds);
+    }
+
     /// Replaces a shared local box, reclassifying every record that names it.
     pub fn set_bound(&mut self, id: BoundId, lo: Vec3, hi: Vec3) {
         assert_eq!(

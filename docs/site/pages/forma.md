@@ -74,7 +74,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
 | Box shadow | `box-shadow` | All but Linux and Windows |
 | Text shadow | `text-shadow` | Web |
-| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All but Windows (in transitions the host accepts) |
+| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
 | Family | A font stack, such as `"Georgia", serif` | All. On Windows, start the list with a [bundled font](styles.md#bundled-fonts), `system-ui` or `sans-serif`. |
 
@@ -86,7 +86,7 @@ iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a 
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-On iOS, macOS, Android and Linux, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. The `scale` of a child that the block names takes a number only.
+A number token can also set the `opacity` and `scale` of an `:active` block on the web, iOS, macOS, Android and Linux, and `-exact-press-opacity` on those four native hosts. The `scale` of a child that the block names takes a number only.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
@@ -100,6 +100,23 @@ A token named for a colour role replaces the role in the app, as `AccentColor` d
 For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a `box-shadow`.
 
 `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
+
+## Override a package token
+
+Use the full token name in the app's `app.forma`. For example, a package called `ui` might supply a button fill, its label and a corner radius.
+
+```forma
+forma shop
+
+theme
+  ui.primary = light-dark(#3050b0, #8090f0)
+  ui.primary-foreground = light-dark(#ffffff, #101020)  pair=ui.primary
+  ui.radius-md = 12px
+```
+
+The app replaces each whole declaration. Changing just the fill keeps the package label's contrast check. When changing the label colour too, repeat its `pair` to keep the check. Include any scheme annotation you still need. A separate hover colour keeps its own value until you change it.
+
+Remove an override to restore the package default. The installed files stay unchanged.
 
 ## Share a text field across hosts
 
@@ -312,7 +329,7 @@ For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 | Command | What it does |
 | --- | --- |
 | `contract forma check <app>` | Checks the design. |
-| `contract forma eval <app> [--mode axis=value]` | Prints each token's value, in a mode if you name one. |
+| `contract forma eval <app> [--mode axis=value] [--json]` | Prints each token's value, in a mode if you name one. `--json` prints an object for a build script. |
 | `contract forma ir <app> [-o file]` | Prints the design as JSON: axes, dials, tokens, icons and exports. |
 | `contract forma fmt <app> [--check]` | Formats `app.forma`. `--check` exits with status 1 when the file is not formatted. |
 | `contract forma gen ts\|rust\|swift\|kotlin <app> [-o dir]` | Writes token names for code in another language, in `.exact/forma/` by default. With an `exports` block, only the tokens it lists. |
@@ -321,7 +338,14 @@ For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 | `contract forma import shadcn\|tailwind <file>`, `dtcg <file or dir>`, `pen <file>`, `astryx <file>` (`[--app dir] [--prefix prefix]`) | Prints the tokens it would add as JSON, without writing the design. |
 | `contract forma serve --stdio <app dir>` | Serves the design to an editor as JSON lines on standard input and output. |
 
-`eval` prints the folded values:
+To read the tokens in a build script, run `contract forma eval . --json`. The result is an object keyed by token name. Each value has a `kind` and its `css` text. For icons, the sources `sf`, `material`, `svg` and `role` take the place of `css`. Warnings go to standard error.
+
+- Colors give light and dark `fallback` strings. For a color the design resolves without a host, `rgba` gives both sets of sRGB channels from 0 to 1, clipped to that range without rounding to bytes. For a color written as `rgb()`, `hsl()` or `hwb()`, a host draws the 8-bit value in `css`, and `rgba` has the channels before that rounding.
+- Shadows give a `fallback` string with each layer's fallback color.
+- A fixed pixel length gives its number in `px`. A type token gives `font-size`, `line-height`, `font-weight`, `font-family` and `font-style`.
+- A token that reads a dial set to `inherit` has only `kind` and the `css` text `inherit`.
+
+Without `--json`, `eval` prints the folded values:
 
 ```text
 AccentColor = light-dark(#c8102eff, #ff453aff)
@@ -343,7 +367,7 @@ exact set-style card --property padding --value 16
 exact set-token roundness --value 16px
 ```
 
-`set-style` adds or replaces a literal on the element with that test ID in `app.contract`. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
+`set-style` adds or replaces a literal on the element with that test ID, in the Contract file that declares it. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
 
 `set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range. On the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value.
 

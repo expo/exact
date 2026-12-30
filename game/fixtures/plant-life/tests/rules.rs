@@ -1,7 +1,7 @@
 //! The game's rules, each through the path a player or a HUD takes: inputs and
 //! commands in, notes, looks and saved state out.
 
-mod support;
+use crate::support;
 
 use exact_game_core::math::Vec3;
 use exact_game_core::Sim;

@@ -232,8 +232,7 @@ fn scroll_metrics_count_like_a_browser() {
 }
 
 /// A `scroll` or `scrollend` action does not change what a scroller answers, and it hears the
-/// same numbers. AppKit sends the axis that `ScrollExtent::report_axis` names instead.
-#[cfg(not(exact_host_appkit))]
+/// same numbers.
 #[test]
 fn an_observed_scroller_reports_the_way_its_content_overflows() {
     let open = |style: &str| {
@@ -408,6 +407,26 @@ fn a_range_is_read_from_the_field_that_shows_the_id() {
     for wrong in ["back", "below", "box"] {
         assert_eq!(press(&mut host, wrong), (none(), vec![]), "{wrong}");
     }
+}
+
+#[test]
+fn a_later_box_takes_the_range_of_a_field_with_its_id() {
+    let mut host = open(
+        r#"component App:
+  state seen = ""
+  action look:
+    let range = rangeFrame("sample", 0, 1)
+    seen = `${frame("sample").width} ${range.unavailable}`
+  view:
+    column:
+      input id="sample" aria-label="Earlier" value="abc" width=80
+      column id="sample" width=100 height=24
+      button "Look" press=look testId="look"
+"#,
+    );
+    host.engine
+        .read_ranges(std::rc::Rc::new(|_, _| panic!("read the field")));
+    assert_eq!(read(&mut host), "100 true");
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

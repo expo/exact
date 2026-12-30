@@ -1,11 +1,15 @@
 import UIKit
 
+@MainActor private func syncListCommands<T>(_: UIScrollView, _: T, _: UInt32) {}
+@MainActor private func resetListCommands(_: some UIView) {}
+
 @MainActor func syncListSelection(
   _ host: SessionView, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
 ) {
   guard let scene = host.snapshot else { return }
   for id in touched.union(ancestors) {
     guard let scroll = host.views[id] as? UIScrollView else { continue }
+    syncListCommands(scroll, scene, id)
     let current = selectionPan(scroll)
     guard host.accessState(id) & SceneState.boundList != 0 else {
       current?.detach(scroll)
@@ -21,6 +25,7 @@ import UIKit
 }
 
 @MainActor func resetListSelection(_ scroll: UIScrollView) {
+  resetListCommands(scroll)
   selectionPan(scroll)?.detach(scroll)
 }
 

@@ -8,10 +8,15 @@ final class MacSavedToolbar: NSToolbar {
   var defaults: [NSToolbarItem.Identifier] = []
 }
 
-func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar) -> [NSToolbarItem.Identifier]? {
+func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar, restoring: Bool)
+  -> [NSToolbarItem.Identifier]?
+{
   if let saved = bar as? MacSavedToolbar { return saved.defaults }
   guard owner.toolbar.allowsUserCustomization else { return nil }
-  return owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  var commands = owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  // A reset removes omitted items, even immovable ones. Reinstalling search loses its editor.
+  if restoring, let search = owner.searchItem { commands.append(search.itemIdentifier) }
+  return commands
 }
 
 @MainActor func macCommandItem(
@@ -46,6 +51,9 @@ private func updateCommand(
   MainActor.assumeIsolated {
     macApplyPriority(item, spec.flags)
     owner.configureAction(item, spec, spoken: spec.detail)
+    if spec.selected {
+      (item.view as? NSButton)?.action = #selector(owner.pressSelected(_:))
+    }
   }
 }
 
@@ -175,6 +183,12 @@ private final class MacPageToolbar: NSToolbar {
 }
 
 extension MacToolbarHost {
+  // AppKit toggles before dispatch. Only a change in the scene can release the button.
+  @objc fileprivate func pressSelected(_ button: NSButton) {
+    button.state = .on
+    handleItem(button)
+  }
+
   func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
     Set(toolbar.items.map(\.itemIdentifier).filter { !$0.rawValue.hasPrefix("exact.command.") })
   }

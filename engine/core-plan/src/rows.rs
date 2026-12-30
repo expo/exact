@@ -4,7 +4,46 @@ use crate::support::{self, Lower};
 use alloc::collections::BTreeMap;
 use exact_plan::Plan;
 
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+impl crate::native_tables::NativeTables {
+    /// An authored test in a UIKit scene that has no device.
+    #[cfg(any(not(exact_native), not(exact_core_product)))]
+    pub const SILENT_UIKIT_TEST: Self = {
+        let mut tables = Self::UIKIT_TEST.silent();
+        tables.preview = true;
+        tables
+    };
+
+    pub const fn silent(mut self) -> Self {
+        if self.host.is_none() {
+            self.host = Some(crate::AdmissionHost::Portable);
+        }
+        self.sequence_observer = true;
+        self
+    }
+
+    pub(super) fn sequence_metadata(&self, key: &str) -> bool {
+        self.sequence_observer
+            && (key == "table.sequences"
+                || key.starts_with("sequences.")
+                || self.preview
+                    && matches!(
+                        key,
+                        "table.sounds" | "command.share" | "command.requestMIDIAccess"
+                    ))
+    }
+}
+
 impl crate::Links {
+    /// A device-free sequence records commands and refuses those that require a device.
+    pub const fn silent_sequence(&self) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if let Some(native) = self.native {
+            return native.preview && native.sequence_observer;
+        }
+        false
+    }
+
     fn controls_support<const SELECT: u32>(
         &self,
         (kind, name): (&str, &str),
@@ -90,6 +129,10 @@ impl crate::Links {
         };
         let facts = data.host_facts.is_some();
         match row {
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            ("resource" | "completion", "exactTransport" | "exactMIDI") => {
+                facts && self.silent_sequence()
+            }
             ("resource" | "completion", "exactViewport") => data.viewport.is_some(),
             ("resource" | "completion", "exactGeometry" | "exactNativeChain") => {
                 data.geometry.is_some()

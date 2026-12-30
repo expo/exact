@@ -34,9 +34,7 @@ export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, 
   }
   const fields = new Headers(headers);
   if (fields.has('content-length')) throw new TypeError('The browser sets Content-Length');
-  const file = await storedFile(path);
-  // Databases written before Blob support hold ArrayBuffers.
-  const blob = file instanceof Blob ? file : new Blob([file]);
+  const blob = /*temporary*/__exactLogin.temporary?.(path) ?? /*temporary*/await storedFile(path);
   const stop = end === undefined ? blob.size : end;
   if (stop < start || stop > blob.size) {
     throw new RangeError(`exactBodyFrom: ${path} has ${blob.size} bytes, not the bytes from ${start} to ${stop}`);

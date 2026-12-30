@@ -636,6 +636,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("CHROME_SHEET") {
+        seeds.extend_from_slice(bar_item_seeds::SHEET_SEEDS);
+    }
     if !stdout.contains("CHROME_PRIORITY") {
         seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
     }
@@ -710,7 +713,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
-    let detach = navigation.split_once("extension SessionView:").unwrap().0;
+    let detach = &navigation[navigation.find("@MainActor func detachStack(").unwrap()
+        ..navigation.find("extension SessionView:").unwrap()];
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
@@ -1050,11 +1054,14 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = [
         "swift/GroupedLines",
+        "swift/SheetBar",
+        "swift/BarInk",
         "image-pipeline/GroupedSymbol",
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
         "panes/SidebarCount",
+        "panes/SidebarSelection",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1072,14 +1079,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "sheet",
+            "return GroupedLines.pageColour",
             "return .systemGroupedBackground",
-            "return .systemBackground",
         ),
         (
             "ground",
-            "fill = .systemGroupedBackground",
-            "fill = .systemBackground",
+            "? .systemGroupedBackground : GroupedLines.pageColour",
+            "? .systemBackground : GroupedLines.pageColour",
         ),
+        (
+            "page",
+            ": GroupedLines.pageColour",
+            ": .systemGroupedBackground",
+        ),
+        ("bar", "ground != groupedPageColour(host)", "true"),
         (
             "surface",
             "? .secondarySystemGroupedBackground : nil",
@@ -1106,10 +1119,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
         ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
-        ("site", "for site in sites { changed(site.node) }", ""),
+        (
+            "site",
+            "for site in revision.sites { changed(site.node) }",
+            "",
+        ),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
-        ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
+        ("source", "if source == id", "if false"),
+        (
+            "remount",
+            "revision.route_sources.contains(where: { $0.node == node })",
+            "false",
+        ),
+        ("ambiguous", "matches == 1", "matches > 0"),
         (
             "restore",
             "content?.isOpaque = saved.1",

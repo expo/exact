@@ -100,25 +100,39 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
+    val url = preloadCache.rewriteOrigin(r.url)
+    if (EXACT_LOCAL_CALLS && dispatchBearer(r, url, scheduleOnOwner)) return
+    sendHttp(r, url, scheduleOnOwner, r.headers, null, false)
+}
+
+internal fun ExactActivity.sendHttp(
+    r: DecodedHttpRequest,
+    url: String,
+    scheduleOnOwner: (() -> Unit) -> Unit,
+    headers: List<Pair<String, String>>,
+    receive: ((HttpReply, (HttpReply) -> Unit) -> Unit)?,
+    needsBearer: Boolean,
+) {
     val picture = SOURCE_PICTURES && r.picture
-    val preloaded = if (picture) null else preloadCache.take(r.method, r.url, r.headers, r.body)
+    val preloaded = if (picture || needsBearer) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
         HTTP_PRIORITY_NORMAL
     } else {
         HTTP_PRIORITY_HIGH
     }
+    val read = receive ?: if (SOURCE_PICTURES && picture) readPicture(r.id) else null
     httpCoordinator.dispatch(
         id = r.id,
         method = r.method,
-        url = preloadCache.rewriteOrigin(r.url),
-        headers = r.headers,
+        url = url,
+        headers = headers,
         body = r.body,
         maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
-        preload = preloaded,
+        preload = preloaded ?: if (ROOT_SETTINGS && priority == HTTP_PRIORITY_HIGH) settingsSaved() else null,
         onAfterReply = { drainOwner() },
-        read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null,
+        read = read,
     )
 }

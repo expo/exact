@@ -5,7 +5,7 @@ package exact.android
 import android.widget.EditText
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = false
-internal typealias GrowingEditText = ExactFieldHost.ExactEditText
+internal typealias GrowingEditText = MarkdownEditText
 
 internal inline val SceneNode.growsWithContent: Boolean get() = false
 

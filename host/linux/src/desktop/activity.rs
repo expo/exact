@@ -32,6 +32,7 @@ impl Render {
         entry: &Placement,
         state: &Value,
         clock: Option<Box<super::wall::Clock>>,
+        hours: Option<super::language::Hours>,
     ) -> Result<Render, String> {
         if !state.conforms(&entry.plan, entry.state) {
             return Err("wrong activity state".into());
@@ -42,6 +43,9 @@ impl Render {
             (1, "/", |engine| {
                 if let Some(c) = &clock {
                     c.boot(engine);
+                }
+                if hours.is_some() {
+                    super::language::follow(engine, hours);
                 }
             }),
             (),
@@ -174,6 +178,8 @@ pub(crate) struct Service {
     #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
     feeds: BTreeMap<String, remote::Feed>,
     revision: u64,
+    /// The clock that the person chose.
+    pub hours: Option<super::language::Hours>,
 }
 
 impl Service {
@@ -190,6 +196,7 @@ impl Service {
             #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
             feeds: BTreeMap::new(),
             revision: 0,
+            hours: None,
         }
     }
 
@@ -244,7 +251,7 @@ impl Service {
             return Err("activity is busy".into());
         }
         let clock = super::wall::Clock::new(&entry.plan)?;
-        let render = Render::new(entry, state, clock)?;
+        let render = Render::new(entry, state, clock, self.hours)?;
         let next = Active {
             entry: entry.clone(),
             state: state_json,
@@ -438,6 +445,33 @@ pub fn installed() -> Result<(), String> {
     show(local, entry, dev, ())
 }
 
+#[cfg(feature = "app-code")]
+pub fn installed_app_code<const HTTP: bool>() -> Result<(), String> {
+    let Some((bundle, dev, entry)) = super::package_for::<false>(api::Provider::Activities)? else {
+        return Ok(());
+    };
+    let local = bundle.decode(api::activity::decode_app_code)?;
+    let code = local
+        .app_code
+        .as_ref()
+        .ok_or("Missing compiled app code metadata")?;
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(api::app_code::FILE);
+    code.check(&path)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify")
+    {
+        return Ok(());
+    }
+    entry.admit(&local.plan)?;
+    let digest = code.digest_bytes()?;
+    let app_code =
+        crate::app_code::AppCode::open_file(&path, Some(digest), &local.plan, HTTP && code.http)?;
+    show(local, entry, dev, app_code)
+}
+
 #[cfg(feature = "activity-queries")]
 pub(super) fn pin(path: &std::path::Path) -> Result<(std::fs::File, std::path::PathBuf), String> {
     use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
@@ -527,7 +561,7 @@ pub(super) fn next_deadline(service: Option<&mut Service>, due: Option<f64>) -> 
     }
 }
 
-fn show(
+pub(super) fn show(
     Local {
         dev: development,
         name,
@@ -549,7 +583,7 @@ fn show(
         dev,
         activities: Some(display),
         hint_delays,
-        ..Default::default()
+        ..super::Options::of(&plan)
     };
     super::window(name, options, move |font, channels| {
         super::worker::work_session::<false, _>(

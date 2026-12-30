@@ -69,6 +69,16 @@ pub(crate) fn no_interval_progress(target: &str) -> String {
     format!("`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.")
 }
 
+pub(crate) fn no_scaled_font(target: &str) -> String {
+    if target == "terminal" {
+        return "A terminal has one text size. Omit `font-size` and its `-exact-scaled()` value."
+            .into();
+    }
+    format!(
+        r#"`{target}` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size."#
+    )
+}
+
 /// What to write for a target that cuts a line only at its end.
 pub(crate) fn no_middle_ellipsis(target: &str) -> String {
     format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
@@ -203,6 +213,14 @@ impl Scope<'_> {
             };
             for row in rows.iter() {
                 match admission(*row) {
+                    None if *row == StyleId::FontSize && says(&a.value, "-exact-scaled(") => {
+                        errors.push(refusal(
+                            "terminal-refused",
+                            no_scaled_font("terminal"),
+                            a.span,
+                        ));
+                        break;
+                    }
                     None => {
                         let instead = match row {
                             StyleId::Fit => ". A cell has one size: cut a long line off with `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`",

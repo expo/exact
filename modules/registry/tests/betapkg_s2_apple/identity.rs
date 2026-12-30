@@ -112,8 +112,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "local-auth",
         file: "ExactLocalAuth.swift",
         edits: &[(
-            "        } onCancel: {\n          contextBox.context.invalidate()\n        }\n",
-            "        } onCancel: {\n        }\n",
+            "onCancel: { contextBox.context.invalidate() }",
+            "onCancel: {}",
         )],
         message: "a cancelled prompt task outlived its cancellation",
     },

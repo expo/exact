@@ -158,6 +158,10 @@ fn apple_gestures_builds_on_static_web_with_motion_runtime() {
         html.contains(&format!("import('/{}')", name(&module))),
         "{html}"
     );
+    assert!(html.contains(&format!(
+        r#"<link rel="preload" as="fetch" href="/{}" crossorigin>"#,
+        name(&engine)
+    )));
     let source = std::fs::read_to_string(&module).unwrap();
     assert!(source.contains(&format!("URL('{}'", name(&engine))));
     for gesture in [

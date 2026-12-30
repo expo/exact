@@ -405,6 +405,24 @@ fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
     assert!(read("calls.kt").contains(press));
     assert!(!read("calls.kt").contains("writeText"));
+    assert!(!out.join("ReadImage.kt").exists());
+    let pictures = dir.path().join("paste-picture");
+    stage_package(&app.with_file_name("paste-picture"), &pictures);
+    let calls = std::fs::read_to_string(pictures.join("calls.kt")).unwrap();
+    assert!(calls.contains(&press.replace("readText", "readImage")));
+    for file in ["ReadImage.kt", "Picture.kt", "ClipboardFiles.kt"] {
+        assert!(pictures.join(file).is_file(), "{file}");
+    }
+    for file in [
+        "WritePng.kt",
+        "Sanitizer.kt",
+        "WriteImage.kt",
+        "ReadText.kt",
+    ] {
+        assert!(!pictures.join(file).exists(), "{file}");
+    }
+    let manifest = std::fs::read_to_string(pictures.join("AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("ClipboardPictures"));
     for writes in [
         "Write.kt",
         "WriteOptions.kt",
@@ -616,10 +634,10 @@ component App:
 #[test]
 fn only_an_app_that_hears_the_microphone_asks_to_record() {
     let dir = tempfile::tempdir().unwrap();
-    let stage = |name: &str, manifest: &str, body: &str| {
+    let stage = |name: &str, provider: &str, manifest: &str, body: &str| {
         let app = dir.path().join(name);
-        let module = app.join("modules/microphone");
-        for (file, text) in exact_module_schema::local::install::files("microphone").unwrap() {
+        let module = app.join("modules").join(provider);
+        for (file, text) in exact_module_schema::local::install::files(provider).unwrap() {
             let file = module.join(file);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
@@ -633,6 +651,7 @@ fn only_an_app_that_hears_the_microphone_asks_to_record() {
     };
     let hears = stage(
         "hears",
+        "microphone",
         r#","packages":["local/microphone"],"grants":["media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
         r#"use openMicrophone from "local/microphone"
 component App:
@@ -654,11 +673,34 @@ component App:
         r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
     assert!(calls.contains(prompt), "{calls}");
 
-    let silent = stage("silent", "", "component App:\n  view:\n    text \"Hi\"\n");
+    let commands = stage(
+        "commands",
+        "speech",
+        r#","packages":["local/speech"],"grants":["media.microphone","speech.recognize"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
+        include_str!("../../../../modules/schema/src/local/install/speech/commands.contract"),
+    );
+    let manifest = std::fs::read_to_string(commands.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        manifest
+            .matches("android.speech.RecognitionService")
+            .count(),
+        1
+    );
+    assert!(manifest.contains("android.permission.RECORD_AUDIO"));
+    assert!(!manifest.contains("TTS_SERVICE"));
+
+    let silent = stage(
+        "silent",
+        "microphone",
+        "",
+        "component App:\n  view:\n    text \"Hi\"\n",
+    );
     for entry in std::fs::read_dir(silent).into_iter().flatten() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
         assert!(
-            !text.contains("RECORD_AUDIO") && !text.contains("microphone"),
+            !text.contains("RECORD_AUDIO")
+                && !text.contains("microphone")
+                && !text.contains("RecognitionService"),
             "{text}"
         );
     }
@@ -782,4 +824,126 @@ component App:
     let calls = read("calls.kt");
     let prompt = r#""local/camera/requestCamera" -> setOf<String>("android.permission.CAMERA")"#;
     assert!(calls.contains(prompt), "{calls}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn widgets_and_live_activities_compile_together() {
+    use super::tools;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = root.join("apps/caltrain");
+    let plan = android_plan(&app);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    super::stage_android_native_views(&plan, &app, &out).unwrap();
+    crate::stage_widgets(&app, &plan, &out.join("widgets")).unwrap();
+    let widget = out.join("Widget.kt");
+    std::fs::write(
+        &widget,
+        r#"package exact.android
+open class ExactWidget(kind: String, slug: String)
+class WidgetConfiguration(kind: String, title: String, parameters: List<WidgetParameter>)
+class WidgetParameter(name: String, title: String, rows: List<WidgetRow>, default: String)
+class WidgetRow(value: String, title: String)
+"#,
+    )
+    .unwrap();
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let result = kotlinc()
+        .args(["-no-stdlib", "-no-reflect", "-cp"])
+        .arg(std::env::join_paths([stdlib, tools::android_jar(36, false)]).unwrap())
+        .arg("-d")
+        .arg(out.join("classes"))
+        .arg(root.join("android/hybrid/tests/jvm/live_updates/Host.kt"))
+        .arg(root.join("android/hybrid/app/src/main/java/exact/android/activities/LiveUpdate.kt"))
+        .arg(widget)
+        .arg(out.join("widgets/Declared.kt"))
+        .arg(out.join("activities/Declared.kt"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        tools::diagnostic(&result.stderr)
+    );
+}
+
+#[test]
+fn reminder_clicks_link_only_for_a_bound_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new("../../modules/packages/notifications/tests");
+    for (name, listens) in [("clicks", true), ("status", false)] {
+        let out = dir.path().join(name);
+        let app = fixtures.join(name);
+        let plan = android_plan(&app);
+        let options = plan
+            .types
+            .iter()
+            .find(|ty| plan.str(ty.name) == "scheduleLocal__options")
+            .unwrap();
+        assert_eq!(options.fields.len, 10, "the provider reads ten fields");
+        super::stage_android_native_views(&plan, &app, &out).unwrap();
+        assert_eq!(out.join("reminder-clicks").exists(), listens);
+        let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains(r#"android:name="exact.android.ReminderTap" android:targetActivity="exact.android.ExactActivity" android:exported="false""#), listens);
+    }
+}
+
+#[test]
+#[ignore = "requires Android SDK, Kotlin and Java"]
+fn reminder_clicks_through_generated_calls() {
+    super::run_generated_calls(
+        "notifications",
+        "clicks",
+        "exact.android.ReminderClicksTest",
+    );
+}
+
+#[test]
+fn only_the_private_reminder_alias_belongs_to_the_host() {
+    use crate::hybrid_verify::component_tree;
+    let alias = r#"      E: application (line=2)
+          E: activity-alias (line=3)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.ReminderTap"
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:targetActivity(0x01010202)="exact.android.ExactActivity"
+"#;
+    assert!(component_tree(alias).0.is_none());
+    assert_eq!(component_tree(alias).2, 1);
+    let metadata = alias
+        .split_once("            A: http://schemas.android.com/apk/res/android:exported")
+        .unwrap()
+        .0
+        .replace("activity-alias", "meta-data");
+    assert_eq!(component_tree(&metadata).2, 0);
+    assert_eq!(component_tree(&alias.repeat(2)).2, 2);
+    for changed in [
+        alias.replace("false", "true"),
+        alias.replace("ExactActivity", "AnotherActivity"),
+        alias.replace("ReminderTap", "AnotherAlias"),
+        format!("{alias}              E: intent-filter (line=4)\n"),
+    ] {
+        assert!(component_tree(&changed).0.is_some());
+    }
+}
+
+#[test]
+fn explicit_empty_reminder_actions_use_the_plain_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let clicks = std::path::Path::new("../../modules/packages/notifications/tests/clicks");
+    std::fs::copy(clicks.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = std::fs::read_to_string(clicks.join("app.contract")).unwrap();
+    for value in ["none", "[]"] {
+        let app = source.replace("requestPermission=true", &format!("actions={value}"));
+        assert_ne!(app, source);
+        std::fs::write(dir.path().join("app.contract"), app).unwrap();
+        let plan = android_plan(dir.path());
+        let options = plan
+            .types
+            .iter()
+            .find(|ty| plan.str(ty.name) == "scheduleLocal__options")
+            .unwrap();
+        assert_eq!(options.fields.len, 10, "{value}");
+    }
 }

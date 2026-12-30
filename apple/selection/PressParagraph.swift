@@ -16,6 +16,10 @@ final class PressParagraph: SelectableParagraph {
   }
 }
 
-@MainActor func paragraphType(_ host: SessionView, _ base: UIView.Type) -> UIView.Type {
-  PressParagraph.self
+@MainActor func paragraphType(_ host: SessionView, _ id: UInt32, _ base: UIView.Type) -> UIView.Type
+{
+  guard let scene = host.snapshot, holdsAtomControls(scene, id) else {
+    return SelectableParagraph.self
+  }
+  return PressParagraph.self
 }

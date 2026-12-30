@@ -47,6 +47,8 @@ pub fn compile_assert_plan(
         .collect();
 
     let mut l = Lowerer {
+        held: Default::default(),
+        saves_events: Default::default(),
         file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -96,6 +98,7 @@ pub fn compile_assert_plan(
         fn_budget: crate::expr::FnBudget::default(),
         svg_depth: 0,
         in_dl_group: false,
+        in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
         in_window_toolbar: false,
@@ -241,6 +244,8 @@ pub fn compile_route_pages_plan(
         .collect();
 
     let mut l = Lowerer {
+        held: Default::default(),
+        saves_events: Default::default(),
         file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -290,6 +295,7 @@ pub fn compile_route_pages_plan(
         fn_budget: crate::expr::FnBudget::default(),
         svg_depth: 0,
         in_dl_group: false,
+        in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
         in_window_toolbar: false,

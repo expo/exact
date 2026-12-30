@@ -6,6 +6,9 @@ pub(super) enum CrossLimit {
     None,
     RatioMaximum(U),
     ColumnMinimum(U),
+    /// The narrowest width of a stretched table with a height of its own. The ratio raises that
+    /// height only to what this width asks for, as in the pinned browser (LLP 1186.000 S5.2).
+    TableMinimum(U),
 }
 
 impl Item {
@@ -22,6 +25,34 @@ impl Item {
             && !self.definite_main(c)
             && wraps_as_column(s)
             && (s.min_size[1].reads_basis(calc) || s.max_size[1].reads_basis(calc))
+    }
+
+    pub(super) fn stretches_own_height(&self, s: &BoxStyle) -> bool {
+        self.stretch
+            && self.metrics.has_ratio()
+            && self.cross_size_suggestion.is_some()
+            && self.metrics.size[0].is_none()
+            && !s.min_size[1].is_intrinsic_keyword()
+            && self.table_height(s).is_some()
+    }
+
+    /// The height that the ratio gives an item measured without it, `width` wide.
+    pub(super) fn ratio_height(&self, s: &BoxStyle, width: U) -> Option<U> {
+        let m = &self.metrics;
+        let ratio = m.ratio(s, 1, width);
+        // A table's minimum is not held to its maximum later.
+        let most = m.max[1].filter(|_| s.display == Display::Table);
+        // In browsers the ratio does not raise a table's own height at the width asked for.
+        let CrossLimit::TableMinimum(narrowest) = self.cross_limit else {
+            let asked = m.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
+            let own = self.table_height(s).filter(|_| asked == Some(width));
+            return ratio.min(own.or(most).or(ratio));
+        };
+        let narrowest = m.ratio(s, 1, narrowest);
+        ratio
+            .min(self.table_height(s))
+            .filter(|_| s.automatic_content_minimum(1))
+            .max(narrowest.min(most.or(narrowest)))
     }
 
     fn width_reads_height(&self, tree: &dyn LayoutTree) -> bool {

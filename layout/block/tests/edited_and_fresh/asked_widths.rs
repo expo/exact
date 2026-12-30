@@ -476,3 +476,38 @@ fn an_edit_of_the_widest_word_shows_the_words_beside_it() {
         assert_fresh(root, &edits);
     }
 }
+
+/// Blocks as wide as their content follow the widest of the rows in them. A row stays as wide as the
+/// block while another is wider, so its own size does not tell what its content asks for.
+#[test]
+fn a_block_as_wide_as_its_content_follows_each_width_in_it() {
+    let (auto, tenth) = (LengthValue::Auto, LengthValue::Percent(0.1));
+    let inner = |width| sized(px(width), px(10.));
+    for (position, left) in [
+        (Position::Static, auto),
+        (Position::Relative, auto),
+        (Position::Relative, tenth),
+        (Position::Sticky, tenth),
+    ] {
+        for around in [flex(FlexDirection::Row), column()] {
+            let mut around = around;
+            around.align_items = AlignItems::Start;
+            let mut fitted = style(Display::Block);
+            (fitted.position, fitted.inset[3]) = (position, left);
+            let inside = [100., 60.].map(|width| row(vec![node(inner(width), vec![])]));
+            let fitted = node(fitted, inside.into());
+            let tree = node(around, vec![fitted, node(inner(20.), vec![])]);
+            let [wide, narrow] = [3, 5];
+            let edits = [
+                Edit::Style(narrow, inner(80.)),
+                Edit::Style(narrow, inner(140.)),
+                Edit::Style(wide, inner(120.)),
+                Edit::Style(narrow, inner(30.)),
+                Edit::Style(wide, inner(10.)),
+                Edit::Together([wide, narrow].map(|at| Edit::Style(at, inner(70.))).into()),
+            ];
+            assert_kept(&tree, &edits[..5]);
+            assert_fresh(tree, &edits);
+        }
+    }
+}

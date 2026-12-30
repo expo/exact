@@ -565,6 +565,18 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
         ));
         assert!(!renderer.writing());
     }
+
+    // A frame sends one of two writes, and each array tells of its own.
+    renderer.layer_bound(8);
+    renderer.write_layer("sign", 0, [0, 0, 2, 1], &[66; 8]);
+    renderer.write_layer("tile", 0, [0, 0, 1, 1], &[55; 4]);
+    let waiting = |r: &Renderer| ["sign", "tile"].map(|name| r.writing_layer(name, 0));
+    assert_eq!(waiting(&renderer), [true, true]);
+    assert!(!renderer.writing_layer("sign", 1));
+    renderer.upload();
+    assert_eq!(waiting(&renderer), [false, true]);
+    renderer.upload();
+    assert_eq!(waiting(&renderer), [false, false]);
 }
 
 #[test]
@@ -720,5 +732,103 @@ fn one_more_pixel_moves_the_whole_set_to_uploads() {
     assert_eq!(&first.bytes[first.bytes.len() - 4..], &[255; 4]);
     assert!(renderer.uploading_images());
     assert_eq!(renderer.upload().bytes, [1, 2, 3, 4]);
+    assert!(!renderer.uploading_images());
+}
+
+#[test]
+fn bounded_geometry_counts_images_and_index_padding_at_the_threshold() {
+    let exact = atlas(|r| {
+        r.texture(1, [1, 1], vec![0; 4]);
+        r.geometry(
+            &[VertexFormat::Float32],
+            vec![0; (2 << 20) - 8],
+            Some(vec![0]),
+        );
+    });
+    assert!(!exact.uploading_images());
+    let mut over = atlas(|r| {
+        r.texture(1, [1, 1], vec![0; 4]);
+        r.geometry(
+            &[VertexFormat::Float32],
+            vec![0; (2 << 20) - 4],
+            Some(vec![0]),
+        );
+    });
+    assert!(over.uploading_images());
+    assert_eq!(over.upload().bytes.len(), 2 << 20);
+    assert!(!over.uploading_images());
+}
+
+#[test]
+fn bounded_uploads_share_the_last_image_frame_across_producers() {
+    const LIMIT: usize = 2 << 20;
+    let mut renderer = atlas(|r| {
+        r.texture_rows(1, [1025, 513], |_, row| row.fill(5));
+    });
+    renderer.add(Atlas(|r| {
+        r.geometry(&[VertexFormat::Float32], vec![7; LIMIT + 4], None);
+    }));
+    let first = renderer.upload();
+    let pitch = 1025 * 4;
+    assert_eq!(first.bytes.len(), 511 * pitch);
+    assert!(!first
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::CreateBuffer(..))));
+    let mixed = renderer.upload();
+    assert_eq!(mixed.bytes.len(), LIMIT);
+    assert!(mixed.bytes[..2 * pitch].iter().all(|&b| b == 5));
+    assert!(mixed.bytes[2 * pitch..].iter().all(|&b| b == 7));
+    assert_eq!(renderer.upload().bytes, [7; 8204]);
+    assert!(!renderer.uploading_images());
+}
+
+#[test]
+fn oversized_vertices_are_refused_at_registration() {
+    const STRIDE: usize = (2 << 20) + 16;
+    let invalid: [fn(&mut Registrar<'_>); 2] = [
+        |r| {
+            r.geometry(
+                &vec![VertexFormat::Float32x4; STRIDE / 16],
+                vec![0; STRIDE],
+                None,
+            );
+        },
+        |r| {
+            r.geometry_capacity(&vec![VertexFormat::Float32x4; STRIDE / 16], 1, 1);
+        },
+    ];
+    for register in invalid {
+        let error = std::panic::catch_unwind(|| {
+            atlas(register);
+        })
+        .expect_err("accepted an oversized vertex");
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("atlas") && message.contains("2 MiB"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn bounded_images_added_after_geometry_need_no_empty_upload() {
+    const LIMIT: usize = 2 << 20;
+    let mut renderer = atlas(|r| {
+        r.geometry(&[VertexFormat::Float32], vec![7; LIMIT + 4], None);
+        r.texture(1, [1024, 1], vec![1; 4096]);
+    });
+    assert_eq!(renderer.upload().bytes.len(), LIMIT);
+    assert_eq!(renderer.upload().bytes, [7; 4]);
+    assert!(!renderer.uploading_images());
+
+    renderer.add(Atlas(|r| {
+        r.texture_rows(1, [1024, 1023], |_, row| row.fill(2));
+    }));
+    let first = renderer.upload();
+    assert_eq!(first.bytes.len(), LIMIT);
+    assert!(first.bytes[..4096].iter().all(|&b| b == 1));
+    assert!(first.bytes[4096..].iter().all(|&b| b == 2));
+    assert_eq!(renderer.upload().bytes, vec![2; LIMIT]);
     assert!(!renderer.uploading_images());
 }

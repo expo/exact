@@ -232,3 +232,35 @@ component App:
         }
     }
 }
+
+#[test]
+fn kv_storage_isolates_sessions_and_keeps_distinct_keys_on_disk() {
+    let store = local::install::files("kv-storage")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "apple/Store.swift")
+        .unwrap()
+        .1;
+    let provider =
+        provider_source("kv-storage").replace("import struct ExactModules.CallContext", "");
+    let fixture = include_str!("../../../tests/KvStorageTest.swift");
+    let (dir, program) = build_provider(fixture, &format!("{store}\n{provider}"));
+    let contents = dir.path().join("Storage.app/Contents");
+    let executable = contents.join("MacOS/Storage");
+    fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    fs::rename(program.get_program(), &executable).unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        "<plist><dict><key>CFBundleIdentifier</key><string>example.storage</string></dict></plist>",
+    )
+    .unwrap();
+    let result = Command::new(executable)
+        .env("CFFIXED_USER_HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(dir
+        .path()
+        .join("Library/Application Support/example.storage.kv")
+        .is_dir());
+}

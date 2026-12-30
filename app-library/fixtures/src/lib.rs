@@ -1,7 +1,11 @@
 //! One small app library, written in Rust here and in C in `notes.c`. Both have the same sources.
+use exact_app::__private::{
+    library, Answer, AnswerTable, Answering, App, Function, RawKept as Kept, RawTable as Table,
+    Value,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use exact_app::thread;
-use exact_app::{abi, http, Answering, App, Error, Function, Kept, Table, Value};
+use exact_app::{abi, http, Error};
 use std::{cell::Cell, ffi::c_void, rc::Rc, sync::OnceLock};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -18,7 +22,7 @@ const NOTES: &str = "https://notes.test/notes";
 /// The types of every export, in place of the digest that the build will compute.
 pub const TYPES: &str = "notes-1";
 
-pub const SOURCES: [&str; 9] = [
+pub const SOURCES: [&str; 13] = [
     "addNote",
     "putNote",
     "readNotes",
@@ -28,6 +32,10 @@ pub const SOURCES: [&str; 9] = [
     "addThenCrash",
     "signOut",
     "reading",
+    "fanOut",
+    "spawnWork",
+    "makeTable",
+    "echoTable",
 ];
 
 /// What the direct function `best` gives for a table of orders.
@@ -53,11 +61,11 @@ struct Notes {
     reading: Cell<bool>,
 }
 
-impl App for Notes {
-    fn open(after_failure: bool) -> Self {
+impl Default for Notes {
+    fn default() -> Self {
         Self {
             count: Cell::new(0),
-            after_failure,
+            after_failure: exact_app::after_failure(),
             #[cfg(not(target_arch = "wasm32"))]
             closing: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -66,26 +74,41 @@ impl App for Notes {
             reading: Cell::new(false),
         }
     }
+}
 
+impl App for Notes {
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
+        if source == "echoTable" {
+            if let ([Value::Number(across)], [table]) = (&args[..], &tables[..]) {
+                let across = *across != 0.0;
+                let held = AnswerTable::from_raw_table(*table);
+                return Box::pin(async move {
+                    if across {
+                        let _ = http::get(NOTES).send().await?;
+                    }
+                    Ok(Answer::Table(held))
+                });
+            }
+        }
         Box::pin(async move {
             match (source.as_str(), &args[..], &tables[..]) {
-                ("addNote", [Value::Text(title)], []) => add(title).await,
+                ("addNote", [Value::Text(title)], []) => add(title).await.map(Answer::Value),
                 ("putNote", [Value::Text(title), Value::Text(token)], []) => {
-                    put(title, token).await
+                    put(title, token).await.map(Answer::Value)
                 }
-                ("readNotes", [], []) => answer(http::get(NOTES).send().await?),
-                ("count", [], []) => Ok(self.count()),
-                ("sum", [Value::Number(rounds)], [table]) => {
-                    self.sum(*rounds as u32, table.keep().await?).await
-                }
+                ("readNotes", [], []) => answer(http::get(NOTES).send().await?).map(Answer::Value),
+                ("count", [], []) => Ok(Answer::Value(self.count())),
+                ("sum", [Value::Number(rounds)], [table]) => self
+                    .sum(*rounds as u32, table.keep().await?)
+                    .await
+                    .map(Answer::Value),
                 ("reading", [], []) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let reading = self.reading.load(Ordering::Relaxed);
                     #[cfg(target_arch = "wasm32")]
                     let reading = self.reading.get();
-                    Ok(Value::Bool(reading))
+                    Ok(Answer::Value(Value::Bool(reading)))
                 }
                 ("crash", [], []) => panic!("the test asked for it"),
                 ("addThenCrash", [Value::Text(title)], []) => {
@@ -94,7 +117,34 @@ impl App for Notes {
                 }
                 ("signOut", [], []) => {
                     exact_app::reopen();
-                    Ok(Value::Unit)
+                    Ok(Answer::Value(Value::Unit))
+                }
+                ("fanOut", [Value::Number(n)], []) => {
+                    let count = *n as usize;
+                    let results = exact_app::join_all((0..count).map(|_| {
+                        http::get(NOTES)
+                            .timeout(std::time::Duration::from_millis(2500))
+                            .send()
+                    }))
+                    .await;
+                    let mut ok = 0usize;
+                    for reply in results {
+                        if reply?.status == 200 {
+                            ok += 1;
+                        }
+                    }
+                    Ok(Answer::Value(Value::Number(ok as f64)))
+                }
+                ("spawnWork", [], []) => {
+                    exact_app::spawn(async {
+                        let _ = http::get("https://notes.test/bg").no_timeout().send().await;
+                    });
+                    answer(http::get("https://notes.test/fg").send().await?).map(Answer::Value)
+                }
+                ("makeTable", [Value::Number(size)], []) => {
+                    let len = *size as usize;
+                    let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+                    Ok(Answer::Table(AnswerTable::from_raw_bytes(&data)))
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
@@ -115,7 +165,8 @@ async fn add(title: &str) -> Result<Value, Error> {
         return Err(Error::code("E_EMPTY", "A title is required"));
     }
     answer(
-        http::post(NOTES, title)
+        http::post(NOTES)
+            .body(title)
             .header("Content-Type", "text/plain")
             .send()
             .await?,
@@ -239,7 +290,7 @@ fn notes_library() -> *const abi::Library {
         let function = export(abi::export::FUNCTION, "best");
         let mut exports = Vec::new();
         Value::List(sources.into_iter().chain([function]).collect()).encode(&mut exports);
-        exact_app::library::<Notes>(exports.leak(), &FUNCTIONS)
+        library::<Notes>(exports.leak(), &FUNCTIONS)
     })
 }
 

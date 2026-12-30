@@ -213,7 +213,7 @@ fn grapheme_boundary_needs_an_apple_text_limit() {
 }
 
 #[test]
-fn find_in_textarea_requires_a_macos_editor() {
+fn find_in_textarea_requires_an_apple_editor() {
     for (field, valid) in [
         ("textarea -exact-find=true", true),
         ("textarea -exact-find=false", true),
@@ -226,7 +226,7 @@ fn find_in_textarea_requires_a_macos_editor() {
                 &format!("exact check {host}"),
                 &[("app.contract", source.as_bytes())],
             );
-            if valid && host == "macos" {
+            if valid && matches!(host, "ios" | "macos") {
                 assert!(out.findings.is_empty(), "{host} {field} {:?}", out.findings);
             } else {
                 assert!(
@@ -481,4 +481,76 @@ fn select_reports_formats_on_the_web_and_linux() {
     let refused = check("windows", source).findings;
     let mut messages = refused.iter().map(|f| &f.message);
     assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
+}
+
+#[test]
+fn ios_sends_the_same_pointer_fields_to_hover_touch_and_menu_readers() {
+    let source = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.target} ${e.movementX} ${e.width} ${e.getModifierState("CapsLock")}`
+  action touch(e: PointerEvent):
+    log = e.pointerType
+  view:
+    box id="row" height=60 hover=over pointerdown=touch
+"#;
+    let forwarded = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action read(e: PointerEvent):
+    log = e.target
+  view:
+    column hover=over:
+      Pad(onTouch=read)
+      Pad(onTouch=read)
+component Pad(onTouch: action(PointerEvent)):
+  action touch(e: PointerEvent):
+    onTouch(e)
+  view:
+    column height=60 pointerdown=touch
+"#;
+    let saved = r#"component App:
+  state saved: PointerEvent? = none
+  state log = ""
+  action touch(e: PointerEvent):
+    saved = some(e)
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action show:
+    log = saved?.target ?? ""
+  view:
+    column:
+      button "Show" press=show
+      box id="row" height=60 hover=over pointerdown=touch
+"#;
+    let during_hover = saved
+        .replace("log = e.target\n  action show:\n    ", "")
+        .replace("      button \"Show\" press=show\n", "");
+    for app in [
+        forwarded.to_owned(),
+        forwarded.replace("pointerdown", "contextmenu"),
+        saved.to_owned(),
+        saved.replace("saved?.target", "saved?.pointerType"),
+        during_hover.replace("bool, e: PointerEvent", "bool, e: HoverEvent"),
+        during_hover,
+        source.to_owned(),
+        source.replace("e.pointerType", "e.target"),
+        source
+            .replace("e.pointerType", "e.target")
+            .replace("pointerdown", "contextmenu"),
+        include_str!("../../../../apple/tool/tests/gestures/touch-facts/app.contract").to_owned(),
+    ] {
+        let (report, _) = run(
+            "exact check ios",
+            &[
+                ("app.contract", app.as_bytes()),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        assert_eq!(report.exit_code, 0, "{app} {report:?}");
+    }
 }

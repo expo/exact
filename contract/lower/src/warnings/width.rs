@@ -112,6 +112,36 @@ fn resolve_attrs<'a>(attrs: &'a [Attr], styles: &StyleIndex<'a>) -> Option<Resol
     Some(ResolvedAttrs::Merged(all))
 }
 
+/// Names the style that brings every one of `rows` to the element at `span`, whose own attributes
+/// are `attrs`. One edit there repairs each element of the class. Empty when no one style does.
+pub(super) fn from_style(
+    rows: &[&Attr],
+    attrs: &[Attr],
+    span: Span,
+    styles: &StyleIndex<'_>,
+) -> String {
+    let brings = |name: &str| {
+        let written = styles.get(name).unwrap_or_default();
+        rows.iter()
+            .all(|row| written.iter().any(|a| std::ptr::eq(a, *row)))
+    };
+    let style = attrs.iter().find_map(|a| match &a.value {
+        Expr::Ident(name, _) if a.name == "class" && brings(name) => Some(name),
+        _ => None,
+    });
+    let (Some(name), Some(row)) = (style, rows.first()) else {
+        return String::new();
+    };
+    let elsewhere = match row.span.source_id == span.source_id {
+        true => "",
+        false => " of another file",
+    };
+    format!(
+        ". This comes from `style {name}`, line {}{elsewhere}",
+        row.span.line
+    )
+}
+
 /// How the containing box lays out the children the walk gives it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Parent {
@@ -396,8 +426,9 @@ impl<'a> Padding<'a, '_> {
                         "input" | "textarea" => text_field(tag, attrs),
                         tag => container(tag),
                     };
-                    if parent != Parent::Other && sized && wide(all) {
-                        flag(tag, *span, &mut self.seen, self.out);
+                    if let Some(width) = wide(all).filter(|_| parent != Parent::Other && sized) {
+                        let style = from_style(&[width], attrs, *span, self.styles);
+                        flag(tag, &style, *span, &mut self.seen, self.out);
                     }
                     let inside = (parent_of(tag, all, in_list), in_list || tag == "list");
                     self.walk(children, inside, slots);
@@ -447,17 +478,18 @@ fn drawn(rows: AttrSlice<'_>) -> bool {
     }
 }
 
-/// Whether the rows make a content-box container exactly as wide as its
+/// The `width` that makes a content-box container exactly as wide as its
 /// parent's content, with padding or a border on top. What the compiler
 /// added to an element is not the author's: only the written rows say the
 /// width and the insets.
-fn wide(rows: AttrSlice<'_>) -> bool {
+fn wide(rows: AttrSlice<'_>) -> Option<&Attr> {
+    let width = rows.find_last(|a| a.written && a.name == "width")?;
     let full = matches!(
-        rows.find_last(|a| a.written && a.name == "width"),
-        Some(Attr { value: Expr::Str(v, _), .. }) if v.trim().strip_suffix('%').and_then(|n| n.trim().parse::<f64>().ok()) == Some(100.0)
+        &width.value,
+        Expr::Str(v, _) if v.trim().strip_suffix('%').and_then(|n| n.trim().parse::<f64>().ok()) == Some(100.0)
     );
     if !full || rows.last("box-sizing").is_some() {
-        return false;
+        return None;
     }
     let flowing = match rows.last("position") {
         None => true,
@@ -469,7 +501,7 @@ fn wide(rows: AttrSlice<'_>) -> bool {
     };
     // A `box-sizing` written either way is the author's own word; a box
     // placed out of the flow is not of its parent's content.
-    flowing && shown(rows) && inset_written(rows)
+    (flowing && shown(rows) && inset_written(rows)).then_some(width)
 }
 
 /// `display="none"` shows nothing to overflow.
@@ -482,6 +514,7 @@ fn shown(rows: AttrSlice<'_>) -> bool {
 
 fn flag(
     tag: &str,
+    style: &str,
     span: Span,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
@@ -497,7 +530,7 @@ fn flag(
     };
     out.push(LowerError {
         id: "lower-width-padding",
-        message: format!("`width=\"100%\"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: {repair}"),
+        message: format!("`width=\"100%\"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: {repair}{style}"),
         span,
     });
 }
@@ -557,7 +590,9 @@ fn scaling_font(
             }
             match parse(s) {
                 Some((_, 0.0)) => Some(false),
-                Some((Unit::Rem | Unit::TextStyle(_) | Unit::Ramp(_), _)) => Some(true),
+                Some((Unit::Rem | Unit::TextStyle(_) | Unit::ScaledFont(_) | Unit::Ramp(_), _)) => {
+                    Some(true)
+                }
                 Some((Unit::Em, _)) => em,
                 _ => None,
             }

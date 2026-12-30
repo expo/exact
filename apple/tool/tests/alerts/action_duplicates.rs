@@ -112,6 +112,7 @@ final class Snapshot {
     if roots == [2] { return [2, 21, 22] }
     return roots
   }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let kind: UInt32 = id == 10 ? SceneKind.text.rawValue : (id == 15 ? SceneKind.field.rawValue : SceneKind.button.rawValue)

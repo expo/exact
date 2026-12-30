@@ -207,7 +207,7 @@ fn direct_apk_link_uses_manifest_and_ci_versions_but_play_ignores_overrides() {
     let probe = format!(
         r#"set -eu
 host_tool() {{ shift; "$tool" "$@"; }}
-all_features=0 installed=0 export_kit= pkg= app_name= app_dir=. stage=. nv_stage=. build_tools=. android_jar=android.jar
+all_features=0 installed=0 has_app_code=0 app_code_dev=0 export_kit= pkg= app_name= app_dir=. stage=. nv_stage=. build_tools=. android_jar=android.jar
 {settings}
 printf '%s:%s\n' "$pkg" "$app_name"
 {link}"#

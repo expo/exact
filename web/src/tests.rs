@@ -576,18 +576,27 @@ fn web_head_manifest_rules_agree() {
         "component App:\n  view:\n    remote-surface:\n      text \"Waiting\"\n",
     )
     .unwrap();
+    std::fs::create_dir(app.join("assets")).unwrap();
+    std::fs::write(app.join("assets/setup.js"), "").unwrap();
     for web in [
         json!({"head":[{"style":{"text":"body{}"}}]}),
         json!({"head":[{"link":{"rel":"stylesheet","href":"https://example.com/site.css"}}]}),
         json!({"head":[{"script":{"type":"application/ld+json","text":{}}}]}),
+        json!({"head":[{"script":{"type":"application/ld+json","src":"assets/setup.js"}}]}),
+        json!({"head":[{"script":{"text":"start()"}}]}),
+        json!({"head":[{"script":{"src":"https://example.com/a.js"}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"lib":"/lib.js"}}}}]}),
         json!({"csp":{}}),
     ] {
         assert!(
-            check_web(&web)
-                .iter()
-                .any(|d| d.message.contains("server-driven") && d.message.contains("Remove")),
+            check_web(&web).iter().any(|d| {
+                d.message.contains("server-driven")
+                    && d.message.contains("Remove")
+                    && d.fixes[0].title.contains("scripts from assets/ files")
+            }),
             "{web}"
         );
     }
-    assert!(check_web(&json!({"head":[{"meta":{"name":"verification"}}]})).is_empty());
+    let head = json!([{"meta":{"name":"verification"}}, {"script":{"src":"assets/setup.js"}}]);
+    assert!(check_web(&json!({"head":head})).is_empty());
 }

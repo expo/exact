@@ -1,5 +1,7 @@
 [package]
 name = "exact-vector"
+# Add new suites to tests/all.rs. Tests with a global allocator need their own process.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -18,3 +20,11 @@ tempfile = "3"
 exact-engine-api = { path = "../engine/api" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development", "shape-values"] }
 exact-scene = { path = "../scene" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "runtime_bounds"
+path = "tests/runtime_bounds.rs"

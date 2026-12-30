@@ -3,7 +3,11 @@ import UIKit
 @MainActor func groupedSheetGround(_ host: SessionView, _ id: UInt32) -> UIColor? {
   guard let site: ExactSceneSite = host.snapshot?.row(id, .site), site.grouped_edges & 32 != 0
   else { return nil }
-  return .systemGroupedBackground
+  return GroupedLines.pageColour
+}
+
+@MainActor func groupedPageColour(_: SessionView) -> UIColor {
+  GroupedLines.pageColour
 }
 
 // An inspector or sidebar can hand its ground back to the controller.
@@ -15,7 +19,9 @@ import UIKit
   if paint.background_light == 0 && paint.background_dark == 0 {
     fill = nil
   } else if site.grouped_edges & 32 != 0 {
-    fill = .systemGroupedBackground
+    fill =
+      (host.entryByNode[id]?.modal_group ?? 0) == 0
+      ? .systemGroupedBackground : GroupedLines.pageColour
   } else {
     fill = site.grouped_edges & 64 != 0 ? .secondarySystemGroupedBackground : nil
   }
@@ -25,6 +31,12 @@ import UIKit
 // The card's background and its separator path share one coordinate system.
 // Moving the scroll view or its adjusted edge never moves individual lines.
 @MainActor final class GroupedLines {
+  // A medium sheet can replace the system colour with material. Give its controller
+  // and page the same opaque pixels while following changes in their own traits.
+  static let pageColour = UIColor { traits in
+    UIColor(cgColor: UIColor.systemGroupedBackground.resolvedColor(with: traits).cgColor)
+  }
+
   let sidebars = SidebarLists()
   private(set) var shapes: [UInt32: CAShapeLayer] = [:]
 
@@ -51,7 +63,7 @@ import UIKit
   /// A border that only hides a line changes no box and no paint, so its row is in `sites` alone.
   func apply(
     _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>,
-    _ sites: some Sequence<ExactSceneSite>
+    _ revision: SceneRevision
   ) {
     var cards = Set<UInt32>()
     func changed(_ id: UInt32) {
@@ -64,8 +76,8 @@ import UIKit
     }
     for id in touched { changed(id) }
     for id in ancestors where !touched.contains(id) { changed(id) }
-    for site in sites { changed(site.node) }
-    updateSidebars(host, touched, ancestors)
+    for site in revision.sites { changed(site.node) }
+    updateSidebars(host, touched, ancestors, revision)
     draw(host, snapshot, cards)
   }
 
@@ -147,7 +159,9 @@ import UIKit
 }
 
 @inline(__always) private func sidebarCard<T: UIView>(_: T, _: UInt32) -> Bool { false }
-@inline(__always) private func updateSidebars<T: UIView>(_: T, _: Set<UInt32>, _: Set<UInt32>) {}
+@inline(__always) private func updateSidebars<T: UIView>(
+  _: T, _: Set<UInt32>, _: Set<UInt32>, _: SceneRevision
+) {}
 @inline(__always) private func groupedCell<T>(_: Snapshot, _ row: T) -> T { row }
 @inline(__always) private func readableLine<T: UIView>(
   _: T, _: Snapshot, _: UInt32, _ row: ExactSceneNode, _: Bool

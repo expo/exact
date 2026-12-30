@@ -39,7 +39,8 @@ internal fun SceneState.takeReadyImages(images: ImageStore, urls: ArrayList<Stri
 /**
  * Computes live image demand specs from [SceneState], assigning HIGH priority to nodes intersecting
  * the visible viewport (plus 40 dp edge margin) and NORMAL priority to mounted lookahead rows
- * (`LLP 1240.003` D2/S3). Skips covered and closed/hidden dialog subtrees.
+ * (`LLP 1240.003` D2/S3). The store decodes the nearest that it has room for. Skips covered and
+ * closed/hidden dialog subtrees.
  */
 internal fun syncSceneImageDemands(
     scene: SceneState,
@@ -51,11 +52,14 @@ internal fun syncSceneImageDemands(
     isDialogOpen: (Int) -> Boolean = { false },
 ) {
     if (IMAGE_EVENTS && scene.revision == 0L) return
-    // A scroll changes only which pictures come first.
-    if (images.hasAll(scene.revision)) return
+    // Within a quarter of the window a scroll hardly changes which pictures are the nearest.
+    val scrolled = scene.scrollableIds.fold(0f) { sum, id ->
+        scene.nodeById(id)?.let { sum + scene.shownScrollX(it) + scene.shownScrollY(it) } ?: sum
+    } / (vpH / 4f)
+    if (images.hasAll(scene.revision, scrolled)) return
     var all = true
     if (scene.imageNodesByUrl.isEmpty()) {
-        images.syncSceneNodes(emptyList(), -1L)
+        images.syncSceneNodes(emptyList(), -1L, scrolled)
         return
     }
     val specs = ArrayList<ImageDemandSpec>(scene.imageNodesByUrl.size)
@@ -120,21 +124,24 @@ internal fun syncSceneImageDemands(
                 boundW = vpW
                 boundH = vpH
             }
-            val visible = absX + n.width >= -40f && absX <= boundW + 40f &&
-                absY + n.height >= -40f && absY <= boundH + 40f
+            val away = maxOf(-absX - n.width, absX - boundW, maxOf(-absY - n.height, absY - boundH)) - 40f
             val spec = ImageDemandSpec(
                 url = url,
                 widthPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
                 heightPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
                 fit = if (INLINE_ATOMS && icon > 0) FIT_CONTAIN else if (IMAGE_BLUR) scene.imageFit(n, density) else n.objectFit,
-                priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
+                priority = if (away <= 0f) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
             )
+            spec.away = maxOf(away, 0f)
             // Uses of one URL are adjacent. Only measurements and events need each node.
-            if (!IMAGE_EVENTS && !IMAGE_SIZES && ids.size > 1 && spec == specs.lastOrNull()) continue
+            if (!IMAGE_EVENTS && !IMAGE_SIZES && ids.size > 1 && spec == specs.lastOrNull()) {
+                specs.last().let { it.away = minOf(it.away, spec.away) }
+                continue
+            }
             specs.add(spec)
             if (IMAGE_EVENTS && icon == 0 && !standIn) spec.captureImageNode(id)
             if (IMAGE_SIZES && measure) spec.measureId = id
         }
     }
-    images.syncSceneNodes(specs, if (all) scene.revision else -1L)
+    images.syncSceneNodes(specs, if (all) scene.revision else -1L, scrolled)
 }

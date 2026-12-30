@@ -158,14 +158,21 @@ final class ImageDiskCache: @unchecked Sendable {
 
   private func readEntry(_ url: URL) -> CachedEntry? {
     let file = entryURL(for: url.absoluteString)
-    guard let raw = try? Data(contentsOf: file),
+    // A picture can keep its encoded bytes for as long as it is shown. Mapped, they are pages of the
+    // file, which the system can read again, and not the app's own memory. That is safe because an
+    // entry never changes (a newer one takes its name), and a mapping outlives the name.
+    // `mappedIfSafe` reads a file that iOS closes while the device is locked, and one on a volume
+    // that can go away.
+    guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe),
       let entry = Self.decodeExic(raw),
       entry.meta.url == url.absoluteString
     else { return nil }
     // Touch mtime lazily (at most once per 60 s) to minimize flash writes.
-    if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-      let mtime = attrs[.modificationDate] as? Date,
-      Date().timeIntervalSince(mtime) > 60
+    var metadata = stat()
+    if lstat(file.path, &metadata) == 0,
+      Date().timeIntervalSince1970
+        - (Double(metadata.st_mtimespec.tv_sec)
+          + Double(metadata.st_mtimespec.tv_nsec) * 1e-9) > 60
     {
       io.async {
         try? FileManager.default.setAttributes(
@@ -196,13 +203,30 @@ final class ImageDiskCache: @unchecked Sendable {
     data: Data,
     nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
   ) {
-    guard !data.isEmpty, data.count <= Self.encodedLimit else { return }
-    let headers = Self.extractHeaders(response)
-    guard
-      let meta = Self.parseMeta(
-        url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
-    else { return }
+    guard let meta = metadata(url, response, data.count, nowWallMs) else { return }
     enqueueWrite(meta, data)
+  }
+
+  private func metadata(_ url: URL, _ response: HTTPURLResponse?, _ count: Int, _ now: Int64)
+    -> EntryMeta?
+  {
+    guard count > 0, count <= Self.encodedLimit else { return nil }
+    let headers = Self.extractHeaders(response)
+    return Self.parseMeta(
+      url: url.absoluteString, headers: headers, byteLen: count, nowWallMs: now)
+  }
+
+  /// Stores a picture and gives its bytes as the entry's pages, or `data` when it was not stored.
+  /// It waits for the write, so it is not for the main thread.
+  func keep(_ url: URL, response: HTTPURLResponse?, data: Data) -> Data {
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    guard let meta = metadata(url, response, data.count, now) else { return data }
+    lock.withLock { pendingWrites[meta.url, default: 0] += 1 }
+    return io.sync {
+      defer { wrote(meta.url) }
+      return writeAtomic(target: entryURL(for: meta.url), meta: meta, body: data, keep: true)
+        ?? data
+    }
   }
 
   private func enqueueWrite(_ meta: EntryMeta, _ data: Data) {
@@ -210,12 +234,16 @@ final class ImageDiskCache: @unchecked Sendable {
     pendingWrites[meta.url, default: 0] += 1
     io.async { [self] in
       writeAtomic(target: entryURL(for: meta.url), meta: meta, body: data)
-      lock.lock()
-      pendingWrites[meta.url]? -= 1
-      if pendingWrites[meta.url] == 0 { pendingWrites.removeValue(forKey: meta.url) }
-      lock.unlock()
+      wrote(meta.url)
     }
     lock.unlock()
+  }
+
+  private func wrote(_ url: String) {
+    lock.withLock {
+      pendingWrites[url]? -= 1
+      if pendingWrites[url] == 0 { pendingWrites.removeValue(forKey: url) }
+    }
   }
 
   func refreshMetadata(
@@ -265,24 +293,36 @@ final class ImageDiskCache: @unchecked Sendable {
     return (items, total)
   }
 
-  private func writeAtomic(target: URL, meta: EntryMeta, body: Data) {
+  @discardableResult
+  private func writeAtomic(target: URL, meta: EntryMeta, body: Data, keep: Bool = false) -> Data? {
+    var mapped: Data?
     let payload = Self.encodeExic(meta: meta, body: body)
-    let tmp = dir.appendingPathComponent(
-      "\(target.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp")
+    let tmp = dir.appendingPathComponent(UUID().uuidString + ".tmp", isDirectory: false)
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try payload.write(to: tmp)
+      // Map our own file before publishing it. Another session may replace it immediately.
+      if keep, let bytes = try? Data(contentsOf: tmp, options: .mappedIfSafe),
+        bytes.count == payload.count
+      {
+        mapped = bytes.suffix(body.count)
+      }
       guard rename(tmp.path, target.path) == 0 else {
         try? FileManager.default.removeItem(at: tmp)
-        return
+        return nil
       }
     } catch {
       try? FileManager.default.removeItem(at: tmp)
-      return
+      return nil
     }
 
+    charge(payload.count)
+    return mapped
+  }
+
+  private func charge(_ count: Int) {
     // Charge replacements in full until the next scan reconciles the directory.
-    bytesUntilSweep = max(0, bytesUntilSweep - Int64(payload.count))
+    bytesUntilSweep = max(0, bytesUntilSweep - Int64(count))
     guard bytesUntilSweep == 0 else { return }
     guard var (items, total) = scan() else { return }
     // Limit the gap between checks for writes by other sessions.

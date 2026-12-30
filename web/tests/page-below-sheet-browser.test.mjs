@@ -1,0 +1,448 @@
+// What a browser shows below a modal, and which columns a split keeps under one.
+import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {webPublisher} from './support/browser.mjs';
+
+const app = (rows, {home = '', note = ''} = {}) => `routes nav:
+${rows}
+    next "/next" Next
+
+component App:
+  state count = 0
+  state mode = ""
+  provide:
+    count = count
+    mode = mode
+    more = more
+    ask = ask
+    both = both
+    next = next
+    leave = leave
+  action more:
+    count = count + 1
+  action ask(value: string):
+    mode = value
+    count = count + 1
+  action both:
+    count = count + 1
+    nav = push(nav, "/note")
+  action next:
+    nav = push(nav, "/next")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
+      outlet
+
+component Home:
+  inject:
+    count: number
+    both: action
+  view:
+    column${home} position="absolute" inset=0 testId="home":
+      text \`Home \${count}\` testId="below"
+      button "Both" press=both testId="both"
+
+component Note:
+  inject:
+    count: number
+    mode: string
+    more: action
+    ask: action(string)
+    next: action
+    leave: action
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    column${note} position="absolute" inset=0 testId="note":
+      text \`Note \${count} \${mode}\` testId="above"
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button "More" press=more testId="more"
+      button "Ask" press=ask("modal") testId="ask"
+      button "Next" press=next testId="next"
+      button "Close" press=leave testId="leave"
+
+component Next:
+  inject:
+    leave: action
+    more: action
+  view:
+    column position="absolute" inset=0 testId="next-page":
+      text "Next"
+      button "Again" press=more testId="again"
+      button "Done" press=leave testId="done"
+`;
+
+let dir, browser;
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'exact-below-sheet-'));
+  browser = await suiteBrowser();
+});
+afterAll(async () => {
+  await browser?.close();
+  if (dir) rmSync(dir, {recursive: true, force: true});
+});
+
+async function open(name, source, {width = 900, flags = [], path = '/', init} = {}) {
+  const at = join(dir, name), site = join(at, 'site');
+  mkdirSync(at);
+  writeFileSync(join(at, 'app.contract'), source);
+  const id = 'com.example.below';
+  writeFileSync(join(at, 'app.json'), JSON.stringify({name, id, app: {id, name}}));
+  const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', site, ...flags], {stderr: 'pipe'});
+  const said = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  if (await build.exited !== 0) throw new Error(said.join(''));
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  if (init) await page.addInitScript(init);
+  await page.setViewportSize({width, height: 700});
+  await page.route('https://app.test/**', route => {
+    const file = new URL(route.request().url()).pathname;
+    return route.fulfill({path: join(site, /\.\w+$/.test(file) ? file : join(file, 'index.html'))});
+  });
+  await page.goto('https://app.test' + path);
+  const node = id => page.locator(`[data-testid=${id}]`);
+  return {
+    page,
+    node,
+    press: id => node(id).click(),
+    text: id => node(id).textContent(),
+    /** Two frames, in which the page has heard of a new width. */
+    settled: () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))),
+    /** The element that draws a page, its horizontal edges, and whether it shows and takes input. */
+    drawn: id => node(id).evaluate(node => {
+      const {left, right} = node.getBoundingClientRect();
+      const shows = node.checkVisibility({visibilityProperty: true}) && getComputedStyle(node).clipPath === 'none';
+      return [node.localName, left, right, shows ? 'shown' : 'hidden', node.closest('[inert]') ? 'inert' : 'live'].join(' ');
+    }),
+    async close() {
+      expect(errors).toEqual([]);
+      await page.close();
+    },
+  };
+}
+
+const home = '  home "/" Home:\n';
+const split = '  home "/" split Home width=320:\n';
+const list = {home: ' navigationSplit=320'};
+const computed = {home: ' navigationSplit=(count > 99 ? "0" : "320")'};
+
+// A release writes a style that several pages share as a class if no page is in the flow and no
+// document draws a page under another, as behind a login.
+const looks = `routes nav:
+  home "/" Home:
+    plain "/plain" modal Plain
+    sheet "/sheet" modal Sheet
+    stops "/stops" modal detents="medium large" Stops
+    asked "/asked" Asked
+    full "/full" fullscreen Full
+
+style Page:
+  background-color="light-dark(#ffd54a, #0b1418)" color="light-dark(#102030, #e0f0ff)"
+  padding=24 border-radius=5 position="absolute" inset=0
+
+component App:
+  state signedIn = false
+  action enter:
+    signedIn = true
+  view:
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
+      if signedIn:
+        outlet
+      else:
+        button "Sign in" press=enter testId="enter"
+
+component Home:
+  view:
+    column position="absolute" inset=0:
+${['plain', 'sheet', 'stops', 'asked', 'full'].map(name => `      link "${name}" href="/${name}" testId="${name}"\n`).join('')}
+${['Plain position="absolute" inset=0', 'Sheet class=Page', 'Stops class=Page', 'Asked class=Page navigationPresentation="modal"', 'Full class=Page'].map(page => `
+component ${page.split(' ')[0]}:
+  view:
+    column testId="page"${page.replace(/^\w+/, '')}:
+      text "Page"
+`).join('')}`;
+
+for (const flags of [[], ['--dev']]) {
+  const form = flags.length ? 'development' : 'release';
+  const asks = value => ({note: ` navigationPresentation=${value}`});
+
+  for (const [name, rows, pages, width] of [
+    ['a sheet', `${home}    note "/note" modal Note`],
+    ['a page that asks for a modal', `${home}    note "/note" Note`, asks('"modal"')],
+    ['a page that computes a modal', `${home}    note "/note" Note`, asks('(count > 0 ? "modal" : "")')],
+    ['a sheet in a split', `${split}    note "/note" modal Note`],
+    ['a page that asks for a modal in a split', `${split}    note "/note" Note`, asks('"modal"')],
+    ['a sheet over a list with a width', `${home}    note "/note" modal Note`, list, 1000],
+    ['a sheet over a list in a narrow window', `${home}    note "/note" modal Note`, list, 700],
+  ]) test.concurrent(`the page below ${name} stays up to date, ${form}`, async () => {
+    const at = await open(`${name}-${form}`, app(rows, pages), {flags, width});
+    // The turn that opens the modal changes the page below it too.
+    await at.press('both');
+    expect(await at.text('below')).toBe('Home 1');
+    await at.press('more');
+    expect(await at.text('above')).toBe('Note 2 ');
+    expect(await at.text('below')).toBe('Home 2');
+    expect(await at.drawn('home')).toEndWith(' shown inert');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`the page below shows its state when an open page becomes a modal, ${form}`, async () => {
+    const at = await open(`becomes-${form}`, app(`${home}    note "/note" Note`, asks('mode')), {flags});
+    await at.press('both');
+    expect(await at.drawn('home')).toEndWith(' hidden inert');
+    await at.press('ask');
+    expect(await at.drawn('home')).toEndWith(' shown inert');
+    expect(await at.text('below')).toBe('Home 2');
+    await at.close();
+  }, 60000);
+
+  for (const [name, rows, wide] of [
+    ['a stack', `${home}    note "/note" modal-on-compact Note`, ['div 0 700 shown live', 'div 0 700 hidden inert']],
+    ['a split', `${split}    note "/note" modal-on-compact Note`, ['div 320 700 shown live', 'div 0 320 shown live']],
+  ]) test.concurrent(`a compact modal in ${name} is a sheet below 600 pixels, ${form}`, async () => {
+    const at = await open(`compact-${name}-${form}`, app(rows), {flags, width: 599});
+    await at.press('both');
+    const read = async () => [await at.drawn('note'), await at.drawn('home')];
+    const sheet = ['dialog 0 599 shown live', 'div 0 599 shown inert'];
+    expect(await read()).toEqual(sheet);
+    expect(await at.page.getByRole('dialog').count()).toBe(1);
+    await at.press('more');
+    expect(await at.text('below')).toBe('Home 2');
+    await at.node('draft').fill('kept');
+    await at.node('draft').evaluate(node => { globalThis.draft = node; });
+    // The page changes with the width, and keeps its state.
+    for (const [width, expected] of [[700, wide], [599, sheet]]) {
+      await at.page.setViewportSize({width, height: 700});
+      await at.settled();
+      expect(await read()).toEqual(expected);
+      expect(await at.node('draft').inputValue()).toBe('kept');
+      expect(await at.node('draft').evaluate(node => [node === draft, node === document.activeElement])).toEqual([true, true]);
+    }
+    await at.page.keyboard.press('Escape');
+    await at.settled();
+    expect(await at.node('note').count()).toBe(0);
+    expect(await at.drawn('home')).toBe('div 0 599 shown live');
+    await at.close();
+  }, 60000);
+
+  for (const [name, rows, wide] of [['a stack', home, [0, 700]], ['a split', split, [320, 700]]])
+    test.concurrent(`a compact modal in ${name} that is one field keeps it when the width changes, ${form}`, async () => {
+      const source = app(`${rows}    note "/note" modal-on-compact Note`);
+      const at = await open(`field-${name}-${form}`, source.replace(/(    )column position="absolute" inset=0 testId="note":\n[^]*?\n\n/,
+        '$1input value=draft input=edit submit=more aria-label="Draft" testId="draft"\n\n'), {flags, width: 599});
+      await at.press('both');
+      await at.node('draft').fill('kept');
+      await at.node('draft').evaluate(node => { globalThis.draft = node; });
+      for (const width of [700, 599, 700, 599]) {
+        await at.page.setViewportSize({width, height: 700});
+        await at.settled();
+        expect(await at.node('draft').evaluate(node => ({
+          kept: node === draft, focused: node === document.activeElement, value: node.value,
+          sheet: !!node.closest('dialog:modal'), forms: document.forms.length,
+        }))).toEqual({kept: true, focused: true, value: 'kept', sheet: width < 600, forms: 1});
+      }
+      await at.node('draft').press('Enter');
+      expect(await at.text('below')).toBe('Home 2');
+      await at.close();
+    }, 60000);
+
+  for (const [name, value] of [['asks', '"push"'], ['computes', '(count >= 0 ? "push" : "")']])
+    for (const [shape, rows, pages] of [['split', split, {}], ['list', home, list]])
+      test.concurrent(`a modal route whose page ${name} push takes the detail column of a ${shape}, ${form}`, async () => {
+        const source = app(`${rows}    note "/note" modal Note`, {...pages, ...asks(value)});
+        const at = await open(`push-${name}-${shape}-${form}`, source, {flags, width: 1000});
+        await at.press('both');
+        expect(await at.drawn('note')).toBe('div 320 1000 shown live');
+        expect(await at.drawn('home')).toBe('div 0 320 shown live');
+        await at.press('more');
+        expect(await at.text('below')).toBe('Home 2');
+        await at.close();
+      }, 60000);
+
+  for (const [name, pages] of [['a route', list], ['a computed list', computed], ['a page', {...list, ...asks('"fullscreen"')}]])
+    test.concurrent(`a full screen that ${name} opens covers the list, ${form}`, async () => {
+      const rows = `${home}    note "/note" ${name === 'a page' ? '' : 'fullscreen '}Note`;
+      const at = await open(`full-${name}-${form}`, app(rows, pages), {flags, width: 1000});
+      await at.press('both');
+      expect(await at.drawn('note')).toBe('div 0 1000 shown live');
+      expect(await at.drawn('home')).toEndWith(' hidden inert');
+      // What it opens stays over the list too.
+      await at.press('next');
+      expect(await at.drawn('next-page')).toBe('div 0 1000 shown live');
+      await at.press('done');
+      await at.press('leave');
+      expect(await at.text('below')).toBe('Home 1');
+      expect(await at.drawn('home')).toEndWith(' shown live');
+      await at.close();
+    }, 60000);
+
+  for (const [name, shape] of [['a width', list], ['a computed width', computed]])
+    test.concurrent(`a sheet over a full screen leaves the list with ${name} covered, ${form}`, async () => {
+      const rows = `  home "/" Home render=build:
+    note "/note" fullscreen Note render=build:
+      next "/note/next" modal Next render=build`;
+      const source = app(rows, shape).replace('    next "/next" Next\n', '').replace('"/next"', '"/note/next"');
+      const at = await open(`stacked-${name}-${form}`, source, {flags, width: 1000});
+      await at.press('both');
+      await at.press('next');
+      expect(await at.drawn('next-page')).toStartWith('dialog ');
+      expect(await at.drawn('note')).toBe('div 0 1000 shown inert');
+      expect(await at.drawn('home')).toEndWith(' hidden inert');
+      await at.press('done');
+      await at.press('leave');
+      expect(await at.drawn('home')).toEndWith(' shown live');
+      await at.close();
+      const cold = await open(`stacked-cold-${name}-${form}`, source, {flags, width: 1000, path: '/note/next'});
+      expect(await cold.drawn('home')).toEndWith(' hidden inert');
+      await cold.close();
+    }, 60000);
+
+  test.concurrent(`a sheet over a sheet leaves the list in view, ${form}`, async () => {
+    const at = await open(`sheets-${form}`, app(`${home}    note "/note" modal Note`, list).replace('"/next" Next', '"/next" modal Next'),
+      {flags, width: 1000});
+    await at.press('both');
+    await at.press('next');
+    expect(await at.drawn('next-page')).toStartWith('dialog ');
+    expect(await at.drawn('home')).toBe('div 0 320 shown inert');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a page that a sheet pushes leaves the list in view, ${form}`, async () => {
+    const at = await open(`sheet-push-${form}`, app(`${home}    note "/note" modal Note`, list), {flags, width: 1000});
+    await at.press('both');
+    await at.press('next');
+    expect(await at.drawn('next-page')).toBe('div 320 1000 shown live');
+    expect(await at.drawn('home')).toBe('div 0 320 shown inert');
+    await at.close();
+  }, 60000);
+
+  for (const [name, rows] of [['a stack', home], ['a split', `${split}    other "/other" Next\n`]])
+    test.concurrent(`a sheet below another sheet in ${name} stays up to date, ${form}`, async () => {
+      const source = app(`${rows}    note "/note" modal Note`).replace('"/next" Next', '"/next" modal Next');
+      const at = await open(`two-${name}-${form}`, source, {flags, width: 1000});
+      await at.press('both');
+      await at.press('next');
+      await at.press('again');
+      expect(await at.drawn('note')).toEndWith(' shown inert');
+      expect(await at.text('above')).toBe('Note 2 ');
+      await at.close();
+    }, 60000);
+
+  // Only the first draw of a page that computes what it asks for tells that it covers the one below.
+  for (const [name, rows, pages, width] of [
+    ['a full screen in a split', `${split}    other "/other" Next\n    note "/note" fullscreen Note`, {}, 1000],
+    ['a page that computes no modal', `${home}    note "/note" Note`, asks('mode'), 1000],
+    ['a page that computes no modal in a narrow split', `${split}    note "/note" Note`, asks('mode'), 500],
+  ]) test.concurrent(`the page below ${name} does no work, ${form}`, async () => {
+    const at = await open(`idle-${name}-${form}`, app(rows, pages), {flags, width});
+    await at.press('both');
+    await at.press('more');
+    expect(await at.text('above')).toBe('Note 2 ');
+    expect(await at.text('below')).toBe('Home 1');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a compact modal in a zoomed window below 600 pixels covers the list at its own address, ${form}`, async () => {
+    const source = app(`${home}    note "/note" modal-on-compact Note`, computed);
+    const at = await open(`zoomed-${form}`, source, {flags, path: '/note'});
+    // Zoom can give a window a width between two whole pixels.
+    await at.page.setContent('<iframe src="https://app.test/note" style="border:0;zoom:1.25;width:599.2px;height:500px"></iframe>');
+    const frame = at.page.frameLocator('iframe');
+    await frame.locator('[data-testid=more]').evaluate(node => node.click());
+    expect(await frame.locator('[data-testid=above]').textContent()).toBe('Note 1 ');
+    expect(await frame.locator('[data-testid=home]').evaluate(node => node.checkVisibility({visibilityProperty: true}))).toBe(false);
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a page that opens in a split at its own address draws once, ${form}`, async () => {
+    const at = await open(`once-${form}`, app(`${split}    note "/note" modal-on-compact Note`), {flags, width: 599, path: '/note', init: () => {
+      const {queueMicrotask} = globalThis;
+      globalThis.queued = [];
+      globalThis.queueMicrotask = run => { queued.push(run.name); return queueMicrotask(run); };
+    }});
+    await at.settled();
+    expect(await at.page.evaluate(() => queued)).not.toContain('routeCompactChanged');
+    await at.page.setViewportSize({width: 700, height: 700});
+    await at.settled();
+    expect(await at.page.evaluate(() => queued)).toContain('routeCompactChanged');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a patch that throws as the width changes leaves a page that later widths correct, ${form}`, async () => {
+    const at = await open(`refused-${form}`, app(`${home}    note "/note" modal-on-compact Note`), {flags, width: 700});
+    await at.press('both');
+    await at.node('draft').fill('kept');
+    await at.page.evaluate(() => {
+      const {setAttribute} = Element.prototype;
+      Element.prototype.setAttribute = function(name, value) {
+        if (name === 'aria-modal') {
+          Element.prototype.setAttribute = setAttribute;
+          globalThis.refused = true;
+          throw Error('refused');
+        }
+        return setAttribute.call(this, name, value);
+      };
+    });
+    for (const [width, expected] of [[599], [700, 'div 0 700 shown live'], [599, 'dialog 0 599 shown live']]) {
+      await at.page.setViewportSize({width, height: 700});
+      await at.settled();
+      if (expected) expect(await at.drawn('note')).toBe(expected);
+      expect(await at.node('draft').inputValue()).toBe('kept');
+    }
+    expect(await at.page.evaluate(() => globalThis.refused)).toBe(true);
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`the page below a wide compact modal does no work for another route's modal, ${form}`, async () => {
+    const source = app(`${home}    note "/note" modal-on-compact Note`)
+      .replace('testId="next-page"', 'navigationPresentation="modal" testId="next-page"');
+    const at = await open(`mixed-${form}`, source, {flags});
+    await at.press('both');
+    await at.press('more');
+    expect(await at.text('above')).toBe('Note 2 ');
+    expect(await at.text('below')).toBe('Home 0');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a full screen covers the list before and after its scripts run, ${form}`, async () => {
+    const source = app(`${home}    note "/note" fullscreen Note render=build`, list);
+    const at = await open(`full-cold-${form}`, source.replace('Home:\n', 'Home render=build:\n'), {flags, width: 1000, path: '/note'});
+    expect(await at.drawn('note')).toBe('div 0 1000 shown live');
+    expect(await at.drawn('home')).toEndWith(' hidden inert');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a sheet has the look that its page declares, ${form}`, async () => {
+    const at = await open(`look-${form}`, looks, {flags});
+    const look = async name => {
+      await at.page.goto('https://app.test/');
+      await at.node('enter').click();
+      await at.node(name).click();
+      return at.node('page').evaluate(node => {
+        const {backgroundColor, color, paddingTop, borderTopLeftRadius} = getComputedStyle(node);
+        return [backgroundColor, color, paddingTop, borderTopLeftRadius].join(' ');
+      });
+    };
+    expect(await look('sheet')).toContain('24px');
+    expect(await at.node('page').evaluate(node => node.className !== '')).toBe(!flags.length);
+    for (const [colorScheme, page, declared] of [
+      ['light', 'rgb(255, 255, 255) rgb(0, 0, 0)', 'rgb(255, 213, 74) rgb(16, 32, 48) 24px 5px'],
+      ['dark', 'rgb(18, 18, 18) rgb(255, 255, 255)', 'rgb(11, 20, 24) rgb(224, 240, 255) 24px 5px'],
+    ]) {
+      await at.page.emulateMedia({colorScheme});
+      for (const [width, corner] of [[500, '12px'], [900, '32px']]) {
+        await at.page.setViewportSize({width, height: 700});
+        expect(await look('plain')).toBe(`${page} 0px ${corner}`);
+        for (const name of ['sheet', 'stops', 'asked', 'full']) expect([name, await look(name)]).toEqual([name, declared]);
+      }
+    }
+    await at.close();
+  }, 60000);
+}

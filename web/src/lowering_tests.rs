@@ -121,7 +121,7 @@ fn text_calls_leave_the_scripts_of_other_pages_alone() {
         format!("{BUILD_ROUTE}{}", count(&format!("{derive}{add}{field}"))),
     ] {
         let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-        assert!(html.contains("67108864"), "{html}");
+        assert_eq!(html.matches("67108864").count(), 1, "{html}");
     }
 }
 
@@ -139,7 +139,7 @@ fn a_derive_that_can_lengthen_text_carries_the_size_check() {
                 "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
             );
             let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-            assert_eq!(html.contains(",67108864)"), measured, "{call}: {html}");
+            assert_eq!(html.contains("limit=67108864"), measured, "{call}: {html}");
         }
     }
 }
@@ -166,7 +166,7 @@ fn only_stored_text_carries_the_size_check() {
         ("name.length.toFixed(2)", false),
     ] {
         let stored = build(&source.replace("\"b\"", call)).unwrap();
-        let check = stored.contains("=$concat(") && stored.contains(r#","",67108864);"#);
+        let check = stored.contains("=$concat(") && stored.contains(r#","");"#);
         assert_eq!(check, measured, "{call}: {stored}");
     }
 }
@@ -515,4 +515,62 @@ fn witness_reuses_a_refused_input_only_at_the_same_depth() {
         super::lower_at(&plan, other, None, 1, &mut ctx).err(),
         Some(first)
     );
+}
+
+#[test]
+fn scroll_binding_cannot_fold_a_component_argument() {
+    use exact_kernel_style::PropId;
+    let raw = contract::compile_at_tier(
+        r#"component App:
+  view:
+    column:
+      Pane(offset=10)
+      Pane(offset=20)
+component Pane(offset: number):
+  view:
+    scroll height=80 scrollTop=offset:
+      view height=200
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let binding = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap();
+    assert!(super::lower(&plan, binding.expr).is_err());
+}
+
+#[test]
+fn scroll_binding_omits_empty_offsets_and_keeps_zero() {
+    use exact_kernel_style::PropId;
+    let raw =
+        contract::compile("component App:\n  view:\n    scroll height=80 scrollTop=0\n").unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let code = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap()
+        .expr;
+    for prop in [PropId::ScrollTop, PropId::ScrollLeft] {
+        let emit = |value, kept: &str| {
+            crate::projection::props::expression_scoped(
+                &plan,
+                0,
+                prop,
+                code,
+                value,
+                "div",
+                crate::projection::nodes::HTML,
+                &Default::default(),
+                &mut Default::default(),
+                |_, _| Ok(kept.into()),
+            )
+            .unwrap()
+        };
+        assert_eq!(emit("", "wrapped()"), "...{}");
+        assert_eq!(emit("0", ""), "...{}");
+        assert_eq!(emit("0", "0"), format!("'{}':0", prop.name()));
+    }
 }

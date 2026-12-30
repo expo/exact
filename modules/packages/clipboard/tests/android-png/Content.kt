@@ -8,6 +8,7 @@ import android.os.PersistableBundle
 import java.io.File
 
 abstract class Context {
+    abstract val mainExecutor: java.util.concurrent.Executor
     abstract val applicationContext: Context
     abstract val packageName: String
     abstract val contentResolver: ContentResolver
@@ -17,7 +18,18 @@ abstract class Context {
     abstract fun <T> getSystemService(type: Class<T>): T
 }
 
-class ContentResolver
+class ContentResolver {
+    var open: () -> Picture = { error("No provider") }
+    fun openAssetFileDescriptor(uri: Uri, mode: String): Picture? {
+        check(uri.toString() == "content://other/photo.png" && mode == "r")
+        return open()
+    }
+}
+
+class Picture(private val bytes: ByteArray, val length: Long = bytes.size.toLong()) : AutoCloseable {
+    fun createInputStream() = bytes.inputStream()
+    override fun close() {}
+}
 
 class ContentValues
 
@@ -35,6 +47,7 @@ abstract class ContentProvider {
 }
 
 class ClipboardManager {
+    val primaryClip get() = clip
     var clip: ClipData? = null
     var refuses = false
 
@@ -44,14 +57,16 @@ class ClipboardManager {
     }
 }
 
-class ClipDescription {
+class ClipDescription(private val image: Boolean) {
+    fun hasMimeType(type: String) = image && type == "image/*"
     var extras: PersistableBundle? = null
 }
 
 class ClipData private constructor(private val item: Item) {
     class Item(val text: CharSequence?, val htmlText: String?, val uri: Uri?)
 
-    val description = ClipDescription()
+    val itemCount = 1
+    val description = ClipDescription(item.uri != null)
     fun getItemAt(index: Int) = listOf(item)[index]
 
     companion object {

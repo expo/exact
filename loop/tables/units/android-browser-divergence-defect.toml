@@ -6,7 +6,7 @@ unavailable_exit = 77
 
 builds = "Build the exact CLI publisher before running the cross-browser differential comparison."
 
-exclusive = ["build-directory", "browser", "bun-install"]
+exclusive = ["android-emulator", "build-directory", "browser", "bun-install"]
 
 gate = false
 # defects-android runs this unit each hour.

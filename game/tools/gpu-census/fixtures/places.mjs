@@ -35,6 +35,7 @@ export const places = {
   // Grey box: lit solids that glow, under the lit post.
   'fixtures/greybox cdylib': { greybox: 'greybox' },
   'fixtures/greybox bin:exact-game-greybox': { 'native-greybox': 'greybox' },
+  'fixtures/greybox example:platform_window': { 'native-greybox-platform': 'greybox' },
   'fixtures/greybox example:virtual_controls': { 'greybox-virtual-controls': 'greybox' },
   'guide lib': { guide: 'guide', 'native-guide': 'guide' },
   'native example:appkit_overlay_tracking': { 'native-overlay-tracking': '' },
@@ -100,8 +101,8 @@ export const unreachable = ['fixtures/greybox example:baths', 'fixtures/greybox 
 // Engine and tool packages: their examples and binaries are pages of their own checks.
 // Chronobounce and Vector Swarm bake their own bundles with their `bake_shaders` examples,
 // so they are here with the pages and the Linux host that run them.
-export const engine = ['../android/shell', '../apple/world', '../apps/surface-meter', '../apps/surface-terminal', 'fixtures/chronobounce', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
-  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
+export const engine = ['../android/shell', '../apple/world', '../apps/surface-meter', '../apps/surface-terminal', 'fixtures/chronobounce', 'fixtures/model-preview', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
+  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'glb', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
   'mesh', 'mesh-gen', 'mount', 'music', 'native/pictures', 'os-text', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
   'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sky', 'sound', 'spatial',
   'steer', 'store', 'surface', 'surface/linux', 'terrain', 'tiles', 'tools/gpu-census', 'trials/linux', 'web/pictures', 'web/sound', 'web/store'];

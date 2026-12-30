@@ -1,5 +1,6 @@
 //! Test fixture exercising SDK edge cases on wasm32 (mirrors `Careless` & `Waiting` in `library.rs`).
-use exact_app::{abi, http, Answering, App, Error, Table, Value};
+use exact_app::__private::{library, Answer, Answering, App, RawTable as Table, Value};
+use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
     future::{poll_fn, Future},
@@ -25,14 +26,10 @@ struct Careless {
 }
 
 impl App for Careless {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
-            let number = |n: usize| Ok(Value::Number(n as f64));
+            let number = |n: usize| Ok(Answer::Value(Value::Number(n as f64)));
             match source.as_str() {
                 "keep twice" => {
                     let (one, two) = (tables[0].keep(), tables[0].keep());
@@ -73,16 +70,20 @@ impl App for Careless {
                     .await;
                     number(0)
                 }
-                "large" => Ok(Value::Text("x".repeat(abi::limit::BYTES))),
+                "large" => Ok(Answer::Value(Value::Text(
+                    "x".repeat(abi::wasm_limit::BYTES),
+                ))),
                 "large post" => {
-                    let body = vec![0; abi::limit::BYTES];
-                    let sent = http::post("https://notes.test/", body).send().await;
+                    let body = vec![0; abi::wasm_limit::BYTES];
+                    let sent = http::post("https://notes.test/").body(body).send().await;
                     number(usize::from(sent.is_err()))
                 }
                 "lend" => {
                     let mut reply: Answering = Box::pin(async {
                         let reply = http::get("https://notes.test/").send().await;
-                        reply.map(|_| Value::Unit)
+                        reply
+                            .map(|_| Answer::Value(Value::Unit))
+                            .map_err(Into::into)
                     });
                     poll_fn(|context| Poll::Ready(reply.as_mut().poll(context).is_ready())).await;
                     *self.lent.borrow_mut() = Some(reply);
@@ -127,7 +128,7 @@ impl App for Careless {
                         reply.as_mut().poll(context)
                     })
                     .await?;
-                    Ok(Value::Unit)
+                    Ok(Answer::Value(Value::Unit))
                 }
                 "polls" => {
                     let count = self.polls.replace(0);
@@ -177,15 +178,16 @@ impl App for Careless {
                         offset_of!(abi::Library, turn),
                         offset_of!(abi::Library, release),
                         offset_of!(abi::Library, close),
-                        abi::limit::RECORDS,
-                        abi::limit::BYTES,
+                        offset_of!(abi::Library, drop_view),
+                        abi::wasm_limit::RECORDS,
+                        abi::wasm_limit::BYTES,
                     ];
-                    Ok(Value::List(
+                    Ok(Answer::Value(Value::List(
                         values
                             .into_iter()
                             .map(|n| Value::Number(n as f64))
                             .collect(),
-                    ))
+                    )))
                 }
                 "hold" => {
                     self.table.set(Some(tables[0]));
@@ -211,12 +213,12 @@ impl App for Careless {
                         .into_iter()
                         .map(|(k, v)| Value::List(vec![Value::Text(k), Value::Text(v)]))
                         .collect();
-                    Ok(Value::Record(vec![
+                    Ok(Answer::Value(Value::Record(vec![
                         Value::Number(f64::from(reply.status)),
                         Value::Text(body),
                         Value::Text(etag),
                         Value::List(headers),
-                    ]))
+                    ])))
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
@@ -238,7 +240,7 @@ fn careless_library() -> *const abi::Library {
     LIBRARY.get_or_init(|| {
         let mut exports = Vec::new();
         Value::List(Vec::new()).encode(&mut exports);
-        exact_app::library::<Careless>(exports.leak(), &[])
+        library::<Careless>(exports.leak(), &[])
     })
 }
 
