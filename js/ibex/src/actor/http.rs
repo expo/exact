@@ -1,13 +1,18 @@
 //! An actor owns its outstanding exchanges. Only owned bytes leave its worker.
 use super::{ActorInstance, IbexActorRuntime};
-use crate::capsec::{http_headroom, http_options, http_response_js, js_str, wrap_frozen_binding};
-use crate::capsec_carriers::{
-    AdmittedResponse, CarrierError, Destination, ExactHttpCarrier, HttpCalls, HttpResponse,
+use crate::capsec::{
+    carrier_error_js, http_headroom, http_options, http_response_js, js_str, wrap_frozen_binding,
+};
+use crate::download;
+use crate::upload;
+use crate::{CapSecResolver, IbexAppCarrier, IbexEngine};
+use exact_service_authority::CapSecSession;
+use exact_service_http::download::Written;
+use exact_service_http::upload::{Progress, RequestBody};
+use exact_service_http::{
+    reply_too_large, AdmittedResponse, CarrierError, ExactHttpCarrier, HttpCalls, HttpResponse,
     HttpTransport,
 };
-use crate::download::{self, Written};
-use crate::upload::{self, Progress, RequestBody};
-use crate::{CapSecResolver, IbexAppCarrier, IbexEngine};
 use ibex_bc::CapManifest;
 use ibex_value::Value;
 use ibex_vm::modules_rt::CapabilityResolver;
@@ -150,14 +155,14 @@ impl Exchanges {
                 self.out.remove(&number);
                 match reply.and_then(|(response, written)| Ok((fitting(vm, response)?, written))) {
                     Ok((response, written)) => http_response_js(vm, response, written),
-                    Err(error) => Err(error.into_js_error(vm)),
+                    Err(error) => Err(carrier_error_js(vm, error)),
                 }
             }
             Event::Head(head, pull, owner) => {
                 self.next_id += 1;
                 let id = self.next_id;
                 let result = fitting(vm, head)
-                    .map_err(|e| e.into_js_error(vm))
+                    .map_err(|e| carrier_error_js(vm, e))
                     .and_then(|head| http_response_js(vm, head, None));
                 if let Ok(key) = result {
                     vm.roots.handles[self.roots.unwrap() + LIMIT + number] = key;
@@ -185,7 +190,7 @@ impl Exchanges {
                 let value = match chunk {
                     Ok(bytes) if bytes.is_empty() => Ok(Value::UNDEFINED),
                     Ok(bytes) => room(vm, bytes.len())
-                        .map_err(|e| e.into_js_error(vm))
+                        .map_err(|e| carrier_error_js(vm, e))
                         .and_then(|()| {
                             ibex_vm::typed_array::alloc_array_buffer_from_box(
                                 vm,
@@ -194,7 +199,7 @@ impl Exchanges {
                             .map(Value::from_object)
                             .map_err(|_| vm.make_range_error("out of memory"))
                         }),
-                    Err(error) => Err(error.into_js_error(vm)),
+                    Err(error) => Err(carrier_error_js(vm, error)),
                 };
                 if !matches!(value, Ok(v) if v.is_object()) {
                     self.close(vm, id);
@@ -232,9 +237,9 @@ fn room(vm: &mut Vm, size: usize) -> Result<(), CarrierError> {
     if size > http_headroom(vm) {
         let _ = vm.collect_major();
     }
-    if size > http_headroom(vm) {
-        let why = "response exceeds VM heap headroom".into();
-        return Err(CarrierError::HeapBudgetExceeded(why));
+    let limit = http_headroom(vm);
+    if size > limit {
+        return Err(CarrierError::HeapBudgetExceeded(reply_too_large(limit)));
     }
     Ok(())
 }
@@ -242,7 +247,7 @@ fn room(vm: &mut Vm, size: usize) -> Result<(), CarrierError> {
 #[derive(Clone)]
 struct Resolver {
     policy: CapSecResolver,
-    session: crate::CapSecSession,
+    session: CapSecSession,
     replies: Result<download::Read, &'static str>,
     exchanges: Arc<Mutex<Exchanges>>,
 }
@@ -328,15 +333,9 @@ impl CapabilityResolver for Resolver {
                                 why.into(),
                             ))));
                         };
-                        let response = match http.response(
-                            &package,
-                            &url,
-                            &method,
-                            headers,
-                            body,
-                            limit,
-                            Destination::Reader,
-                        ) {
+                        let response = match http
+                            .fetch_stream(&package, &url, &method, headers, body, limit)
+                        {
                             Ok(response) => response,
                             Err(e) => return post(Event::Complete(Err(e))),
                         };
