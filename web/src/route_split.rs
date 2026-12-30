@@ -6,6 +6,9 @@ use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot, SsrNode
 use exact_kernel_style::PropId;
 use exact_plan::{Items, RouteSplitsRow, Value};
 
+#[path = "route_split_storage.rs"]
+mod storage;
+
 const SPLIT_MINIMUM_PX: u16 = 900;
 
 pub(crate) fn pane(plan: &Plan, site: usize) -> bool {
@@ -1542,29 +1545,6 @@ pub(crate) fn stack_root(node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool 
         })
 }
 
-fn fnv1a64_hex(seed: &str) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in seed.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    format!("{h:016x}")
-}
-
-fn pane_app_hash(plan: &Plan, app_id: Option<&str>) -> String {
-    if let Some(id) = app_id.filter(|s| !s.is_empty()) {
-        return fnv1a64_hex(id);
-    }
-    let mut sig = String::new();
-    for r in &plan.routes {
-        sig.push_str(plan.str(r.name));
-        sig.push(':');
-        sig.push_str(plan.str(r.pattern));
-        sig.push(';');
-    }
-    fnv1a64_hex(&sig)
-}
-
 pub(crate) fn runtime_for(
     plan: &Plan,
     development: bool,
@@ -1603,7 +1583,7 @@ pub(crate) fn runtime_for(
         if resizable {
             js.push_str(&format!(
                 ",routeSplitKeyPrefix='exact:pane:{}:'",
-                pane_app_hash(plan, app_id)
+                storage::app_key(plan, app_id)
             ));
         }
         js.push(';');

@@ -192,12 +192,14 @@ pub(crate) fn ranges(plan: &Plan) -> bool {
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    ranges(plan)
-        && plan
-            .regions
-            .iter()
-            .enumerate()
-            .any(|(id, _)| retained_region(plan, id))
+    // A single list can switch to a text range when the view becomes flat.
+    if plan.regions.len() == 1 {
+        return retained(plan, 0);
+    }
+    *plan
+        .facts
+        .viewport_lists
+        .get_or_init(|| ranges(plan) && (0..plan.regions.len()).any(|id| retained_region(plan, id)))
 }
 fn retained_region(plan: &Plan, id: usize) -> bool {
     plan.regions[id].kind == RegionKind::Each

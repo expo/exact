@@ -192,9 +192,14 @@ impl Answer {
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
         self.complete(value.map_err(|message| {
-            // The word that the other hosts give for it (LLP 1172.008.003 D4).
-            let denied = message.starts_with("PermissionDenied: ");
-            let code = denied.then(|| "PermissionDenied".to_owned());
+            // The words that the other hosts give for it (LLP 1172.008.003 D4). A message such as
+            // `INVALID_IMAGE` is its own code.
+            let named =
+                !message.is_empty() && message.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+            let code = match message.starts_with("PermissionDenied: ") {
+                true => Some("PermissionDenied".to_owned()),
+                false => named.then(|| message.clone()),
+            };
             CallFailure::with_source_code(kind, message, code)
         }));
     }

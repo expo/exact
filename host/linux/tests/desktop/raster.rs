@@ -919,6 +919,37 @@ fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
     assert_eq!(image.dimensions(), (64., 128.));
 }
 
+#[cfg(feature = "clipboard-paste")]
+#[test]
+fn a_pasted_picture_shows_in_its_own_window() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut png = Vec::new();
+    let mut writer = png::Encoder::new(&mut png, 2, 1).write_header().unwrap();
+    writer.write_image_data(&[0, 255]).unwrap();
+    writer.finish().unwrap();
+    let pasted = api::pasted::Pasted::default();
+    let picture = api::pasted::Picture::save(&png, folder.path(), "one").unwrap();
+    let url = pasted.keep("one", picture).unwrap();
+    for (pasted, shown) in [(Some(pasted), true), (Some(Default::default()), false)] {
+        let (send, events) = std::sync::mpsc::channel();
+        let mut inputs = api::Images::default();
+        inputs.pasted = pasted;
+        let mut cache = Cache::new(inputs, send);
+        assert_eq!(cache.permits(&url), shown);
+        if shown {
+            cache.start(&(), &url, (80, 60), &mut None);
+            let Ok(Action::Image(source, serial, image)) = events.recv() else {
+                panic!("expected a picture")
+            };
+            cache.finish(source, serial, image);
+            let State::Ready(image) = &cache.current[&url] else {
+                panic!("the picture is shown")
+            };
+            assert_eq!(image.dimensions(), (2., 1.));
+        }
+    }
+}
+
 #[cfg(all(feature = "commands", feature = "reads", feature = "wayland-desktop"))]
 #[test]
 fn seeded_picked_photos_keep_to_the_limit_of_their_format() {
