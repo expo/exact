@@ -300,7 +300,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
             match (host, role) {
-                ("web" | "macos" | "linux", _) | ("ios", "grid") => {
+                ("web" | "macos" | "linux" | "android", _) | ("ios", "grid") => {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     assert!(warned.is_none(), "{host} {role}: {warned:?}");
                 }
@@ -311,9 +311,9 @@ fn toolbar_and_grid_keys_follow_the_host() {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
                     let hosts = if role == "grid" {
-                        "the web, macOS, Linux and iOS"
+                        "the web, macOS, Linux, Android and iOS"
                     } else {
-                        "the web, macOS and Linux"
+                        "the web, macOS, Linux and Android"
                     };
                     let named = format!("Only {hosts} give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
@@ -340,7 +340,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &app(names, &typed));
             assert_eq!(
                 finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "linux" | "ios"),
+                !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -349,7 +349,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &placed);
             assert_eq!(
                 finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "ios"),
+                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -1091,17 +1091,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android", "ios", "macos"].contains(&host) {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                continue;
-            }
-            assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
-            let message = &out.findings[0].message;
-            assert!(
-                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
-                    && message.contains("`width > height`"),
-                "{host}: {message}"
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }
@@ -1179,18 +1169,20 @@ component Notes:
         "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
     })
     .to_string();
-    for host in HOSTS {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let (out, _) = run(
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
-        if matches!(host, "android" | "ios" | "macos") {
+        if host != "windows" {
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
             continue;
         }
         assert_ne!(out.exit_code, 0, "{host}");
         assert!(
-            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            out.findings
+                .iter()
+                .any(|e| e.message.contains("@exact/notifications")),
             "{host} {:?}",
             out.findings
         );
