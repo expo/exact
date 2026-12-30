@@ -963,11 +963,16 @@ pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
     _: JClass,
     data: JByteArray,
     focused: JInt,
+    key: JInt,
+    options: JInt,
 ) -> JIntArray {
     let Some(bytes) = read_byte_array(env, data) else {
         return ptr::null_mut();
     };
-    raw::new_int_array(env, &crate::focus::focus_order(&bytes, focused))
+    raw::new_int_array(
+        env,
+        &crate::focus::focus_order(&bytes, focused, key, options),
+    )
 }
 
 #[cfg(all(exact_native, exact_key_routes))]
@@ -1313,6 +1318,14 @@ session_jni!(Java_exact_android_LocalCalls_take(
     } else {
         new_byte_array(env, &bytes)
     }
+});
+
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
+session_jni!(Java_exact_android_LocalCalls_signedOut(
+    _env, session: &mut Session, now: JLong,
+) -> JBoolean, fallback(0) {
+    session.account_signed_out(now as u64);
+    1
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls)))]

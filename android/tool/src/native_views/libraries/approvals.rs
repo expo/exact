@@ -1,6 +1,6 @@
 use super::{Requests, ANDROID};
-use crate::native_views::{car, wear};
-use exact_module_schema::android::{Component, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
+use crate::native_views::{car, catalog, wear};
+use exact_module_schema::android::{Component, Metadata, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
     AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
@@ -59,19 +59,25 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
+fn needs_checked_base(c: &Component) -> bool {
+    c.element == "service"
+        && c.attributes.get("exported").is_some_and(|v| v == "true")
+        && !c.attributes.contains_key("permission")
+}
+
 /// The type of a component whose class is in the Kotlin of a local module or a standard
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
-    // Only the two services generated from app.json can lack a permission.
-    if c.element == "service"
-        && c.attributes.get("exported").is_some_and(|v| v == "true")
-        && !c.attributes.contains_key("permission")
-    {
-        return Some(if wear::is_listener(c) {
-            wear::BASE
+    if needs_checked_base(c) {
+        return if wear::is_listener(c) {
+            Some(wear::BASE)
+        } else if catalog::is_browser(c) {
+            Some(catalog::BASE)
+        } else if car::is_car(c) {
+            Some(car::BASE)
         } else {
-            car::BASE
-        });
+            None
+        };
     }
     let standard = c.name.starts_with("exact.modules.");
     let module = standard || c.name.starts_with("exact.local.");
@@ -174,7 +180,11 @@ impl Approvals {
                     "uses-library" => c.name != crate::hybrid_verify::WINDOW_EXTENSIONS,
                     _ => true,
                 },
-                AndroidApplication { .. } => true,
+                AndroidApplication { .. }
+                | AndroidMetadata {
+                    value: Metadata::File { .. },
+                    ..
+                } => true,
                 _ => playback_permission(item),
             })
     }
@@ -206,6 +216,11 @@ impl Approvals {
         for item in &self.selected {
             match item {
                 AndroidComponent(c) => match c.element.as_str() {
+                    "service" if needs_checked_base(c) => {
+                        if module_type(c).is_none() {
+                            errors.push(format!("Service {} is exported without a permission. Add android:permission or make it private.", c.name));
+                        }
+                    }
                     "activity" => {
                         activities.insert(&c.name);
                     }
@@ -408,8 +423,19 @@ impl Approvals {
         if !remove {
             let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidComponent(c) = &contribution {
+                if c.element == "service"
+                    && node.descendants().any(|child| {
+                        child.has_tag_name("action")
+                            && child.attribute((ANDROID, "name")) == Some(catalog::ACTION)
+                    })
+                {
+                    return Err(format!("Remove {} from the filters of {}. Declare the browser with host.android.mediaBrowserService.", catalog::ACTION, c.name));
+                }
                 if c.element == "provider" && c.name == STARTUP {
                     for (entry, value) in &c.metadata {
+                        let Metadata::Value(value) = value else {
+                            continue;
+                        };
                         if value.starts_with('@') {
                             return Err(format!("{STARTUP} metadata {entry} uses {value}. In the library and its approval, write the literal value."));
                         }
@@ -590,12 +616,14 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
 fn identifier(name: &str) -> bool {
     !matches!(name, "EXACT_PACKAGE" | "EXACT_APP_NAME")
         && name.len() >= 2
-        && name.split('.').all(|part| {
-            part.as_bytes()
-                .first()
-                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
+        && name.split('.').all(identifier_part)
+}
+
+fn identifier_part(part: &str) -> bool {
+    part.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn is_component((parent, tag): (&str, &str)) -> bool {
@@ -608,6 +636,9 @@ fn is_component((parent, tag): (&str, &str)) -> bool {
     ];
     parent == "application/" && tags.contains(&tag)
 }
+
+/// The elements whose `<meta-data>` can name an XML file.
+const NAMES_FILES: [&str; 2] = ["application", "service"];
 
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     let nested = node.first_element_child().is_some();
@@ -674,10 +705,20 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
                 filters: Vec::new(),
             })
         }
-        ("application/", "meta-data") => AndroidMetadata {
-            name,
-            value: attrs.remove("value")?,
-        },
+        ("application/", "meta-data") => {
+            let owner = node.parent_element()?.tag_name().name();
+            let value = match (attrs.remove("value"), attrs.remove("resource")) {
+                (Some(value), None) => Metadata::Value(value),
+                (None, Some(resource))
+                    if NAMES_FILES.contains(&owner)
+                        && resource.strip_prefix("@xml/").is_some_and(identifier_part) =>
+                {
+                    Metadata::File { resource }
+                }
+                _ => return None,
+            };
+            AndroidMetadata { name, value }
+        }
         _ => return None,
     };
     attrs.is_empty().then_some(contribution)
@@ -818,7 +859,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         component.filters.push(filter(child)?);
         return Some(());
     }
-    let (entries, name, value) = if child.tag_name() == "meta-data".into() {
+    let replaced = if child.tag_name() == "meta-data".into() {
         let AndroidMetadata { name, value } = parse(child, ("application/", "meta-data"))? else {
             return None;
         };
@@ -826,7 +867,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         if !name.split(':').all(class_name) {
             return None;
         }
-        (&mut component.metadata, name, value)
+        component.metadata.insert(name, value).is_some()
     } else if child.tag_name() == "property".into() {
         let types = component.attributes.get("foregroundServiceType")?;
         let name = child.attribute((ANDROID, "name"))?;
@@ -839,11 +880,12 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         {
             return None;
         }
-        (&mut component.properties, name.into(), value.into())
+        let (name, value) = (name.into(), value.into());
+        component.properties.insert(name, value).is_some()
     } else {
         return None;
     };
-    entries.insert(name, value).is_none().then_some(())
+    (!replaced).then_some(())
 }
 
 /// Say which child keeps a component from being admitted, if one does.
