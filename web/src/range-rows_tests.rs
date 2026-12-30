@@ -266,7 +266,7 @@ fn seeded_root_text_skips_only_the_unused_region_and_frame() {
     ] {
         let page = crate::expr_tests::build(fixture).unwrap();
         assert!(!page.contains("function region("), "{fixture}");
-        for marker in ["regionCache", "items=env.at("] {
+        for marker in ["regionCache", "items[0]", "site??=inputs.at(-1)"] {
             assert_eq!(page.contains(marker), !direct, "{marker} in {fixture}");
         }
         assert!(page.contains("bindingCache.clear()") || page.contains("cacheUndo"));

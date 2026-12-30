@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lazy;
 pub(crate) use lazy::lazy_parent;
 mod runtime;
-pub(crate) use runtime::{runtime, Adoption};
+pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Widget {
@@ -1010,7 +1010,6 @@ pub(crate) fn route_restore(
     keep_rows: bool,
     document_window: bool,
     split: bool,
-    task: bool,
 ) -> Result<String, String> {
     let entry_key = "/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/";
     let wait_at = choose(split, "waitAt(path)", "waiting=true");
@@ -1024,7 +1023,7 @@ pub(crate) fn route_restore(
     } else {
         String::new()
     };
-    let (before, after, reached) = if document_window {
+    let (before, after) = if document_window {
         let pending = if split {
             "if(top===undefined){top=recorded;waiting=outside=true;}"
         } else {
@@ -1033,15 +1032,9 @@ pub(crate) fn route_restore(
         (
             "const [left,recorded]=saved?.window||[0,0];let top=recorded;",
             pending,
-            "left||Math.abs(scrollY-top)>=1",
         )
     } else {
-        let reached = if task {
-            "left||scrollY!==top"
-        } else {
-            "saved.window[0]||scrollY!==saved.window[1]"
-        };
-        ("", "const [left,top]=saved?.window||[0,0];", reached)
+        ("", "const [left,top]=saved?.window||[0,0];")
     };
     crate::control_emission::parts(
         runtime,
@@ -1050,7 +1043,6 @@ pub(crate) fn route_restore(
             ("restore-row", &restore_row),
             ("window-before", before),
             ("window-after", after),
-            ("window-reached", reached),
         ],
     )
 }

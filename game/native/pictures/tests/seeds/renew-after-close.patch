@@ -2,14 +2,14 @@
 # expect: made a surface after close
 --- a/game/native/src/window.rs
 +++ b/game/native/src/window.rs
-@@ -140,8 +140,8 @@
+@@ -224,8 +224,8 @@
          make: impl FnOnce(&W) -> Result<B, String>,
      ) -> Option<Note> {
          match note {
 -            Note::Renew if !self.state.1 => self.renewed(make(self.window())),
--            Note::Renew | Note::Retired => {}
+-            Note::Renew | Note::Retired | Note::PointerWanted(_) | Note::Surface => {}
 +            Note::Renew => self.renewed(make(self.window())),
-+            Note::Retired => {}
++            Note::Retired | Note::PointerWanted(_) | Note::Surface => {}
              ended => return Some(ended),
          }
          None

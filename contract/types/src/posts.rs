@@ -67,6 +67,17 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
                     sink.push(TypeError::new("type-game-message", message, span));
                 }
             }
+            Stmt::Send { source, args, .. } if source == exact_plan::PERMISSION_SEND => {
+                if let [_, Expr::Str(surface, at)] = args.as_slice() {
+                    if !targets.canvases.contains(surface.as_str()) {
+                        sink.push(TypeError::new(
+                            "type-permission-argument",
+                            format!("requestPermission names no canvas surface `{surface}`"),
+                            *at,
+                        ));
+                    }
+                }
+            }
             Stmt::Command { name, args, span }
                 if name == "postMessage" && !ambiguous.contains(span) =>
             {

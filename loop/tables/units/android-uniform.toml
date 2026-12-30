@@ -2,6 +2,7 @@ check = "cargo test -p exact-android --test uniform -- --ignored"
 hourly_seconds = 60.0
 
 builds = "Builds one release APK with the uniform renderer."
+exclusive = ["android-emulator"]
 unavailable_exit = 77
 
 gate = false

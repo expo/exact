@@ -766,8 +766,29 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
+        self.evaluate(steps, plan, scope, &mut Evaluation::default())
+    }
+
+    /// A computed region subject, normalized before retention (LLP 1190 C10).
+    pub fn run_retained(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
         let mut eval = Evaluation::default();
-        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        let result = self.evaluate(steps, plan, scope, &mut eval)?;
+        Ok(normalize(result, eval.fuel.sizes.clean()))
+    }
+
+    fn evaluate(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+        eval: &mut Evaluation,
+    ) -> Result<Value, Trap> {
+        let result = execute(&mut Frame::new(steps, plan, scope, self, eval));
         self.stack.clear();
         self.locals.clear();
         result
@@ -1342,17 +1363,24 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
 /// allocation it was, so an item of a list is the kept item still when another item of
 /// the list holds a NaN.
 pub fn one_nan(value: Value) -> Value {
-    fn other(value: &Value) -> bool {
+    normalize(value, None)
+}
+
+fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
+    fn other(value: &Value, clean: Option<&exact_plan::Items>) -> bool {
         match value {
             Value::Number(n) => n.is_nan() && n.to_bits() != ONE_NAN,
-            Value::List(items) | Value::Record(items) => items.iter().any(other),
-            Value::Option(Some(inner)) => other(inner),
+            Value::List(items) | Value::Record(items) => {
+                !clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items))
+                    && items.iter().any(|v| other(v, clean))
+            }
+            Value::Option(Some(inner)) => other(inner, clean),
             _ => false,
         }
     }
     /// `value`, which holds another NaN, with each made the one NaN.
     fn held(value: &Value) -> Value {
-        let beside = |item: &Value| match other(item) {
+        let beside = |item: &Value| match other(item, None) {
             true => held(item),
             false => item.clone(),
         };
@@ -1364,7 +1392,7 @@ pub fn one_nan(value: Value) -> Value {
             other => other.clone(),
         }
     }
-    if other(&value) {
+    if other(&value, clean) {
         held(&value)
     } else {
         value

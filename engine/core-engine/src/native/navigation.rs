@@ -261,7 +261,8 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
+        let detail = cfg!(exact_host_appkit) && crate::publication::is_split_placeholder(row);
+        let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || detail {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
                 format!("navigationBar `{mode}` is unknown; use auto, none, transparent, clear or opaque")
@@ -269,7 +270,9 @@ impl Navigation {
             let back = owned(StringProperty::NavigationBack)?;
             Some(NavRoute {
                 node,
-                key: key.and_then(|s| s.parse().ok()),
+                key: key
+                    .and_then(|s| s.parse().ok())
+                    .or_else(|| detail.then_some(exact_route::PLACEHOLDER_VISIT_BIT)),
                 back,
                 mode,
                 scroll_selector,
@@ -515,7 +518,17 @@ impl Navigation {
                 .is_none_or(|(entry, _)| {
                     entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
                 });
-            let shape = page.then(|| header_bar(&tree, r.node, pushed)).flatten();
+            // The outlet wraps its default page in the box that receives the column bounds.
+            // Keep the box as the toolbar owner, but read the page's own header.
+            let shape =
+                if cfg!(exact_host_appkit) && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
+                    match self.nodes[&r.node].children.as_slice() {
+                        [child] => header_bar(&tree, *child, false),
+                        _ => None,
+                    }
+                } else {
+                    page.then(|| header_bar(&tree, r.node, pushed)).flatten()
+                };
             let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);

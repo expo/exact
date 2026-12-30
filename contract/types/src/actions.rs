@@ -455,6 +455,9 @@ impl Cx<'_, '_> {
                     exact_plan::SHARE_SEND => Some(checks::commands::share_send(
                         args, scope, shapes, &result, *span,
                     )?),
+                    exact_plan::PERMISSION_SEND => {
+                        Some(checks::permission::send(args, &result, *span)?)
+                    }
                     _ => crate::text_ranges::send(source, args, scope, shapes, &result, *span)?,
                 };
                 let built_in = own.is_some();

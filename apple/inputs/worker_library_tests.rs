@@ -44,6 +44,7 @@ struct AppLibraries {
     entries: *const abi::Entry,
     count: usize,
     grants: abi::Bytes,
+    sources: abi::Bytes,
 }
 
 #[test]
@@ -68,6 +69,10 @@ fn a_call_that_an_off_main_engine_dropped_ends_in_the_library() {
         entries: &(exact_library_app as abi::Entry),
         count: 1,
         grants: abi::Bytes {
+            data: std::ptr::null(),
+            length: 0,
+        },
+        sources: abi::Bytes {
             data: std::ptr::null(),
             length: 0,
         },
