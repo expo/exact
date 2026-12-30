@@ -541,7 +541,8 @@ impl Item {
         let probe = !intrinsic_main
             && self.metrics.has_ratio()
             && (self.metrics.size[1].is_some() || fit && (fixed || self.stretch));
-        if !intrinsic_main && !fit && (fixed || self.stretch && self.single_line && !probe) {
+        let asks = intrinsic_main || fit || self.stretches_own_height(s);
+        if !asks && (fixed || self.stretch && self.single_line && !probe) {
             return None;
         }
         // A definite main preference still needs a content measurement
@@ -812,6 +813,9 @@ impl Item {
             }
             if s.max_size[0].is_intrinsic_keyword() {
                 self.cross_limit = CrossLimit::RatioMaximum(max);
+            } else if self.stretches_own_height(s) {
+                // Cells keep their narrowest width beyond a `max-width`.
+                self.cross_limit = CrossLimit::TableMinimum(sizes.min_content.max(min));
             }
             if let Some(cross) = self.cross_size_suggestion {
                 inline = cross.min(max).max(min);
@@ -1024,16 +1028,7 @@ impl Item {
                 let border = logical_size(s.writing, ctx.arena.with(id, |f| f.size));
                 let mut measured = border[a];
                 if a == 1 && !s.leaf_sizing.is_replaced() {
-                    // The item was measured without the height its ratio gives.
-                    let transferred = self.metrics.ratio(s, 1, border[0]);
-                    // In browsers it does not raise a table's own height at the width asked for.
-                    let asked = self.metrics.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
-                    let own = self.table_height(s).filter(|_| asked == Some(border[0]));
-                    // A table's minimum is not held to its maximum later.
-                    let most = self.metrics.max[1].filter(|_| s.display == Display::Table);
-                    let own = own.or(most);
-                    let transferred = transferred.min(own.or(transferred));
-                    measured = measured.max(transferred.unwrap_or(ZERO));
+                    measured = measured.max(self.ratio_height(s, border[0]).unwrap_or(ZERO));
                 }
                 let mut size = measured;
                 if let Some(base) = self

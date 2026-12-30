@@ -74,6 +74,63 @@ fn a_table_keeps_its_height_when_a_wide_cell_breaks_the_ratio() {
     }
 }
 
+/// A ratio sizes only an automatic axis (CSS Sizing 4 §4.2), but the table's narrowest width still
+/// asks for its height. Firefox makes the table 75 px high unless its own height is more.
+#[test]
+fn a_ratio_does_not_raise_the_own_height_of_a_table_stretched_in_a_column() {
+    use LayoutKind::{Container, Table};
+    let column = [
+        rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        rule(
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+        px(StylePropId::WIDTH, 300),
+    ];
+    let ratio = StyleValue::Ratio([4.0_f32.to_bits(), 1.0_f32.to_bits()]);
+    let ratio = rule(StylePropId::ASPECT_RATIO, ratio);
+    let least = px(StylePropId::MIN_WIDTH, 200);
+    // `min-content` as the minimum height is the height by the ratio in both browsers.
+    let content = rule(StylePropId::MIN_HEIGHT, StyleValue::Keyword(0));
+    for (own, least, height) in [
+        (None, None, 75),
+        (Some(20), None, 20),
+        (Some(100), None, 100),
+        (Some(20), Some(least), 50),
+        (Some(20), Some(content), 75),
+    ] {
+        let own = own.map(|own| px(StylePropId::HEIGHT, own));
+        let style: Vec<_> = own
+            .into_iter()
+            .chain(least)
+            .chain([ratio.clone()])
+            .collect();
+        let parts = [
+            (None, Container, &column[..], 1),
+            (Some(0), Table, &style, 1),
+        ];
+        let found = boxes(&parts)[1];
+        assert_eq!([found.width, found.height], [300 * 64, height * 64]);
+    }
+    // Without a ratio nothing asks for the narrowest width, at which this caption has two lines.
+    let wrap = rule(StylePropId::WRAP, StyleValue::Keyword(1));
+    let line = [
+        rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        wrap,
+    ];
+    let word = [px(StylePropId::WIDTH, 30), px(StylePropId::HEIGHT, 9)];
+    let own = [px(StylePropId::HEIGHT, 20)];
+    let parts = [
+        (None, Container, &column[..], 1),
+        (Some(0), Table, &own, 1),
+        (Some(1), LayoutKind::TableCaption, &[], 1),
+        (Some(2), Container, &line, 1),
+        (Some(3), Container, &word, 1),
+        (Some(3), Container, &word, 1),
+    ];
+    assert_eq!(boxes(&parts)[1].height, 29 * 64);
+}
+
 /// Overlapping downward spans with distinct expiries preserve exact HTML §4.9.12.1
 /// placement:
 /// - row 0: td0 (col 0, rowspan 1), td1 (col 1, rowspan 3)
