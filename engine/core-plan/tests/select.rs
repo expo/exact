@@ -208,3 +208,39 @@ fn saved_reminder_events_require_a_declared_provider() {
     plan.module_events.clear();
     assert!(!exact_core_plan::host_facts::reads_window_visibility(&plan));
 }
+
+#[test]
+fn saved_push_message_requires_a_bounded_ios_wake() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let plan = compile("component App:\n  state count = 0\n  action receive:\n    count = count + 1\n  view:\n    text count\n");
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.module_event(
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
+        "pushmessage",
+        exact_plan::ActionsId(0),
+        "wake",
+        1,
+        25_000,
+    );
+    let activation = builder.str("activation");
+    let mut plan = builder.finish().unwrap();
+    for host in [UIKit, Portable] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+    }
+    for host in [AppKit, Gtk, AndroidCanvas] {
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("pushmessage"), "{error}");
+    }
+    let original = plan.module_events[0].clone();
+    for change in [
+        |row: &mut exact_plan::ModuleEventsRow| row.budget += 1,
+        |row: &mut exact_plan::ModuleEventsRow| row.hold += 1,
+    ] {
+        change(&mut plan.module_events[0]);
+        assert!(DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).is_err());
+        plan.module_events[0] = original.clone();
+    }
+    plan.module_events[0].raised = activation;
+    assert!(DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).is_err());
+}

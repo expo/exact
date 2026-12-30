@@ -765,8 +765,8 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
-    /// A command observer that also schedules one sequence's sounds, on a portable, GTK or
-    /// UIKit host.
+    /// A command observer that also schedules one sequence's sounds, on a portable or GTK
+    /// host.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     pub const SEQUENCE_OBSERVER: Self = Self {
         sequence_observer: true,
@@ -775,6 +775,10 @@ impl NativeTables {
 
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
+
+    /// A resident UIKit session whose page schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self::SEQUENCE_OBSERVER.with_vertical_text();
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
