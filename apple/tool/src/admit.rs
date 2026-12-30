@@ -425,9 +425,15 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
+fn links_incoming_calls(plan: &Plan) -> bool {
+    local::calls(plan)
+        .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
 fn unlinked_providers(
+    transport: Option<&str>,
     plan: &Plan,
     manifest: &contract::Manifest,
     session: Unlinked,
@@ -456,8 +462,19 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let answered = session == Unlinked::AccountCollection;
-    let calls = local::calls(plan).filter(|_| !answered);
+    // Resolving ExactCalls always selects a transport. Until then we cannot
+    // distinguish its operations from other local providers.
+    let unresolved = transport.is_none() && links_incoming_calls(plan);
+    let calls = local::calls(plan).filter(|row| {
+        let id = modules::provider_interface(plan.str(row.package));
+        match session {
+            Unlinked::AccountCollection => false,
+            Unlinked::Drawers => true,
+            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection => transport
+                .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
+        }
+    });
     let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
@@ -1156,11 +1173,16 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
+    let packages = ios_packages(plan, app_dir);
     if let Some((manifest, session)) = unlinked {
-        let refusals = unlinked_providers(plan, manifest, session);
+        let transport = packages
+            .as_ref()
+            .ok()
+            .and_then(|p| p.call_transport.as_deref());
+        let refusals = unlinked_providers(transport, plan, manifest, session);
         scene.refusals.extend(refusals);
     }
-    match ios_packages(plan, app_dir) {
+    match packages {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));

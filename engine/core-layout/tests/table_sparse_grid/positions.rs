@@ -89,6 +89,66 @@ fn a_row_or_its_group_contains_the_absolute_boxes_of_its_cells() {
     }
 }
 
+/// An absolute cell, row or row group is a block (CSS 2 §9.7) in an anonymous cell where it would
+/// be. It counts from the row or group around it and takes its cells out of the table.
+#[test]
+fn an_absolute_part_leaves_its_table_and_counts_from_the_parts_around_it() {
+    // The part, the one around it that is positioned, its place, and the table's size.
+    let cases = [
+        // The cell beside its anonymous cell keeps its baseline to itself.
+        (CELL, None, [0., 0.], [60., 30.]),
+        (LAST, None, [24., 0.], [28., 30.]),
+        (LAST, Some(ROW), [0., 0.], [28., 30.]),
+        (LAST, Some(BODY), [0., -14.], [28., 30.]),
+        (ROW, None, [0., 14.], [26., 18.]),
+        (ROW, Some(BODY), [0., 0.], [26., 18.]),
+        (BODY, None, [2., 2.], [4., 4.]),
+        (BODY, Some(0), [0., 0.], [4., 4.]),
+    ];
+    let build = |part: usize, around: Option<usize>, keyword| {
+        let mut rules = plain();
+        rules[part].push(position(keyword));
+        if let Some(around) = around {
+            rules[part].extend([px(P::TOP, 0), px(P::LEFT, 0)]);
+            rules[around].push(position(1));
+        }
+        rules
+    };
+    for (part, around, place, size) in cases {
+        let absolute = build(part, around, 2);
+        let found = boxes(&page(&absolute));
+        assert_eq!(at(found[part]), place, "{part} in {around:?}");
+        let table = [found[0].width, found[0].height].map(|v| v as f32 / 64.);
+        assert_eq!(table, size, "{part} in {around:?}");
+        // The part leaves the table and comes back, and is fixed in between.
+        let (mut session, slots) = mounted(&page(&build(part, around, 0)));
+        for keyword in [2, 4, 2, 0, 4, 1] {
+            let rules = build(part, around, keyword);
+            session
+                .turn(|t| t.set_layout_style(slots[part], super::site(&rules[part])))
+                .unwrap();
+            let fresh = boxes(&page(&rules));
+            assert_eq!(rects(&session, &slots), fresh, "{part}, position {keyword}");
+        }
+    }
+}
+
+/// Absolute rows next to each other share an anonymous row, also around a hidden one.
+#[test]
+fn a_hidden_row_does_not_part_absolute_rows() {
+    let absolute = [position(2)];
+    let hidden = [rule(P::DISPLAY, StyleValue::Display(Display::None))];
+    let row = |rules| (Some(0), TableRow, rules, 1);
+    let parts = [
+        (None, Table, &[][..], 1),
+        row(&absolute[..]),
+        row(&hidden),
+        row(&absolute),
+    ];
+    let table = boxes(&parts)[0];
+    assert_eq!([table.width, table.height], [4 * 64, 4 * 64]);
+}
+
 /// CSS Position 3 §3.3. A row and a cell take percentages of the row's width, and of the height
 /// that the box around them sets for itself. Rows are as wide as their group.
 #[test]

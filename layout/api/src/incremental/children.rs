@@ -652,6 +652,19 @@ impl ObservedNode {
         self.accepted().filter(same).or_else(asked)
     }
 }
+
+/// Whether `above` contains a box of that `position` in its child `inside`, itself or with a table
+/// row or row group next to it.
+pub(super) fn contains_positioned(
+    tree: &impl LayoutTree,
+    above: NodeKey,
+    inside: NodeKey,
+    position: Position,
+) -> bool {
+    tree.style(above).contains_positioned(position)
+        || tree.style(inside).is_in_row_containing(position)
+}
+
 impl LayoutJob {
     /// Whether a box's recorded questions are those of the layout now accepted: each
     /// box from its parent to the root last ran when the accepted run of the box above
@@ -676,6 +689,7 @@ impl LayoutJob {
     /// That walk for a box a revalidation would isolate, a charge for each `LEVELS`
     /// levels of it.
     pub(super) async fn isolates(&mut self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+        self.state.txn.by_answers = false;
         let Some(obs) = self.state.caches.observation(&node) else {
             return false;
         };
@@ -702,9 +716,14 @@ impl LayoutJob {
         let Some(above) = widths_of else {
             return true;
         };
-        self.hides_widths(node, above, slices).await
+        if self.hides_widths(node, above, slices).await
             || self.keeps_widths(node)
             || self.stay_as_wide(node, above)
+        {
+            return true;
+        }
+        self.state.txn.by_answers = self.answers_for_its_widths(node);
+        self.state.txn.by_answers
     }
 
     /// Whether the boxes from `above` up whose widths were read without a record of the boxes
@@ -943,6 +962,22 @@ impl LayoutJob {
         (self.state.widths_asked_alone, self.state.txn.spent_alone) = before;
     }
 
+    /// Whether the record of `node` holds all that a box can read of its content widths. The replay
+    /// of the record then tells whether those around it are as wide as before.
+    fn answers_for_its_widths(&self, node: NodeKey) -> bool {
+        // A leaf can end the edit without a replay.
+        if self.tree.has_measured_leaf(node) || !self.has_one_question_of_widths(node) {
+            return false;
+        }
+        let obs = self.state.caches.observation(&node);
+        obs.is_some_and(|obs| {
+            obs.questions.as_slice().iter().any(|q| match q {
+                ObservedEntry::Intrinsic(_, held) => !held.input().max_content_only,
+                _ => false,
+            })
+        })
+    }
+
     /// Whether the edits of this turn left a leaf the intrinsic widths that the boxes around it
     /// read. A minimum that is not in its memo was read by none, where no memo of its was dropped.
     /// The box above it can then be isolated too: one beside it whose widths changed has queued
@@ -983,13 +1018,6 @@ impl LayoutJob {
         }
     }
 
-    /// Whether `above` contains a box of that `position` in its child `inside`, itself or with
-    /// a table row or row group next to it.
-    fn contains_positioned(&self, above: NodeKey, inside: NodeKey, position: Position) -> bool {
-        self.tree.style(above).contains_positioned(position)
-            || self.tree.style(inside).is_in_row_containing(position)
-    }
-
     /// Whether each positioned box of that walk still has the containing block that asked for it.
     /// Where it moved, itself or with a box around it, another one can ask it, and compares it
     /// with none of its layouts.
@@ -1002,7 +1030,7 @@ impl LayoutJob {
             let (mut inside, mut next) = (node, self.tree.parent(node));
             while positioned && next != Some(above) {
                 let Some(between) = next else { return false };
-                if self.contains_positioned(between, inside, position) {
+                if contains_positioned(&self.tree, between, inside, position) {
                     return false;
                 }
                 (inside, next) = (between, self.tree.parent(between));
@@ -1030,7 +1058,7 @@ impl LayoutJob {
         let position = self.tree.style(node).position;
         let positioned = matches!(position, Position::Absolute | Position::Fixed);
         let (mut inside, mut above) = (node, self.tree.parent(node)?);
-        while positioned && !self.contains_positioned(above, inside, position) {
+        while positioned && !contains_positioned(&self.tree, above, inside, position) {
             slices.charge().await;
             let Some(next) = self.tree.parent(above) else {
                 break;

@@ -53,7 +53,7 @@ impl Parser<'_> {
                             "A custom property needs a name after `--`. Write `--progress=1`, for example.",
                         );
                     }
-                    let name = name.clone();
+                    let name = name.to_string();
                     let aspan = self.bump();
                     self.bump();
                     (name, aspan)

@@ -51,6 +51,8 @@ pub(crate) mod shortcut;
 pub(crate) mod appearance;
 #[cfg(feature = "place")]
 mod clock;
+#[cfg(feature = "controls")]
+mod colour;
 #[cfg(feature = "fields")]
 pub(crate) mod entry;
 #[cfg(feature = "forms")]
@@ -145,15 +147,15 @@ mod retained;
 mod start;
 pub use start::*;
 
-#[cfg(feature = "warp")]
+#[cfg(any(feature = "warp", feature = "motion"))]
 mod alarm;
 #[cfg(feature = "fields")]
 mod input;
-#[cfg(all(feature = "warp", not(feature = "fields")))]
+#[cfg(all(any(feature = "warp", feature = "motion"), not(feature = "fields")))]
 use alarm::{channel, Receiver, Sender};
 #[cfg(feature = "fields")]
 use input::{Receiver, Sender};
-#[cfg(not(any(feature = "warp", feature = "fields")))]
+#[cfg(not(any(feature = "warp", feature = "motion", feature = "fields")))]
 use mpsc::{sync_channel as channel, Receiver, SyncSender as Sender};
 
 struct App<C: crate::Sources> {

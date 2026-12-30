@@ -399,7 +399,8 @@ than the beta still needs that reason answered.
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
-  released the pointer record and its fields for `hover` on iOS.
+  released the pointer record and its fields for `hover`, the four touch
+  handlers and `contextmenu` on iOS.
   On Android the owner released the ordinary pointer record for mouse and pen crossings.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
@@ -426,7 +427,8 @@ than the beta still needs that reason answered.
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
-  analyzer during Android recording. Muting on Android remains outside it.
+  analyzer during Android recording. The owner released live preview settings
+  and recording capabilities on Android and the web. Muting on Android remains outside it.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the

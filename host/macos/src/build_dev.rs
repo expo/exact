@@ -177,6 +177,7 @@ pub fn build_dev_launch(
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     plan::check_groups(
         &plan::app_groups(&manifest, widget_group.as_deref()),
+        widget_group.as_deref(),
         &options,
         &compiled.packages,
     )?;
@@ -198,7 +199,7 @@ pub fn build_dev_launch(
             config,
             &options,
             compiled,
-            &ReleaseOptions::default(),
+            &mut ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
             inputs.as_deref_mut(),

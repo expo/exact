@@ -285,6 +285,7 @@ pub(super) fn account_archive<'a>(
         hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
+        touch_facts: hooks.touch_facts,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
@@ -353,6 +354,9 @@ pub(super) fn command(
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
+    if hooks.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if hooks.gestures {
         directory.as_mut_os_string().push("-gestures");
     }
@@ -396,6 +400,7 @@ pub(super) fn command(
         (hooks.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
         (hooks.pointer_events, "-pointer", "exact_pointer_events"),
         (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
+        (hooks.touch_facts, "-touch-facts", "exact_touch_facts"),
         (hooks.context_events, "-context", "exact_context_events"),
         (
             hooks.button_hints || hooks.pointer_titles,
@@ -497,6 +502,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.app_modules {
+        args.extend(strings(&["--features", "app-modules"]));
+    }
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
