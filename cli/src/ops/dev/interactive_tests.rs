@@ -986,19 +986,55 @@ preview "Default":
 }
 
 #[cfg(target_os = "macos")]
-fn check_preview(listener: &Option<tempfile::TempDir>, dark: bool, font: u32) {
-    let dir = listener.as_ref().unwrap().path();
-    let mut actual = ios::preview(dir, &json!(true)).unwrap();
-    let labels = actual["labels"].take();
-    assert!(
-        labels.as_array().unwrap().contains(&json!(font)),
-        "{labels}"
-    );
-    actual.as_object_mut().unwrap().remove("labels");
-    assert_eq!(
-        actual,
-        json!({"applied":true, "width":320, "height":400, "dark":dark, "font":font})
-    );
+const DECLARED: &str =
+    r#"(width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true)"#;
+
+/// A component whose text sizes show the root font and what the example reads from its viewport.
+#[cfg(target_os = "macos")]
+const ROW: &str = r#"type Media = {
+  prefersColorScheme: string,
+  prefersReducedMotion: bool,
+}
+
+component Row(title: string, tap: action()):
+  resource media = exactViewport() as shape Media
+  view:
+    column:
+      text "Scale"
+      text "Scheme" font-size=(media.prefersColorScheme == "dark" ? 31 : 21)
+      text "Motion" font-size=(media.prefersReducedMotion ? 30 : 20)
+      button title press=tap
+"#;
+
+/// Edits every setting of the open example, then removes them all.
+#[cfg(target_os = "macos")]
+fn check_display_edits(dir: &Path, system_font: u32, mut save: impl FnMut(&str)) {
+    let check = |expected: &[(&str, serde_json::Value)], labels: &[u32]| {
+        let actual = ios::preview(dir, &json!(true)).unwrap();
+        for (key, value) in expected {
+            assert_eq!(&actual[key], value, "{key}: {actual}");
+        }
+        for size in labels {
+            assert!(
+                actual["labels"].as_array().unwrap().contains(&json!(size)),
+                "no text of {size} points: {actual}"
+            );
+        }
+        actual
+    };
+    let size = |width, height| [("width", json!(width)), ("height", json!(height))];
+    check(&size(320, 400), &[24, 30, 31]);
+    save(r#"(width=320, height=400, scheme="light", text-scale=1.0, reduced-motion=false)"#);
+    check(&size(320, 400), &[16, 20, 21]);
+    // An example wider than the window keeps its layout width and is drawn smaller.
+    save(r#"(width=1200, height=400, scheme="light", text-scale=2.0, reduced-motion=true)"#);
+    let wide = check(&size(1200, 400), &[32, 30, 21]);
+    assert!(wide["scale"].as_f64().unwrap() < 1.0, "{wide}");
+    save("");
+    let plain = check(&[("scale", json!(1))], &[system_font]);
+    assert_ne!(plain["width"], json!(1200), "{plain}");
+    save(DECLARED);
+    check(&size(320, 400), &[24, 30, 31]);
 }
 
 #[cfg(target_os = "macos")]
@@ -1019,16 +1055,11 @@ fn mac_preview_survives_a_missing_name_and_reloads_the_same_sample() {
         write(
             "rows.contract",
             &format!(
-                r#"component Row(title: string, tap: action()):
-  view:
-    column:
-      text "Scale"
-      button title press=tap
-
+                r#"{ROW}
 preview "Another":
   Row(title="Other sample")
 
-preview "{name}"(width=320, height=400, scheme="dark", text-scale=1.5):
+preview "{name}"{DECLARED}:
   Row(title="{value}")
 "#
             ),
@@ -1051,19 +1082,14 @@ preview "{name}"(width=320, height=400, scheme="dark", text-scale=1.5):
     assert!(first.contains("First value"));
     assert!(!first.contains("Other sample") && !first.contains("Ordinary root"));
     let pid = runner.child.as_ref().unwrap().id();
-    check_preview(&runner.listener, true, 24);
     let rows = app.path().join("rows.contract");
-    fs::write(
-        &rows,
-        fs::read_to_string(&rows)
-            .unwrap()
-            .replace("dark", "light")
-            .replace("1.5", "1.0"),
-    )
-    .unwrap();
-    runner.reload(&mut inputs).unwrap();
+    let declared = fs::read_to_string(&rows).unwrap();
+    let dir = runner.listener.as_ref().unwrap().path().to_owned();
+    check_display_edits(&dir, 13, |options| {
+        fs::write(&rows, declared.replace(DECLARED, options)).unwrap();
+        runner.reload(&mut inputs).unwrap();
+    });
     assert_eq!(runner.child.as_ref().unwrap().id(), pid);
-    check_preview(&runner.listener, false, 16);
     edit("Renamed", "Wrong value");
     assert!(runner.reload(&mut inputs).is_err());
     assert!(runner.child.as_mut().unwrap().try_wait().unwrap().is_none());
@@ -1097,18 +1123,15 @@ component App:
     );
     write(
         "row.contract",
-        r#"component Row(title: string, tap: action()):
-  view:
-    column:
-      text "Scale"
-      button title press=tap
-
+        &format!(
+            r#"{ROW}
 preview "Short":
   Row(title="First value")
 
-preview "Long"(width=320, height=400, scheme="dark", text-scale=1.5):
+preview "Long"{DECLARED}:
   Row(title="Another sample")
-"#,
+"#
+        ),
     );
     let mut runner = IosRunner::new(app.path().to_owned());
     let sim = std::env::var("EXACT_SIM").unwrap();
@@ -1128,14 +1151,12 @@ preview "Long"(width=320, height=400, scheme="dark", text-scale=1.5):
     assert!(!sample.contains("First value") && !sample.contains("Ordinary root"));
     let pid = runner.launched_pid.unwrap();
     let rows = fs::read_to_string(app.path().join("row.contract")).unwrap();
-    check_preview(&runner.listener, true, 24);
-    write(
-        "row.contract",
-        &rows.replace("dark", "light").replace("1.5", "1.0"),
-    );
-    runner.reload(None).unwrap();
+    let dir = runner.listener.as_ref().unwrap().path().to_owned();
+    check_display_edits(&dir, 17, |options| {
+        write("row.contract", &rows.replace(DECLARED, options));
+        runner.reload(None).unwrap();
+    });
     assert_eq!(runner.launched_pid, Some(pid));
-    check_preview(&runner.listener, false, 16);
     write("row.contract", &rows.replace("Long", "Missing"));
     assert!(runner.reload(None).is_err());
     assert!(pid_alive(pid));

@@ -3,6 +3,8 @@ import AppKit
 @MainActor private final class PreviewFrame: NSView {
   var display: PreviewDisplay
   let page: SessionView
+  /// Set until the engine has the new root font of a page that keeps its size.
+  var fontChanged = false
 
   init(_ display: PreviewDisplay, page: SessionView) {
     self.display = display
@@ -68,14 +70,27 @@ func previewSites(_ view: SessionView) -> URL? { previewFile("app.sites") }
   (view.superview as? PreviewFrame)?.display.font
 }
 
+@MainActor func previewFontChanged(_ view: SessionView) -> Bool {
+  guard let frame = view.superview as? PreviewFrame, frame.fontChanged else { return false }
+  frame.fontChanged = false
+  return true
+}
+
+@MainActor func previewPage(_ window: NSWindow) -> SessionView? {
+  (window.contentView as? PreviewFrame)?.page
+}
+
 @MainActor func previewRequest(_ view: SessionView, _ cmd: [String: Any]) -> [String: Any]? {
   guard let frame = view.superview as? PreviewFrame, let payload = cmd["preview"] else {
     return nil
   }
   if let value = payload as? [String: Any] {
     do {
-      frame.display = try JSONDecoder().decode(
+      let next = try JSONDecoder().decode(
         PreviewDisplay.self, from: JSONSerialization.data(withJSONObject: value))
+      guard next != frame.display else { return ["applied": true] }
+      frame.fontChanged = next.font != frame.display.font
+      frame.display = next
       frame.apply()
       view.layoutSubtreeIfNeeded()
       view.refreshAllAppearances()
@@ -89,6 +104,7 @@ func previewSites(_ view: SessionView) -> URL? { previewFile("app.sites") }
     "dark": view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
     "labels": view.views.values.compactMap { ($0 as? SceneTextView)?.label?.font.pointSize }
       .sorted(),
+    "scale": view.frame.width / view.bounds.width,
     "font": previewFont(view) ?? Float(NSFont.systemFontSize),
   ]
 }

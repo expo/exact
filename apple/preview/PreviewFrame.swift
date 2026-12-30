@@ -41,6 +41,7 @@ import UIKit
     frame.apply(host)
     host.font = display.font ?? host.font
   } catch {
+    parent.addSubview(host)
     host.refuse("Cannot read preview settings: \(error)")
   }
 }
@@ -72,8 +73,10 @@ func previewRequest(_ view: SessionView, _ data: Data) -> [String: Any]? {
     else { return nil }
     if let value = payload as? [String: Any] {
       do {
-        frame.display = try JSONDecoder().decode(
+        let next = try JSONDecoder().decode(
           PreviewDisplay.self, from: JSONSerialization.data(withJSONObject: value))
+        guard next != frame.display else { return ["applied": true] }
+        frame.display = next
         frame.apply(view)
         view.publishPendingViewport()
         return ["applied": true]
@@ -83,6 +86,7 @@ func previewRequest(_ view: SessionView, _ data: Data) -> [String: Any]? {
     }
     return [
       "applied": true, "width": view.bounds.width, "height": view.bounds.height,
+      "scale": frame.transform.a,
       "dark": view.traitCollection.userInterfaceStyle == .dark, "font": view.font,
       "labels": view.views.values.compactMap { ($0 as? UILabel)?.font.pointSize }.sorted(),
     ]

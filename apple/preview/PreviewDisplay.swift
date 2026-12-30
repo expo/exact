@@ -1,7 +1,7 @@
 import Foundation
 
 /// Only a named example links this record. Missing values follow the window.
-struct PreviewDisplay: Decodable {
+struct PreviewDisplay: Decodable, Equatable {
   let width, height: CGFloat?
   let scheme: String?
   let textScale: CGFloat?

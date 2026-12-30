@@ -57,6 +57,7 @@ final class AppViewport {
     }
     guard let window = view.window,
       window.contentView === view || pageBesideSidebar(window) === view
+        || previewPage(window) === view
     else { return }
     let full = keepsMacTitleBar(window, cover) || cover || window.hasHiddenWindowButtons
     guard window.styleMask.contains(.fullSizeContentView) != full else { return }
@@ -117,6 +118,7 @@ final class AppViewport {
 }
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }
 
 @inline(__always) private func needsMarginSample<T>(_: T) -> Bool { false }
 

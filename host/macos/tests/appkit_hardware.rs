@@ -364,6 +364,41 @@ fn check_viewport(parts: &[&str]) -> String {
 }
 
 #[test]
+fn a_preview_keeps_its_layout_and_sheets_after_an_edit() {
+    let between = |source: &str, start: &str, end: &str| {
+        let from = source.find(start).unwrap();
+        let to = from + source[from..].find(end).unwrap();
+        source[from..to].to_owned()
+    };
+    let mut selected = exact_macos::select::dynamic_dev_selection("14.0");
+    selected.viewport = false;
+    let links = exact_macos::build::emit_links(&selected).1;
+    let controls = include_str!("../swift/Controls.swift");
+    let source = [
+        include_str!("PreviewWindow.swift"),
+        include_str!("../../../apple/preview/PreviewDisplay.swift"),
+        include_str!("../swift/Preview.swift"),
+        &between(controls, "extension NSView {", "final class MacBoxContent"),
+        &between(&links, "@MainActor struct AppViewport", "\n}\n"),
+        "\n}\n",
+    ]
+    .join("\n");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    fs::write(&main, source).unwrap();
+    let display = r#"{"width":320,"height":400,"text-scale":1.5}"#;
+    fs::write(dir.path().join("preview.json"), display).unwrap();
+    assert!(Command::new("xcrun")
+        .arg("swift")
+        .arg(&main)
+        .arg("--host-socket")
+        .arg(dir.path().join("edit"))
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
 #[ignore = "builds Fieldbook and exercises AppKit, TextKit, menus and persistence offscreen"]
 fn fieldbook_uses_real_appkit_editing_and_restores_the_workspace() {
     let ws = workspace_root();

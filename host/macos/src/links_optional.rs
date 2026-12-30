@@ -336,12 +336,14 @@ let macKeyFlags = SceneFlag.fieldKey
 
   mutating func resize(_ view: SessionView, _ session: UnsafeMutableRawPointer) -> Int32 {
     let size = view.bounds.size
-    guard size.width > 0, size.height > 0, size != lastSize else { return 0 }
-    guard exact_session_resize(session, Float(size.width), Float(size.height), Float(NSFont.systemFontSize)) else { return -1 }
+    guard size.width > 0, size.height > 0, size != lastSize || previewFontChanged(view) else { return 0 }
+    guard exact_session_resize(session, Float(size.width), Float(size.height), previewFont(view) ?? Float(NSFont.systemFontSize)) else { return -1 }
     lastSize = size
     return 1
   }
 }
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+@inline(__always) private func previewFontChanged(_: some NSView) -> Bool { false }
 "#,
         );
     }

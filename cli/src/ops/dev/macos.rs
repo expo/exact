@@ -130,12 +130,16 @@ impl MacosRunner {
         {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             if let (Some(preview), Some(dir)) = (&preview, &self.listener) {
+                let open = fs::read(dir.path().join("preview.json")).ok();
                 stage_preview(dir.path(), preview)?;
+                // The host also has to read the new source positions after an edit to a comment.
                 ios::preview(dir.path(), &preview.launch.display).map_err(|e| e.to_string())?;
-                eprintln!("exact dev (macOS): updated the open preview");
-            } else {
-                eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
+                if open != fs::read(dir.path().join("preview.json")).ok() {
+                    eprintln!("exact dev (macOS): updated the open preview");
+                    return Ok(());
+                }
             }
+            eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
         let folder = self
