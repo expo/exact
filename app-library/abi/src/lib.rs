@@ -45,7 +45,6 @@ pub struct Library {
     pub turn: unsafe extern "C" fn(*mut c_void, *const Batch, *mut Batch) -> i32,
     pub release: unsafe extern "C" fn(*mut c_void),
     pub close: unsafe extern "C" fn(*mut c_void),
-    pub drop_view: Option<unsafe extern "C" fn(u64)>,
 }
 
 #[repr(C)]

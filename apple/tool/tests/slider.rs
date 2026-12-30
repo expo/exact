@@ -78,6 +78,7 @@ fn run_probe(host: &str, probe: &str, versions: &[(String, i32)]) {
             "scene/SliderMarks",
             "swift/PointerInput",
             "pointer/PointerSamples",
+            "pointer/TouchFacts",
         ]
     } else {
         &[]

@@ -121,7 +121,7 @@ impl List {
                 self.measured_reads.forget(i);
                 let id = &old.row(i).identity;
                 self.invalidate_row(index, id)?;
-                self.sections.forget(|key| key == &**id);
+                self.sections.forget(|key| key == id);
             }
             Ok(())
         } else {

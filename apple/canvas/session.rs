@@ -350,11 +350,12 @@ pub unsafe extern "C" fn exact_canvas_free(raw: *mut c_void) {
 }
 
 /// # Safety
-/// Session is live and exclusive and the acknowledgement is readable.
+/// Session is live and exclusive and the acknowledgement is readable and writable. An
+/// accepted one becomes the core's, which names the commands bound to the scene.
 #[no_mangle]
 pub unsafe extern "C" fn exact_canvas_settle(
     raw: *mut c_void,
-    shown: *const Acknowledgement,
+    shown: *mut Acknowledgement,
     refused: bool,
 ) -> bool {
     let session = &mut *raw.cast::<Session>();
@@ -377,6 +378,9 @@ pub unsafe extern "C" fn exact_canvas_settle(
         return session.record(Err(format!(
             "Canvas presentation {verdict:?}; settle the current frame"
         )));
+    }
+    if !refused {
+        *shown = engine.core_receipt(*shown);
     }
     drawing.acknowledgement = None;
     true

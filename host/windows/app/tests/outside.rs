@@ -25,6 +25,8 @@ const PAGE: &str = r##"component App:
     openURL("https://enter.example/")
   action pick(value: string):
     openURL("https://choice.example/")
+  action tint(value: string):
+    copyText(value)
   action save:
     saveFile("save", text="hello", suggestedName="Notes.txt")
   view:
@@ -50,6 +52,7 @@ const PAGE: &str = r##"component App:
       select value="a" change=pick testId="choice" aria-label="Choice":
         option "A" value="a"
         option "B" value="b"
+      input type="color" value="#336699" change=tint testId="tint" aria-label="Tint"
 "##;
 
 fn app(grants: &[&str]) -> App {
@@ -144,6 +147,9 @@ fn seeded_enter_in_a_field_and_a_choice_count_as_a_press() {
             "open https://choice.example/"
         ]
     );
+    let tint = display.host.find("tint").unwrap();
+    display.host.pick_colour(tint, "#cc3366".into()).unwrap();
+    assert_eq!(said.take(), ["copy #cc3366"]);
 }
 
 #[test]
