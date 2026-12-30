@@ -148,6 +148,7 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send((i, res));
@@ -180,6 +181,7 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -203,6 +205,7 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
             body: Vec::new(),
             timeout: HopTimeout::None,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -224,6 +227,7 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -351,6 +355,7 @@ fn verify_redirects_and_write_at_most_once() {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -418,6 +423,7 @@ fn verify_redirects_and_write_at_most_once() {
                 body: b"non-empty-payload".to_vec(),
                 timeout: HopTimeout::Idle,
                 writes: true,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -453,6 +459,7 @@ fn verify_redirects_and_write_at_most_once() {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -478,6 +485,7 @@ fn verify_redirects_and_write_at_most_once() {
                 body: body.to_vec(),
                 timeout: HopTimeout::Idle,
                 writes: true,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -560,6 +568,7 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
                 body: Vec::new(),
                 timeout,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -674,6 +683,7 @@ fn verify_cancel_and_independent_pools() {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |_| {
             fired_a.store(true, Ordering::SeqCst);
@@ -712,6 +722,7 @@ fn verify_cancel_and_independent_pools() {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
