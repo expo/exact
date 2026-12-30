@@ -447,7 +447,7 @@ To type into a Rust terminal or editor on iOS, macOS and Android, add `inputmode
 Tap the canvas to open the software keyboard on a phone. The page makes room for it
 as it does for a field. On a Mac, click the canvas to give it the input method.
 
-```contract
+```text
 canvas surface=terminal() inputmode="text" aria-label="Shell" width="100%" flex-grow=1
 ```
 
