@@ -939,6 +939,12 @@ component App:
     let fields = inputs(&plan, body, &reader).unwrap();
     assert!(frame.contains(&"items[4]".into()));
     assert!(fields.contains(&"items[4]?.[1]?.[0]".into()));
+    // Both callers expand price without walking it first to classify its effects.
+    assert!(!plan
+        .facts
+        .effects
+        .borrow()
+        .contains_key(&plan.derives[0].body));
     // Both callers decode amount. They share the projections of price.
     assert_eq!(plan.facts.publication_work.input_body_decodes.get(), 3);
     let read = call(&plan, 1, &scope).unwrap();
