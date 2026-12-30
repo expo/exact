@@ -131,8 +131,9 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
         assert!(err.message.contains(&case.first), "{name}: {err}");
     }
     if matches!(name, "zod" | "viem" | "viem/utils") {
-        let (esm, _, bytes) = crate::stateless_product(&req, &Default::default())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (esm, _, bytes) =
+            crate::stateless_product_with_direct(&req, &Default::default(), None, None)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(esm.is_none() && bytes.starts_with(b"XSC1"));
         if let Some(dir) = env::var_os("SDK_RELEASE_BUNDLES") {
             fs::write(
