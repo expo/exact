@@ -355,6 +355,8 @@ impl Child {
         // A replaced box fits itself: without a natural size it takes the offer.
         let shrink = float
             || crate::button_fits(s)
+                && resolved_alignment(s, parent_style)
+                    != GridAlignment::Standard(AlignSelf::Stretch)
             || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
@@ -363,7 +365,8 @@ impl Child {
             && (band
                 || s.has_intrinsic_bounds(0)
                 || s.aspect_ratio.is_some()
-                || s.leaf_sizing.is_replaced())
+                || s.leaf_sizing.is_replaced()
+                || s.display == Display::Table)
             && resolved_alignment(s, parent_style) == GridAlignment::Standard(AlignSelf::Stretch);
         if automatic && (s.has_intrinsic_bounds(0) || band) {
             if shrink {
@@ -1075,6 +1078,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        false,
                     );
                 }
                 let fits = self.justify.fits_content() || crate::button_fits(s);
@@ -1143,6 +1147,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        true,
                     );
                 }
                 self.reset_band(f);
