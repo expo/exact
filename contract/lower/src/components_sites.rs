@@ -13,18 +13,18 @@ pub(super) enum SiteStep<'a> {
 
 pub(super) fn site_step<'a>(
     contexts: &UseContexts<'a>,
-    body_sites: Vec<(&str, Span, Option<ContextKey>, &'a str)>,
-    allowed: Option<&SiteContexts>,
-    sites: &SiteContexts,
+    body_sites: Vec<(&str, Span, u32, Option<ContextKey>, &'a str)>,
+    allowed: Option<&SiteFilter>,
+    sites: &SiteFilter,
 ) -> SiteStep<'a> {
-    let covered = |name: &str, span, ctx: Option<ContextKey>| {
-        ctx.is_some_and(|c| sites.get(&(name.to_owned(), span, c.popover_child)) == Some(&c))
+    let covered = |name: &str, span, chain: u32, ctx: Option<ContextKey>| {
+        ctx.is_some_and(|c| sites.get(name, span, c.popover_child, chain) == Some(c))
     };
     // A nested call needs its caller's context. Reconsider the child after
     // expanding the parent, which may expose other shareable calls.
     let mut uncovered = BTreeSet::new();
-    for (name, span, ctx, owner) in body_sites {
-        if !covered(name, span, ctx) {
+    for (name, span, chain, ctx, owner) in body_sites {
+        if !covered(name, span, chain, ctx) {
             uncovered.insert(owner);
         }
     }
@@ -35,7 +35,10 @@ pub(super) fn site_step<'a>(
         };
     }
     for (&name, list) in contexts {
-        if list.iter().any(|&(span, ctx, _)| !covered(name, span, ctx)) {
+        if list
+            .iter()
+            .any(|&(span, chain, ctx, _)| !covered(name, span, chain, ctx))
+        {
             if uncovered.is_empty() && allowed != Some(sites) {
                 return SiteStep::Filter;
             }
@@ -58,13 +61,12 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
     let span = Span::point(1, 1);
     let other = Span::point(2, 1);
     let mut contexts = UseContexts::from([
-        ("Card", vec![(span, Some(ctx), None)]),
-        ("Label", vec![(other, Some(ctx), None)]),
+        ("Card", vec![(span, 0, Some(ctx), None)]),
+        ("Label", vec![(other, 0, Some(ctx), None)]),
     ]);
-    let retained = SiteContexts::from([
-        (("Card".into(), span, false), ctx),
-        (("Label".into(), other, false), ctx),
-    ]);
+    let mut retained = SiteFilter::new(contract_syntax::inline::CallChainInterner::new());
+    retained.insert("Card".into(), span, false, 0, ctx);
+    retained.insert("Label".into(), other, false, 0, ctx);
     assert_eq!(
         site_step(&contexts, vec![], None, &retained),
         SiteStep::Ready
@@ -73,7 +75,7 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
     contexts
         .get_mut("Card")
         .unwrap()
-        .push((Span::point(3, 1), None, Some("tainted")));
+        .push((Span::point(3, 1), 0, None, Some("tainted")));
     assert_eq!(
         site_step(&contexts, vec![], None, &retained),
         SiteStep::Filter

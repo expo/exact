@@ -447,7 +447,11 @@ pub(crate) fn emit_use_call(
         let args = crate::resource::comma(u.args.iter().enumerate().map(|(i, arg)| {
             let site = format!("use:{}:{i}", use_id.0);
             let code = plan.arg(arg).expr;
-            let value = census.expression(plan, code, scope, &site);
+            let mut value = census.expression(plan, code, scope, &site);
+            // Without routes, the names of view functions are shorter.
+            if !census.development && plan.router.is_none() {
+                value = crate::expr::fns::unshared(plan, &value);
+            }
             // A route template can travel without this view's declarations.
             if !census.development
                 && plan.router.is_none()
