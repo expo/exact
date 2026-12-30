@@ -91,7 +91,63 @@ ${texts}
 `;
 }
 
+// `#` stands for the number: a prop of a shared body, or written out.
+const styles = [
+  ['perspective', '#'],
+  ['border-top-width', '#', 'border-top-style="solid"'],
+  ['letter-spacing', '`#px`'],
+  ['z-index', '#', 'position="relative"'],
+  ['line-height', '`#ch`'],
+  ['line-height', '`#%`'],
+  ['padding-top', '`calc(#rem + 1px)`'],
+  ['padding-top', '`calc(#vw + 1px)`'],
+  ['padding-top', '`calc(#ch + 1px)`'],
+];
+
+function numbers() {
+  const texts = (kind, number) => styles.map(([name, value, rest = '']) => {
+    const written = value.startsWith('`') ? value.replace('#', `\${${number}}`) : number;
+    return `      text "Sample" ${name}=${written} ${rest} testId="${kind}"`;
+  }).join('\n');
+  return `component App:
+  state points = 12
+  action zero:
+    points = 0
+  action invalid:
+    points = -0.5
+  view:
+    column width=400:
+      button "Zero" press=zero
+      button "Invalid" press=invalid
+      Sample(points=points, kind="live")
+      Sample(points=12, kind="other")
+${texts('twelve', '12')}
+${texts('zero', '0')}
+
+component Sample(points: number, kind: string):
+  view:
+    column:
+${texts('live', 'points').replaceAll('testId="live"', 'testId=kind')}
+`;
+}
+
 for (const dev of [false, true]) {
+  test(`a shared body gives each number the style of its literal in Chrome (dev=${dev})`, async () => {
+    await visit('numbers', numbers(), dev, async page => {
+      const read = kind => page.evaluate(([kind, names]) => [...document.querySelectorAll(`[data-testid="${kind}"]`)]
+        .map((node, i) => getComputedStyle(node).getPropertyValue(names[i])), [kind, styles.map(([name]) => name)]);
+      expect(await read('live')).toHaveLength(styles.length);
+      expect(await read('live')).toEqual(await read('twelve'));
+      await page.getByText('Zero').click();
+      const zero = await read('live');
+      expect(zero).toEqual(await read('zero'));
+      expect(zero[0]).toBe('none');
+      await page.getByText('Invalid').click();
+      expect(await read('live')).toEqual(zero);
+      expect(await read('other')).toEqual(await read('twelve'));
+    });
+  });
+
   test(`a component used twice keeps the lengths it has when used once (dev=${dev})`, async () => {
     for (const uses of [['size'], ['size', 16]]) {
       await visit(`sample-${uses.length}`, sample(uses), dev, async page => {

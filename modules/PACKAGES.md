@@ -846,7 +846,7 @@ be present and it has no effect. For other restrictions, see
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
 | `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
-| `writeImage` | `source: string` | none | `clipboard.write` |
+| `writeImage` | `source: string` | `unit` when sent to a mutation | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
 On iOS and macOS, import `readImage` and `ClipboardImage` and declare
@@ -1001,10 +1001,27 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
 
-`writeImage` has no reply in Contract. On Windows, call it only from a
-Contract action. On iOS, macOS, Android and the web, `await` it in `app.ts` to learn
-whether the copy failed. A failed copy leaves the clipboard unchanged
-and reports one of these values in the error's `code`.
+To wait for the copy, send `writeImage` to a `unit` mutation. Its `then`
+action runs only after the host writes the picture. For example, a Windows
+overlay with `host.windows.window.keepRunning` set to `true` can stay open
+for another try if the file is invalid, focus changes or a newer copy wins.
+
+```contract
+use writeImage from "@exact/clipboard"
+
+component App:
+  mutation copied as shape unit then finish
+  action copy:
+    send copied = writeImage(source="assets/sample.png")
+  action finish:
+    hideWindow()
+  view:
+    button (failed(copied) ? "Retry" : "Copy") press=copy
+```
+
+On Windows, call `writeImage` from a Contract action. On iOS, macOS,
+Android and the web, you can also `await` it in `app.ts`. A file error
+leaves the clipboard unchanged and reports one of these codes.
 
 | Code | Reason |
 |---|---|

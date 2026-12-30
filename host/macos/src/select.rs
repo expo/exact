@@ -392,6 +392,7 @@ selection_flags! {
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         localized: false from selection::reads_region(plan),
+        glass_availability: true from selection::glass_availability(plan),
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
@@ -470,7 +471,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
+        system_scheme: true derived(base.archive_plan.glass_availability || base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
             || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),
@@ -644,6 +645,7 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        clear_bars: true from selection::clear_bars(plan),
         fullscreen_toolbar: true derived(base.hidden_title && config.window.traffic_lights && base.hidden_bars
             && (plan.routes.iter().any(|r| r.presentation == exact_plan::RoutePresentation::FullScreen)
                 || plan.bindings.iter().any(|b| b.is_prop(PropId::NavigationPresentation)

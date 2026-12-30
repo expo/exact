@@ -1,0 +1,26 @@
+component App:
+  state events = "Ready"
+  action reset:
+    events = "Opened"
+  action record(name: string):
+    events = `${events} ${name}`
+  action shut:
+    close("panel")
+  action hide:
+    hidePopover("panel")
+  action toggle:
+    togglePopover("panel")
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding=60 gap=12:
+      button "Popover" press=reset popovertarget="panel" popovertargetaction="show" testId="Popover"
+      button "Modal" press=reset commandfor="panel" command="show-modal" testId="Modal"
+      text events testId="events"
+      dialog id="panel" testId="panel" popover="auto" cancel=record("cancel") close=record("close") aria-label="Panel" width="17rem" height=410 display="flex" flex-direction="column" gap=6 padding=12:
+        button "Close" commandfor="panel" command="close" testId="Close"
+        button "Request" commandfor="panel" command="request-close" testId="Request"
+        button "Script" press=shut testId="Script"
+        button "Hide" commandfor="panel" command="hide-popover" testId="Hide"
+        button "Target" popovertarget="panel" popovertargetaction="hide" testId="Target"
+        button "Toggle" popovertarget="panel" testId="Toggle"
+        button "Hide action" press=hide testId="Hide action"
+        button "Toggle action" press=toggle testId="Toggle action"

@@ -107,6 +107,60 @@ fn matching_visibility_needs_no_revision() {
     }
 }
 
+#[cfg(exact_popovers)]
+#[test]
+fn only_a_matching_command_changes_the_open_panel() {
+    use DialogAction::{Close, Hide, Show, ShowModal};
+    let cases: &[(bool, &[&str], &[DialogAction])] = &[
+        (false, &["close"], &[]),
+        (true, &["hidePopover", "togglePopover"], &[]),
+        (
+            false,
+            &["close", "hidePopover", "showModal", "hidePopover", "close"],
+            &[Hide, ShowModal, Close],
+        ),
+        (
+            true,
+            &[
+                "togglePopover",
+                "close",
+                "showPopover",
+                "close",
+                "hidePopover",
+            ],
+            &[Close, Show, Hide],
+        ),
+    ];
+    for &(modal, calls, expected) in cases {
+        let action = calls
+            .iter()
+            .map(|name| format!(r#"{name}("sheet")"#))
+            .collect::<Vec<_>>()
+            .join("\n    ");
+        let mut host = window_with_role(&action, r#"popover="auto""#);
+        let id = host.node("sheet");
+        if modal {
+            let generation = host.scene.item(id).unwrap().node.generation;
+            host.engine.report_modal_panels(&[(id, generation)]);
+        }
+        host.engine.set_presented_dialogs(&[id]);
+        host.apply(&Op::Press("trigger"));
+        let revision = host.engine.take_revision().unwrap();
+        if expected.is_empty() {
+            assert!(revision.is_none(), "{action}");
+            continue;
+        }
+        let h = revision.unwrap().header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let batch = host.engine.acknowledge_dialogs(ack).unwrap();
+        assert_eq!(
+            batch.iter().map(|c| c.action).collect::<Vec<_>>(),
+            expected,
+            "{action}"
+        );
+    }
+}
+
 #[test]
 fn an_explicit_source_uses_the_first_mounted_carrier() {
     let mut host = window(r#"showPopover("choices", source="shared")"#);
@@ -120,16 +174,24 @@ fn an_explicit_source_uses_the_first_mounted_carrier() {
 
 #[test]
 fn closing_a_sheet_allows_its_popover_to_reopen_in_the_same_action() {
-    for (sheet_first, expected) in [
-        (true, vec![DialogAction::Close, DialogAction::Show]),
-        (false, vec![DialogAction::Close]),
+    use DialogAction::{Close, Show};
+    for (role, sheet_first, expected) in [
+        ("", true, vec![Close, Show]),
+        ("", false, vec![Close]),
+        #[cfg(exact_popovers)]
+        (r#"popover="auto""#, true, vec![Close, Show]),
     ] {
-        let mut host = window(
+        let mut host = window_with_role(
             r#"close("sheet")
     showPopover("choices")
     showPopover("choices")"#,
+            role,
         );
         let sheet = host.node("sheet");
+        if !role.is_empty() {
+            let generation = host.scene.item(sheet).unwrap().node.generation;
+            host.engine.report_modal_panels(&[(sheet, generation)]);
+        }
         let popover = host.node("choices");
         let stack = if sheet_first {
             [sheet, popover]

@@ -88,15 +88,41 @@ use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
-    fold_host_probe(false);
+    fold_host_probe(FOLD_HOST_HARNESS, None);
 }
 
 #[test]
 fn screen_turns_match_safari_on_phone_and_pad() {
-    fold_host_probe(true);
+    let probe = concat!(
+        include_str!("../../glass/Availability.swift"),
+        include_str!("../../screen-turn/ScreenOrientation.swift"),
+        include_str!("../../screen-turn/SceneGeometry.swift"),
+        include_str!("navigation/ScreenTurnProbe.swift"),
+    );
+    let harness = FOLD_HOST_HARNESS.replacen("@main", probe, 1);
+    fold_host_probe(&harness, Some("Screen turns passed"));
 }
 
-fn fold_host_probe(turns: bool) {
+#[test]
+fn glass_alone_reaches_the_session_before_open() {
+    let applier = include_str!("../../swift/Applier.swift");
+    let open = &applier[applier.find("  func open(_ location:").unwrap()
+        ..applier.find("  func refuse(_ message:").unwrap()];
+    let probe = concat!(
+        include_str!("../../glass/Availability.swift"),
+        include_str!("navigation/GlassOpening.swift"),
+    );
+    let harness = FOLD_HOST_HARNESS
+        .replace(
+            "  func open(_ location: String, launching: Bool = false) {}",
+            open,
+        )
+        .replace("  var takes = 0", "  var failure: String?\n  var takes = 0")
+        .replacen("@main", probe, 1);
+    fold_host_probe(&harness, Some("Glass opening passed"));
+}
+
+fn fold_host_probe(harness: &str, expected: Option<&str>) {
     let root = repo_root();
     let app_src = fs::read_to_string(root.join("apple/swift/App.swift"))
         .unwrap()
@@ -187,16 +213,6 @@ fn fold_host_probe(turns: bool) {
     } else {
         ""
     };
-    let harness = if turns {
-        let probe = concat!(
-            include_str!("../../screen-turn/ScreenOrientation.swift"),
-            include_str!("../../screen-turn/SceneGeometry.swift"),
-            include_str!("navigation/ScreenTurnProbe.swift"),
-        );
-        FOLD_HOST_HARNESS.replacen("@main", probe, 1)
-    } else {
-        FOLD_HOST_HARNESS.to_owned()
-    };
     fs::write(
         &harness_path,
         format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
@@ -229,8 +245,8 @@ fn fold_host_probe(turns: bool) {
         );
     };
     compile(&fold_path, &bin);
-    if turns {
-        return run_preference_probe(&bin, "Screen turns passed");
+    if let Some(marker) = expected {
+        return run_preference_probe(&bin, marker);
     }
     let harness = fs::read_to_string(&harness_path).unwrap();
     fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();

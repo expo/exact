@@ -1135,7 +1135,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     );
     // Move the same delegate installation past UIKit's adaptation decision.
     let delegate = "panel.presentationController?.delegate = self";
-    let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
+    let after_present = "      nextSeq += 1\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,
