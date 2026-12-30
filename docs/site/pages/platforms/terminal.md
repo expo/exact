@@ -107,6 +107,10 @@ component App:
 
 While a text field has the focus, only Escape and shortcuts with Control or Meta press a button.
 
+Your app can disable or remove that field, for example to ask a question. Nothing has the focus then. A disabled field gets it back when it works again. To move on to another field, call `focus("id")`.
+
+Until the person stops typing for half a second, Enter, Space and shortcuts such as `1` press nothing, so the rest of a sentence cannot answer the question. Escape, Tab and shortcuts with Control or Meta work at once. When a wrong answer does harm, use a shortcut that typing does not produce, such as `Control+Y`.
+
 An element can also hear keys itself, with [`keydown`](../interactions.md#keyboard). A key goes from the focused element out to the page, or to the page when nothing has the focus:
 
 - An action that takes only the key's name keeps the key from the elements around it.
