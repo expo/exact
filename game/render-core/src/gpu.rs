@@ -177,8 +177,9 @@ pub(crate) struct Gpu {
     pub faults: u128,
     base: Option<Base>,
     made: Vec<Made>,
-    /// Bounded by targets in the renderer's declared pass schedule.
-    targets: KeyMap<TargetKey, Target>,
+    /// None until the first draw of this generation. Retiring the last target
+    /// leaves an empty table so a resize cannot restart bounded uploads.
+    targets: Option<KeyMap<TargetKey, Target>>,
     /// Bounded by pixel sizes among the renderer's attached targets.
     attachments: KeyMap<[u32; 2], Attachments>,
     #[cfg(debug_assertions)]
@@ -257,7 +258,7 @@ impl Gpu {
             faults: 0,
             base: None,
             made: Vec::new(),
-            targets: KeyMap::new(),
+            targets: None,
             attachments: KeyMap::new(),
             #[cfg(debug_assertions)]
             attachment_size_visits: 0,
@@ -642,11 +643,14 @@ impl Gpu {
         pixels: [u32; 2],
     ) -> Handle<TextureView> {
         let (key, texture) = Gpu::key(target);
-        let known = self.targets.get(key);
+        let known = self.targets.as_ref().and_then(|targets| targets.get(key));
         if let Some(target) = known.filter(|t| t.texture == texture && t.pixels == pixels) {
             return target.view;
         }
-        let old = self.targets.remove(key);
+        let old = self
+            .targets
+            .as_mut()
+            .and_then(|targets| targets.remove(key));
         if let Some(old) = &old {
             w.destroy(Kind::TextureView, old.view);
         }
@@ -656,7 +660,9 @@ impl Gpu {
             view,
             pixels,
         };
-        self.targets.set(key, target);
+        self.targets
+            .get_or_insert_with(KeyMap::new)
+            .set(key, target);
         if old.as_ref().is_none_or(|old| old.pixels != pixels) {
             self.add_size(pixels, false);
             if let Some(old) = old {
@@ -672,7 +678,7 @@ impl Gpu {
         if self.fault(RenderFault::RetireKeeps) {
             return None;
         }
-        let old = self.targets.remove(Gpu::key(target).0)?;
+        let old = self.targets.as_mut()?.remove(Gpu::key(target).0)?;
         w.destroy(Kind::TextureView, old.view);
         self.release_size(w, old.pixels, None);
         Some(old.pixels)

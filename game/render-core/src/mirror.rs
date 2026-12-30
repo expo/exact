@@ -211,7 +211,6 @@ impl Mirror {
             );
             *start += count as u32;
             if *start != *end {
-                assert!(stride <= limit, "a vertex must fit the upload budget");
                 break;
             }
             done += 1;

@@ -142,8 +142,7 @@ impl Gpu {
             return;
         }
         let (mut images, mut geometry) = (0usize, 0usize);
-        let first = self.first_staged();
-        for (n, slot) in slots.iter_mut().enumerate().skip(first) {
+        for (n, slot) in slots.iter_mut().enumerate() {
             if n >= self.made.len() {
                 for image in &slot.registered.textures {
                     images = images.saturating_add(image.len());
@@ -170,7 +169,6 @@ impl Gpu {
         let at = self.images.get_or_insert_with(|| {
             Box::new(Cursor {
                 slot: self.made.len(),
-                mesh_slot: first,
                 ..Default::default()
             })
         });
@@ -178,20 +176,9 @@ impl Gpu {
         at.stage_geometry |= stage_geometry;
     }
 
-    /// The first producer whose geometry the bound covers. Until something is
-    /// drawn that is every producer, made or not. A later write goes with the
-    /// next draw, so a game that rewrites large meshes each tick keeps drawing.
-    fn first_staged(&self) -> usize {
-        if self.targets.is_empty() {
-            0
-        } else {
-            self.made.len()
-        }
-    }
-
     /// A write may widen a list even after its last chunk was submitted.
     pub(crate) fn geometry_changed(&mut self, slots: &mut [Slot], slot: usize) {
-        if slot < self.first_staged() {
+        if self.targets.is_some() {
             return;
         }
         if let Some(at) = self.images.as_mut().filter(|at| at.stage_geometry) {
@@ -214,10 +201,11 @@ impl Gpu {
         let mut at = self.images.take().unwrap();
         at.started = true;
         if at.stage_images {
-            'images: while let Some(slot) = slots.get_mut(at.slot) {
+            while let Some(slot) = slots.get_mut(at.slot) {
                 while let Some(image) = slot.registered.textures.get_mut(at.image) {
                     if !(image.write)(image, self, w, &mut at, IMAGE_BYTES) {
-                        break 'images;
+                        self.images = Some(at);
+                        return;
                     }
                     at.image += 1;
                     at.mip = 0;
@@ -230,6 +218,9 @@ impl Gpu {
         if at.stage_geometry {
             'meshes: while let Some(slot) = slots.get_mut(at.mesh_slot) {
                 while let Some(mesh) = slot.registered.geometry.get_mut(at.geometry) {
+                    if w.bytes.len() == IMAGE_BYTES {
+                        break 'meshes;
+                    }
                     mesh.allocate(self, w);
                     if !mesh.upload(self, w, IMAGE_BYTES) {
                         break 'meshes;

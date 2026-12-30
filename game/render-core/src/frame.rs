@@ -985,7 +985,7 @@ fn single_sample_pipelines_keep_only_the_binding_handles() {
     let (pipeline, producer) = gpu::pipeline_sizes();
     assert_eq!(pipeline, 20);
     if cfg!(target_pointer_width = "64") {
-        assert_eq!(producer, 208);
+        assert_eq!(producer, 184);
     }
     eprintln!("MadePipeline {pipeline} B, Made {producer} B");
 }

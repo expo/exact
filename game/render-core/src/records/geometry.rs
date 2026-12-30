@@ -331,6 +331,14 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
+    pub fn stride(producer: &'static str, layout: &[VertexFormat]) -> u64 {
+        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>();
+        if stride > crate::gpu::IMAGE_BYTES as u64 {
+            crate::refusal::vertex_stride(producer, stride);
+        }
+        stride
+    }
+
     /// Refuses, with the fix, vertices that are not whole or indices past them.
     pub fn new(
         producer: &'static str,
@@ -338,7 +346,7 @@ impl Geometry {
         vertices: Vec<u8>,
         indices: Option<Vec<u32>>,
     ) -> Geometry {
-        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>() as usize;
+        let stride = Self::stride(producer, layout) as usize;
         if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
             crate::refusal::geometry_vertices(producer, vertices.len(), stride);
         }

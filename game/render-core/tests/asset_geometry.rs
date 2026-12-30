@@ -22,7 +22,7 @@ impl Producer for Reserved {
     }
     fn sync(&mut self, _: &Changes<'_>, out: &mut Records<'_>) {
         let (g, _) = self.0.borrow().unwrap();
-        out.vertices(g, 2, &[4; 12]);
+        out.vertices(g, 2, &vec![4; (self.1 as usize - 2) * 12]);
     }
     fn draw(&self, _: Role, _: &mut Pass<'_>) {}
     fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
@@ -487,9 +487,46 @@ fn bounded_writes_after_resources_are_made_stop_at_the_first_draw() {
 
     // Play may rewrite any amount each tick, so later writes never hold a draw.
     scene.frame(1);
+    scene
+        .renderer
+        .retire_resized_view_target(target(0, 1), scene.view.id());
     scene.renderer.write_indices(id, 0, &vec![2; 700_000]);
     assert!(!scene.renderer.uploading_images());
     assert_eq!(scene.frame(1).bytes.len() / LIMIT, 1);
+}
+
+#[test]
+fn direct_draw_uploads_large_geometry_and_retirement_keeps_it_live() {
+    let mut scene = Scene::new(300_000, vec![0, 1, 2]);
+    let first = scene.frame(1);
+    let (vertex, size) = allocation(&first, BufferUsage::VERTEX);
+    assert_eq!(size, 2_400_000);
+    assert_eq!(writes(&first, vertex)[0].1.len(), size as usize);
+
+    scene.renderer.retire(target(0, 1));
+    let bytes = vec![9; size as usize];
+    scene.renderer.write_vertices(scene.geometry(), 0, &bytes);
+    let upload = scene.renderer.upload();
+    assert_eq!(upload.bytes.len(), bytes.len());
+    assert_eq!(writes(&upload, vertex), [(0, bytes.as_slice())]);
+    assert!(writes(&scene.frame(1), vertex).is_empty());
+    scene.renderer.rebuild(2);
+    assert!(scene.renderer.uploading_images());
+}
+
+#[test]
+fn a_large_sync_write_goes_with_the_first_draw() {
+    let mut r = Renderer::new(Capabilities::default(), 1, 18);
+    r.add(Reserved(Kept::default(), 200_002));
+    let (mut sim, mut view) = (stage(1), view(8, 8));
+    advance(&mut r, &mut sim, &mut [&mut view], 1);
+    assert!(!r.uploading_images());
+    let frame = r.frame(&sim, &view, 1., target(0, 1));
+    let (vertex, _) = allocation(&frame, BufferUsage::VERTEX);
+    assert_eq!(
+        writes(&frame, vertex),
+        [(24, vec![4; 2_400_000].as_slice())]
+    );
 }
 
 #[test]
