@@ -102,7 +102,11 @@ pub(crate) fn check_video(
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
             Some(StartTime | EndTime) => continue,
-            Some(Alpha) if host == AndroidCanvas => continue,
+            Some(Alpha | CanStartPictureInPictureAutomaticallyFromInline)
+                if host == AndroidCanvas =>
+            {
+                continue
+            }
             Some(
                 Preload
                 | Alpha
@@ -210,6 +214,16 @@ pub fn drives_picture(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| picture_event(h.event))
         || crate::any_command(plan, |name, _| {
             matches!(name, "requestPictureInPicture" | "exitPictureInPicture")
+        })
+}
+
+/// Android also needs the window for a video that can float on Home.
+#[cfg(not(exact_core_no_std))]
+pub fn android_picture(plan: &Plan) -> bool {
+    drives_picture(plan)
+        || plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::CanStartPictureInPictureAutomaticallyFromInline)
+                && crate::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
         })
 }
 

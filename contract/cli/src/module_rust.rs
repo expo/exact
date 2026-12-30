@@ -10,7 +10,7 @@
 //! rows, the runner would refuse a Rust call of it, and so it has no binding
 //! either. Rust has no synchronous form (D14).
 
-use crate::rust::{check_fields, field_name, reach, type_name};
+use crate::rust::{check_fields, field_name, reach, rust_type, type_name};
 use exact_plan::{ModulesRow, Plan, TypeKind, TypesId};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -94,21 +94,6 @@ fn members(plan: &Plan, ty: TypesId) -> Option<Vec<&str>> {
     let row = &plan.types[ty.0 as usize];
     (row.kind == TypeKind::String && plan.str(row.name) == "enum")
         .then(|| fields(plan, ty).iter().map(|f| plan.str(f.name)).collect())
-}
-
-fn rust_type(plan: &Plan, ty: TypesId) -> Result<String, String> {
-    let row = &plan.types[ty.0 as usize];
-    let elem = || rust_type(plan, row.elem.ok_or("a type with no element")?);
-    Ok(match row.kind {
-        TypeKind::Number => "::core::primitive::f64".into(),
-        TypeKind::Bool => "::core::primitive::bool".into(),
-        TypeKind::String => "::std::string::String".into(),
-        TypeKind::Option => format!("::core::option::Option<{}>", elem()?),
-        TypeKind::List => format!("::std::vec::Vec<{}>", elem()?),
-        TypeKind::Record => type_name(plan.str(row.name)),
-        // A signal answers nothing (LLP 1133.011 D1).
-        TypeKind::Unit => "()".into(),
-    })
 }
 
 /// What the declaration reader noted of `row`'s values passed whole as

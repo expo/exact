@@ -686,7 +686,7 @@ pub fn vapid_encoding(key: &str) -> bool {
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
 pub fn clipboard_image_refusal(target: &str) -> String {
-    format!("Use `readImage` on iOS, macOS, Linux and the web. On `{target}`, omit the Paste picture button.")
+    format!("Use `readImage` on iOS, macOS, Android, Linux and the web. On `{target}`, omit the Paste picture button.")
 }
 
 pub fn clipboard_items_refusal(target: &str) -> String {
@@ -1055,11 +1055,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
-            matches!(target, "ios" | "android")
-        }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
@@ -1073,7 +1070,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),

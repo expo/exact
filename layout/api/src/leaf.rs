@@ -247,7 +247,7 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         && tree.parent(node).is_none_or(|p| {
             matches!(
                 tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock
+                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
             )
         })
 }
@@ -389,10 +389,11 @@ pub fn measure_leaf_cached(
     ))
 }
 
-/// The content size of an image whose host gives its natural size and ratio, or whose source has no
-/// ratio. A size that is `None` follows from the other, or both are natural. Without a width or a
-/// height in its style, an image whose ratio is not that of its rounded natural size takes its
-/// width back from its height: that is left to the general solver.
+/// The content size of an image whose host gives its ratio, or whose source has no ratio. A size
+/// that is `None` follows from the other. If both are, they are natural, and an image without a
+/// natural size, such as an `svg` with a `viewBox`, is left to the general solver. So is one with a
+/// natural size and no width or height in its style whose ratio is not that of its rounded size: it
+/// takes its width back from its height.
 #[cold]
 pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
@@ -408,8 +409,11 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     let parts = ratio_components(ratio, size);
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let is_plain = natural.valid([None; 2])
-        && (parts.is_some() || s.size.into_iter().any(given))
-        && natural.has_natural_size
+        && if natural.has_natural_size {
+            parts.is_some() || s.size.into_iter().any(given)
+        } else {
+            known != [None; 2]
+        }
         && natural.baseline.is_none()
         && natural.contributions == size.map(MinMaxSizes::fixed);
     if !is_plain {
@@ -1265,14 +1269,14 @@ fn answer_complex(
 }
 
 /// The box with the lines that show past it, or `None` where none does. A line wider than the box
-/// starts at the box's start edge (CSS Text 3 §6.1).
+/// starts at the box's start edge (CSS Text 3 §6.1), which is the top or the bottom of a vertical text.
 #[inline]
 fn shown_lines(
     tree: &dyn LayoutTree,
     node: NodeKey,
     measured: &LeafMetrics,
     size: LayoutSize,
-    edges: [U; 3],
+    edges: [U; 4],
 ) -> Option<LayoutRect> {
     if measured.overflows() {
         shown_past_box(tree, node, measured, size, edges)
@@ -1288,27 +1292,28 @@ fn shown_past_box(
     node: NodeKey,
     measured: &LeafMetrics,
     size: LayoutSize,
-    [top, right, left]: [U; 3],
+    [top, right, bottom, left]: [U; 4],
 ) -> Option<LayoutRect> {
     let style = tree.style(node);
     let source = tree.leaf_source(node).flatten()?;
-    if style.writing.mode != WritingMode::HorizontalTb
-        || !shows_overflow(source.as_ref(), tree, node)
-        || is_unread(tree, node, style)
-    {
+    if !shows_overflow(source.as_ref(), tree, node) || is_unread(tree, node, style) {
         return None;
     }
     let inset = style.padding_edge_inset();
-    let width = measured.reach();
-    let text = LayoutSize {
-        width,
-        height: measured.contributions[1].max_content,
+    let lines = [measured.reach(), measured.contributions[1].max_content];
+    let [width, height] = physical(style, lines);
+    let text = LayoutSize { width, height };
+    let [from_right, from_bottom] = style.writing.reversed_physical_axes();
+    let x = if from_right {
+        size.width - right - inset.right - width
+    } else {
+        left + inset.left
     };
-    let x = match style.writing.direction {
-        Direction::Ltr => left + inset.left,
-        Direction::Rtl => size.width - right - inset.right - width,
+    let y = if from_bottom {
+        size.height - bottom - inset.bottom - height
+    } else {
+        top + inset.top
     };
-    let y = top + inset.top;
     let mut bounds = ScrollContent::default();
     bounds.include(border_box(text), LayoutPoint { x, y });
     Some(bounds.border_overflow(size))
@@ -1355,6 +1360,7 @@ fn past_own_box(
     if !shows_overflow(source.as_ref(), tree, node) || is_unread(tree, node, style) {
         return None;
     }
+    debug_assert_eq!(style.writing.mode, WritingMode::HorizontalTb);
     let inset = style.padding_edge_inset();
     let width = size.width - padding.left - padding.right - inset.left - inset.right;
     let height = size.height - padding.top - padding.bottom - inset.top - inset.bottom;
@@ -1362,7 +1368,7 @@ fn past_own_box(
     let kept = lookup_memo(memo, Some(source.as_ref()), known, false);
     let mut measured = kept.or_else(|| source.measure(known).ok())?;
     measured.size[1] = height;
-    let edges = [padding.top, padding.right, padding.left];
+    let edges = [padding.top, padding.right, padding.bottom, padding.left];
     shown_lines(tree, node, &measured, size, edges)
 }
 
@@ -1392,6 +1398,16 @@ impl ColdContext<'_> {
     }
 }
 
+/// The width and the height of an inline and a block size.
+#[inline]
+fn physical(style: &BoxStyle, [inline, block]: [U; 2]) -> [U; 2] {
+    if style.writing.mode.is_vertical() {
+        [block, inline]
+    } else {
+        [inline, block]
+    }
+}
+
 #[inline]
 fn leaf_fragment(
     ctx: &StepContext<'_>,
@@ -1415,11 +1431,7 @@ fn leaf_fragment(
         measured.baseline
     };
     let baseline = line.map(|b| b + block_start);
-    let [width, height] = if style.writing.mode.is_vertical() {
-        [size[1], size[0]]
-    } else {
-        size
-    };
+    let [width, height] = physical(style, size);
     let size = LayoutSize { width, height };
     let scroll = style
         .is_scroll_container()
@@ -1427,8 +1439,14 @@ fn leaf_fragment(
             ScrollContent::default().finish(style, size, space.writing.reversed_physical_axes())
         })
         .flatten();
-    let overflow = shown_lines(ctx.tree, ctx.node, measured, size, [top, right, left])
-        .unwrap_or(border_box(size));
+    let overflow = shown_lines(
+        ctx.tree,
+        ctx.node,
+        measured,
+        size,
+        [top, right, bottom, left],
+    )
+    .unwrap_or(border_box(size));
     FrameAnswer::Layout(ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),

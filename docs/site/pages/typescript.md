@@ -2,6 +2,8 @@
 
 An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` uses ibex for ordinary sources.
 
+To write such functions in Rust instead, or beside these, see [Write app logic in Rust](rust.md).
+
 By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
 This guide covers that default and [session state](#share-typescript-state-across-calls). For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
@@ -151,17 +153,19 @@ An answer that does not have the declared type fails the call too. The code is `
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract.
+An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
 - It cannot import `exact:http` or read `exactTime()` or `exactViewport()`.
 - It cannot have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera.
-- The module's operations cannot take or return `bytes`.
+- An operation in `linux/lib.rs` cannot take or return `bytes`. One [in Rust for every host](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) can.
 
 A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
 ## Share TypeScript state across calls
+
+For an app with a collection, only a [single-window iOS account app](sign-in.md#keep-records-per-account) in development can share module state. A login change clears the actor automatically. Use declared HTTP sources for authenticated requests. The network, timer and iterator examples below require an app without a collection.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -274,7 +278,7 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
-**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
+**Without a host login, reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
@@ -284,7 +288,7 @@ A reset clears the last value of an active iterator even if its `when` condition
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, Android, Linux, Windows and `render=build` refuse this declaration.
+Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products, Android, Linux, Windows and `render=build` refuse this declaration.
 
 ### Keep a client on the web
 
@@ -301,7 +305,7 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer.
+On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer. So does a resource that a route's screen declares, because each open screen is a member. Declare a live resource in the root component.
 
 A mutation ends after the values that the iterators had ready when its source returned, so its `then` action reads the new list.
 
@@ -318,37 +322,29 @@ For example, install `convex` in the app. Set `CONVEX_URL` to your deployment UR
 }
 ```
 
-Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
+`newest.ts` turns a subscription into an iterator that keeps only the newest value.
 
-```ts
-import { ConvexClient } from "convex/browser"
-import { api } from "./convex/_generated/api"
-
-export const grants = `net.websocket wss://happy-animal-123.convex.cloud
-clock
-crypto.random`
-
-const url = import.meta.env.CONVEX_URL
-if (!url) throw Error("Set CONVEX_URL before building")
-const client = new ConvexClient(url, { unsavedChangesWarning: false })
-
-export function messages(channel: string): AsyncIterator<string[]> {
-  let latest: string[] | undefined
-  let wake: (() => void) | undefined
+```ts newest.ts
+/** An iterator over the newest value that `start` pushes. `start` returns how to stop. */
+export function newest<T>(
+  start: (push: (value: T) => void, fail: (error: Error) => void) => () => void
+): AsyncIterator<T> {
+  let latest: { value: T } | undefined
   let failure: Error | undefined
   let closed = false
-  const stop = client.onUpdate(api.messages.list, { channel },
-    (rows: string[]) => { latest = rows; wake?.() },
+  let wake: (() => void) | undefined
+  const stop = start(
+    value => { latest = { value }; wake?.() },
     error => { failure = error; wake?.() })
   return {
-    async next(): Promise<IteratorResult<string[]>> {
-      while (!closed && !failure && latest === undefined) {
+    async next(): Promise<IteratorResult<T>> {
+      while (!closed && !failure && !latest) {
         await new Promise<void>(resolve => { wake = resolve })
       }
       wake = undefined
       if (closed) return { done: true, value: undefined }
       if (failure) throw failure
-      const value = latest!
+      const { value } = latest!
       latest = undefined
       return { done: false, value }
     },
@@ -359,6 +355,26 @@ export function messages(channel: string): AsyncIterator<string[]> {
       return { done: true, value: undefined }
     }
   }
+}
+```
+
+Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
+
+```ts app.ts
+import { ConvexClient } from "convex/browser"
+import { api } from "./convex/_generated/api"
+import { newest } from "./newest"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const url = import.meta.env.CONVEX_URL
+if (!url) throw Error("Set CONVEX_URL before building")
+const client = new ConvexClient(url, { unsavedChangesWarning: false })
+
+export function messages(channel: string): AsyncIterator<string[]> {
+  return newest((push, fail) => client.onUpdate(api.messages.list, { channel }, push, fail))
 }
 
 export async function send(channel: string) {
@@ -389,6 +405,227 @@ component App:
 With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
 
 In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
+
+### Sign in to Convex
+
+This example signs in with a name and a password, sends the token on each connection, replaces it before it expires and shows why a connection closed. It calls `signInWithUsernamePassword`, `refreshSession` and `signOut`, which `convex/auth.ts` exports with [Convex Auth](https://www.npmjs.com/package/@convex-dev/auth) 2.1. Start from the app above, with `newest.ts` and `CONVEX_URL`, and list `"messages"`, `"account"`, `"signIn"` and `"signOut"` in `dataActor.sources`.
+
+```ts account.ts
+import { ConvexClient, type AuthTokenFetcher } from "convex/browser"
+import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server"
+import { api } from "./convex/_generated/api"
+import { newest } from "./newest"
+
+const url: string = import.meta.env.CONVEX_URL ?? ""
+
+type Account = { signedIn: boolean; refused: string; closed: string }
+let account: Account = { signedIn: false, refused: "", closed: "" }
+const watchers = new Set<(account: Account) => void>()
+
+function tell(change: Partial<Account>) {
+  account = { ...account, ...change }
+  for (const push of watchers) push(account)
+}
+
+/** `closed` is why the connection closed, `refused` is why nobody is signed in. */
+export function watchAccount() {
+  return newest<Account>(push => {
+    watchers.add(push)
+    push(account)
+    return () => { watchers.delete(push) }
+  })
+}
+
+let client: ConvexClient | undefined
+let tokens: { accessToken: string; refreshToken: string } | undefined
+// `finish` settles `over` when the sign-in ends.
+let over: Promise<void> | undefined
+let finish: (() => void) | undefined
+
+/** Rejects after `ms` without an answer. The client itself keeps trying. */
+async function within<T>(ms: number, answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error("The server did not answer")), ms)
+  })
+  try {
+    return await Promise.race([answer, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Runs a mutation on a connection of its own, because the client's waits for the token.
+ * Answers nothing if the sign-in ends first.
+ */
+async function apart<T>(run: (door: ConvexClient) => Promise<T>): Promise<T | void> {
+  const door = new ConvexClient(url, { unsavedChangesWarning: false })
+  try {
+    return await Promise.race([run(door), over])
+  } finally {
+    // Do not wait: a connection that is still opening closes only once it has opened or failed.
+    void door.close()
+  }
+}
+
+const fetchToken: AuthTokenFetcher = async ({ forceRefreshToken }) => {
+  const last = tokens
+  if (forceRefreshToken && last) {
+    const { refreshToken } = last
+    const answer = await apart(door => door.mutation(api.auth.refreshSession, { refreshToken }))
+      .catch(() => undefined)
+    // A sign-out can happen during the wait.
+    if (tokens === last) tokens = answer?.kind === "rotated" ? answer.tokens : undefined
+  }
+  return tokens?.accessToken
+}
+
+function end(refused: string) {
+  void client?.close()
+  client = tokens = undefined
+  finish?.()
+  tell({ signedIn: false, refused, closed: "" })
+}
+
+export async function signIn(username: string, password: string) {
+  end("")
+  over = new Promise(resolve => { finish = resolve })
+  const answer = await apart(door => within(15_000,
+    door.mutation(api.auth.signInWithUsernamePassword, { username, password })))
+  if (!answer) return
+  if (answer.status === "error") {
+    return tell({
+      refused: answer.userError.error === "RATE_LIMITED"
+        ? "Too many tries. Wait a moment."
+        : "Check the name and the password.",
+    })
+  }
+  tokens = answer.tokens
+  const next = client = new ConvexClient(url, {
+    initialAuthTokenReuse: true,
+    unsavedChangesWarning: false,
+    webSocketConstructor: class extends WebSocket {
+      constructor(address: string | URL, protocols?: string | string[]) {
+        super(address, protocols)
+        this.addEventListener("close", ({ code, reason }) => {
+          // The client closes with 1000 itself, for example to replace a refused token.
+          if (next === client && code !== 1000) {
+            tell({ closed: reason || `The connection ended (${code})` })
+          }
+        })
+      }
+    },
+  })
+  next.subscribeToConnectionState(({ isWebSocketConnected }) => {
+    if (isWebSocketConnected && account.closed) tell({ closed: "" })
+  })
+  await Promise.race([over, new Promise<void>(resolve => {
+    next.setAuth(fetchToken, signedIn => {
+      if (next !== client) return
+      if (signedIn) tell({ signedIn })
+      else end(tokens ? "Convex refused this sign-in." : "The sign-in ended. Sign in again.")
+      resolve()
+    })
+  })])
+}
+
+export async function signOut() {
+  if (client && tokens) {
+    const { refreshToken } = tokens
+    // Without a connection, let the session end on the server by itself.
+    await within(3000, client.mutation(api.auth.signOut, { refreshToken })).catch(() => {})
+  }
+  end("")
+}
+
+/** Keeps the answer of a generated query live. */
+export function live<Query extends FunctionReference<"query">>(
+  query: Query, args: FunctionArgs<Query>
+): AsyncIterator<FunctionReturnType<Query>> {
+  const current = client
+  if (!current) throw Error("Sign in first")
+  return newest((push, fail) => current.onUpdate(query, args, push, fail))
+}
+```
+
+`live` takes the arguments and the answer from your generated API, so `app.ts` repeats no types.
+
+```ts app.ts
+import * as session from "./account"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+export function messages(channel: string) {
+  return session.live(api.messages.list, { channel })
+}
+
+export function account() {
+  return session.watchAccount()
+}
+
+export async function signIn(username: string, password: string) {
+  await session.signIn(username, password)
+  return "ok"
+}
+
+export async function signOut() {
+  await session.signOut()
+  return "ok"
+}
+```
+
+```contract app.contract
+type Account = { signedIn: bool, refused: string, closed: string }
+
+routes nav:
+  home "/"
+
+component App:
+  state username = ""
+  state password = ""
+  resource account = account() as shape Account else empty(signedIn=false, refused="", closed="")
+  resource list = messages("general") when account.signedIn as shape string[] else empty()
+  mutation entered as shape string
+  mutation left as shape string then leave
+  action setUsername(value: string):
+    username = value
+  action setPassword(value: string):
+    password = value
+  action enter:
+    send entered = signIn(username, password)
+    password = ""
+  action exit:
+    send left = signOut()
+  action leave:
+    nav = reset(nav, path("home"))
+  view:
+    column gap=8 padding=16:
+      if account.closed != "":
+        text `Connecting again. ${account.closed}` role="status"
+      if account.signedIn:
+        text `Messages: ${list.length}`
+        button "Sign out" press=exit disabled=pending(left)
+      else:
+        input value=username input=setUsername autocomplete="username" placeholder="Name" aria-label="Name"
+        input type="password" value=password input=setPassword placeholder="Password" aria-label="Password"
+        button "Sign in" press=enter disabled=pending(entered)
+        text account.refused role="status"
+        if failed(entered):
+          text "Could not reach the server." role="alert"
+```
+
+- **The tokens stay in `account.ts`.** No source returns them, and the client does not log them. Leave its `verbose` option off, because it logs the end of each token. Clear the password field after the send, as `enter` does.
+- **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. `authRefreshTokenLeewaySeconds` changes the time. If Convex refuses a token, the client asks for a new one up to three times, then `refused` says so.
+- **`closed` has the reason that the server gave**, or the code when it gave none, as after a lost network. It is empty again once the client has connected.
+- **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
+- **Signing out closes the connection.** The `reset` in `then` also discards the module and its last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
+- **Create the client in `signIn`, without `expectAuth`.** With `convex` 1.51.0, a client that waits with `expectAuth` and gets its token after the connection opened leaves out the message that starts the session.
+- **The sign-in lasts as long as the module.** A reload or a restart asks for the password again, because a session actor cannot import `exact:secrets`.
+- **For a sign-in that answers over HTTP**, change the three calls to `api.auth`. Use the browser's `fetch` on the web and [`exact:http`](#share-typescript-state-across-calls) on iOS and macOS, and grant the server's origin with `net.fetch`.
 
 ### Read a reply as it arrives
 
@@ -576,6 +813,7 @@ export async function addKey(key: string): Promise<number> {
 - An Android app keeps each value encrypted with an Android Keystore key, in a folder that backup and device transfer leave out.
 - To require authentication for each use in a standalone iOS app without an account collection, add a policy after the name, as in `secret.keep vault.key biometry-current-set`. The other policies are `user-presence`, `biometry-any` and `device-credential`. You can append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each policy and accessibility setting has separate storage. Switching back can reveal the value saved under the earlier setting.
 - Call [`authenticate`](../../@main/modules/PACKAGES.md#exactlocal-auth) from a press with `secret` set to the name. In the mutation’s `then` action, check for `"authenticated"` before sending a `read`, `write` or `remove`. The unlock lasts for one operation in the same session within 10 seconds. Without it the call fails with `PresenceRequired` and shows no prompt.
+- To let one prompt serve the reads of a list that refreshes, end the line with `hold=` and a time of at most 5 minutes, after `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Call `authenticate` with `secret` and `hold="foreground"`. Each `read` then uses the unlock until the time passes, the screen goes to the background or the device locks. A `write` or `remove` still needs its own prompt. Adding a hold or making it longer needs approval in an update.
 - iOS refuses `optional`, `apple.orWatch` and `apple.orCompanion`. macOS and Android builds refuse every presence policy. Under `exact test`, a call on a protected name fails with `PresenceRequired` before the store is read.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped.
 
@@ -834,4 +1072,4 @@ Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md
 
 Windows runs neither, so export the function from `app.ts` there. For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
 
-An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
+An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. `app.ts` can await the module's `async` operations, on Linux and Windows within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`.

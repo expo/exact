@@ -88,6 +88,41 @@ struct Reached<'a> {
     engine: &'a exact_apple_session::CoreEngine,
 }
 
+type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
+
+impl View {
+    unsafe fn commands(
+        &mut self,
+        ack: Option<Acknowledgement>,
+        context: *mut c_void,
+        emit: CommandReceiver,
+    ) -> u32 {
+        let Some(commands) = self.call(|engine| {
+            let commands = engine.take_host_commands(ack);
+            exact_apple_session::log_limits(engine);
+            Ok(commands)
+        }) else {
+            return 0;
+        };
+        let count = commands.len() as u32;
+        for (kind, arg) in commands
+            .into_iter()
+            .flat_map(exact_apple_session::window::host_command_wire)
+        {
+            emit(context, kind, arg);
+        }
+        count
+    }
+}
+
+entry!(exact_origin_view_take_host_commands | exact_account_view_take_host_commands(v, context: *mut c_void, emit: CommandReceiver) -> u32 {
+    v.commands(None, context, emit)
+});
+
+entry!(exact_origin_view_acknowledge_host_commands | exact_account_view_acknowledge_host_commands(v, ack: *const Acknowledgement, context: *mut c_void, emit: CommandReceiver) -> u32 {
+    v.commands(Some(*ack), context, emit)
+});
+
 fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     let bytes = match len {
         0 => &[],
@@ -127,7 +162,7 @@ entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(
 });
 
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {
-    s.output = std::mem::take(&mut s.error);
+    s.output = std::mem::take(&mut s.error).into();
     *len = s.output.len();
     s.output.as_ptr()
 });

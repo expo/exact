@@ -744,6 +744,7 @@ fn nested_rows_only_capture_a_group_they_read() {
 type Group = { id: number, rows: number[] }
 component App:
   state n = 3
+  derive groups = [Group(id=n, rows=range(n))]
   action change(value: number):
     n = value
   view:
@@ -751,7 +752,7 @@ component App:
       for tab in nav.tabs key=tab.name:
         for page in tab.stack key=page.id:
           column navigationKey=`${page.id}`:
-            for group in [Group(id=n, rows=range(n))] key=group.id:
+            for group in groups key=group.id:
               let label = group.id + 1
               if group.id > 0:
                 for item, i in group.rows key=item:
@@ -774,6 +775,25 @@ component App:
         rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
     assert_eq!(omitted(source), Some(0));
+    let independent = source.replace("group.rows", "range(n)");
+    assert_eq!(omitted(&independent), Some(0));
+    let two_lists = independent
+        .replace("rows: number[]", "rows: number[], tags: string[]")
+        .replace("rows=range(n)", r#"rows=range(n), tags=["sale"]"#);
+    assert_eq!(omitted(&two_lists), Some(0));
+    for read in ["group.rows.length", "group.tags.length"] {
+        let js = emit(&two_lists.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+    }
+    let stored = independent.replace(
+        "derive groups = [Group(id=n, rows=range(n))]",
+        "state groups = [Group(id=1, rows=range(3))]",
+    );
+    assert_eq!(omitted(&stored), Some(0));
+    let scalar = independent
+        .replace(", rows: number[]", "")
+        .replace(", rows=range(n)", "");
+    assert_eq!(omitted(&scalar), None);
     // A loop between them moves the group by one item and its index.
     let between = source.replace(
         "              if group.id > 0:",
@@ -799,6 +819,19 @@ component App:
         .replace("label = group.id", "label = group.rows")
         .replace("change(label)", "change(label.length)");
     assert!(!emit(&list).contains("items.map((v,i)=>i==="));
+    // Comparing the selection with a label must not add the list to the inputs.
+    for (names, id) in [("", "group.id"), ("let id = group.id", "id")] {
+        let rows = format!(
+            "key=item:\n                  {names}\n                  let active = n == {id}\n"
+        );
+        let js = emit(
+            &source
+                .replace("key=item:\n", &rows)
+                .replace("press=change(i)", "press=change(i) aria-pressed=active"),
+        );
+        assert!(js.contains("[0]===s0"), "{id}: {js}");
+        assert!(js.contains(projected), "{id}: {js}");
+    }
     assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
     let pair = source
         .replace("rows: number[]", "rows: number[], size: number")
@@ -806,9 +839,12 @@ component App:
         .replace("change(i)", "change(group.size)")
         .replace("\"Choose\"", "`${group.id}`");
     assert!(emit(&pair).contains("v.map((x,j)=>j===0||j===2?x:undefined)"));
+    assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
     for read in ["group.rows.length", "group.id + group.rows.length", "label"] {
-        let js = emit(&source.replace("change(i)", &format!("change({read})")));
-        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+        for input in [source, &independent] {
+            let js = emit(&input.replace("change(i)", &format!("change({read})")));
+            assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+        }
     }
     for (from, to) in [
         ("change(i)", "change(group.id)"),
@@ -828,6 +864,8 @@ component App:
             "key=item:\n                  if group.id > item:\n                    text \"Early\"\n",
         ),
     ] {
-        assert_eq!(omitted(&source.replace(from, to)), None, "{to}");
+        for input in [source, &independent] {
+            assert_eq!(omitted(&input.replace(from, to)), None, "{to}");
+        }
     }
 }

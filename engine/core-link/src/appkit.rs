@@ -281,7 +281,11 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 wheels.insert(site);
             } else if is_origin
                 && handler.event == EventKind::Contextmenu
-                && exact_core_plan::paragraph_context_menu(plan, &node)
+                && exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan,
+                    exact_plan::NodesId(index),
+                    exact_core_plan::AdmissionHost::AppKit,
+                )
                 && exact_core_plan::paragraph_menu_veto(plan, &node).is_none()
             {
                 menus.insert(site);

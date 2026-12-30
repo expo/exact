@@ -723,6 +723,29 @@ test('an actor answers each keyed member once', () => {
   expect(out.text).toContain('Check `item`. Only dataActor sources used exclusively for resources without pages or `each`');
 });
 
+test('an iterator in the screen of a route is sent to the root component', () => {
+  const out = build(app('iterator-screen', {
+    dataActor: { scope: 'session-reset', sources: ['item'] },
+  }, {
+    'app.contract': `routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource row = item("a") as shape string else empty()
+  view:
+    text row
+`,
+    'app.ts': 'export async function* item(part: string) { yield part }',
+  }));
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('A resource in the screen of a route counts as `each`, so declare it in the root component.');
+});
+
 test('an iterator must answer an actor resource with its declared shape', () => {
   for (const [name, sources, script, source] of [
     ['outside', ['add'], watching, 'list'],

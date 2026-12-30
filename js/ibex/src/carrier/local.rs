@@ -547,8 +547,8 @@ pub use immediate::HostlessCarrier;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
-    use crate::capsec_carriers::HttpTransport;
     use crate::carrier::{one_shot, refused_reply};
+    use crate::JsHttpTransport;
     use exact_engine_api::Kind;
 
     type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure>;
@@ -634,7 +634,7 @@ mod immediate {
         pub fn open(
             plan_bytes: &[u8],
             ibc_bytes: Vec<u8>,
-            http: std::sync::Arc<dyn HttpTransport>,
+            http: std::sync::Arc<dyn JsHttpTransport>,
             local: Option<Box<Answer>>,
             secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
         ) -> Result<Self, String> {
@@ -680,6 +680,7 @@ mod immediate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::carrier::arrays::frame;
     use crate::CachedModule;
     use exact_js_api::EngineConfig;
     use exact_js_ibex_compile::compile_module;
@@ -794,7 +795,8 @@ mod tests {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
-        use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+        use crate::JsHttpTransport;
+        use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
         struct NoHttp;
         impl HttpTransport for NoHttp {
             fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
@@ -809,6 +811,7 @@ mod tests {
                 unreachable!("no request is made")
             }
         }
+        impl JsHttpTransport for NoHttp {}
         let mut carrier = super::HostlessCarrier::open(
             &b.finish().unwrap().encode(),
             compile_module("probe.ts", source).unwrap().bytes,
@@ -1106,6 +1109,57 @@ mod tests {
             !carrier.release_idle_vm(),
             "a call returned its VM to a different engine"
         );
+    }
+
+    /// Both failures of a local call that has no room for its bytes name the memory and the size.
+    #[test]
+    fn a_local_call_without_room_for_its_bytes_names_the_memory_and_the_size() {
+        let config = EngineConfig {
+            memory_limit_bytes: 8 << 20,
+            ..EngineConfig::default()
+        };
+        let source = r#"
+            let finish, kept, drops;
+            export function run(id: number) {
+                drops = id === 2;
+                kept = new Uint8Array(5 << 20);
+                __exact_turn_host("@open", "");
+                if (id === 1) __exact_turn_host("@give", kept);
+                __exact_turn_host("local/probe#wait", "{}");
+                return new Promise(resolve => { finish = resolve; });
+            }
+            export function __exactLocalPump() {
+                if (!__exact_turn_host("poll", "")) return false;
+                if (drops) kept = null;
+                finish(__exact_turn_host("@take", "@0").byteLength);
+                return true;
+            }
+        "#;
+        let carrier = open_with(source, config).with_local_arrays();
+        let refused = |bytes: usize| {
+            format!("app.ts has 8 MiB of memory, which has no room for these {bytes} bytes")
+        };
+        let mut given = start(&carrier, 1.);
+        assert!(given.take_requests().is_empty());
+        let error = failure(&mut given);
+        assert!(error.contains(&refused(5 << 20)), "{error}");
+
+        for (id, bytes, fits) in [
+            (0., 1 << 20, true),
+            (0., 4 << 20, false),
+            // The array that the script dropped makes room.
+            (2., 4 << 20, true),
+        ] {
+            let (mut call, request) = start_pending(&carrier, id);
+            let reply = frame(&[vec![0; bytes]], &Value::Number(0.).to_bytes());
+            call.complete_reply(request, Ok(reply)).unwrap();
+            if fits {
+                assert_eq!(call.take_reply(), number(bytes as f64));
+            } else {
+                let error = failure(&mut call);
+                assert!(error.contains(&refused(bytes)), "{error}");
+            }
+        }
     }
 
     /// Replacing the carrier's engine drops what local calls kept. A template captured with

@@ -17,6 +17,8 @@ mod carrier_direct_bytes;
 mod carrier_http;
 #[path = "carrier_secrets.rs"]
 mod carrier_secrets;
+#[path = "convex_account.rs"]
+mod convex_account;
 #[path = "fault_locations.rs"]
 mod fault_locations;
 #[path = "ibc_fuzz.rs"]
@@ -27,8 +29,6 @@ mod intl_datetime_parts;
 mod intl_number_parts;
 #[path = "intl_rounding.rs"]
 mod intl_rounding;
-#[path = "local_network.rs"]
-mod local_network;
 #[path = "ota_fuzz_and_profiles.rs"]
 mod ota_fuzz_and_profiles;
 #[path = "pair_c_and_containment.rs"]

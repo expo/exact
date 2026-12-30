@@ -1,0 +1,28 @@
+routes nav:
+  library "/library"
+  book "/book" ?source: string window=new
+  notfound
+component App:
+  state selection = "" restore
+  state collapsed = false restore
+  action another:
+    openWindow("/library", reuse=false)
+  action first:
+    selection = "A"
+    collapsed = true
+  action large:
+    selection = "oversized"
+  action second:
+    selection = "B"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      link "New" href="/library" target="_blank" testId="new"
+      button "Another" press=another testId="another"
+      button "Large" press=large testId="large"
+      button "First" press=first testId="first"
+      button "Second" press=second testId="second"
+      text `Selected ${selection} ${collapsed ? "closed" : "open"}` testId="value"
+      list virtualized=true height=120 estimated-item-height=40:
+        for item in range(30) key=item:
+          row height=40:
+            text `Book ${item}`

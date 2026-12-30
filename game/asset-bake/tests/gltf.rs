@@ -307,28 +307,28 @@ fn seeded_embedded_image_limits_and_damage_name_the_model() {
 fn malformed_image_sources_refuse_in_both_bake_paths() {
     let (json, bin) = models::split(&models::textured("paint.png", true));
     for (source, expected) in [
-        ("", "expected text"),
-        (r#""uri":42"#, "expected text"),
-        (r#""uri":42,"bufferView":0"#, "expected text"),
+        ("", "images[0].uri: expected text"),
+        (r#""uri":42"#, "images[0].uri: expected text"),
+        (r#""uri":42,"bufferView":0"#, "images[0].uri: expected text"),
         (
             r#""uri":"paint.png","bufferView":0"#,
-            "an image cannot have both uri and bufferView",
+            "images[0]: an image cannot have both uri and bufferView",
         ),
         (
             r#""bufferView":0"#,
-            "set the embedded image mimeType to image/png or image/jpeg",
+            "images[0]: set the embedded image mimeType to image/png, image/jpeg or image/ktx2",
         ),
         (
             r#""bufferView":0,"mimeType":"image/webp""#,
-            "set the embedded image mimeType to image/png or image/jpeg",
+            "images[0]: set the embedded image mimeType to image/png, image/jpeg or image/ktx2",
         ),
         (
             r#""bufferView":99,"mimeType":"image/png""#,
-            "index past its array",
+            "images[0].bufferViews[99]: index past its array",
         ),
         (
             r#""bufferView":0,"mimeType":"image/png""#,
-            "embedded image bytes do not match mimeType",
+            "images[0]: embedded image bytes do not match mimeType",
         ),
     ] {
         let mut input = inputs();
@@ -343,7 +343,12 @@ fn malformed_image_sources_refuse_in_both_bake_paths() {
         assert!(errors[0].file.ends_with("triangle.glb"));
         for fault in [&direct, &errors[0].fault] {
             assert_eq!(fault.id, "A-model");
-            assert_eq!(fault.message, expected, "image source {source}");
+            let place = "materials[0].pbrMetallicRoughness.baseColorTexture";
+            assert_eq!(
+                fault.message,
+                format!("{place}.{expected}"),
+                "image source {source}"
+            );
         }
     }
 }
@@ -355,7 +360,10 @@ fn a_sign_is_no_hex_digit_in_a_picture_uri() {
         assert_eq!(bake(uri).unwrap().pictures[0].path, "a/pA.png");
     }
     for (uri, why) in [
-        ("p%+1.png", "invalid URI escape"),
+        (
+            "p%+1.png",
+            "materials[0].pbrMetallicRoughness.baseColorTexture.images[0].uri: invalid URI escape",
+        ),
         (r"p\u+041.png", "invalid unicode escape"),
     ] {
         assert_eq!(

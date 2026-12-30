@@ -783,6 +783,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     js.push_str(&crate::route_window::runtime(plan, census, false));
+    plan.facts.append_actions(&mut js);
     js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -790,7 +791,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str(&follow);
     js.push_str("})();</script>");
     page.activation =
-        crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?.into();
+        crate::expr::script(plan, js, false, prelude_encodes(plan), census, None)?.into();
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.

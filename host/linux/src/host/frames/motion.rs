@@ -27,16 +27,15 @@ fn key(node: u32, generation: u32) -> u64 {
 }
 
 /// The whole layout pixels that a pose only moves a box by, when they are whole in the frame too.
-fn steps(pose: Pose, density: (f32, f32)) -> Option<[i16; 2]> {
+fn steps(shift: [f64; 2], density: (f32, f32)) -> Option<[i16; 2]> {
     let whole = |shift: f64, density: f32| {
         let step = shift.round();
         let even = |n: f64| (n - n.round()).abs() < 1e-4;
         let fits = even(shift) && even(step * f64::from(density));
         (fits && step.abs() <= f64::from(i16::MAX)).then_some(step as i16)
     };
-    let upright = pose.scale == [1.; 2] && pose.degrees % 360. == 0.;
-    let [x, y] = pose.shift;
-    (whole(x, density.0).filter(|_| upright))
+    let [x, y] = shift;
+    whole(x, density.0)
         .zip(whole(y, density.1))
         .map(|(x, y)| [x, y])
 }
@@ -226,17 +225,24 @@ impl Motion {
             let at = sample(Property::Translate);
             let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
             let scale = sample(Property::Scale);
-            let pose = Pose {
-                shift: [at.x + at.z * width / 100., at.y + at.w * height / 100.],
-                degrees: sample(Property::Rotate).x,
-                scale: [scale.x, scale.y],
+            let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
+            let degrees = sample(Property::Rotate).x;
+            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0.;
+            let whole = steps(shift, density).filter(|_| upright);
+            let pose = || {
+                Pose(exact_core_engine::compose_pose(
+                    shift,
+                    degrees,
+                    [scale.x, scale.y],
+                    [width / 2., height / 2.],
+                    None,
+                ))
             };
-            let whole = steps(pose, density);
             let [dx, dy] = whole.unwrap_or_default();
             let effect = Effect {
                 dx,
                 dy,
-                pose: whole.is_none().then_some(pose),
+                pose: whole.is_none().then(pose),
                 background: (shown != fill).then_some(shown),
                 opacity: Some(sample(Property::Opacity).x as f32),
             };

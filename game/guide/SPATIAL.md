@@ -598,6 +598,181 @@ fn draw_wall(pass: &mut Pass<'_>, [near, far]: &[Batch; 2], distant: bool) {
 
 The renderer packs the whole list into 16-bit indices when its largest index is at most 65,535. In this example the distant list adds 12 bytes. The same ranges work with 32-bit indices.
 
+## Bake a model export
+
+The bake takes glTF triangle lists, strips and fans, with or without `indices`. The smallest primitive names only `POSITION`. Without `NORMAL`, each face gets a flat normal and each corner a vertex of its own, as [glTF 2.0 requires](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview). Export `NORMAL` for smooth shading or to keep shared vertices.
+
+A refusal names the path to the field at fault:
+
+```text
+meshes[0].primitives[0].attributes.POSITION: missing; expected an index
+```
+
+To test an export before a game names it, pass its bytes to `gltf::bake`, or to `gltf::bake_at` with the game's tick rate if it has animations. The [example on `gltf::bake`](../glb/src/gltf.rs) bakes a triangle that has only positions, then reads this refusal. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
+```
+
+## Keep a model's 2K textures
+
+A model's picture is kept at 1,024 pixels a side at most, and the bake refuses a larger one. For a hero character or a digital-art piece whose map has finer detail, ask for 2,048 pixels in an `.import` file:
+
+- `models/fox.glb.import` with the line `picture-side 2048` covers every picture that the model names, also those inside the file.
+- `models/skin.png.import` with the same line covers that one PNG, whichever model names it.
+
+A picture that fits 256, 512 or 1,024 pixels keeps that size, so a small mask in the same model costs what it did before. The bake refuses a 4,096 pixel map: export it at 2,048, or [convert the file](#convert-a-creators-glb-while-the-game-runs), which can halve it.
+
+**Count the memory first.** With its mips, a 2,048 pixel picture takes four times the memory of a 1,024 pixel one. A map used both for colour and for data counts twice.
+
+| Encoding (`pictures` in the manifest) | 1,024 px | 2,048 px |
+|---|---|---|
+| `rgba8`, the default | 5.3 MiB | 21.3 MiB |
+| `astc4x4` or `bc7` | 1.3 MiB | 5.3 MiB |
+| `astc8x8` | 0.3 MiB | 1.3 MiB |
+
+The device holds that much, and the renderer keeps the same bytes in main memory to restore a lost device. Three `rgba8` maps at 2,048 pixels therefore take 64 MiB twice.
+
+**Give a small device a limit.** `ModelAssets::with_limit` takes the most bytes that the geometry and pictures of the models may use on the device. `ModelAssets::new` and `with_capabilities` use 512 MiB, which is the most. If the catalogue needs more than the limit, every 2,048 pixel picture is drawn at 1,024 pixels instead, from the same records. `shrunk_pictures` says how many, so the game can tell the player. The engine can't ask a device how much memory it has, so choose the limit for the devices you support.
+
+```rust
+use exact_game_3d::ModelAssets;
+use exact_game_asset::{Refused, Shelf};
+use exact_gpu_device::Capabilities;
+
+/// The game's models in at most `bytes` of device memory, and what to tell the player.
+fn models_within(
+    catalogue: &[u8],
+    device: Capabilities,
+    bytes: u64,
+) -> Result<(ModelAssets, Option<String>), Refused> {
+    let assets = ModelAssets::with_limit(Shelf::default(), catalogue, device, bytes)?;
+    let note = match assets.shrunk_pictures() {
+        0 => None,
+        n => Some(format!("{n} textures are shown at 1,024 pixels on this device.")),
+    };
+    Ok((assets, note))
+}
+
+let empty = exact_game_glb::catalogue(None, &[]).unwrap();
+let (_, note) = models_within(&empty, Capabilities::default(), 128 << 20).unwrap();
+assert_eq!(note, None);
+```
+
+If the pictures don't fit at 1,024 pixels either, the catalogue is refused with `Refused::Bound`. A game without a 2,048 pixel picture keeps its records, shader and pipelines.
+
+## Convert a creator's GLB while the game runs
+
+A creator uploads `fox.glb` and wants to see it lit in the game at once. `exact-game-glb` converts the file's bytes to the records that the bake would write, without a GPU or a file system, so an upload server and the app can run the same code. The file can have a skin and animations. A game that does not depend on the crate links none of it.
+
+```rust
+use exact_game_3d::{ModelAssets, Solids};
+use exact_game_asset::{Shelf, animation::AnimatedModel};
+use exact_game_glb::{Budget, Fault, LargePictures, catalogue, convert, digest};
+use exact_game_post::Post;
+use exact_game_render_core::Renderer;
+use exact_gpu_device::Frame;
+
+/// A renderer whose looks can name the upload by `Model::named(name)`. `submit`
+/// sends a frame's commands to the GPU, as the host does with the frames it draws.
+fn preview(upload: &[u8], name: &str, mut submit: impl FnMut(Frame)) -> Result<Renderer, Fault> {
+    let budget = Budget {
+        triangles: 100_000,
+        picture_bytes: 24 << 20,
+        large_pictures: LargePictures::Shrink,
+        ..Budget::default()
+    };
+    let model = convert(upload, name, 60, &budget)?;
+
+    // The catalogue reserves the model's place, so it comes before the renderer.
+    let catalogue = catalogue(None, std::slice::from_ref(&model)).unwrap();
+    let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
+    let record = AnimatedModel::read(&model.model).unwrap();
+    // A model with no skin or animation has no rows, and the least capacity is one.
+    let rows = (record.node_count() + record.joint_count()).max(1);
+    let (solids, animation) = Solids::new().animated_models(assets, 1, rows).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    renderer.add(solids);
+    renderer.add(Post::builtins().lit());
+
+    // The model asks for its record first, then for its pictures.
+    let pictures = model.pictures.into_iter().map(|picture| picture.record);
+    let records: Vec<_> = std::iter::once(model.model).chain(pictures).collect();
+    let mut arrival = animation.assets().group("start", 1 << 20).unwrap();
+    loop {
+        let wanted: Vec<u64> = arrival.wanted().collect();
+        if wanted.is_empty() {
+            break;
+        }
+        for id in wanted {
+            let record = records.iter().find(|r| digest(r) == id).unwrap();
+            arrival.record(id, record.clone()).unwrap();
+        }
+    }
+    // Each step writes at most the bytes given to `group`. Submit what it wrote
+    // before the next step, and after the last one too.
+    loop {
+        let arrived = arrival.step(&mut renderer).unwrap();
+        submit(renderer.upload());
+        if arrived {
+            break;
+        }
+    }
+    Ok(renderer)
+}
+
+let refused = preview(b"not a model", "uploads/fox.glb", |_| ()).err().unwrap();
+assert_eq!(refused.id, "A-model");
+```
+
+The file is untrusted. `convert` counts what it would take before it allocates it, and compares the counts with the `Budget`. A refusal names the place in the file and the field of the budget:
+
+```text
+nodes[0].mesh[0]: brings `triangles` to 1, and the budget allows 0
+```
+
+| Field | Default | What it counts |
+|---|---|---|
+| `document_bytes` | 16 MiB | The parsed JSON |
+| `geometry_bytes` | 32 MiB | Vertices and triangles after expansion, each mesh once, with materials and nodes |
+| `instance_bytes` | 32 MiB | What further nodes with the same mesh add |
+| `animation_bytes` | 16 MiB | Keys, tracks, names and markers |
+| `picture_bytes` | 64 MiB | Decoded pictures with their mips |
+| `decode_bytes` | 256 MiB | Memory held for a moment to decode one picture |
+| `nodes` | 4,096 | Nodes in the file |
+| `triangles` | 500,000 | Triangles drawn, counting each instance |
+| `picture_side` | 1,024 px | The side a picture may be kept at, 2,048 px at most |
+
+The renderer keeps each model picture as a square of 256, 512, 1,024 or 2,048 pixels, the smallest that holds the picture. When that square is larger than `picture_side`, the picture is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. A `picture_side` between two of the sizes counts as the smaller one: with 600, a 550 pixel picture is kept at 512. `Converted::pictures` gives each original size, so you can tell the creator.
+
+To keep the detail of a 2K or 4K map, set `picture_side: 2048`. A 2,048 pixel picture then keeps its size and a 4,096 pixel one is halved with `Shrink`. Each takes 21.3 MiB of `picture_bytes`, so the default 64 MiB holds three. [The same limits on a device](#keep-a-models-2k-textures) apply to converted models.
+
+The file must hold everything it uses: `convert` refuses a buffer in another file, and a material whose picture is in one. The other rules are the bake's. For example, each animation needs a name.
+
+### Read KTX2 pictures
+
+Some exporters write a GLB's pictures as KTX2, with the glTF extension [`KHR_texture_basisu`](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md). `convert` refuses such a file:
+
+```text
+images[0]: the picture is KTX2, which `convert` does not read
+```
+
+Call `convert_with_ktx2` instead, with the same arguments. It reads both forms the extension allows, ETC1S and UASTC, and everything `convert` reads. The reader adds about 28 KB of WebAssembly to a game, 10 KB after Brotli. A game that calls only `convert` does not link it. The bake always reads KTX2, so a game's own models can have these pictures too.
+
+A KTX2 is small in the file only. It is decoded and kept as RGBA with its mips, like a PNG, and counts the same against `picture_bytes`. If a texture names a PNG or JPEG beside its KTX2, that picture is used, because it has lost less.
+
+The [example on `convert_with_ktx2`](../glb/src/convert.rs) converts a GLB with an ETC1S picture. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
+```
+
+### Convert on a server
+
+To convert on a server, store the records under their `digest` and send them with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
+
+A renderer reserves its models when it is made, so make a new one to show a new upload. Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws.
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.
@@ -803,6 +978,56 @@ Without `Animate` the turns apply to the rest pose. The model must have a skin o
 - `A-joint-name`: the model has no node of that name.
 - `A-joint-value`: a weight is outside 0 to 1, or a rotation is not finite or has no length. A look can report this and `A-joint-name` together.
 - `A-joint-motion`: the model file has neither a skin nor a clip.
+
+## Drive a face with morph targets
+
+To move a face from a tracker, from dialogue or from a slider, emit `MorphWeights` beside `ModelLook`. Each entry names a morph target of the model file and gives its weight. Pair the tracker’s values, such as the 52 ARKit shapes, with the names in your model file:
+
+```rust
+use exact_game_3d::MorphWeights;
+
+fn expression(tracked: &[(&'static str, f32)]) -> MorphWeights {
+    tracked.iter().copied().collect()
+}
+
+let look = expression(&[("jawOpen", 0.6), ("eyeBlinkLeft", 1.0), ("eyeBlinkRight", 1.0)]);
+assert_eq!(look.0.len(), 3);
+```
+
+A weight of 0 leaves the target out and 1 applies it whole. A value outside that range goes further than the target. A name sets the target on every mesh of the model that has it, so teeth and lashes follow the face.
+
+A named weight replaces what the clip gives that target. A target you do not name follows the `Animate` clip if the clip has a weights channel for it. Otherwise it keeps the file’s default weight.
+
+Build the producer with `morphed_models`, or with `morphed_socket_models` when it also draws `AtJoint`, and add `morph_list()` to the game’s registration. Name `Turned` as the type to draw [`JointTurns`](#turn-a-head-from-game-state) as well, or `()` to leave them out:
+
+```rust
+use exact_game_3d::{AnimationState, ModelAssets, Morphed, Solids, Turned};
+use exact_game_render_core::Renderer;
+
+fn add_faces(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState<Morphed<Turned>> {
+    // Up to 8 characters of at most 160 nodes and joints together.
+    let (solids, animation) = Solids::new().morphed_models::<Turned>(assets, 8, 160).unwrap();
+    renderer.add(solids);
+    animation
+}
+```
+
+The row count is for nodes and joints alone, as it is for `animated_models`. The builder adds the rows for the weights. To count them for a model with targets, read `MorphModel::read(&record)?.motion`. This producer also draws models without targets. The other producers refuse a model that has them, with `E0823`.
+
+Frames between two ticks mix their weights. Adding or removing the whole look is a cut. To ease in from the clip, start with `MorphWeights::default()`. The deltas are added before skinning, so colour, depth, sun shadows and look reports all show the moved face.
+
+Export the targets with `POSITION` and, for correct shading, `NORMAL`. If the mesh has no normals, each target gets flat ones and its `NORMAL` is ignored. `TANGENT` is always ignored. The bake takes names from the mesh’s `extras.targetNames`. Without that list a target’s name is its number, starting at `"0"`. Dense and sparse accessors both work. The record keeps only the vertices each target moves, at 20 bytes for each vertex and target, so 52 targets that each move about 12% of a 15,000-vertex head take 1.9 MB.
+
+The bake refuses what it cannot keep:
+
+- `A-model-morph-limit`: the model has more than 1,024 targets, counted once for each node that draws them, or its record passes 128 MiB.
+- `A-model-morph`: a target changes something else, such as `COLOR_0`, or its names, weights or accessors do not match its mesh.
+
+`morphed_models` returns `A-morph-capacity` when the vertices and targets of one catalogue need more than 64 MiB on the device. The look report names what it cannot apply, and the other targets still move:
+
+- `A-morph-name`: the model has no target of that name.
+- `A-morph-value`: a weight is not finite. A look can report this and `A-morph-name` together.
+- `A-morph-targets`: the model file has no morph targets.
 
 ## Make a 3D scene look great
 

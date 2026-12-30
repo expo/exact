@@ -31,7 +31,8 @@ let macKeyFlags = SceneFlag.fieldKey
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
-let macosHasMaterial = false
+let macosHasImageRole = true
+let macosHasMaterial = true
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
@@ -296,8 +297,14 @@ func forgetMacPress(_ control: SceneControlView) {}
 func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}
 func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
-final class TestBackdrop: NSView {}
-func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
+final class TestBackdrop: NSView {
+  var effect: NSView? { subviews.first }
+}
+typealias MacMaterialView = TestBackdrop
+func isAppBackdropSubview(_ v: NSView) -> Bool {
+  if #available(macOS 26, *), v is NSGlassEffectContainerView { return true }
+  return v is TestBackdrop
+}
 func isMacSidebarBacking(_: NSView) -> Bool { false }
 struct MacSidebarLists {
   func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
@@ -1277,9 +1284,70 @@ private func checkGroupedLines() {
   precondition(start(nil, [row(1)]) == 58, "the line comes back when the border goes")
 }
 
+@available(macOS 26, *)
+@MainActor private func checkGlassMoves() {
+  let frame = NSRect(x: 0, y: 0, width: 400, height: 160)
+  let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  let host = SessionView(frame: frame)
+  window.contentView = host
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  var revision: UInt64 = 0
+  func place(_ grouped: Bool, initial: Bool = false) {
+    try! host.apply(
+      makeRevision(&revision, whole: initial, roots: [1]) { rev, add in
+        add(2, .box, 0, 0, 0, 200, 160, grouped ? [] : [4])
+        add(6, .box, 0, 200, 0, 200, 160, grouped ? [4] : [])
+        guard initial else { return }
+        add(1, .box, 0, 0, 0, 400, 160, [2, 6])
+        add(4, .pressable, SceneFlag.pressable, 10, 10, 180, 130, [3, 5])
+        add(3, .box, 0, 8, 10, 120, 30, [])
+        add(5, .box, 0, 8, 60, 120, 30, [])
+        rev.sites = [.init(node: 4, grouped_edges: 1 << 12)]
+        for id: UInt32 in 1...6 { rev.paints[id] = uniformRounded }
+      })
+    window.layoutIfNeeded()
+  }
+  place(false, initial: true)
+  let card = host.views[4] as! SceneControlView
+  let pane = host.views[6] as! SceneBoxView
+  let group = NSGlassEffectContainerView(frame: pane.bounds)
+  pane.addSubview(group)
+  pane.syncContent { group.contentView = $0 }
+  let backdrop = TestBackdrop(frame: card.bounds)
+  let glass = NSGlassEffectView(frame: card.bounds)
+  backdrop.addSubview(glass)
+  card.addSubview(backdrop, positioned: .below, relativeTo: nil)
+  let children = [host.views[3]!, host.views[5]!]
+  for grouped in [true, false] {
+    place(grouped)
+    precondition((glass.contentView != nil) == grouped, "glass membership")
+    let parent = glass.contentView ?? card
+    for (index, child) in children.enumerated() {
+      precondition(child.window === window && child.superview === parent, "stale glass parent")
+      let rect = child.convert(child.bounds, to: host)
+      precondition(
+        rect == NSRect(x: grouped ? 218 : 18, y: 20 + CGFloat(index) * 50, width: 120, height: 30))
+    }
+    if grouped {
+      syncSectionIndicator(card, host.snapshot!, true)
+      syncSectionIndicator(card, host.snapshot!, false)
+      layoutSectionIndicator(card)
+      let arrows = parent.subviews.compactMap { $0 as? NSButton }
+      precondition(
+        arrows.count == 1 && arrows[0].frame.maxX == card.bounds.width
+          && !card.subviews.contains { $0 is NSButton }, "glass arrow")
+      clearSectionIndicator(card)
+      precondition(arrows[0].superview == nil)
+    } else {
+      precondition(glass.contentView == nil && card.subviews.first === backdrop)
+    }
+  }
+}
+
 MainActor.assumeIsolated {
   let app = NSApplication.shared
   app.setActivationPolicy(.prohibited)
+  if #available(macOS 26, *) { checkGlassMoves() }
   checkHoverPath()
   checkDisplayNoneOwnership()
   checkHiddenContainer()

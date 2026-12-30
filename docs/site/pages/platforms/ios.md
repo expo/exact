@@ -28,7 +28,7 @@ To open one named example on the prebuilt Simulator host, run `exact dev ios --p
 
 The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 
-Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
+To call a Swift provider, [seed a Swift preview](#seed-a-swift-preview). A preview that needs a standalone build, such as one with `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout.
 
 In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
 
@@ -76,6 +76,96 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
+
+### Seed a Swift preview
+
+For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator. Before the provider starts, Exact runs the function in a separate Simulator process with a new folder.
+
+For example, add `"packages": ["local/words"]` to `app.json`. Use the same provider to read and archive words in both previews.
+
+```contract modules/words/module.contract
+module:
+  read read() -> string
+  async archive() -> bool
+```
+
+```contract app.contract
+use { read, archive } from "local/words"
+
+component App:
+  view:
+    Words()
+
+component Words:
+  resource value = read() as shape string
+  mutation saved as shape bool then reload
+  action archiveFirst:
+    send saved = archive()
+  action reload:
+    refresh value
+  view:
+    column padding=24 gap=12:
+      text value
+      button "Archive first word" press=archiveFirst
+
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+```
+
+Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
+
+```swift modules/words/previews/threeWords.swift
+import Foundation
+
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+```swift modules/words/previews/empty.swift
+import Foundation
+
+func empty(_ folder: URL) throws {
+  try "".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+In the provider, choose the folder before opening the file. Only providers that use this URL switch stores. For SQLite, create the database in the folder and open the same file in the provider. The two processes cannot share an in-memory database.
+
+```swift modules/words/ios/Words.swift
+import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class WordsModule: ExactModule {
+  private var file: URL {
+    let folder = context.developmentDataDirectory ?? URL.documentsDirectory
+    return folder.appendingPathComponent("words")
+  }
+
+  private func words() throws -> [Substring] {
+    guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+    return try String(contentsOf: file, encoding: .utf8).split(separator: ",")
+  }
+
+  func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
+    let list = try words()
+    return "\(list.count) words  \(list.joined(separator: ", "))"
+  }
+
+  func archive(context: CallContext, args: LocalWords_ArchiveArgs) async throws -> Bool {
+    let list = try words()
+    guard !list.isEmpty else { return false }
+    try list.dropFirst().joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
+    return true
+  }
+}
+```
+
+Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. Archive a word in the first preview and save a layout edit. The first preview keeps two words. Press `r` in its terminal to run setup again and bring back all three. The other preview stays empty. If setup throws, the terminal names the setup and its Contract line, and the previous preview keeps its files. Quit with `q` to discard that preview and its folder. App builds omit the setup files.
 
 ### Link the whole app from a checkout
 
@@ -288,6 +378,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - At least one entry in [`widgets`](../../../@main/contract/reference/APP-JSON.md#iphone-widgets) or [`live_activities`](../../../@main/modules/BUILTINS.md#show-a-live-activity).
 - A Swift module or package provider alongside `surfaces` or `worlds`.
 - A [`host.ios.widgetBundle`](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
+- [`host.ios.extensions`](../../../@main/contract/reference/APP-JSON.md#compiled-ios-extensions), such as a keyboard.
 - [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-ios), [`watch`](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) or [`controls`](../../../@main/contract/reference/APP-JSON.md#recording-control-on-ios).
 - [`dataActor`](../typescript.md#share-typescript-state-across-calls) with at least one source.
 - [`frame_health`](../../../@main/contract/reference/APP-JSON.md#count-late-ui-updates-on-ios) with `mode` set to `"core"`.

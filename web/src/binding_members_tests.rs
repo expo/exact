@@ -193,6 +193,9 @@ component App:
   state visible = true
   state limit = 1
   state note: string? = none
+  derive current = labels
+  derive selected = current.names.length > 0 && visible
+  derive threshold = range(limit).length > 0
   view:
     column:
       if visible && labels.names.length > 0:
@@ -204,6 +207,10 @@ component App:
           text "Note"
         none:
           text "Empty"
+      if selected:
+        text "Selected"
+      if threshold:
+        text "Threshold"
       if range(limit).length > 0:
         text "Details"
 "#,
@@ -215,8 +222,28 @@ component App:
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
     assert!(!code.contains("items") && !code.contains("s0"), "{code}");
-    assert_eq!(code.matches("$range(").count(), 1, "{code}");
-    assert_eq!(membership.codes.len(), 1, "{code}");
+    assert_eq!(code.matches("$range(").count(), 2, "{code}");
+    assert_eq!(membership.codes.len(), 2, "{code}");
+}
+
+#[test]
+fn a_covered_guard_keeps_the_number_check_of_a_derive() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = true
+  state limit = 4
+  derive level = on ? limit : 2
+  view:
+    column:
+      if level > 2:
+        text `${limit / 2}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    assert!(rows.join(",").contains("finite("), "{rows:?}");
 }
 
 #[test]
@@ -259,4 +286,35 @@ fn covered_keys_use_row_arguments_and_keep_the_parent_index() {
          [{code}];
          if(keys.join()!=='a,0:x:0,0:y:1,b,1:x:0,1:y:1')throw Error(keys);"
     ));
+}
+
+#[test]
+fn a_row_follows_a_selection_that_names_a_field_of_the_outer_row() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Album = { id: number, tracks: number[] }
+component App:
+  state picked = 1
+  action pick(id: number):
+    picked = id
+  view:
+    column:
+      for album in [Album(id=1, tracks=[7, 8]), Album(id=2, tracks=[9])] key=album.id:
+        let albumId = album.id
+        button "Pick" press=pick(album.id)
+        for track in album.tracks key=track:
+          let active = picked == albumId
+          text (active ? "On" : "Off")
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Pick', 'On', 'On', 'Pick', 'Off']);
+buttons(root)[1].onclick(ev());
+assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
+"#,
+    );
 }

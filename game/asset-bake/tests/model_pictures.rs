@@ -608,3 +608,168 @@ fn bounded_ktx2_ingestion_accepts_valid_and_refuses_hostile() {
             .is_err()
     );
 }
+
+/// Two models that share `paint.png`, with the settings files given.
+fn shared(side: u32, settings: &[(&str, &str)]) -> Inputs {
+    let model = models::textured("paint.png", true);
+    let texels: Vec<u8> = (0..side * side)
+        .flat_map(|i| [i as u8, (i >> 8) as u8, 90, 255])
+        .collect();
+    let mut files = vec![
+        ("a.glb".into(), model.clone()),
+        ("b.glb".into(), model),
+        ("paint.png".into(), encode::rgba_png(side, side, &texels)),
+    ];
+    let settings = settings.iter();
+    files.extend(settings.map(|(name, text)| (name.to_string(), text.as_bytes().to_vec())));
+    let named = |path: &str| Named {
+        path: path.into(),
+        kind: Kind::Model,
+        file: "scene".into(),
+        line: 1,
+    };
+    Inputs {
+        root: "assets".into(),
+        files,
+        declared: vec![],
+        named: ["a.glb", "b.glb"].map(named).into(),
+        hz: 60,
+    }
+}
+
+const LARGE: &str = "picture-side 2048";
+
+#[test]
+fn a_game_keeps_2048_pixels_for_the_models_and_pictures_it_names() {
+    let sides = |b: &exact_game_asset_bake::Baked| -> Vec<u32> {
+        let c = Catalogue::read(&b.catalogue).unwrap();
+        let rows = (0..c.len()).filter_map(|i| c.entry(i));
+        let pictures = rows.filter(|e| e.kind == Kind::ModelPicture);
+        let sides = pictures.map(|e| {
+            let record = &b.records.iter().find(|r| r.0 == e.digest).unwrap().1;
+            assert_eq!(Mips::read(record).unwrap().size, e.size[0]);
+            e.size[0]
+        });
+        sides.collect()
+    };
+    let cold = |input: &Inputs| bake(input, &Memo::default(), Seeds::default());
+    let refused = cold(&shared(2048, &[])).err().unwrap()[0].to_string();
+    assert!(refused.contains("2048 by 2048 pixels"), "{refused}");
+    assert!(refused.contains("write `picture-side 2048`"), "{refused}");
+
+    // One model that asks is enough for a picture that two share.
+    let by_model = cold(&shared(2048, &[("b.glb.import", LARGE)])).unwrap();
+    assert_eq!(sides(&by_model), [2048]);
+    let by_picture = cold(&shared(2048, &[("paint.png.import", LARGE)])).unwrap();
+    assert_eq!(by_picture.catalogue, by_model.catalogue);
+    assert_eq!(by_picture.records, by_model.records);
+
+    // The memo does not let the picture through once the setting is gone.
+    let again = bake(&shared(2048, &[]), &by_model.memo, Seeds::default());
+    assert_eq!(again.err().unwrap()[0].to_string(), refused);
+
+    // A picture that fits a smaller class keeps its class and its bytes.
+    let (plain, asked) = (
+        cold(&shared(300, &[])).unwrap(),
+        cold(&shared(300, &[("a.glb.import", LARGE)])).unwrap(),
+    );
+    assert_eq!(sides(&asked), [512]);
+    assert_eq!(asked.catalogue, plain.catalogue);
+    assert_eq!(asked.records, plain.records);
+
+    let past = cold(&shared(2049, &[("a.glb.import", LARGE)]))
+        .err()
+        .unwrap();
+    let past = past[0].to_string();
+    assert!(past.contains("no more than 2048 pixels"), "{past}");
+}
+
+#[test]
+fn a_catalogue_of_large_pictures_selects_an_encoding_for_them_alone() {
+    let settings = [("a.glb.import", LARGE), ("manifest", "pictures rgba8 bc7")];
+    let mut input = shared(2048, &settings);
+    let small = encode::rgba_png(2, 2, &[90, 140, 200, 255].repeat(4));
+    input.files[1].1 = models::textured("small.png", true);
+    input.files.push(("small.png".into(), small));
+    let b = bake(&input, &Memo::default(), Seeds::default()).unwrap();
+    let with = EncodingSet::RGBA8.with(Encoding::Bc7);
+    let catalogue = Catalogue::select_encoding(&b.catalogue, with).unwrap();
+    let c = Catalogue::read(&catalogue).unwrap();
+    let rows = (0..c.len()).filter_map(|i| c.entry(i));
+    let mut pictures: Vec<_> = rows
+        .filter(|e| e.kind == Kind::ModelPicture)
+        .map(|e| (e.size[0], e.keepers, e.bytes as usize - 16))
+        .collect();
+    pictures.sort_unstable();
+    let row = |side| (side, Encoding::Bc7 as u32, Encoding::Bc7.chain_bytes(side));
+    assert_eq!(pictures, [row(256), row(2048)]);
+}
+
+#[test]
+fn a_2048_pixel_ktx2_is_kept_only_where_the_game_asks_for_it() {
+    // A block of its own value a level shows that the record is the file's.
+    let levels: Vec<Vec<u8>> = (0..12)
+        .map(|level| vec![level + 1; (512usize >> level).max(1).pow(2) * 16])
+        .collect();
+    let encodings = [
+        (Encoding::Bc7, 146, "bc7"),
+        (Encoding::Astc4x4, 158, "astc4x4"),
+    ];
+    for (encoding, format, name) in encodings {
+        let pictures = format!("pictures {name}");
+        let with = |settings: &[(&str, &str)]| {
+            let mut input = shared(2, settings);
+            let file = build_ktx2(format, 2048, 2048, 12, 0, Some(b"rd\0"), &levels);
+            input.files.push((format!("paint.png.{name}.ktx2"), file));
+            bake(&input, &Memo::default(), Seeds::default())
+        };
+        let refused = with(&[("manifest", &pictures)]).err().unwrap()[0].to_string();
+        assert!(refused.contains("needs `picture-side 2048`"), "{refused}");
+        for asked in ["a.glb.import", "paint.png.import"] {
+            let kept = with(&[("manifest", &pictures), (asked, LARGE)]).unwrap();
+            let c = Catalogue::read(&kept.catalogue).unwrap();
+            let mut rows = (0..c.len()).filter_map(|i| c.entry(i));
+            let row = rows.find(|e| e.kind == Kind::ModelPicture).unwrap();
+            assert_eq!(row.size, [2048; 2]);
+            let record = &kept.records.iter().find(|r| r.0 == row.digest).unwrap().1;
+            let mips = Mips::read(record).unwrap();
+            assert_eq!((mips.encoding, mips.size), (encoding, 2048));
+            for (i, level) in levels.iter().enumerate() {
+                assert!(mips.level(i as u32).unwrap().1 == level, "level {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_picture_side_that_does_nothing_is_refused() {
+    let refusal = |settings: &[(&str, &str)], picture: bool| {
+        let mut input = shared(2, settings);
+        if picture {
+            let texels = [90, 140, 200, 255].repeat(4);
+            let file = ("sign.png".into(), encode::rgba_png(2, 2, &texels));
+            input.files.push(file);
+            input.named.push(Named {
+                path: "sign.png".into(),
+                kind: Kind::Picture,
+                file: "scene".into(),
+                line: 2,
+            });
+        }
+        let refused = bake(&input, &Memo::default(), Seeds::default());
+        refused.err().unwrap()[0].to_string()
+    };
+    let other = refusal(&[("a.glb.import", "picture-side 4096")], false);
+    assert!(other.contains("`picture-side` takes `2048`"), "{other}");
+    let drawn = refusal(&[("sign.png.import", LARGE)], true);
+    assert!(drawn.contains("no model names `sign.png`"), "{drawn}");
+    let mut input = shared(2, &[("hit.wav.import", LARGE)]);
+    let sound = encode::wav(1, 1, 48_000, 16, &[0; 2]);
+    input.files.push(("hit.wav".into(), sound));
+    let refused = bake(&input, &Memo::default(), Seeds::default());
+    let sound = refused.err().unwrap()[0].to_string();
+    assert!(
+        sound.contains("gives a sound a picture's setting"),
+        "{sound}"
+    );
+}

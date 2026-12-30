@@ -763,7 +763,7 @@ impl Surface {
         let Some(batch) = batch.as_ref() else {
             return false;
         };
-        let top = layer.imp().rows.visible(&batch.axis);
+        let top = layer.imp().rows.visible(&batch.axis, false);
         let bottom = top + batch.axis.page_size().max(1.);
         let mut slots = self.slots.borrow_mut();
         let rows = batch.controls.as_slice();

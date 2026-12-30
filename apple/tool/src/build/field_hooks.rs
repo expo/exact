@@ -29,6 +29,7 @@ impl SwiftHooks {
             || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
                 |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
             );
+        sources.swift(self.paragraph_selection, "selection/ParagraphRange");
         sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
         sources.swift(
             self.paragraph_selection && (reloadable || selection::selection_actions(plan)),
@@ -94,6 +95,10 @@ impl SwiftHooks {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
         }
         self.field_decorations = config.field_decorations;
+        sources.swift(
+            self.field_decorations && selection::text_decorations(plan),
+            "controls/DecoratedLabel",
+        );
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);

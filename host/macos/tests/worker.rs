@@ -243,7 +243,7 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
         assert_eq!(
-            header.contains("exact_mac_recovery_order"),
+            header.contains("exact_apple_recovery_order"),
             linked,
             "{attr}"
         );
@@ -1442,6 +1442,32 @@ fn only_standalone_apps_that_await_motion_link_the_reply() {
                 .any(|e| e.key.as_deref() == Some("command.motion.then")
                     && e.message.contains("standalone")));
         }
+    }
+}
+
+#[test]
+fn a_box_can_be_an_image_without_linking_artwork() {
+    let config = MacosAppConfig::defaults_for("Rating");
+    for (role, image) in [
+        (r#""group""#, false),
+        (r#""image""#, true),
+        (r#""img""#, true),
+        (r#"(open ? "tab" : "button")"#, false),
+        (r#"(open ? "group" : "unknown IMG")"#, true),
+        (r#""group img""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row role={role} aria-label="Rated 2 of 3":
+      text "★★☆"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(!selected.archive_plan.images);
+        assert_eq!(selected.image_role, image, "{role}");
     }
 }
 

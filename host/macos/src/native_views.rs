@@ -71,7 +71,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 }
 "#);
     }
-    let presents = offers && (selected.context_menus || controls);
+    let presents = offers && (selected.context_menus || selected.opens_page_menus() || controls);
     swift_sources! { swift;
         offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
         !offers && selected.archive_plan.images => [r#"
@@ -109,14 +109,35 @@ struct MacNativeKeyViews {
   @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
 }
 @inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
-@inline(__always) func macModuleHolds(_: NSView, _: NSView) -> Bool { false }
+@MainActor @inline(__always) func linkMacKeyView(_ entry: NSView, to next: NSView) { entry.nextKeyView = next }
+@inline(__always) func macModuleExit(_ entry: NSView) -> NSView { entry }
 @inline(__always) func macNativeTabOrigin(_ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool) -> UInt32? { nil }
 @inline(__always) func prepareMacNativeTab(_ host: SessionView, _ event: NSEvent) {}
 @inline(__always) func macNativeView(_ kind: UInt32, _ old: NSView?) -> NSView? { nil }
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }
 @inline(__always) func retireMacNativeView(_ view: NSView) {}
-extension SessionView { @inline(__always) var nativeViewWorkPending: Bool { false } }
+extension SessionView {
+  @inline(__always) var nativeViewWorkPending: Bool { false }
+  @inline(__always) func withNativePictures(for png: URL?, _ draw: () -> Void) { draw() }
+}
+"#];
+        selected.archive_plan.development && selected.native_views => [r#"extension SessionView {
+  func captureControlPage(to url: URL) async throws {
+    try await withCheckedThrowingContinuation { continuation in
+      withNativePictures(for: url) {
+        continuation.resume(
+          with: Result { _ = try self.captureSnapshotPNG(to: url, complete: true) })
+      }
+    }
+  }
+}
+"#];
+        selected.archive_plan.development && !selected.native_views => [r#"extension SessionView {
+  @inline(__always) func captureControlPage(to url: URL) async throws {
+    _ = try captureSnapshotPNG(to: url, complete: true)
+  }
+}
 "#];
     }
 }

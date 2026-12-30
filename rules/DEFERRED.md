@@ -251,8 +251,11 @@ than the beta still needs that reason answered.
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
+  The owner also released shared in-memory state in single-window iOS
+  account development apps. The account host retires the actor on a change
+  of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
-  resets, the session ends or code changes. Standalone apps must reset
+  resets, the session ends or code changes. Apps without a host login must reset
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
@@ -417,7 +420,8 @@ than the beta still needs that reason answered.
   the app chooses. The owner released muting on iOS and macOS and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
-  the live preview on both phones and the web. Muting on Android remains outside it.
+  the live preview on both phones and the web, including an attached frame
+  analyzer during Android recording. Muting on Android remains outside it.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
@@ -440,7 +444,9 @@ than the beta still needs that reason answered.
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   Under the waiver of 2026-12-23 the owner released Swift provider tests
-  and an optional development data directory for Mac providers.
+  and an optional development data directory for Mac providers. The same
+  waiver covers Swift setup in a private folder for each named preview
+  on macOS and the iOS Simulator (LLP 1258.002 D2, LLP 1199 D3).
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
