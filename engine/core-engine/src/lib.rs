@@ -33,6 +33,7 @@ mod page_motion;
 #[cfg(any(
     not(exact_core_product),
     exact_mac_key_groups,
+    exact_control_focus,
     exact_focus_groups,
     target_os = "linux"
 ))]

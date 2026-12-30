@@ -1,0 +1,17 @@
+type Count = { beacons: number }
+type World = { beacons: Count }
+
+component Hud:
+  resource hud = exactSurface("world") as shape World
+  state paused = false
+
+  action toggle:
+    postMessage((paused ? "resume" : "pause"), "world")
+    paused = !paused
+
+  view:
+    canvas surface=world() pointer-events="none" width=256 height=56:
+      row width=256 height=56 background-color="#142033" align-items="center" gap=12:
+        button press=toggle pointer-events="auto" width=100 height=56 background-color="#2164cb" testId="toggle":
+          text (paused ? "Resume" : "Pause") color="#ffffff" font-size=16 testId="label"
+        text `Beacons ${hud.beacons.beacons}` color="#ffe38a" font-size=16 testId="count"

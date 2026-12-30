@@ -440,6 +440,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(verdict)
     }
 
+    /// The host can collect several turns at once. A ticket from before the last reset
+    /// has no live realm. Tickets issued by the reset turn itself use the new realm.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn actor_epoch(&self, cap: &Capability) -> Option<u64> {
+        self.session
+            .as_ref()?
+            .keeps(cap.record)
+            .then(|| self.navigation_epoch())
+    }
+
     /// A reset can overtake the first call, before the host knows it opens a stream.
     /// Only retry an outstanding resource. A send may already have reached the server.
     pub fn retry_actor_read(&mut self, cap: &Capability) -> bool {
