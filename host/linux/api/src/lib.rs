@@ -218,7 +218,7 @@ pub use window::{
     before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
     without_browser,
 };
-use window::{command_control, interactions, Interactions};
+use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
@@ -565,7 +565,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if let Some(world) = app.world {
         if keydown(p) {
-            return Err(presenter::KEYDOWN_REFUSAL.into());
+            return Err(presenter::GAME_KEYS_REFUSAL.into());
         }
         if exact_core_plan::host_facts::reads_frames(p) {
             return Err(

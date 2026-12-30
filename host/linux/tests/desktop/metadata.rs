@@ -290,6 +290,17 @@ fn desktop_keys_reach_a_tab_stop() {
             "incompatible Linux application"
         );
     }
+    // A presenter that sends only `keydown` refuses the other two.
+    for (event, routes) in [("keydown", false), ("keyup", true), ("keycapture", true)] {
+        let plan = contract::compile(&source.replace("keydown", event)).unwrap();
+        let info = describe(dir.path(), &plan, false).unwrap();
+        let bytes = encode(&info, &plan).unwrap();
+        assert!(marked(&bytes).is_some(), "{event}");
+        let marker = br#""key_routes":true,"#;
+        let found = bytes.windows(marker.len()).any(|w| w == marker);
+        assert_eq!(found, routes, "{event}");
+        decode(&bytes).unwrap();
+    }
     for value in ["-1", "1", "(last == \"j\" ? 0 : -1)"] {
         let plan =
             contract::compile(&source.replace("index=0", &format!("index={value}"))).unwrap();

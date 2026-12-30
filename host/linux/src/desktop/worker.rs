@@ -1369,6 +1369,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                // The element can have left this visit since the press.
+                Action::Release(..) => {}
                 Action::Key(visit, focus, ..)
                     if *visit == active
                         && focus.is_none_or(|(node, generation)| {

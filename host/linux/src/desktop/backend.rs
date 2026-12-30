@@ -396,6 +396,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 let _ = answer.send(prevented);
                 Ok(())
             }
+            Action::Release(node, key) => {
+                let held = key.held.modifiers();
+                let heard = self
+                    .engine
+                    .dispatch_display_release(node, &key.name, held, key.locks)?;
+                if heard {
+                    self.settle()?;
+                }
+                Ok(())
+            }
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {
