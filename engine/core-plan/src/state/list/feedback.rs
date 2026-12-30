@@ -1216,11 +1216,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(offset, shift);
             }
-            // A replacement's estimated rows never occupied the host clip.
-            // Their growth cannot displace the reader.
             if let WindowTarget::NativeJump(clip) = target {
                 next.offset = (clip - leading).clamp(-leading, index.max_offset(height));
             } else if let (true, WindowTarget::Prepare(Some(top))) = (region.uikit, target) {
+                // A replacement's estimated rows never occupied the host clip.
+                // Their growth cannot displace the reader.
                 (next.offset, next.placement.steps_back) =
                     old.replacement_offset(&index, height, top);
             } else if !anchor.follows_end && offset <= previous_leading {
