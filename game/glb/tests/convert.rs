@@ -623,3 +623,26 @@ fn a_caller_keeps_2048_pixels_and_pays_for_them() {
     let halved = convert(&bytes, "m.glb", 60, &fit(64 << 20, LargePictures::Shrink)).unwrap();
     assert_eq!(sides(&halved), [2048, 2048]);
 }
+
+#[test]
+fn compressed_layers_shrink_to_the_budget_and_join_only_matching_pools() {
+    let bytes = files::pictured(&[stripes(512, 64), ("image/jpeg", files::RED.to_vec())]);
+    let encode = |name, encoding: Encoding| {
+        let budget = Budget {
+            large_pictures: LargePictures::Shrink,
+            picture_bytes: 3 * encoding.chain_bytes(256) as u64,
+            ..Budget::default()
+        };
+        let model = exact_game_glb::convert_encoded(&bytes, name, 60, &budget, encoding).unwrap();
+        assert_eq!(model.pictures.len(), 3);
+        for picture in &model.pictures {
+            let mips = Mips::read(&picture.record).unwrap();
+            assert_eq!((mips.size, mips.encoding), (256, encoding));
+        }
+        model
+    };
+    let base = catalogue(None, &[encode("a.glb", Encoding::Astc8x8)]).unwrap();
+    let join = |encoding| catalogue(Some(&base), &[encode("b.glb", encoding)]);
+    join(Encoding::Astc8x8).unwrap();
+    assert_eq!(join(Encoding::Bc7), Err(Refused::UnsupportedEncoding));
+}

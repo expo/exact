@@ -89,7 +89,7 @@ pub struct Picture {
 /// );
 /// ```
 pub fn convert(bytes: &[u8], name: &str, hz: u32, budget: &Budget) -> Result<Converted, Fault> {
-    converted::<false>(bytes, name, hz, budget)
+    converted::<false, false>(bytes, name, hz, budget, Encoding::Rgba8)
 }
 
 /// [`convert`], which also reads KTX2 pictures (`KHR_texture_basisu`): ETC1S, and
@@ -140,14 +140,28 @@ pub fn convert_with_ktx2(
     hz: u32,
     budget: &Budget,
 ) -> Result<Converted, Fault> {
-    converted::<true>(bytes, name, hz, budget)
+    converted::<true, false>(bytes, name, hz, budget, Encoding::Rgba8)
 }
 
-fn converted<const KTX2: bool>(
+/// Reads the same files as [`convert_with_ktx2`] and encodes every material
+/// picture for the destination texture arrays. The retained mip chains count
+/// against `picture_bytes`. Decoding still needs RGBA scratch space.
+pub fn convert_encoded(
     bytes: &[u8],
     name: &str,
     hz: u32,
     budget: &Budget,
+    encoding: Encoding,
+) -> Result<Converted, Fault> {
+    converted::<true, true>(bytes, name, hz, budget, encoding)
+}
+
+fn converted<const KTX2: bool, const ENCODE: bool>(
+    bytes: &[u8],
+    name: &str,
+    hz: u32,
+    budget: &Budget,
+    encoding: Encoding,
 ) -> Result<Converted, Fault> {
     let (json, bin) =
         gltf_accessor::chunks(bytes, budget.document_bytes).map_err(|why| {
@@ -160,10 +174,12 @@ fn converted<const KTX2: bool>(
             }
         })?;
     let animated = admit::model(&json, budget)?;
-    let planned = admit::pictures::<KTX2>(&json, bin, name, budget)?;
+    let planned = admit::pictures::<KTX2>(&json, bin, name, budget, encoding)?;
     let baked = gltf::build(&json, bin, name, hz, animated)?;
     drop(json);
-    let pictures = planned.into_iter().map(|p| decoded::<KTX2>(bin, p));
+    let pictures = planned
+        .into_iter()
+        .map(|p| decoded::<KTX2, ENCODE>(bin, p, encoding));
     Ok(Converted {
         name: name.to_owned(),
         model: baked.record,
@@ -172,7 +188,11 @@ fn converted<const KTX2: bool>(
     })
 }
 
-fn decoded<const KTX2: bool>(bin: &[u8], planned: Planned) -> Result<Picture, Fault> {
+fn decoded<const KTX2: bool, const ENCODE: bool>(
+    bin: &[u8],
+    planned: Planned,
+    encoding: Encoding,
+) -> Result<Picture, Fault> {
     let Planned {
         source,
         image,
@@ -185,8 +205,12 @@ fn decoded<const KTX2: bool>(bin: &[u8], planned: Planned) -> Result<Picture, Fa
     };
     let bytes = &bin[image.offset..image.offset + image.length];
     let chain = picture::chain_at::<KTX2>(bytes, source.srgb, side).map_err(place)?;
-    let record = model_picture::write(side, source.srgb, &chain)
-        .map_err(|_| place(picture::picture_fault("invalid mip chain".into())))?;
+    let record = if ENCODE {
+        crate::compress::encode_chain(&chain, side, source.srgb, encoding).map_err(place)?
+    } else {
+        model_picture::write(side, source.srgb, &chain)
+            .map_err(|_| place(picture::picture_fault("invalid mip chain".into())))?
+    };
     Ok(Picture {
         source,
         size,

@@ -77,6 +77,7 @@ pub(super) struct State {
     large: u32,
     /// The device bytes that the models' geometry and pictures may take.
     most: u64,
+    capabilities: exact_gpu_device::Capabilities,
     /// Pixel/block encoding for each texture pool, inferred from the catalogue.
     encodings: [Encoding; POOLS],
     /// Empty pools whose white texels still need the first group upload.
@@ -418,6 +419,7 @@ impl ModelAssets {
                 large,
                 encodings,
                 most,
+                capabilities,
                 unwritten_placeholders: placeholders(&layers, large),
                 resident: [[0; 4]; POOLS],
                 work: Default::default(),
@@ -691,6 +693,7 @@ impl ModelAssets {
                 layers: s.layers,
                 large: s.large,
                 most: s.most,
+                capabilities: s.capabilities,
                 encodings: s.encodings,
                 unwritten_placeholders: s.unwritten_placeholders,
                 resident: s.resident,
@@ -718,6 +721,7 @@ impl Solids {
             draw_sky,
             models,
             shapes,
+            stream,
             materials,
             drawn,
             light,
@@ -749,6 +753,7 @@ impl Solids {
             draw_sky,
             models: None,
             shapes,
+            stream,
             materials,
             drawn,
             light,

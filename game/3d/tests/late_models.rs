@@ -14,7 +14,7 @@ use exact_game_core::*;
 use exact_game_glb::{catalogue, convert, Budget, Converted};
 use exact_game_post::{Grade, Post, ViewPost};
 use exact_game_render_core::Renderer;
-use exact_gpu_device::{Command, Frame};
+use exact_gpu_device::{Capabilities, Command, Frame};
 
 #[path = "late_models/places.rs"]
 mod places;
@@ -273,10 +273,13 @@ impl Run {
         run
     }
     fn of(plan: Plan, assets: ModelAssets) -> Self {
+        Self::with_caps(plan, assets, Capabilities::default())
+    }
+    fn with_caps(plan: Plan, assets: ModelAssets, caps: Capabilities) -> Self {
         let mut solids = Solids::new();
         solids.shape(Shape::cuboid(Vec3::splat(0.3)));
         solids.material(Material::new([1.0; 3]));
-        let mut renderer = Renderer::new(Default::default(), 1, 1);
+        let mut renderer = Renderer::new(caps, 1, 1);
         let models = if plan.moving {
             let (solids, state) = solids
                 .morphed_socket_models::<Turned>(assets, 2, 8)
@@ -852,4 +855,115 @@ fn a_reservation_is_checked_before_the_renderer_is_made() {
     run.shoot();
     run.load(LEFT, &plain(LEFT));
     assert_eq!(early, Err(Refused::Place.into()));
+}
+
+#[path = "../../glb/tests/files/mod.rs"]
+mod images;
+
+#[test]
+fn ktx2_layers_fit_their_encoded_budget_and_draw_like_rgba() {
+    use exact_game_asset::model_picture::{Encoding, Mips};
+    use exact_gpu_device::Capabilities as C;
+    use exact_gpu_wgpu::WgpuDevice;
+
+    for image in [images::UASTC, images::ETC1S] {
+        let bytes = images::basisu(&[image]);
+        let mut reference = None::<Vec<u8>>;
+        for (caps, encoding) in [
+            (C::default(), Encoding::Rgba8),
+            (C::TEXTURE_COMPRESSION_ASTC, Encoding::Astc4x4),
+            (C::TEXTURE_COMPRESSION_BC, Encoding::Bc7),
+        ] {
+            let budget = Budget {
+                picture_bytes: 2 * encoding.chain_bytes(256) as u64,
+                ..Budget::default()
+            };
+            let chosen = ModelAssets::upload_encoding(caps);
+            let short = Budget {
+                picture_bytes: budget.picture_bytes - 1,
+                ..budget
+            };
+            let refusal =
+                exact_game_glb::convert_encoded(&bytes, LEFT, 1, &short, chosen).unwrap_err();
+            assert!(refusal.message.contains("picture_bytes"));
+            assert_eq!(chosen, encoding);
+            let model = exact_game_glb::convert_encoded(&bytes, LEFT, 1, &budget, chosen).unwrap();
+            assert_eq!(model.pictures.len(), 2);
+            for p in &model.pictures {
+                assert_eq!(Mips::read(&p.record).unwrap().encoding, encoding);
+            }
+            let empty = catalogue(None, &[]).unwrap();
+            let assets = ModelAssets::with_limit(
+                Shelf::default(),
+                &empty,
+                caps,
+                budget.picture_bytes + 4096,
+            )
+            .unwrap();
+            let mut reservation = room();
+            reservation.data_layers[0] = 1;
+            let assets = assets.reserve_for(reservation, caps).unwrap();
+            let mut run = Run::with_caps(
+                Plan {
+                    no_right: true,
+                    ..Plan::default()
+                },
+                assets,
+                caps,
+            );
+            run.shoot();
+            run.load(LEFT, &model);
+            let commands = run.frames.iter().flat_map(|frame| &frame.commands);
+            let mut pools = Vec::new();
+            let mut written = 0;
+            for command in commands {
+                match command {
+                    Command::CreateMipTexture(t, desc, _) if desc.size.width == 256 => {
+                        pools.push(*t)
+                    }
+                    Command::WriteTexture(t, _, bytes, ..)
+                    | Command::WriteTextureMip(t, _, bytes, ..)
+                        if pools.contains(t) =>
+                    {
+                        written += u64::from(bytes.length)
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(written, budget.picture_bytes);
+            let Ok(mut gpu) = pollster::block_on(WgpuDevice::new(caps)) else {
+                assert_ne!(encoding, Encoding::Rgba8);
+                continue;
+            };
+            let pixels = device::draw(&mut gpu, &run.frames).pop().unwrap();
+            assert!(lit(&pixels) > 50);
+            if let Some(original) = &reference {
+                let sum: f64 = pixels
+                    .iter()
+                    .zip(original)
+                    .map(|(a, b)| f64::from(a.abs_diff(*b)).powi(2))
+                    .sum();
+                let error = (sum / pixels.len() as f64).sqrt();
+                eprintln!("{encoding:?} {} bytes, RMSE {error}", budget.picture_bytes);
+                assert!(error < 4.);
+            } else {
+                reference = Some(pixels);
+            }
+        }
+    }
+}
+
+#[test]
+fn late_layers_require_the_grants_used_to_open_the_catalogue() {
+    let empty = catalogue(None, &[]).unwrap();
+    for caps in [
+        Capabilities::TEXTURE_COMPRESSION_ASTC,
+        Capabilities::TEXTURE_COMPRESSION_BC,
+    ] {
+        let assets = ModelAssets::new(Shelf::default(), &empty).unwrap();
+        assert!(matches!(
+            assets.reserve_for(room(), caps),
+            Err(Refused::UnsupportedEncoding)
+        ));
+    }
 }
