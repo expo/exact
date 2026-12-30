@@ -605,7 +605,7 @@ impl Parser<'_> {
             ) => true,
             (Some(TokenKind::Ident(_)), Some(TokenKind::Punct("="))) => true,
             (Some(TokenKind::Ident(k)), Some(TokenKind::Punct("."))) => {
-                names::PLATFORM_KEYS.contains(&k.as_str())
+                names::PLATFORM_KEYS.contains(&k.as_ref())
             }
             _ => false,
         }
@@ -727,21 +727,19 @@ impl Parser<'_> {
         attrs: &mut Vec<Attr>,
     ) -> R<()> {
         let am = self.mark();
-        let disabled = false;
-
         let platform = self.platform_attr_ahead();
-        if let (true, _, _) | (_, TokenKind::Ident(_), TokenKind::Punct("=")) =
-            (platform, self.peek_kind().clone(), self.peek2().clone())
+        if platform
+            || matches!(
+                (self.peek_kind(), self.peek2()),
+                (TokenKind::Ident(_), TokenKind::Punct("="))
+            )
         {
             let (raw_name, aspan) = if platform {
                 self.platform_attr_name()
             } else {
-                let TokenKind::Ident(name) = self.peek_kind().clone() else {
-                    unreachable!()
-                };
-                let aspan = self.next().span;
-                self.next(); // `=`
-                (name, aspan)
+                let name = self.field_name()?;
+                self.bump(); // `=`
+                name
             };
             let value = self.attr_value()?;
             let value = self.apply_physical_unit(value)?;
@@ -753,62 +751,47 @@ impl Parser<'_> {
                     raw_name
                 };
             self.record_extent(aspan);
-            if !disabled {
-                once(attrs, &name, aspan)?;
-                attrs.push(Attr {
-                    name,
-                    value,
-                    span: aspan,
-                    written: true,
-                });
-            }
+            once(attrs, &name, aspan)?;
+            attrs.push(Attr {
+                name,
+                value,
+                span: aspan,
+                written: true,
+            });
         } else if first && has_positional_slot(tag) {
-            let value = self.expr()?;
-            if !disabled {
-                positional.push(value);
-            }
+            positional.push(self.expr()?);
         } else if let Some(name) = self
             .boolean_attr(tag)
             .filter(|_| matches!(self.peek2(), TokenKind::Punct("," | ")")))
         {
-            let aspan = self.next().span;
-            if !disabled {
-                once(attrs, name, aspan)?;
-                attrs.push(Attr {
-                    name: name.into(),
-                    value: Expr::Bool(true, aspan),
-                    span: aspan,
-                    written: true,
-                });
-            }
+            let aspan = self.bump();
+            once(attrs, name, aspan)?;
+            attrs.push(Attr {
+                name: name.into(),
+                value: Expr::Bool(true, aspan),
+                span: aspan,
+                written: true,
+            });
         } else if matches!(self.peek_kind(), TokenKind::Ident(_))
             && matches!(self.peek2(), TokenKind::Punct("," | ")"))
         {
             // Prop/attribute shorthand: `button(press=save, testId)` => `testId=testId`.
-            let TokenKind::Ident(name) = self.next().kind else {
-                unreachable!()
-            };
-            let aspan = self.tokens[self.pos - 1].span;
-            if !disabled {
-                if matches!(name.as_str(), "document" | "switch" | "multiple")
-                    && matches!(tag, "scroll" | "input")
-                {
-                    positional.push(Expr::Ident(name, aspan));
-                } else {
-                    once(attrs, &name, aspan)?;
-                    attrs.push(Attr {
-                        name: name.clone(),
-                        value: Expr::Ident(name, aspan),
-                        span: aspan,
-                        written: true,
-                    });
-                }
+            let (name, aspan) = self.field_name()?;
+            if matches!(name.as_str(), "document" | "switch" | "multiple")
+                && matches!(tag, "scroll" | "input")
+            {
+                positional.push(Expr::Ident(name, aspan));
+            } else {
+                once(attrs, &name, aspan)?;
+                attrs.push(Attr {
+                    name: name.clone(),
+                    value: Expr::Ident(name, aspan),
+                    span: aspan,
+                    written: true,
+                });
             }
         } else {
-            let value = self.expr()?;
-            if !disabled {
-                positional.push(value);
-            }
+            positional.push(self.expr()?);
         }
         self.finish(am, crate::cst::SyntaxKind::Attr);
         Ok(())

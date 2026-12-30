@@ -64,6 +64,10 @@ pub(super) struct Setting {
     projector: Option<String>,
     artwork: Option<String>,
     page: Option<Vec<String>>,
+    /// Type name in `data/src/lib.rs` implementing `DrawingSource + Default` when using compiled
+    /// app code (`app.rs` / `app.c`) without `rust.module.package`. Defaults to `Drawing`.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 pub(super) fn setting(root: &Path) -> Result<Option<Setting>, String> {
@@ -120,6 +124,99 @@ impl Setting {
         files(root, &selected, roles.needs_projector_crate())?;
         Ok(app)
     }
+
+    pub(super) fn prepare_app_code(
+        self,
+        root: &Path,
+        plan: &exact_plan::Plan,
+        code: api::app_code::AppCode,
+        release: Option<api::delivery::Release<'_>>,
+    ) -> Result<api::App, api::Refusals> {
+        let bind = |name: String| {
+            let surface = plan
+                .surfaces
+                .iter()
+                .find(|s| plan.str(s.name) == name)
+                .ok_or_else(|| format!("No Contract canvas uses {name}."))?;
+            Ok::<_, String>((name, surface.args.len as usize))
+        };
+        let roles = api::activity::Drawing {
+            drawers: self
+                .drawers
+                .into_iter()
+                .map(bind)
+                .collect::<Result<_, _>>()?,
+            projector: self.projector.map(bind).transpose()?,
+            artwork: self.artwork.map(bind).transpose()?,
+        };
+        let source_name = self.source.unwrap_or_else(|| "Drawing".to_owned());
+        if source_name.is_empty()
+            || !source_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+        {
+            return Err(
+                "host.linux.drawing.source must name a Rust type in data/src/lib.rs.".into(),
+            );
+        }
+        let page_refs = self
+            .page
+            .as_ref()
+            .map(|names| names.iter().map(String::as_str).collect::<Vec<_>>());
+        let app = roles.product_with_app_code(
+            root,
+            plan,
+            &source_name,
+            code,
+            page_refs.as_deref(),
+            release,
+        )?;
+        collect_local_files(root, roles.needs_projector_crate())?;
+        Ok(app)
+    }
+}
+
+fn collect_local_files(root: &Path, projector: bool) -> Result<Files, String> {
+    fn collect(root: &Path, dir: &Path, files: &mut Files) -> std::io::Result<()> {
+        for entry in fs::read_dir(root.join(dir))? {
+            let entry = entry?;
+            let rel = dir.join(entry.file_name());
+            let ty = entry.file_type()?;
+            if ty.is_dir() {
+                collect(root, &rel, files)?;
+            } else if ty.is_file() && rel.extension().is_some_and(|e| e == "rs") {
+                files.insert(rel, fs::read(entry.path())?);
+            } else {
+                return Err(std::io::Error::other(format!(
+                    "Expected local Rust sources under {}",
+                    dir.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+    let root = root.canonicalize().map_err(io)?;
+    let mut out = Files::new();
+    for part in ["data", "projector"] {
+        if part == "projector" && !projector {
+            continue;
+        }
+        let dir = Path::new(part).join("src");
+        let path = root.join(&dir);
+        if path.canonicalize().as_ref().ok() != Some(&path) || !path.join("lib.rs").is_file() {
+            return Err(format!(
+                "Provide a local {part}/src/lib.rs for the Linux drawing presenter."
+            ));
+        }
+        if part == "projector"
+            && (root.join("projector/build.rs").exists()
+                || root.join("projector/Cargo.toml").exists())
+        {
+            return Err("The Linux SDK supplies the projector manifest. Keep only its Rust sources under projector/src.".into());
+        }
+        collect(&root, &dir, &mut out).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
 }
 
 type Files = std::collections::BTreeMap<PathBuf, Vec<u8>>;
@@ -391,6 +488,9 @@ pub(super) fn link(
     out: &Path,
     updates: Option<(&mut updates::Package, &str)>,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    if app.app_code.is_some() {
+        return link_app_code(root, app, plan, release, out);
+    }
     let receipt = api::live::receipt(app).ok_or("Missing drawing worker")?;
     let (roles, page) = api::live::drawing(app).ok_or("Missing drawing roles")?;
     let selected = live::selection(root, &receipt.package)?;
@@ -555,4 +655,168 @@ fn main()->Result<(),String>{{
     }
     let others = |own: &Inputs| own.others(&build.product("presenter"), [dir, &target]);
     Ok(own.as_ref().map(others).transpose()?.unwrap_or_default())
+}
+
+fn link_app_code(
+    root: &Path,
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    release: bool,
+    out: &Path,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let receipt = api::live::receipt(app).ok_or("Missing drawing source")?;
+    let (roles, page) = api::live::drawing(app).ok_or("Missing drawing roles")?;
+    let projector = roles.needs_projector_crate();
+    let files = collect_local_files(root, projector)?;
+    let sdk = providers::sdk_root()?;
+    let sdk = sdk.canonicalize().map_err(io)?;
+    if fs::read(sdk.join("rust-toolchain.toml")).map_err(io)?
+        != include_bytes!("../../../../rust-toolchain.toml")
+    {
+        return Err("Linux drawing SDK requires a different Rust toolchain.".into());
+    }
+    let lib_path = out.join(api::app_code::FILE);
+    let read = stage::build_app_code(
+        root,
+        &root.join("target/exact-linux/app-code"),
+        exact_library_build::Host::Linux,
+        plan,
+        release,
+        &lib_path,
+    )?;
+    let mut bound = app.clone();
+    let http = if let Some(code) = &mut bound.app_code {
+        code.seal(&lib_path)?;
+        code.http
+    } else {
+        false
+    };
+    let bytes = api::encode(&bound, plan)?;
+    fs::write(out.join("app.exact"), &bytes).map_err(io)?;
+
+    let sdk_id = if sdk == contract::root::checkout() {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(sdk.as_os_str().as_encoded_bytes()).into()
+    } else {
+        crate::ops::providers::sdk_identity(&sdk).map_err(io)?
+    };
+    let target = root
+        .join("target/exact-linux/drawing")
+        .join(exact_delivery::encode_hex(sdk_id));
+    fs::create_dir_all(&target).map_err(io)?;
+    let target = target.canonicalize().map_err(io)?;
+    let guard = fs::File::create(target.join("build.lock")).map_err(io)?;
+    guard.lock().map_err(io)?;
+    let tmp = tempfile::tempdir().map_err(io)?;
+    let dir = tmp.path();
+
+    let write = |path: &Path, data: &[u8]| {
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
+        fs::write(file, data).map_err(io)
+    };
+    for (path, data) in &files {
+        write(path, data)?;
+    }
+    if !projector {
+        write(Path::new("projector/src/lib.rs"), b"")?;
+    }
+    let base_feature = if page {
+        "page-activities"
+    } else {
+        "vulkan-canvas"
+    };
+    let app_code_feature = if http { "app-code-http" } else { "app-code" };
+    let features = format!(r#"{base_feature}", "{app_code_feature}"#);
+    for (name, template) in [
+        ("Cargo.toml", HOST),
+        ("data/Cargo.toml", DATA),
+        ("projector/Cargo.toml", PROJECTOR),
+    ] {
+        let mut manifest = template
+            .replace("FEATURE", &features)
+            .parse::<toml::Table>()
+            .map_err(io)?;
+        for (_, dep) in manifest["dependencies"].as_table_mut().unwrap().iter_mut() {
+            if let Some(path) = dep["path"].as_str().unwrap().strip_prefix("sdk/") {
+                dep["path"] = toml::Value::try_from(sdk.join(path)).map_err(io)?;
+            }
+        }
+        if name == "Cargo.toml" {
+            if let Some(bins) = manifest.get_mut("bin").and_then(|v| v.as_array_mut()) {
+                bins.retain(|b| b.get("name").and_then(|n| n.as_str()) != Some("queries"));
+            }
+        }
+        let manifest = toml::to_string(&manifest).map_err(io)?;
+        write(Path::new(name), manifest.as_bytes())?;
+    }
+    fs::write(dir.join("checksum.bin"), &bytes[..32]).map_err(io)?;
+    fs::copy(sdk.join("Cargo.lock"), dir.join("Cargo.lock")).map_err(io)?;
+
+    let projection = if roles.projector.is_some() {
+        "Some(Box::new(projector::Projection))"
+    } else {
+        "None"
+    };
+    let launch_base = if page {
+        "installed_vulkan_page_app_code"
+    } else {
+        "installed_vulkan_app_code"
+    };
+    let (launch, hosts) = if roles.artwork.is_some() {
+        let hosts = format!(
+            "canvas::Hosts{{projector:{projection},artwork:Some(Box::new(projector::Composition))}}"
+        );
+        (format!("{launch_base}_with_hosts"), hosts)
+    } else {
+        (launch_base.to_owned(), projection.to_owned())
+    };
+    let source = format!("app_data::{}::default()", receipt.package);
+    let launcher = format!(
+        r#"
+use exact_linux::desktop::canvas;
+fn main()->Result<(),String>{{
+    canvas::{launch}::<_,canvas::Motion>(include_bytes!("checksum.bin"),canvas::BackingScale::Window,||{{
+        ({source},{hosts})
+    }})
+}}
+"#
+    );
+    fs::write(dir.join("presenter.rs"), launcher).map_err(io)?;
+
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(dir)
+        .env("RUSTFLAGS", "--cfg exact_canvas_draw --cfg exact_app_calls")
+        .args(["build", "--offline", "--quiet", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .args(["--bin", "presenter"]);
+    if release {
+        cmd.arg("--release");
+    }
+    if projector {
+        cmd.args(["--features", "projector"]);
+    }
+    if let Ok(digest) = fs::read_to_string(sdk.join("canvas.sha256")) {
+        cmd.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+    }
+    let output = cmd.output().map_err(io)?;
+    if !output.status.success() {
+        return Err(io(String::from_utf8_lossy(&output.stderr)));
+    }
+    let profile = if release { "release" } else { "debug" };
+    fs::copy(target.join(profile).join("presenter"), out.join("app")).map_err(io)?;
+
+    let probe = Command::new(out.join("app"))
+        .arg("--protocol")
+        .output()
+        .map_err(io)?;
+    if !probe.status.success()
+        || String::from_utf8_lossy(&probe.stdout).trim()
+            != api::Provider::DrawingActivities.protocol()
+    {
+        return Err("The drawing SDK and CLI protocols do not match.".into());
+    }
+    Ok(read)
 }

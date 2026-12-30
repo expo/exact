@@ -173,3 +173,84 @@ fn a_resize_does_not_vouch_for_a_run_that_a_later_one_replaced() {
     ];
     assert_fresh(node(root(300.), vec![page]), &edits);
 }
+
+/// After a resize the width of the growing item's content is known, but not which boxes in it gave
+/// that. A row that answers for its own content width still ends an edit of two texts in it.
+#[test]
+fn an_edit_costs_as_much_after_a_resize_as_before() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..column()
+    };
+    let last = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let pair = || block(vec![words(1), words(3)]);
+    let both = |n| Edit::AtOnce(vec![Edit::Text(7, n), Edit::Text(10, n)]);
+    let edits = [
+        both(2),
+        both(1),
+        Edit::Style(0, page(390.)),
+        both(2),
+        both(1),
+        both(2),
+    ];
+    for item in [growing(Display::Block), style(Display::Block)] {
+        let row = node(flex(FlexDirection::Row), vec![pair(), pair()]);
+        let inner = node(last.clone(), vec![words(1), row]);
+        let item = node(item, vec![inner]);
+        let root = node(page(400.), vec![node(flex(FlexDirection::Row), vec![item])]);
+        assert_fresh(root.clone(), &edits);
+        let (_, work) = turns(&in_width(420), &root, &edits, Lay::Edited);
+        assert_eq!(work[4..], [work[1]; 3], "{work:?}");
+    }
+}
+
+/// The box around the text no longer gives its old width. That says nothing of the boxes further
+/// out, so each is asked in turn, up to the one that took the width.
+#[test]
+fn an_edit_that_narrows_a_box_shows_in_all_around_it() {
+    let item = BoxStyle {
+        flex_basis: px(0.),
+        // It has no effect on an item, but the general solver lays out the column.
+        float: FloatSide::Left,
+        ..style(Display::Block)
+    };
+    let middle = BoxStyle {
+        align_items: AlignItems::Center,
+        ..column()
+    };
+    let words = |n| text(style(Display::Block), n);
+    let inner = node(middle, vec![node(item, vec![words(3)])]);
+    let line = node(flex(FlexDirection::Row), vec![block(vec![inner])]);
+    let root = node(sized(px(400.), LengthValue::Auto), vec![line]);
+    assert_fresh(root, &[Edit::Text(5, 1), Edit::Text(5, 4)]);
+}
+
+/// The row counts the item's content without the limit, whose percentage refers to nothing yet. The
+/// record of the item can hold the width with the limit, which does not follow the text.
+#[test]
+fn a_limit_in_per_cent_does_not_hide_how_wide_the_content_is_from_the_outside() {
+    let item = BoxStyle {
+        flex_basis: px(0.),
+        max_size: [LengthValue::Percent(0.7), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let float = BoxStyle {
+        float: FloatSide::Left,
+        ..style(Display::Block)
+    };
+    let words = text(style(Display::Block), wrapping_columns::ONE_WORD[2]);
+    let line = node(flex(FlexDirection::Row), vec![node(item, vec![words])]);
+    let root = node(
+        sized(px(400.), LengthValue::Auto),
+        vec![node(float, vec![line])],
+    );
+    let edits = [
+        Edit::Text(4, wrapping_columns::ONE_WORD[0]),
+        Edit::Text(4, 1),
+    ];
+    assert_fresh(root, &edits);
+}

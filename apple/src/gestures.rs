@@ -56,7 +56,6 @@ pub const BRIDGE_TAKES_PRESS: u32 = 1 << 3;
 pub struct AppleGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
-    height_nodes: Vec<u64>,
     last_events: Vec<GestureProgramEvent>,
     press: PressClaim,
     pending_haptics: Vec<HapticCue>,
@@ -77,7 +76,6 @@ impl AppleGestureSession {
         Self {
             engine: Engine::new(),
             runtime,
-            height_nodes: Vec::new(),
             last_events: Vec::new(),
             press: PressClaim::default(),
             pending_haptics: Vec::new(),
@@ -102,12 +100,9 @@ impl AppleGestureSession {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, GestureDsl), String> {
-        let registration = self
-            .runtime
+        self.runtime
             .register_host_with_default(&mut self.engine, node, dsl, SWIPE_DEFAULT)
-            .map_err(|e| e.to_string())?;
-        self.height_nodes = self.runtime.height_program_nodes();
-        Ok(registration)
+            .map_err(|e| e.to_string())
     }
 
     /// Advances the session's `Engine` to `now_s` and samples `[tx, ty, scale, rotate_deg, opacity, height]`
@@ -117,7 +112,7 @@ impl AppleGestureSession {
         let _ = self.engine.advance(t);
         let _ = self.engine.frame();
         let [tr, sc, rot, op, h] = CHANNELS.map(|prop| {
-            if prop == Property::Height && !self.height_nodes.contains(&node) {
+            if prop == Property::Height && !self.runtime.has_height_program(node) {
                 return Value::scalar(f64::NAN);
             }
             self.engine
@@ -133,7 +128,6 @@ impl AppleGestureSession {
     /// Unregisters a gesture program, cancelling any active hold cleanly.
     pub fn remove(&mut self, id: ProgramId) {
         let evs = self.runtime.unregister(id, &mut self.engine);
-        self.height_nodes = self.runtime.height_program_nodes();
         self.record_events(evs);
     }
 
@@ -182,10 +176,6 @@ impl AppleGestureSession {
         let evs = self
             .runtime
             .unregister_host(&mut self.engine, node, replacing);
-        self.height_nodes.retain(|&n| n != node);
-        if self.height_nodes.is_empty() && self.height_nodes.capacity() > 8 {
-            self.height_nodes = Vec::new();
-        }
         // UIKit may already have cancelled the owning touch before removing its bridge.
         self.pending_commits.retain(|commit| {
             commit.node != node
@@ -204,7 +194,7 @@ impl AppleGestureSession {
         value: Value,
         now_s: f64,
     ) -> bool {
-        return_if!(property == Property::Height && !self.height_nodes.contains(&node) => false);
+        return_if!(property == Property::Height && !self.runtime.has_height_program(node) => false);
         return_if!(!self.runtime.needs_style_update(&self.engine, node, property, value) => false);
         self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }

@@ -13,6 +13,7 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/url/ShowFile.kt"
     fi
     case "$base" in
+        ReminderClicksStub.kt) [ "$has_reminder_clicks" = 0 ] || f="$host_dir/local/ReminderClicks.kt" ;;
         AppCodeStub.kt)
             if [ "$has_app_code" = 1 ]; then
                 set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
@@ -33,7 +34,8 @@ for f in "$host_dir"/*.kt; do
             ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
-                set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt"
+                set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
+                    "$host_dir/uniform/KnownPictures.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
             ;;
@@ -137,7 +139,11 @@ for f in "$host_dir"/*.kt; do
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         VectorLoopsStub.kt) [ "$vector_loops" = 0 ] || f="$host_dir/vectors/VectorLoops.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
-        FilePickerStub.kt) [ "$has_file_input" != 1 ] || f="$host_dir/pickers/FilePicker.kt" ;;
+        FileDropsStub.kt) [ "$has_file_drops" != 1 ] || f="$host_dir/pickers/FileDrops.kt" ;;
+        FilePickerStub.kt)
+            [ "$has_file_input$has_file_drops" = 00 ] || set -- "$@" "$host_dir/pickers/PickedFiles.kt"
+            [ "$has_file_input" != 1 ] || f="$host_dir/pickers/FilePicker.kt"
+            ;;
         ShowPickerStub.kt) [ "$has_show_picker" != 1 ] || f="$host_dir/pickers/ShowPicker.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)

@@ -314,8 +314,8 @@ export function score(): number {
 "#,
     );
 
-    // macOS, iOS, Android, and Web accept both direct-only and unused-source + direct app.rs.
-    for target in ["macos", "ios", "android", "web"] {
+    // All six hosts accept both direct-only and unused-source + direct app.rs.
+    for target in ["macos", "ios", "android", "web", "linux", "windows"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,
@@ -341,7 +341,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
 }
 "#,
     );
-    for target in ["macos", "ios", "android", "web"] {
+    for target in ["macos", "ios", "android", "web", "linux", "windows"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,
@@ -360,7 +360,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
         (
             "app.c",
             "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
-            &["macos", "ios", "android", "web"],
+            &["macos", "ios", "android", "web", "linux", "windows"],
         ),
         (
             "app.swift",
@@ -386,6 +386,511 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
                     .iter()
                     .any(|f| f.message.contains(file) && f.message.contains("exact:app")),
                 "{target} {file}: {:?}",
+                out.findings
+            );
+        }
+        std::fs::remove_file(root.join(file)).unwrap();
+    }
+}
+
+#[test]
+fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let app_json = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:4799"]}"#;
+    let contract =
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n";
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        crate::run(&args, root)
+    };
+
+    write("app.json", app_json);
+    write("app.contract", contract);
+    write(
+        "app.rs",
+        "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n    async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n",
+    );
+
+    let release_runs = |host: &str| {
+        (host == "linux" && cfg!(all(target_os = "linux", target_arch = "x86_64")))
+            || (host == "windows" && cfg!(all(target_os = "windows", target_arch = "x86_64")))
+    };
+
+    for host in ["linux", "windows"] {
+        let ok = run(&["check", host]);
+        assert_eq!(ok.result["ok"], true, "check {host}: {:?}", ok.findings);
+        if release_runs(host) {
+            let rel = run(&["check", host, "--release"]);
+            assert_eq!(
+                rel.result["ok"], true,
+                "check {host} --release: {:?}",
+                rel.findings
+            );
+        }
+
+        // Signed updates (`delivery.json`) refused naming app.rs.
+        write("delivery.json", r#"{"version":1}"#);
+        let del = run(&["check", host]);
+        assert_eq!(del.result["ok"], false, "{host} delivery.json");
+        assert!(
+            del.findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("delivery.json")),
+            "{host}: {:?}",
+            del.findings
+        );
+        std::fs::remove_file(root.join("delivery.json")).unwrap();
+
+        // Collections refused naming app.rs.
+        write(
+            "app.contract",
+            "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id asc)\n\ncomponent App:\n  resource g = greeting() as shape string\n  view:\n    column:\n      text g\n      list virtualized=true height=240 estimated-item-height=40:\n        for n in notes:\n          text n.title\n",
+        );
+        let coll = run(&["check", host]);
+        assert_eq!(coll.result["ok"], false, "{host} collection");
+        assert!(
+            coll.findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("collection")),
+            "{host}: {:?}",
+            coll.findings
+        );
+        write("app.contract", contract);
+
+        // Legacy `rust.module.package` refused naming app.rs.
+        write(
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"notes-logic"}}}"#,
+        );
+        let legacy = run(&["check", host]);
+        assert_eq!(legacy.result["ok"], false, "{host} rust.module.package");
+        assert!(
+            legacy
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("rust.module.package")),
+            "{host}: {:?}",
+            legacy.findings
+        );
+
+        // `dataActor` refused naming app.rs.
+        write(
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+        );
+        let actor = run(&["check", host]);
+        assert_eq!(actor.result["ok"], false, "{host} dataActor");
+        assert!(
+            actor
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("dataActor")),
+            "{host}: {:?}",
+            actor.findings
+        );
+        write("app.json", app_json);
+
+        // Missing source without app.ts refused naming app.rs and the source.
+        write(
+            "app.contract",
+            "component App:\n  resource a = greeting() as shape string\n  resource b = other() as shape string\n  view:\n    text a\n",
+        );
+        let missing = run(&["check", host]);
+        assert_eq!(missing.result["ok"], false, "{host} missing source");
+        assert!(
+            missing
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("other")),
+            "{host}: {:?}",
+            missing.findings
+        );
+
+        // Split sources across app.rs and app.ts are admitted; overlap is refused.
+        write(
+            "app.ts",
+            "export function other(): string { return 'ts'; }\n",
+        );
+        let split = run(&["check", host]);
+        assert_eq!(
+            split.result["ok"], true,
+            "{host} split: {:?}",
+            split.findings
+        );
+
+        write(
+            "app.ts",
+            "export function greeting(): string { return 'ts'; }\nexport function other(): string { return 'ts'; }\n",
+        );
+        let overlap = run(&["check", host]);
+        assert_eq!(overlap.result["ok"], false, "{host} overlap");
+        assert!(
+            overlap
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.rs") && f.message.contains("greeting")),
+            "{host}: {:?}",
+            overlap.findings
+        );
+        std::fs::remove_file(root.join("app.ts")).unwrap();
+        write("app.contract", contract);
+
+        // Duplicate compiled files refused.
+        write(
+            "app.c",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+        );
+        let dup = run(&["check", host]);
+        assert_eq!(dup.result["ok"], false, "{host} duplicate");
+        assert!(
+            dup.findings
+                .iter()
+                .any(|f| f.message.contains("only one compiled code file")),
+            "{host}: {:?}",
+            dup.findings
+        );
+        std::fs::remove_file(root.join("app.c")).unwrap();
+    }
+
+    // Linux signed updates (`host.linux.updates`) stay refused naming app.rs.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"host":{"linux":{"updates":{"mode":"live","slots":{}}}}}"#,
+    );
+    let updates = run(&["check", "linux"]);
+    assert_eq!(updates.result["ok"], false);
+    assert!(
+        updates
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.rs") && f.message.contains("host.linux.updates")),
+        "{:?}",
+        updates.findings
+    );
+    write("app.json", app_json);
+
+    // Lifted Exact-owned refusals (LLP 1279): copyText, native modules, reminders, uniform
+    // renderer, iframe, event_streams, live activities, Linux drawings, and Linux document store.
+    // 1. copyText on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["clipboard.write"]}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource g = greeting() as shape string\n  action copy:\n    copyText(g)\n  view:\n    column:\n      text g\n      button \"Copy\" press=copy\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} copyText: {:?}",
+            out.findings
+        );
+    }
+
+    // 2. Native module (`local/meter`) on both Linux and Windows.
+    std::fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    std::fs::create_dir_all(root.join("modules/meter/windows")).unwrap();
+    write(
+        "modules/meter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    write("modules/meter/linux/lib.rs", "// boundary double\n");
+    write("modules/meter/windows/lib.rs", "// boundary double\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"packages":["local/meter"]}"#,
+    );
+    write(
+        "app.contract",
+        "use read from \"local/meter\"\ncomponent App:\n  resource g = greeting() as shape string\n  mutation r as shape string\n  action go:\n    send r = read()\n  view:\n    column:\n      text g\n      button \"Read\" press=go\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} native module: {:?}",
+            out.findings
+        );
+    }
+
+    // 3. Uniform renderer on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"renderer":"uniform"}"#,
+    );
+    write("app.contract", contract);
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(out.result["ok"], true, "{host} uniform: {:?}", out.findings);
+    }
+
+    // 4. Reminders (`@exact/notifications`) on Linux.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    write(
+        "app.contract",
+        "use cancelLocal from \"@exact/notifications\"\ncomponent App:\n  resource g = greeting() as shape string\n  action clear:\n    cancelLocal(id=\"one\")\n  view:\n    column:\n      text g\n      button \"Clear\" press=clear\n",
+    );
+    let rem = run(&["check", "linux"]);
+    assert_eq!(
+        rem.result["ok"], true,
+        "linux reminders: {:?}",
+        rem.findings
+    );
+
+    // 5. `iframe` on both Linux and Windows.
+    std::fs::create_dir_all(root.join("deck")).unwrap();
+    write("deck/index.html", "<!doctype html><p>hi</p>");
+    write("app.json", app_json);
+    write(
+        "app.contract",
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    column:\n      text g\n      iframe src=\"/deck/index.html\" sandbox=\"\" width=\"100%\" height=120\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(out.result["ok"], true, "{host} iframe: {:?}", out.findings);
+    }
+
+    // 6. `event_streams` (SSE) on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"event_streams":{"updates":{"on_event":"record"}}}"#,
+    );
+    write(
+        "app.contract",
+        "source feed() -> string:\n  url \"https://api.example.test/events\"\ncomponent App:\n  state seen = 0\n  resource g = greeting() as shape string\n  resource updates = feed() as shape string else empty()\n  action record:\n    seen = seen + 1\n  view:\n    column:\n      text g\n      text `${seen}`\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} event_streams: {:?}",
+            out.findings
+        );
+    }
+
+    // 6b. `event_streams` (WebSocket) on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.websocket wss://api.example.test"],"event_streams":{"updates":{"on_event":"record"}}}"#,
+    );
+    write(
+        "app.contract",
+        "source feed() -> string:\n  url \"wss://api.example.test/ws\"\ncomponent App:\n  state seen = 0\n  resource g = greeting() as shape string\n  resource updates = feed() as shape string else empty()\n  action record:\n    seen = seen + 1\n  view:\n    column:\n      text g\n      text `${seen}`\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} websocket event_streams: {:?}",
+            out.findings
+        );
+    }
+
+    // 6c. Single-file Windows portable build (`--out Notes.exe`) requires `--release` and compiles
+    // cleanly into a Cargo-staged portable package without refusing app.rs.
+    write("app.json", app_json);
+    write("app.contract", contract);
+    let non_release_exe = root.join("Notes.exe");
+    let debug_portable = run(&[
+        "build",
+        "windows",
+        "--out",
+        non_release_exe.to_str().unwrap(),
+    ]);
+    assert_ne!(debug_portable.exit_code, 0, "{:?}", debug_portable.findings);
+    assert!(
+        debug_portable
+            .findings
+            .iter()
+            .any(|f| f.message.contains("--release")),
+        "{:?}",
+        debug_portable.findings
+    );
+    let portable_pkg = crate::ops::windows::compile_with(root, false, false, true).unwrap();
+    assert!(portable_pkg.app.app_code.is_some());
+    assert!(
+        portable_pkg.is_cargo_built(),
+        "portable app.rs Windows build must route through the Cargo-built provider"
+    );
+
+    // 7. Live activities on Linux.
+    let rest_component = r#"component Rest
+  props
+    set: string
+  view
+    view slot="lockScreen"
+      text set
+    view slot="compactLeading"
+      text set
+    view slot="compactTrailing"
+      text set
+    view slot="minimal"
+      text set
+    view slot="expanded"
+      view slot="leading"
+        text set
+      view slot="trailing"
+        text set
+      view slot="center"
+        text set
+      view slot="bottom"
+        text set
+"#;
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"live_activities":[{"kind":"rest","component":"Rest","state":"NextProps","preview":{"set":"Set 1"}}]}"#,
+    );
+    write(
+        "app.contract",
+        &format!(
+            r#"type NextProps = {{ set: string }}
+type Started = {{ id: string }}
+
+component App:
+  resource g = greeting() as shape string
+  mutation started as shape Started
+  action begin:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    column:
+      text g
+      button "Start" press=begin
+{rest_component}"#
+        ),
+    );
+    let act = run(&["check", "linux"]);
+    assert_eq!(
+        act.result["ok"], true,
+        "linux live activities: {:?}",
+        act.findings
+    );
+
+    // 8. Linux drawing (`host.linux.drawing`) without `rust.module.package`.
+    std::fs::create_dir_all(root.join("data/src")).unwrap();
+    write("data/src/lib.rs", "pub struct MapDrawing;\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"live_activities":[{"kind":"rest","component":"Rest","state":"NextProps","preview":{"set":"Set 1"}}],"host":{"linux":{"drawing":{"drawers":["map"],"source":"MapDrawing"}}}}"#,
+    );
+    write(
+        "app.contract",
+        &format!(
+            r#"type NextProps = {{ set: string }}
+type Started = {{ id: string }}
+
+component App:
+  resource g = greeting() as shape string
+  mutation started as shape Started
+  action begin:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    column:
+      text g
+      canvas surface=map width=120 height=80
+      button "Start" press=begin
+{rest_component}"#
+        ),
+    );
+    let draw = run(&["check", "linux"]);
+    assert_eq!(
+        draw.result["ok"], true,
+        "linux drawing: {:?}",
+        draw.findings
+    );
+
+    // 9. Linux document store (`host.linux.store` with fieldbook adapter) + standalone app.rs
+    // (answering `writingStats` with zero `app.ts`).
+    let fieldbook_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/fieldbook");
+    let store_dir = tempfile::tempdir().unwrap();
+    for file in ["store.rs", "app.json", "app.contract"] {
+        std::fs::copy(fieldbook_root.join(file), store_dir.path().join(file)).unwrap();
+    }
+    std::fs::write(
+        store_dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use exact_types::WritingStats;
+
+#[derive(Default)]
+struct FieldbookApp;
+
+exact_app::export!(FieldbookApp: writingStats);
+
+impl FieldbookApp {
+    async fn writing_stats(&self, text: String) -> Result<WritingStats, Error> {
+        let words = text.split_whitespace().count() as f64;
+        Ok(WritingStats {
+            words,
+            minutes: (words / 200.0).ceil(),
+            characters: text.chars().count() as f64,
+        })
+    }
+}
+"#,
+    )
+    .unwrap();
+    let store_check = crate::run(&["check".into(), "linux".into()], store_dir.path());
+    assert_eq!(
+        store_check.result["ok"], true,
+        "linux host.linux.store: {:?}",
+        store_check.findings
+    );
+
+    // Restore plain contract & app.json for the remaining app.c / app.swift / app.kt checks.
+    write("app.json", app_json);
+    write("app.contract", contract);
+
+    // Standalone app.c passes on both Linux and Windows; app.swift and app.kt are refused with
+    // one actionable sentence each.
+    std::fs::remove_file(root.join("app.rs")).unwrap();
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    );
+
+    for host in ["linux", "windows"] {
+        let ok = run(&["check", host]);
+        assert_eq!(
+            ok.result["ok"], true,
+            "app.c check {host}: {:?}",
+            ok.findings
+        );
+        if release_runs(host) {
+            let rel = run(&["check", host, "--release"]);
+            assert_eq!(
+                rel.result["ok"], true,
+                "app.c check {host} --release: {:?}",
+                rel.findings
+            );
+        }
+    }
+    std::fs::remove_file(root.join("app.c")).unwrap();
+
+    for (file, body) in [
+        (
+            "app.swift",
+            "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+        ),
+        (
+            "app.kt",
+            "val exactApp = exactExport(::Notes, \"greeting\")\n",
+        ),
+    ] {
+        write(file, body);
+        for (host, label) in [("linux", "Linux"), ("windows", "Windows")] {
+            let out = run(&["check", host]);
+            assert_eq!(out.result["ok"], false, "{host} {file}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(file) && f.message.contains(label)),
+                "{host} {file}: {:?}",
                 out.findings
             );
         }
@@ -438,7 +943,7 @@ component MacPanel:
     text `${info.cores}`
 "#;
     let valid_rs = r#"#![deny(warnings)]
-use exact_app::Error;
+use exact_app::{Error, Table};
 use exact_types::{MacInfo, Note};
 
 exact_app::export!(App: notes, addNote, macInfo);
@@ -447,8 +952,8 @@ exact_app::export!(App: notes, addNote, macInfo);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
-        Ok(vec![Note { id: "1".into(), title: "ok".into() }])
+    async fn notes(&self) -> Result<Table<Note>, Error> {
+        Ok([Note { id: "1".into(), title: "ok".into() }].into_iter().collect())
     }
 
     async fn add_note(&self, title: String) -> Result<Note, Error> {
@@ -504,10 +1009,10 @@ impl App {
         (
             "wrong result",
             valid_rs.replace(
-                "async fn notes(&self) -> Result<Vec<Note>, Error> {\n        Ok(vec![Note { id: \"1\".into(), title: \"ok\".into() }])\n    }",
+                "async fn notes(&self) -> Result<Table<Note>, Error> {\n        Ok([Note { id: \"1\".into(), title: \"ok\".into() }].into_iter().collect())\n    }",
                 "async fn notes(&self) -> Result<String, Error> { Ok(String::new()) }",
             ),
-            "Vec<Note>",
+            "Table<Note>",
         ),
         (
             "missing method",
@@ -520,8 +1025,8 @@ impl App {
         (
             "non-async method",
             valid_rs.replace(
-                "async fn notes(&self) -> Result<Vec<Note>, Error>",
-                "fn notes(&self) -> Result<Vec<Note>, Error>",
+                "async fn notes(&self) -> Result<Table<Note>, Error>",
+                "fn notes(&self) -> Result<Table<Note>, Error>",
             ),
             "future",
         ),

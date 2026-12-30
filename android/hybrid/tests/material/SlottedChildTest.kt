@@ -1,10 +1,12 @@
 package exact.android
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import android.view.DragEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -346,6 +348,41 @@ class SlottedChildTest {
             assertTrue("field $id, $change", edit.isFocused)
             assertEquals("field $id, $change", 1 to 2, edit.selectionStart to edit.selectionEnd)
         }
+    }
+
+    private fun dropOnButton(cover: Boolean): List<Pair<Int, List<String>>> {
+        build(PAGE)
+        publish()
+        settle()
+        val child = slot(BUTTON).canvas
+        child.pressViewport = page
+        val clip = ClipData("files", arrayOf("image/png"), ClipData.Item(fileProvider().add("png", "a.png")))
+        scene.dropFilters[BUTTON] = DropFilter("image/*")
+        val events = mutableListOf<Pair<Int, List<String>>>()
+        val drops = child.fileDrops(window.get(), { {} }) { _, kind, value, done ->
+            events += kind to value.lines().drop(1).take(4)
+            done(true)
+        }
+        assertTrue(drops.event(DragEvent.ACTION_DRAG_STARTED, clip))
+        assertTrue(drops.event(DragEvent.ACTION_DRAG_LOCATION, clip))
+        assertTrue(drops.event(DragEvent.ACTION_DROP, clip))
+        if (cover) scene.nodes.getValue(PAGE).flags = FLAG_COVERED
+        awaitFileWork()
+        drops.close()
+        scene.releaseDroppedFiles()
+        awaitFileWork()
+        return events
+    }
+
+    @Test fun aDropChecksThePageAboveItsSlotAfterCopying() {
+        assertEquals(listOf(33, 34, 35), dropOnButton(cover = true).map { it.first })
+    }
+
+    @Test fun aSlottedDropKeepsThePageAndButtonPointsSeparate() {
+        val events = dropOnButton(cover = false)
+        assertEquals(listOf(33, 34, 32), events.map { it.first })
+        // The card starts at 100 and the list above the button is 100 high.
+        assertEquals(List(3) { listOf("10.0", "220.0", "10.0", "20.0") }, events.map { it.second })
     }
 
     @Test fun aCoveredCardKeepsNoEditorAndGivesTheFocusBack() {

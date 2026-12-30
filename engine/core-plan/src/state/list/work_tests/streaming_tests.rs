@@ -163,7 +163,7 @@ fn mac_bottom_padding_does_not_evict_a_loaded_return_row() {
                     list.mounted
                         .iter()
                         .filter_map(|m| match m.child {
-                            Child::Row(i) => Some(list.row(i).identity.clone()),
+                            Child::Row(i) => Some(list.row(i).identity.to_string()),
                             Child::Space(..) => None,
                         })
                         .collect::<Vec<_>>()
@@ -1058,10 +1058,10 @@ component App:
     .unwrap();
     {
         let rl = s.list(rec_id).unwrap();
-        let ids: Vec<&str> = (0..rl.len()).map(|i| rl.row(i).identity.as_str()).collect();
+        let ids: Vec<&str> = (0..rl.len()).map(|i| &*rl.row(i).identity).collect();
         assert_eq!(ids, vec!["s:a", "d1:s:a", "s:b", "d2:s:a", "d1:s:b"]);
         let sl = s.list(scalar_id).unwrap();
-        let sids: Vec<&str> = (0..sl.len()).map(|i| sl.row(i).identity.as_str()).collect();
+        let sids: Vec<&str> = (0..sl.len()).map(|i| &*sl.row(i).identity).collect();
         assert_eq!(sids, vec!["s:x", "d1:s:x", "s:drop", "d2:s:x"]);
     }
     // Filtering keeps the prefix ("a", "a") standing and renumbers the suffix ("a", "b")
@@ -1074,10 +1074,10 @@ component App:
     .unwrap();
     {
         let rl = s.list(rec_id).unwrap();
-        let ids: Vec<&str> = (0..rl.len()).map(|i| rl.row(i).identity.as_str()).collect();
+        let ids: Vec<&str> = (0..rl.len()).map(|i| &*rl.row(i).identity).collect();
         assert_eq!(ids, vec!["s:a", "d1:s:a", "d2:s:a", "s:b"]);
         let sl = s.list(scalar_id).unwrap();
-        let sids: Vec<&str> = (0..sl.len()).map(|i| sl.row(i).identity.as_str()).collect();
+        let sids: Vec<&str> = (0..sl.len()).map(|i| &*sl.row(i).identity).collect();
         assert_eq!(sids, vec!["s:x", "d1:s:x", "d2:s:x"]);
     }
 }

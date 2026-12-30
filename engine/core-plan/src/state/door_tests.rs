@@ -763,14 +763,24 @@ fn installing_the_first_ticket_and_sample_allocates_nothing() {
 }
 
 #[test]
-fn unchanged_geometry_reuses_the_mounted_target_without_allocating() {
+fn unchanged_geometry_reuses_present_and_missing_targets_without_allocating() {
     let plan = contract::compile(
         r#"type Box = { generation: number }
+type Status = { available: bool }
 component App
   resource box = exactGeometry("card") as shape Box
+  resource extra = exactGeometry("extra") as shape Status
+  state selected = false
+  state count = 0
+  action select
+    selected = !selected
+  action edit
+    count = count+1
   view
     view id="card" width=120 height=60
-      text `${box.generation}`
+      button "Select" testId="select" id=(selected ? "extra" : "other") press=select
+      button "Edit" testId="edit" press=edit
+      text `${box.generation}/${extra.available}/${count}`
 "#,
     )
     .unwrap();
@@ -789,7 +799,7 @@ component App
     .unwrap();
     assert!(session.reads_geometry());
     let mut host = exact_core::HostPublication::default();
-    let mut prepare = || {
+    let mut prepare = |session: &mut Session| {
         host.changed(false);
         session
             .prepare_geometry(
@@ -800,8 +810,26 @@ component App
             )
             .unwrap();
     };
-    prepare();
-    assert_eq!(work_tests::allocations(prepare), 0);
+    prepare(&mut session);
+    assert_eq!(work_tests::allocations(|| prepare(&mut session)), 0);
+    let rev = session.take_revision().unwrap();
+    session.acknowledge(rev.epoch).unwrap();
+    press(&mut session, "edit");
+    assert_eq!(work_tests::allocations(|| prepare(&mut session)), 0);
+    for (available, frozen) in [(true, false), (false, false), (true, true)] {
+        let rev = session.take_revision().unwrap();
+        session.acknowledge(rev.epoch).unwrap();
+        press(&mut session, "select");
+        if frozen {
+            // A published rename awaiting its receipt has left the pending edits.
+            session.take_revision().unwrap();
+        }
+        prepare(&mut session);
+        assert_eq!(
+            session.resource_value(1),
+            Some(&Value::record(vec![Value::Bool(available)]))
+        );
+    }
 }
 
 const CONDITIONAL_SAVE: &str = r#"source store(q: string) -> number:
