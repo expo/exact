@@ -254,6 +254,16 @@ impl SecOps for Security {
         })
     }
 
+    fn move_service(&self, item: Item, service: &str) -> Result<(), i32> {
+        let query = Self::query(item, &[]);
+        let service = string(service);
+        // SAFETY: the key is a framework constant and both dictionaries live through the call.
+        unsafe {
+            let change = dictionary(&[(kSecAttrService, service.0)]);
+            status(SecItemUpdate(query.0, change.0))
+        }
+    }
+
     fn delete(&self, item: Item) -> Result<(), i32> {
         let query = Self::query(item, &[]);
         // SAFETY: `query` is a live dictionary.

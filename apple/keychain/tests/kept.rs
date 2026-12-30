@@ -61,6 +61,18 @@ impl SecOps for Double {
         Ok(())
     }
 
+    fn move_service(&self, item: Item, service: &str) -> Result<(), i32> {
+        self.writable()?;
+        let mut items = self.items.lock().unwrap();
+        let destination = Self::key(Item { service, ..item });
+        if items.contains_key(&destination) {
+            return Err(DUPLICATE_ITEM);
+        }
+        let bytes = items.remove(&Self::key(item)).ok_or(ITEM_NOT_FOUND)?;
+        items.insert(destination, bytes);
+        Ok(())
+    }
+
     fn delete(&self, item: Item) -> Result<(), i32> {
         self.writable()?;
         let mut items = self.items.lock().unwrap();
@@ -408,4 +420,52 @@ fn widget_read_before_the_first_write_never_adds_a_lease_mark() {
     assert_eq!(store.read_only("token"), Ok(None));
     store.write("token", None, Some(KEY)).unwrap();
     assert_eq!(store.read_only("token"), Ok(Some(KEY.into())));
+}
+
+#[test]
+fn exact2_kept_names_move_once_and_stay_removed() {
+    use exact_apple_keychain::KeptQueries;
+    use exact_engine_carrier::{Given, Need, SourceHost};
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let old = |account| Item {
+        service: "com.exact.vault",
+        account,
+    };
+    let name = "chat.session";
+    ops.add(old(name), KEY.as_bytes()).unwrap();
+    ops.add(old("other"), b"untouched").unwrap();
+    let launch = || store(&ops, dir.path());
+    let mut host = KeptQueries::new("secret.keep chat.session", Ok(launch()));
+    assert!(matches!(
+        host.give(Need::Read(vec!["other".into()])),
+        Given::Refused(_)
+    ));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
+    assert_eq!(ops.copy(old(name)), Err(ITEM_NOT_FOUND));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
+    assert_eq!(launch().write(name, Some(Some(KEY)), None), Ok(true));
+    assert_eq!(launch().read(name), Ok(None));
+    assert_eq!(ops.copy(old("other")).unwrap(), b"untouched");
+}
+
+#[test]
+fn exact2_does_not_replace_a_newer_value_or_survive_an_early_removal() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let name = "chat.session";
+    let old = Item {
+        service: "com.exact.vault",
+        account: name,
+    };
+    let launch = || store(&ops, dir.path());
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().write(name, None, None), Ok(true));
+    assert_eq!(ops.copy(old), Err(ITEM_NOT_FOUND));
+    launch().write(name, None, Some("new")).unwrap();
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().read(name), Ok(Some("new".into())));
+    assert_eq!(launch().write(name, Some(Some("new")), None), Ok(true));
+    assert_eq!(launch().read(name), Ok(None));
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().write(name, Some(None), Some("stale")), Ok(false));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
 }

@@ -147,7 +147,12 @@ impl<S: SecOps> KeptStore<S> {
     pub fn read(&self, name: &str) -> Result<Option<String>, String> {
         check_name(name)?;
         let Some(protection) = self.protection(name) else {
-            return self.read_in(&self.ops, self.item(&self.service, name), refusal);
+            let item = self.item(&self.service, name);
+            let current = self.read_in(&self.ops, item, refusal)?;
+            if current.is_some() {
+                return Ok(current);
+            }
+            return self.read_leased(&self.ops, item, refusal, &self.hold()?);
         };
         let lent = self.unlocks.for_read(name).ok_or_else(presence_required)?;
         let service = self.guarded_service(protection);
@@ -239,6 +244,33 @@ impl<S: SecOps> KeptStore<S> {
         }
     }
 
+    fn exact2<'a>(&'a self, name: &'a str) -> Item<'a> {
+        let (app, _) = self.service.split_once('/').unwrap();
+        self.item(app, name)
+    }
+
+    fn read_leased(
+        &self,
+        ops: &impl SecOps,
+        item: Item,
+        refuse: fn(i32, &str) -> String,
+        lease: &Lease,
+    ) -> Result<Option<String>, String> {
+        let current = self.read_in(ops, item, refuse)?;
+        if current.is_some() || item.service != self.service {
+            return Ok(current);
+        }
+        let old = self.exact2(item.account);
+        if self.read_in(ops, old, refuse)?.is_none() {
+            return Ok(None);
+        }
+        lease.held(&self.lease)?;
+        match ops.move_service(old, item.service) {
+            Ok(()) | Err(crate::DUPLICATE_ITEM | ITEM_NOT_FOUND) => self.read_in(ops, item, refuse),
+            Err(status) => Err(refuse(status, "move")),
+        }
+    }
+
     fn write_in(
         &self,
         ops: &impl SecOps,
@@ -249,7 +281,7 @@ impl<S: SecOps> KeptStore<S> {
     ) -> Result<bool, String> {
         let lease = self.hold()?;
         if let Some(seen) = seen {
-            if self.read_in(ops, item, refuse)?.as_deref() != seen {
+            if self.read_leased(ops, item, refuse, &lease)?.as_deref() != seen {
                 return Ok(false);
             }
         }
@@ -259,6 +291,10 @@ impl<S: SecOps> KeptStore<S> {
                 .map_err(|status| refusal(status, "forget"))?;
         }
         let held = || lease.held(&self.lease);
+        // Remove any shadowed Exact 2 value first. A failure must leave the current one in place.
+        if value.is_none() && item.service == self.service {
+            write_item(ops, self.exact2(item.account), None, held, refuse)?;
+        }
         write_item(ops, item, value, held, refuse).map(|()| true)
     }
 

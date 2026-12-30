@@ -898,6 +898,26 @@ Keep what the screen shows outside the secret. An authenticator app keeps issuer
 
 The check finds strings of 8 or more characters: each string in a JSON array, object or string, including the keys of an object, or else the whole value. So an answer that holds a property name such as `algorithm` is refused too, if the secret has it as a key. It does not find shorter values, such as a six-digit PIN, numbers inside JSON, or a key in another encoding. It catches mistakes; it does not prove that nothing leaks.
 
+**Upgrading from Exact 2 on Apple platforms.** Keep your bundle ID, Keychain access group and plain `secret.keep` name. For a session your app manages, check for a saved value on launch and call `signOut` from an action's `send` when the person signs out.
+
+```ts
+import { read, remove } from "exact:secrets"
+export const grants = "secret.keep chat.session"
+
+export async function hasSession(): Promise<boolean> {
+  return (await read("chat.session")) !== null
+}
+
+export async function signOut(): Promise<boolean> {
+  await remove("chat.session")
+  return true
+}
+```
+
+If the new service has no value, the first read moves that name from the bundle ID to `<bundle-id>/exact.secrets` in the data protection Keychain. The item keeps its access rules. Quit older copies before upgrading. They lose access under the old name. Removing the secret clears both locations even if you never read it.
+
+This covers iOS and Mac apps that already use the data protection Keychain. Exact 2 normally used the login Keychain on macOS. Those users still need to sign in again. This move also excludes secrets with a presence policy and Exact's built-in account records.
+
 ## What a function can use
 
 The web and ibex give `app.ts` different sets of globals. This table lists what works on each:

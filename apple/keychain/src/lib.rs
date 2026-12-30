@@ -58,6 +58,10 @@ pub trait SecOps: Send + Sync {
     fn add(&self, item: Item, data: &[u8]) -> Result<(), i32>;
     /// `SecItemUpdate` of the item's data.
     fn update(&self, item: Item, data: &[u8]) -> Result<(), i32>;
+    /// Change only the service, preserving the item's access controls.
+    fn move_service(&self, _item: Item, _service: &str) -> Result<(), i32> {
+        Err(UNIMPLEMENTED)
+    }
     /// `SecItemDelete`.
     fn delete(&self, item: Item) -> Result<(), i32>;
 
