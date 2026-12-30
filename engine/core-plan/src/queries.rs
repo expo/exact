@@ -195,9 +195,17 @@ pub fn hears_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 /// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
 pub fn paste_html_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "html")
+}
+
+pub fn paste_items_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "items")
+}
+
+fn clipboard_field(plan: &Plan, field: &str) -> bool {
     plan.types.iter().any(|t| {
         plan.str(t.name) == "ClipboardEvent"
-            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "html")
+            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == field)
     })
 }
 
@@ -424,12 +432,18 @@ pub fn list_seek_required(plan: &Plan) -> bool {
     command_with(plan, "scrollIntoView", |argc| argc == 7)
 }
 
+pub fn confirms_leave(plan: &Plan) -> bool {
+    crate::binds_column(plan, PropId::ConfirmLeave as u16)
+}
+
 /// Select the Back reader from the route plan's authored bindings.
 pub fn back_guards_required(plan: &Plan) -> bool {
     plan.router.is_some()
         && plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::NavigationBack)
-                && crate::native_tables::literal_string(plan, b.expr).is_none_or(|s| !s.is_empty())
+            b.is_prop(PropId::ConfirmLeave)
+                || (b.is_prop(PropId::NavigationBack)
+                    && crate::native_tables::literal_string(plan, b.expr)
+                        .is_none_or(|s| !s.is_empty()))
         })
 }
 

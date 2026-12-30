@@ -16,7 +16,7 @@ use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, READ_IMAGE, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
-    device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
+    device, media, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 pub(crate) use runtime::{host_address, note_refreshes, runtime};
@@ -67,11 +67,12 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("local-auth"),
     package!("local-server"),
     package!("location"),
-    package!("media", "audio", "camera", "playback"),
+    package!("media", "audio", "camera", "playback", "video"),
     package!("oauth"),
     package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
+    package!("vision"),
     package!("webview"),
 ];
 
@@ -273,6 +274,7 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
+        let crop = packages.values().any(|&id| id == vision::PACKAGE_ID);
         let mut own = Vec::new();
         let mut providers = Vec::new();
         for (ext, pkg) in packages {
@@ -363,14 +365,26 @@ impl Modules {
                 };
                 for &(name, bytes) in files {
                     let bytes = if pkg == media::PACKAGE_ID {
-                        if name == media::PLAYBACK && !live(media::PLAYBACK_LEVEL) {
+                        // The combined file imports only the slices that the page reaches.
+                        let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                        if name != files[0].0 && !has(name) {
                             continue;
                         }
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "levels", live(media::LEVEL));
                         let source = select_template(&source, "finder", finder);
-                        select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
-                            .into_bytes()
+                        // A choice inside another one is made first.
+                        [
+                            ("playback", media::PLAYBACK),
+                            ("movie", media::VIDEO),
+                            ("audio", media::AUDIO),
+                            ("camera", media::CAMERA),
+                        ]
+                        .into_iter()
+                        .fold(source, |source, (part, slice)| {
+                            select_template(&source, part, has(slice))
+                        })
+                        .into_bytes()
                     } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
                         use exact_module_schema::local::passkeys;
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -386,6 +400,9 @@ impl Modules {
                         let source =
                             select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
+                            .into_bytes()
+                    } else if pkg == photos::PACKAGE_ID {
+                        select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
                             .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
@@ -424,7 +441,10 @@ impl Modules {
                 );
             }
             let config_id = if pkg == MAPS_PROVIDER { MAPS } else { pkg };
-            if let Some(cfg) = map.web_module_config(plan, config_id)? {
+            if pkg == vision::PACKAGE_ID {
+                let folders = vision::folders(app)?;
+                configs.insert(ext.to_owned(), serde_json::json!({"folders": folders}));
+            } else if let Some(cfg) = map.web_module_config(plan, config_id)? {
                 configs.insert(ext.to_owned(), cfg);
             }
         }
@@ -524,6 +544,7 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
+                    crop,
                     factory,
                     rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
@@ -594,13 +615,16 @@ impl Modules {
             return Ok(modules);
         }
 
-        let files = assets.contains_key("exact-pkg/media/audio.mjs");
+        let files = ["audio", "video"]
+            .iter()
+            .any(|slice| assets.contains_key(&format!("exact-pkg/media/{slice}.mjs")));
         let has_streams = !streams.is_empty();
         let reads_a_player = !streams
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
-        // `answers` stands inside `local`, so it is chosen first.
+        // `answers` and `clips` stand inside `local`, so they are chosen first.
+        runtime = select_template(&runtime, "clips", plays_clips(plan));
         runtime = select_template(&runtime, "answers", command_answers(plan));
         runtime = select_template(&runtime, "local", local)
             .replace("/*pinned*/\n", &split::pinned(!modules.split.is_empty()));
@@ -614,8 +638,11 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let crop_app = crop && app_sources && app_web_entry(app).is_none();
+        runtime = select_template(&runtime, "crop-app", crop_app);
+        runtime = select_template(&runtime, "crop", crop);
         let clipboard = waits(&loaders, "clipboard");
-        runtime = select_template(&runtime, "write-queue", account && clipboard);
+        runtime = select_template(&runtime, "write-queue", account && (clipboard || crop));
         let reads = clipboard
             && plan.modules.iter().any(|row| {
                 row_name(plan, row) == "clipboard"
@@ -626,12 +653,12 @@ impl Modules {
             .filter(|name| waits(&loaders, name))
             .map(|name| format!("extension === \"{name}\""))
             .collect();
-        runtime = select_template(&runtime, "waits", !waits.is_empty())
-            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account);
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         let inert = crate::control::Inert::for_plan(plan);
         let modal = inert != crate::control::Inert::Ancestors;
         runtime = select_template(&runtime, "modal", modal);
@@ -1179,11 +1206,23 @@ pub(crate) fn pastes_pictures(plan: &Plan) -> bool {
 
 /// Whether an image or a player can show a file that `pickFiles` has stored.
 pub(crate) fn shows_picked(plan: &Plan) -> bool {
+    plan.facts.modules.file_picker
+        && (computes(plan, PropId::ImageSource) || computes(plan, PropId::Src))
+}
+
+/// Whether a player can show a clip that the page has recorded.
+pub(crate) fn plays_clips(plan: &Plan) -> bool {
+    let stops = |name| [media::STOP, media::STOP_VIDEO].contains(&name);
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == media::PACKAGE_ID && stops(plan.str(m.declared)))
+        && computes(plan, PropId::Src)
+}
+
+/// Whether an element's `prop` is an address that the page computes.
+fn computes(plan: &Plan, prop: PropId) -> bool {
     use exact_core_plan::BindingKey;
-    let source = |b: &exact_plan::BindingsRow| {
-        (b.is_prop(PropId::ImageSource) || b.is_prop(PropId::Src)) && b.direct_text(plan).is_none()
-    };
-    plan.facts.modules.file_picker && plan.bindings.iter().any(|b| source(&b))
+    let mut rows = plan.bindings.iter();
+    rows.any(|b| b.is_prop(prop) && b.direct_text(plan).is_none())
 }
 
 /// The page's name for the module of an operation.

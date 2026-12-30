@@ -23,7 +23,10 @@ fn macos_p1_incremental_hit_testing_field_ime_and_subsystem_regressions_hold() {
     let origin = include_str!("../../swift/OriginStartup.swift");
     let vectors = include_str!("../../swift/Vectors.swift");
     let snapshot = include_str!("../../swift/Snapshot.swift");
-    let build_rs = include_str!("../../src/build.rs");
+    let build_rs = concat!(
+        include_str!("../../src/build.rs"),
+        include_str!("../../src/build_dev.rs")
+    );
 
     // 1. Incremental side-table removals, property resets, CAShapeLayer reuse, and recycle resets.
     assert!(

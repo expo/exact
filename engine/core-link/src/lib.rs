@@ -27,7 +27,7 @@ mod atoms;
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
-pub use decorations::check_decorations;
+pub use decorations::{check_decorations, check_node_decorations};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -161,10 +161,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
-        confirm_leave: exact_core_plan::binds_column(
-            plan,
-            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
-        ),
+        confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),

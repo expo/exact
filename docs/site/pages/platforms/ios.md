@@ -26,7 +26,27 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
+For example, this app has a row and a preview of it with a longer title.
+
+```contract
+component App:
+  view:
+    Row(title="Lunch")
+
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The outline marks a 320 × 400 point viewport. Change `width` to `600` and save. If the example is wider than the screen, Exact lays it out at 600 points and scales it down to fit. Edit `scheme` or `text-scale` to see the same row change in place. A scale of 1.5 sets the root font to 24 points. Omit an option to follow the Simulator. The settings apply only to the preview window.
+
+Use `reduced-motion=true` to test a reduced motion media query. To check a countdown with a fixed `now`, run `contract previews app.contract --verify --json`. The Simulator uses its live clock.
+
+The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 
 To call a Swift provider, [seed a Swift preview](#seed-a-swift-preview). A preview that needs a standalone build, such as one with `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout.
 
@@ -45,7 +65,7 @@ component Reviews:
 
 The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
 
-Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. After each such save, press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -116,6 +136,8 @@ preview "Empty"(setup="words/empty"):
 ```
 
 Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
+
+A preview with `setup` opens at the Simulator's own size, appearance and text size, whatever its options say. On macOS it follows them.
 
 ```swift modules/words/previews/threeWords.swift
 import Foundation
@@ -385,7 +407,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 - The [`app.spotlight`](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. Unless the app embeds a watch app or a compiled extension from `host.ios.extensions`, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. Unless the app embeds a watch app, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 
 For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Use `exact build ios --sdk simulator` or either device command above. Leave out `--host-pack` and `--profile app-drop`. The fallback link keeps the device default. Use `exact build ios --unsigned` for external signing or `exact build ios --sign-identity ID --provisioning-profile FILE` to sign locally on macOS.
 

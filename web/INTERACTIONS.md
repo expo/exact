@@ -65,11 +65,13 @@ Linux and Windows apps read `false` for the capability and must leave out the co
 
 #### iOS and macOS
 
-On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
+On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. The commands, events and automatic entry all need this mode.
 
 ```json
 { "host": { "ios": { "backgroundModes": ["audio"] } } }
 ```
+
+On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there and on the web.
 
 The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
 
@@ -83,7 +85,7 @@ The system's own button appears on a video with `controls=true`, unless you set 
 Android shrinks the whole app to the small window. Exact shows only the video there and hides the rest of the page, so you write nothing for it. The page keeps its size and its scroll position.
 
 - The build declares picture in picture in the Android manifest when the app uses one of the commands or events, or sets `canStartPictureInPictureAutomaticallyFromInline=true` on a video. `app.json` needs no setting.
-- With that attribute, a visible, playing video also floats when the person leaves the app, for example with Home. `exact check` refuses the attribute for the web, iOS and macOS. [Play video and audio](../modules/BUILTINS.md#play-video-and-audio) has an example and covers dialogs and several videos.
+- With that attribute, a visible, playing video also floats when the person leaves the app, for example with Home. [Play video and audio](../modules/BUILTINS.md#play-video-and-audio) has an example and covers dialogs and several videos.
 - The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
 - The window has a Play or Pause button. A video that the person pauses there stays paused when they return to the page, whether they expand or close the window.
 - When the person expands the window, the page returns with the video in it. If your app has gone to another page, the video stops and keeps its place.
@@ -138,13 +140,11 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence. An embedded tab list also respects focus moved outside its shadow root.
 
-On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). All three move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
+On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). All of them move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
 
 On iPad with a keyboard, a `role="grid"` also gets one Tab stop, arrow keys and focus recovery. Put each line of cells in a `role="row"` and give each cell `role="gridcell"`. iOS refuses `role="toolbar"` unless it has `toolbarPlacement="bottom"`. For a row of buttons in the page, use `role="group"` there. Exact adds no arrow keys to that group.
 
-On the web, macOS, Linux and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
-
-On Android, each control in a toolbar or grid keeps its own Tab stop. Exact supplies no arrow keys. A focused button, link, checkbox or switch sends no `keydown` to itself or the group. If that control disappears or becomes disabled, keyboard focus moves to a nearby available control in the group.
+On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
 
 To handle a web toolbar’s keys yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 

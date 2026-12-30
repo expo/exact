@@ -1143,7 +1143,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1, null));
+        box.setMotion$main(VideoCanvasTestKt.playbackMotion(timing));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);

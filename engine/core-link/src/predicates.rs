@@ -92,17 +92,47 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
     })
 }
 
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole)
+            && any_word(p, &b, |words| {
+                words.split_ascii_whitespace().any(|role| {
+                    role.eq_ignore_ascii_case("toolbar")
+                        || role.eq_ignore_ascii_case("grid")
+                        || role.eq_ignore_ascii_case("tablist")
+                })
+            })
+    })
+}
+
 /// Only pages with a keyboard group need to remember a former row of controls.
 pub fn plan_uses_focus_groups(p: &Plan) -> bool {
-    exact_core_plan::has_focus_stops(p)
-        && p.bindings.iter().any(|b| {
-            b.is_prop(PropId::AccessibilityRole)
-                && any_word(p, &b, |words| {
-                    words.split_ascii_whitespace().any(|role| {
-                        role.eq_ignore_ascii_case("toolbar") || role.eq_ignore_ascii_case("grid")
-                    })
+    exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
+}
+
+/// A listener can be on a member, the group itself or a surrounding element.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    if exact_core_plan::routes_keys(p) {
+        return true;
+    }
+    let key = |event| matches!(event, Key | Keycapture | Keyup);
+    if !p.handlers.iter().any(|h| key(h.event)) || !plan_uses_focus_groups(p) {
+        return false;
+    }
+    let listens = |n: &NodesRow| n.handlers.iter().any(|id| key(p.handler(id).event));
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        let group = focus_group(p, &n);
+        let listener = listens(&n);
+        group && listener
+            || (group || listener)
+                && mounts.ancestors(&n).into_iter().any(|id| {
+                    let parent = p.node(id);
+                    group && listens(&parent) || listener && focus_group(p, &parent)
                 })
-        })
+    })
 }
 
 fn uses_placement(p: &Plan, placement: &str) -> bool {
@@ -512,11 +542,12 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
     use exact_core_plan::paint::PaintValue::{Accent, AccentRole};
     use exact_core_plan::{guarded_forms, literal_value, Declaration, Declaration::Paint};
+    let _batch = crate::style::theme_batch::enter(p);
     let accent = |d: Declaration| {
         let tints = |d: &_| matches!(d, Paint(op) if matches!(op.value, Accent(_) | AccentRole(_)));
         d.in_modes().iter().any(tints)
     };
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         let field = b.style_id().and_then(|id| field(id.name()));
         if !matches!(field, Some(PaintField::Background | PaintField::Border(_))) {
             return false;
@@ -536,7 +567,7 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(
             b.style_id(),
             Some(
@@ -554,7 +585,7 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
 
 /// The UIKit properties that a state-bound SVG fill or stroke can select.
 pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
@@ -885,6 +916,11 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
 /// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
 pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
+/// The canvas uses the same coordinate conversion on contact and on hover.
+pub fn android_pointer_events(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
 }
 
 /// Whether a long press or a right click does something: an action, or a menu it opens.

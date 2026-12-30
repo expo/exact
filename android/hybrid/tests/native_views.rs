@@ -948,6 +948,7 @@ class TextMeasurer
 class ExactActivity
 class LaunchQueueActivity
 class ExactFieldHost {
+    internal fun settle() {}
     class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
         var port = 0
         var portX = 0f
@@ -1016,6 +1017,8 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
     class ScrollAxisLock(val nodeId: Int, val axis: Int)
     class ScrollStepResult(val nextX: Float, val nextY: Float)
     var renderRootOverride: Int = 0
+    internal val scene = SceneState()
+    internal var fieldHost: ExactFieldHost? = null
     internal val edges = ScrollEdges(context)
     val touchSlop = 16
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
@@ -1052,7 +1055,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
     internal val ax by lazy {
-        CanvasAccessibility(this, SceneState(), GestureController(), { _, _, _ -> }, { _, _ -> })
+        CanvasAccessibility(this, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
     }
     var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
     fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
@@ -1140,6 +1143,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxListsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ListTransitionsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))

@@ -398,7 +398,7 @@ that picks one.
 | `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
-| `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
+| `Edit(edit)` | Except on Windows, a draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -444,7 +444,7 @@ An accent key arrives as `Dead`, and the next character has the accent, such as 
 that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
 
 For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
-both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
+both have `p.contact == 0`. Handle `Unknown` when the device cannot identify the tool.
 Control and the wheel can zoom even if a plain scroll arrives in the same frame.
 
 ```rust
@@ -452,7 +452,7 @@ use exact_gpu_surface::{Input, Phase, PointerKind};
 
 fn action(input: Input<'_>) -> &'static str {
     match input {
-        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+        Input::Pointer(p) if p.phase == Phase::Move && p.button == 0 => match p.kind {
             PointerKind::Touch => "scroll",
             PointerKind::Pen | PointerKind::Mouse => "select",
             PointerKind::Unknown => "drag",
@@ -482,6 +482,93 @@ leaves it, and the browser keeps its own shortcuts, so do not count on a key wit
 A pinch comes from two fingers, or from a trackpad in a browser that sends it as a wheel with
 `ctrlKey`; Safari on a Mac does not. A browser does not say which device scrolled, so there `w.precise`
 is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page counts as a trackpad.
+
+## Write Japanese, Chinese and accents
+
+An input method shows a draft while a person types, and then commits a word. A phone's keyboard
+writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
+works on every host except Windows:
+
+```contract
+component Editor:
+  view:
+    canvas surface=line() inputmode="text" aria-label="Line" height=48
+```
+
+The drawer owns its text and its cursor. It keeps the draft apart, and draws it at the cursor:
+
+```rust
+use exact_gpu_surface::{Edit, Input};
+
+/// A line that ends at its cursor.
+#[derive(Default)]
+struct Line {
+    text: String,
+    draft: String,
+}
+
+impl Line {
+    fn input(&mut self, input: Input<'_>) {
+        match input {
+            Input::Edit(Edit::Compose { text, .. }) => self.draft.clone_from(text),
+            Input::Edit(Edit::Commit(text)) => {
+                self.draft.clear();
+                self.text.push_str(text);
+            }
+            Input::Edit(Edit::Delete { before, code_points, .. }) => {
+                let mut left = *before;
+                while left > 0 {
+                    let Some(letter) = self.text.pop() else { break };
+                    let length = if *code_points { 1 } else { letter.len_utf16() as u32 };
+                    left = left.saturating_sub(length);
+                }
+            }
+            Input::Key(key) if key.down => match key.text() {
+                Some(text) => self.text.push_str(text),
+                None if key.key == "Backspace" => drop(self.text.pop()),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+}
+```
+
+- `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline the marked
+  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS, the input method can
+  mark one part of a word. Linux and the web mark the whole draft.
+- `Edit::Commit(text)` clears the draft and inserts the string once. An empty string cancels the
+  draft. The Enter key of a software keyboard sends `"\n"`.
+- `Edit::Delete { before, after, code_points }` removes text on either side of the cursor or draft.
+  Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
+
+Each character arrives once, as an edit or as a key, so handle `Input::Key` too. A key that the input
+method takes is not sent as a key. Keys and edits keep their order. Losing the focus, leaving the page
+or setting `inputmode="none"` cancels an unfinished draft. Without `inputmode="text"` the canvas gets
+keys alone, as a game wants them.
+
+Say where your cursor is, so that the input method opens its list of words there. Keep `cx.waker()`
+from `new`, and call this when the cursor moves, with the top left corner of the cursor and the height
+of its line, in points from the top left of the canvas. If you draw in pixels, divide all three by
+`view.scale`:
+
+```rust
+self.waker.set_text_cursor([x, y], line_height);
+```
+
+- On iOS and Android a tap opens the software keyboard, and the page makes room for it as for a field.
+  On iOS, `inputmode="none"` hides it, and a hardware keyboard keeps the canvas.
+- On a Mac, click the canvas to give it the input method. While a draft is open, the input method can
+  take shortcuts with Control to convert it.
+- On Linux the input method of the desktop hears every key first, chords too. An accent key is a draft
+  there, such as `´`, and the next key commits `é`.
+- In a browser a hidden text field at the cursor takes the text. A tap opens the keyboard of a phone,
+  and a drag or a pinch does not. Tab still leaves the canvas. A shortcut such as Ctrl+V is a key
+  alone, so the browser pastes nothing into the drawer.
+- On Android the input method's list keeps its own place.
+
+[The terminal](../../../../apps/surface-terminal/src/lib.rs) does all of this, with the draft underlined
+at its prompt. It does not run on the web.
 
 ## Say what the picture shows
 
@@ -647,26 +734,19 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- In [the terminal](../../../../apps/surface-terminal), drag with a finger to scroll or with
+  the main mouse button or a pen tip to select text. Both ends of a stylus give `PointerKind::Pen`.
+  Its primary and secondary barrel buttons give `p.button` values of 2 and 1, like the right
+  and middle mouse buttons. A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`.
+  The button stays the same through release. Hover and leave carry zero.
+  The modifiers follow each event.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
   with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
-  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
-- To type into a drawer, add `inputmode="text"` to its `canvas`, as in
-  [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
-  The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.
-  The drawer owns its document and cursor. Handle `Input::Edit(edit)` in `Surface::input`.
-  - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline
-    the marked part of `text`. The offsets count UTF-16 units and exclude the end.
-  - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
-    cancels the draft. Enter and the editor action send `"\n"`.
-  - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
-    or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
-
-  Handle `Input::Key` too. Each character arrives once: as an edit from the software keyboard, or
-  as a key from a hardware one. Keys and edits keep their order.
-
-  Losing focus, leaving the page or setting `inputmode="none"` ends the editor and cancels
-  any unfinished draft.
+  character has the accent, such as `é`. A chord in between leaves the accent waiting.
+  Backspace, Escape and Enter clear it. When AltGr chose a character, `k.modifiers.alt` is false.
+- With [`inputmode="text"`](#write-japanese-chinese-and-accents) a tap opens the software keyboard. A
+  drag or pinch leaves it closed. Enter and the editor action commit `"\n"`.
 - Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
   `Cancel`. A key that is down when the focus leaves the surface ends then too.
 - Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`

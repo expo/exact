@@ -251,6 +251,11 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
+- For an Android app that already supplies camera frames, use the
+  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
+  worker. It fills the same buffer from unmirrored images. The head turns
+  relative to the camera. The eyes stay at identity and tongue weight stays
+  zero. The installed `face-tracking` provider still requires iOS.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -3536,8 +3541,9 @@ answer with 10 MB. In a release build on a busy Linux server, such a call took
 about 0.3 s, and one with 1 MB each way about 35 ms. On iOS, macOS and the web,
 where bytes cross as text, keep each of the two to about 1 MB, also for a
 provider in Swift. Keep a larger file in the folder that `context.data_dir()?`
-gives and pass its name. On Linux and Windows, a stream cannot carry `bytes`,
-and neither can an operation in `linux/lib.rs` or `windows/lib.rs`.
+gives and pass its name. An operation or a stream in `linux/lib.rs` or
+`windows/lib.rs` cannot carry `bytes`. On Linux and Windows, `app.ts` can also
+[read a stream of `bytes`](#read-a-stream-in-appts).
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
 Android, Linux and Windows, and not on the web. Views, published values and
@@ -3945,6 +3951,71 @@ component App:
         text `${message.number}: ${message.text}`
 ```
 
+### Read a stream in `app.ts`
+
+On Linux and Windows, `app.ts` can read a stream of the app’s own module with
+`for await`. The values can be `bytes`, or records with `bytes` in them, which
+Contract cannot hold. This module sends binary messages:
+
+```text
+type Packet = { room: string, body: bytes }
+module:
+  stream packets(room: string): Packet lossless(8)
+```
+
+```rust
+use super::api::{Context, Operations, Packet, PacketsArgs, Sender};
+use std::thread;
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn packets(
+        &mut self,
+        _: &Context,
+        args: PacketsArgs,
+        sender: Sender<Packet>,
+    ) -> Result<(), String> {
+        thread::spawn(move || {
+            for number in 0..13 {
+                let packet = Packet { room: args.room.clone(), body: vec![number; 100] };
+                if sender.send(packet).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+}
+```
+
+```ts
+import { packets } from "local/link";
+
+export async function received(room: string): Promise<number> {
+  let size = 0;
+  for await (const { body } of packets({ room })) size += body.length;
+  return size; // 1300
+}
+```
+
+Contract shows the answer with
+`resource size = received("birds") as shape number`. The function answers once,
+so return when you have what the page needs.
+
+The loop takes one value at a time, and the policy of the stream decides what
+happens to the others. Each loop opens the stream anew. Leaving the loop, a
+return from the function or closing the page closes it, and then `send` fails
+and the `on_close` hooks run. The loop ends with the stream, also when no value
+came. If the provider answers with an `Err`, the loop throws an error with that
+text.
+
+One array can have at most 48 MiB, and must fit in the 64 MiB that `app.ts`
+has. A longer one makes the loop throw an error that names the limit, and closes
+the stream. iOS, macOS, Android and the web refuse to build an `app.ts` that
+imports a stream, and `exact test` cannot run such a loop.
+
 ### Approve Android library declarations
 
 Create `android/AndroidManifest.xml` at the app root. Copy the declarations
@@ -3965,7 +4036,8 @@ then removes one library’s permission request.
 ```
 
 A library query can name a package, a provider or an intent with one literal action.
-Inside `<application>`, copy a literal `<meta-data>` name and value or a
+Inside `<application>`, copy a `<meta-data>` with a literal value or an
+[XML file](#name-an-xml-file-in-the-manifest), or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode`, `android:theme`,
@@ -4020,8 +4092,9 @@ A `<uses-library>` names a library that some devices have, such as
 Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
-explicit permission. Only the [car service](#show-screens-on-android-auto)
-that `app.json` names has none. If you have not approved a component, or your copy
+explicit permission. Only services that Exact generates for car screens,
+media browsing and Wear updates from [app.json](../contract/reference/APP-JSON.md)
+can omit it. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
 one element that holds every part. Your copy of a service can also add
@@ -4255,6 +4328,82 @@ to match:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Let Android Auto browse audio
+
+Set `host.android.mediaBrowserService` in `app.json` to
+`{ "name": "com.example.charge.Radio" }`. In a linked module’s `android/`
+directory, add `Radio.kt`. This example lists one item when a client opens
+the root.
+
+```kotlin
+package com.example.charge
+
+import android.media.MediaDescription
+import android.media.browse.MediaBrowser.MediaItem
+import android.media.session.MediaSession
+import dev.exact.media.CatalogService
+
+class Radio : CatalogService() {
+    override fun createSession() = MediaSession(this, "Radio")
+
+    override fun children(parentId: String): List<MediaItem> {
+        if (parentId != ROOT) return emptyList()
+        val news = MediaDescription.Builder().setMediaId("news").setTitle("News").build()
+        return listOf(MediaItem(news, MediaItem.FLAG_PLAYABLE))
+    }
+}
+```
+
+Import a call or view from the module in your app. Leave the service out
+of both manifests. Only the generated service may declare the
+`android.media.browse.MediaBrowserService` action. Exact generates the browser filter and adds `media` to
+the Android Auto descriptor. You can also declare car screens.
+
+The [media browser](https://developer.android.com/media/legacy/audio/mediabrowserservice)
+accepts the app itself, platform-signed callers on the system UID, and the
+pinned signers of Android Auto and the automotive templates host. The first
+accepted connection creates the session. The service releases it on destruction.
+For playback, set a `MediaSession.Callback` on that session and handle
+`onPlayFromMediaId` for the IDs you list. Return children from memory since
+Android calls `children` on the main thread.
+
+### Name an XML file in the manifest
+
+Android reads some settings from an XML file that a `<meta-data>` names, such as
+those of an
+[accessibility service](https://developer.android.com/guide/topics/ui/accessibility/service#service-config).
+Put the file under `res/xml/` in an Android library of the module and name it in
+both copies of the `<service>`:
+
+```xml
+<service android:name="exact.local.assist.AssistService"
+         android:exported="true"
+         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+  <intent-filter>
+    <action android:name="android.accessibilityservice.AccessibilityService"/>
+  </intent-filter>
+  <meta-data android:name="android.accessibilityservice"
+             android:resource="@xml/assist"/>
+</service>
+```
+
+A `<meta-data>` of the application can name a file too. Android Auto shows the
+[message notifications](https://developer.android.com/training/cars/communication/notification-messaging)
+of an app whose descriptor says `<automotiveApp><uses name="notification"/></automotiveApp>`.
+Write the element inside `<application>` in the library's manifest and in the
+app’s `android/AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="com.google.android.gms.car.application"
+           android:resource="@xml/automotive_app_desc"/>
+```
+
+The app approves the exact `@xml/<name>` in its manifest for a locked
+dependency or an AAR that ships beside the module’s Kotlin files or is
+built by its Gradle project. Only application and service metadata can use
+`android:resource`. An app with [car screens](#show-screens-on-android-auto)
+or a [media browser](#let-android-auto-browse-audio) uses the descriptor the build writes for it.
 
 ### Show screens on Android Auto
 
@@ -5102,7 +5251,9 @@ Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
-This APK uses a local test key. Use it on test devices. The Play profile
+This APK uses a local test key unless you
+[sign with your own key](https://exact.expo.dev/docs/platforms/android#sign-with-your-own-key).
+Use one with the test key on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.
 
@@ -5139,7 +5290,7 @@ The same command signs an app linked from source, including an app with
 checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
 `host.ios.bundleId`, use that ID for the profile.
 
-Supply one profile for the app and one for each generated extension. For
+Supply one profile for the app and one for each extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -5159,8 +5310,12 @@ the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
 to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
-their profiles. For compiled extensions in `host.ios.extensions`, use
-`--unsigned` and sign each extension externally before signing the app.
+their profiles.
+
+For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+in place of the share target, replace `share.mobileprovision` with the
+profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
+product. Exact signs the copy in the app and leaves the original untouched.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of

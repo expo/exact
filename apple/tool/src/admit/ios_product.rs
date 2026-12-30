@@ -1,5 +1,10 @@
 use super::*;
 
+pub(crate) const CONFIRM_LEAVE_REFUSAL: (&str, &str) = (
+    "`-exact-confirm-leave` needs a standalone UIKit session.",
+    "Keep the pending move in root state and apply it on Discard.",
+);
+
 /// What a passed check says about `apple.permissions`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PurposeAdvice {
@@ -83,6 +88,13 @@ pub fn check_ios_product(
         refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if !standalone && exact_core_plan::confirms_leave(plan) {
+        refusals.push(app_error(
+            Some("prop.confirmLeave".into()),
+            CONFIRM_LEAVE_REFUSAL.0.into(),
+            Some(CONFIRM_LEAVE_REFUSAL.1.into()),
+        ));
+    }
     if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
         if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
             refusals.push(app_error(Some("local/alarms".into()), message, None));
@@ -324,6 +336,8 @@ pub fn check_ios_product(
     if background && !standalone {
         refusals.extend(
             classify::unlinked_video_poster(plan)
+                .into_iter()
+                .chain(classify::unlinked_automatic_picture(plan))
                 .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
         );
     }

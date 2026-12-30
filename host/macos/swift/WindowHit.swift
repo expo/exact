@@ -38,11 +38,18 @@ extension NSView {
   }
 }
 
+@inline(__always) private func sidebarHitRoot<T>(_: T, _: NSPoint) -> NSView? { nil }
+
 extension SessionView {
   func contentHit(at point: NSPoint, in pane: NSView? = nil) -> NSView? {
-    let root = pane ?? pointerRoot
-    guard root.bounds.contains(root.convert(point, from: nil)), let hit = root.windowHit(at: point),
-      hit.isDescendant(of: root)
+    var root = pane ?? pointerRoot
+    if !root.bounds.contains(root.convert(point, from: nil)) {
+      guard pane == nil, root === self, let sidebar = sidebarHitRoot(self, point) else {
+        return nil
+      }
+      root = sidebar
+    }
+    guard let hit = root.windowHit(at: point), hit.isDescendant(of: root)
     else { return nil }
     return hit
   }

@@ -62,7 +62,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
-        errors.extend(crate::permission::refusals(full, target, Some(map)));
+        errors.extend(crate::game_sends::refusals(full, target, Some(map)));
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
@@ -337,12 +337,12 @@ impl SourceMap {
         if let Some((span, name, font)) = sites
             .decoration_font
             .as_ref()
-            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android"))
+            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android" | "linux"))
         {
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
