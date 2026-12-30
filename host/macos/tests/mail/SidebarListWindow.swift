@@ -44,13 +44,19 @@ extension ExactMacAppDelegate {
       }
     }
     func key(_ special: NSEvent.SpecialKey, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
-      let characters = String(special.unicodeScalar)
-      window.sendEvent(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: flags,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: characters, charactersIgnoringModifiers: characters,
-          isARepeat: false, keyCode: code)!)
+      send(String(special.unicodeScalar), code, flags)
+    }
+    func send(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters,
+        isARepeat: false, keyCode: code)!
+      if flags.contains(.command) {
+        check(window.performKeyEquivalent(with: event), "Command shortcut")
+      } else {
+        window.sendEvent(event)
+      }
     }
     func press(_ name: String) {
       check(host.performAccessiblePress((view(name) as! SceneControlView).nodeId), name)
@@ -171,8 +177,27 @@ extension ExactMacAppDelegate {
     let first = row(0).convert(row(0).bounds, to: clip)
     check(
       first.minY >= clip.bounds.minY + clip.contentInsets.top, "the first row is under the toolbar")
-    down(.option)
-    until("last row again") { selects(23) }
+    check(row(22).convert(row(22).bounds, to: clip).minY >= clip.bounds.maxY, "Travel in sight")
+    func typeName() {
+      send("t", 17)
+      send("r", 15)
+      send("e", 14)
+    }
+    check(window.makeFirstResponder(macFocusTargetView(view("search")!)), "detail search")
+    typeName()
+    guard let editor = window.firstResponder as? NSTextView else { fatalError("no editor") }
+    check(editor.string == "tre" && selects(0), "typing in search")
+    send("k", 40, .command)
+    until("shortcut from search") { darkScheme() }
+    check(window.makeFirstResponder(list.flippedDoc), "return to Birds")
+    send("k", 40, .command)
+    until("shortcut from sidebar") { !darkScheme() }
+    typeName()
+    until("tre opens Trees") { selects(23) }
+    check(
+      row(23).convert(row(23).bounds, to: clip).maxY <= clip.bounds.maxY
+        - clip.contentInsets.bottom,
+      "Trees below the fold")
 
     // The action opens a sheet and leaves the destination in place.
     let offset = clip.bounds.minY
