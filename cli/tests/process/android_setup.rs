@@ -374,3 +374,53 @@ fn check_android_names_a_missing_typescript_driver_and_its_repair() {
     android::executable(&cache.join("bin/exact-ts-build"));
     assert_eq!(warnings(None), [""; 0]);
 }
+
+/// The barcode view links its reader with Gradle, which the build runs.
+#[cfg(unix)]
+#[test]
+fn check_android_names_a_missing_gradle_for_an_app_that_links_a_library() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{
+          "app": {"id": "com.example.tickets", "name": "Tickets"},
+          "packages": ["@exact/barcode-scanner"],
+          "grants": ["media.camera"],
+          "permissions": {"android.permission.CAMERA": "Scan a ticket."}
+        }"#,
+    )
+    .unwrap();
+    let warnings = |view: &str| {
+        let source = format!(
+            "use barcode-scanner, DetectedBarcode from \"@exact/barcode-scanner\"\n\ncomponent App:\n  state status = \"Scan\"\n  action found(code: DetectedBarcode):\n    status = code.rawValue\n  view:\n    column:\n      text status\n{view}"
+        );
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        android::configure(&mut command, root);
+        let output = command
+            .current_dir(root)
+            .args(["check", "android", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let checked: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = checked["findings"].as_array().unwrap().iter();
+        findings
+            .filter(|finding| finding["actual"] == "gradle")
+            .map(|finding| finding["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let scanner = "      barcode-scanner active=true formats=[\"qr_code\"] detect=found width=100 height=100\n";
+    let missing = warnings(scanner);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(
+        missing[0].starts_with("An Android build of this app will stop.")
+            && missing[0].contains("install gradle and add it to PATH"),
+        "{missing:?}"
+    );
+    // The app links the library only for the view.
+    assert_eq!(warnings(""), [""; 0]);
+    android::executable(&root.join("bin/gradle"));
+    assert_eq!(warnings(scanner), [""; 0]);
+}
