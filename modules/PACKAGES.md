@@ -182,6 +182,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| Linux | `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -943,7 +944,7 @@ To copy a picture by its address, use
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On iOS, macOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+On iOS, macOS, Android, Linux and the web, [call it from `app.ts`](#call-a-package-from-typescript)
 with a `Uint8Array`. Keep the bytes in TypeScript and call this helper from
 the function that creates the image.
 
@@ -958,12 +959,14 @@ async function copyPicture(png: Uint8Array): Promise<void> {
 ```
 
 The other app gets the pixels without the comments, dates and place that a PNG
-can hold. On iOS and macOS the app must still be active when it writes the
-sanitized PNG to the pasteboard. On Android the other app reads the picture from a file in
+can hold. On iOS, macOS and Linux the app must still be active when the
+sanitized PNG is ready. On Android the other app reads the picture from a file in
 your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
-`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
-then keeps what it had.
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. On Linux, a
+picture of more than 64 million pixels fails that way too. After a refusal
+the clipboard keeps what it had. If a later copy starts on Linux before the
+picture is ready, the later one stays and `writePng` fails.
 
 #### Paste a picture
 
@@ -1134,8 +1137,8 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On iOS, macOS,
-Android and the web, you can also `await` it in `app.ts`. A file error
+On Windows, call `writeImage` from a Contract action. On the other hosts,
+you can also `await` it in `app.ts`. A file error
 leaves the clipboard unchanged and reports one of these codes.
 
 | Code | Reason |

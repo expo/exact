@@ -170,6 +170,7 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
                     Edit::Text(i, loaded(4, 3)),
                     Edit::Text(i, video(4, 2)),
                     Edit::Text(i, drawing(4, 3)),
+                    Edit::Text(i, drawing(2, 3)),
                     Edit::Text(i, UNLOADED),
                 ];
                 assert_fresh(tree, &edits);
@@ -178,27 +179,34 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
     }
 }
 
-/// Its new source changes nothing outside its card, whatever stands beside that.
+/// A picture of given width, or one that filled its width before and fills it again, changes nothing
+/// outside its card, whatever stands beside that.
 #[test]
-fn an_image_of_given_width_that_gets_another_source_stays_in_the_box_around_it() {
-    let charges = [2, 40].map(|beside| {
-        let card = BoxStyle {
-            size: [px(100.); 2],
-            ..style(Display::Block)
-        };
-        let image = image(sized(px(50.), AUTO), None);
-        let card = node(card, vec![Node(image, drawing(4, 3), vec![]), words(4)]);
-        let mut items = vec![node(flex(FlexDirection::Row), vec![card])];
-        items.extend((0..beside).map(|_| words(3)));
-        let edits = [
-            Edit::Text(3, drawing(5, 3)),
-            Edit::Text(3, drawing(4, 3)),
-            Edit::Text(3, drawing(5, 3)),
-        ];
-        assert_fresh(node(column(), items), &edits)
-    });
-    let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
-    assert_eq!(short, long);
+fn an_image_that_gets_another_source_stays_in_the_box_around_it() {
+    for size in [
+        sized(px(50.), AUTO),
+        sized(AUTO, AUTO),
+        sized(AUTO, px(20.)),
+    ] {
+        let charges = [2, 40].map(|beside| {
+            let card = BoxStyle {
+                size: [px(100.), px(200.)],
+                ..style(Display::Block)
+            };
+            let image = image(size.clone(), None);
+            let card = node(card, vec![Node(image, drawing(4, 3), vec![]), words(4)]);
+            let mut items = vec![node(flex(FlexDirection::Row), vec![card])];
+            items.extend((0..beside).map(|_| words(3)));
+            let edits = [
+                Edit::Text(3, drawing(5, 3)),
+                Edit::Text(3, drawing(4, 3)),
+                Edit::Text(3, drawing(5, 3)),
+            ];
+            assert_fresh(node(column(), items), &edits)
+        });
+        let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
+        assert_eq!(short, long);
+    }
 }
 
 /// The rows of a grid at its maximum height follow a picture that loads, changes its size, gets or

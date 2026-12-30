@@ -100,7 +100,9 @@ impl<S: Surface> Runner<S> {
     }
     /// Delivers one event. A press while the surface is hidden or has no focus is not one,
     /// nor is the move or release of what is not held.
-    pub fn input(&mut self, mut input: Input<'_>) {
+    pub fn input(&mut self, input: Input<'_>) {
+        let released;
+        let mut input = input;
         let away = self.away();
         match &mut input {
             Input::Key(Key { down: true, .. }) if away => return,
@@ -123,7 +125,12 @@ impl<S: Surface> Runner<S> {
                 let held = self.keys.iter().position(|[code, _]| code == key.code);
                 key.repeat = key.down && held.is_some();
                 match held {
-                    Some(at) if !key.down => drop(self.keys.swap_remove(at)),
+                    Some(at) if !key.down => {
+                        released = self.keys.swap_remove(at);
+                        if key.key.is_empty() {
+                            key.key = &released[1];
+                        }
+                    }
                     None if key.down => self.keys.push([key.code, key.key].map(String::from)),
                     None => return,
                     Some(_) => {}

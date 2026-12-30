@@ -79,6 +79,8 @@ pub enum WindowEvent {
     ),
     #[cfg(exact_host_appkit)]
     TextScale(f32),
+    #[cfg(any(exact_host_appkit, test))]
+    WindowCorners([f32; 4], [f32; 4]),
     /// The host applies list placement requests, at this many points per
     /// physical pixel (LLP 1172.002.001).
     #[cfg(exact_host_appkit)]
@@ -1054,6 +1056,14 @@ where
     ) -> Enqueued {
         let event = WindowEvent::Column(owner, sample, Box::new((geometry, frames)));
         self.window(event, Admission::ReserveOrWake)
+    }
+
+    #[cfg(any(exact_host_appkit, test))]
+    pub fn set_window_corners(&self, frame: [f32; 4], radii: [f32; 4]) -> Enqueued {
+        self.window(
+            WindowEvent::WindowCorners(frame, radii),
+            Admission::ReserveSettlement,
+        )
     }
 
     pub fn resize_with_insets(&self, viewport: Viewport, insets: SafeAreaInsets) -> Enqueued {

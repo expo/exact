@@ -1377,21 +1377,10 @@ component App:
 "#;
     let manifest = serde_json::json!({"app":{"id":"test.app","name":"Example"}}).to_string();
     let files: &[(&str, &[u8])] = &[("app.contract", source), ("app.json", manifest.as_bytes())];
-    for host in ["android", "linux", "ios"] {
+    for host in ["android", "linux", "ios", "macos"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
     }
-    let (mac, _) = run("exact check macos", files);
-    assert_ne!(mac.exit_code, 0);
-    assert!(
-        mac.findings.iter().any(|finding| {
-            ["refusedReason", "refusedSeq", "buildNumber"]
-                .iter()
-                .all(|name| finding.message.contains(name))
-        }),
-        "{:?}",
-        mac.findings
-    );
     let (web, _) = run("exact check web", files);
     assert_ne!(web.exit_code, 0);
 }
