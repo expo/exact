@@ -21,10 +21,11 @@ pub(crate) fn is_opaque(pixels: &[[u8; 4]]) -> bool {
 impl Picture {
     /// A picture whose colours are multiplied by its alpha.
     pub fn from_premultiplied(size: [u32; 2], mut pixels: Bytes) -> Self {
-        let rgba = pixels.as_chunks_mut::<4>().0;
-        if is_opaque(rgba) {
+        if pixels.opaque || is_opaque(pixels.as_chunks::<4>().0) {
+            pixels.opaque = true;
             return Self { size, pixels };
         }
+        let rgba = pixels.as_chunks_mut::<4>().0;
         for [red, green, blue, alpha] in rgba {
             if !matches!(*alpha, 0 | 255) {
                 let alpha = u32::from(*alpha);
@@ -38,7 +39,7 @@ impl Picture {
 
     /// Whether every pixel is opaque.
     pub fn is_opaque(&self) -> bool {
-        is_opaque(self.pixels.as_chunks::<4>().0)
+        self.pixels.opaque || is_opaque(self.pixels.as_chunks::<4>().0)
     }
 }
 
