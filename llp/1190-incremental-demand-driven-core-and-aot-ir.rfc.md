@@ -1517,7 +1517,9 @@ A root slot the loop never reads contributes no keys. A clock tick,
 resource question, resource or mutation change, settled derive change,
 local write or pending direct host write keeps ordinary invalidation.
 A changed subject or active position projection also keeps the loop
-on its usual update path.
+on its usual update path. A window reads its bound selection for every
+mounted row outside the row expressions. Changing that binding keeps
+ordinary invalidation even when another slot selects just two keys.
 Sibling loops check the subject and key reads before looking up the
 selection.
 
