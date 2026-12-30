@@ -681,6 +681,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
+            scene_content: navigation || hooks.alerts,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -1072,7 +1073,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             image_companion: companion,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
-            scene_content: navigation || hooks.alerts,
             scroll_only_automation_seed: matches!(
                 action,
                 BuildAction::LinkScrollOnlyAutomationSeed

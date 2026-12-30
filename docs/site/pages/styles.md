@@ -552,7 +552,9 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 
 On an iPad with a hardware keyboard or on a Mac, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. On macOS, enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`.
 
-On iPad, a touch anywhere in the window clears the keyboard style. If the control becomes hidden, disabled or inert, the next control keeps its resting style until you navigate with the keyboard again. For a focus background, use a literal colour or a `light-dark()` pair. Leave out `outline` to keep the system ring. To replace it, give a solid outline a width in pixels and a colour such as `AccentColor` or `#2563eb`. Use `outline="none"` only if the control has another clear focus indicator.
+On iPad, a touch anywhere in the window clears the keyboard style. If the control becomes hidden, disabled or inert, the next control keeps its resting style until you navigate with the keyboard again. For a focus background, use a literal colour or a `light-dark()` pair.
+
+On iPad, leave out `outline` to keep the system ring. With `outline="2px solid"`, the line follows the card’s corners and uses its text colour (`currentcolor`). You can also specify a literal colour, a `light-dark()` pair or `AccentColor` to follow the control’s tint. Set `outline-offset=4` to leave a four-pixel gap. Use `outline="none"` only if the control has another clear focus indicator.
 
 This button turns blue under the pointer and gold on keyboard focus. On iPad it also draws a two-pixel outline in the accent colour.
 

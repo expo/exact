@@ -48,8 +48,8 @@ pub struct Look {
 pub struct Outline {
     pub width: f32,
     pub offset: f32,
-    /// The control's tint for AccentColor.
-    pub colour: Option<[u32; 2]>,
+    /// None means the control’s tint (AccentColor).
+    pub colour: Option<Colour>,
 }
 
 #[cfg(all(exact_focus_look, target_os = "ios"))]
@@ -57,7 +57,7 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
     let mut line = None;
     let mut width = Some(3.);
     let mut offset = Some(0.);
-    let mut colour = Some(None);
+    let mut colour = Some(Some(Colour::Current));
     for id in row.bindings.iter() {
         let b = plan.binding(id);
         let Some(
@@ -90,7 +90,12 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
             StyleId::OutlineColor => {
                 colour = match value.as_str()? {
                     "AccentColor" => Some(None),
-                    text => crate::backdrops::backdrop_color(plan, text).map(Some),
+                    text if text.eq_ignore_ascii_case("currentcolor") => {
+                        Some(Some(Colour::Current))
+                    }
+                    text => crate::backdrops::backdrop_color(plan, text)
+                        .map(Colour::Pair)
+                        .map(Some),
                 }
             }
             _ => {}

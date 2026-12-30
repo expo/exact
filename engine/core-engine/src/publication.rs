@@ -900,8 +900,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                         focus.outline_offset = line.offset;
                         focus.outline = if line.width == 0. {
                             1
-                        } else if let Some([light, dark]) = line.colour {
-                            (focus.outline_light, focus.outline_dark) = (light, dark);
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
                             2
                         } else {
                             3

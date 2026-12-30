@@ -1,5 +1,15 @@
 import UIKit
 
+// A view inherits changes to the control’s tint while the outline is visible.
+private final class FocusRing: UIView {
+  var followsTint = false
+
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    if followsTint { layer.borderColor = tintColor.cgColor }
+  }
+}
+
 // Only the control with keyboard paint observes the next touch. A tap anywhere in
 // the window ends the indication even if UIKit keeps the same focused item.
 @MainActor private final class KeyboardLook: UIGestureRecognizer {
@@ -8,7 +18,7 @@ import UIKit
   weak var control: UIControl?
   let stop: FocusStop
   var pressed: UInt32 = 0
-  private var ring: CALayer?
+  private var ring: FocusRing?
 
   init(_ host: SessionView, _ control: UIControl, _ stop: FocusStop) {
     self.host = host
@@ -31,7 +41,7 @@ import UIKit
   @objc func clear() {
     NotificationCenter.default.removeObserver(self)
     view?.removeGestureRecognizer(self)
-    ring?.removeFromSuperlayer()
+    ring?.removeFromSuperview()
     guard let host, host.keyboardLook === self else { return }
     host.keyboardLook = nil
     if let control, host.views[stop.id] === control {
@@ -41,24 +51,30 @@ import UIKit
 
   func outline(_ host: SessionView, _ control: UIControl, _ row: ExactSceneFocusFeedback) {
     guard row.outline_width > 0 else {
-      ring?.removeFromSuperlayer()
+      ring?.removeFromSuperview()
       return
     }
-    let ring = ring ?? CALayer()
+    let ring = ring ?? FocusRing()
     self.ring = ring
     let width = CGFloat(row.outline_width)
     let inset = -width - CGFloat(row.outline_offset)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     ring.frame = control.bounds.insetBy(dx: inset, dy: inset)
-    ring.borderWidth = width
-    let radius = control.layer.cornerRadius
-    ring.cornerRadius = radius > 0 ? max(0, radius - inset) : 0
-    ring.borderColor =
-      row.outline == 3
+    ring.isUserInteractionEnabled = false
+    ring.accessibilityElementsHidden = true
+    ring.layer.borderWidth = width
+    let face = host.layers[stop.id] ?? control.layer
+    let radius = face.cornerRadius
+    ring.layer.cornerRadius = radius > 0 ? max(0, radius - inset) : 0
+    ring.layer.maskedCorners = face.maskedCorners
+    ring.layer.cornerCurve = face.cornerCurve
+    ring.followsTint = row.outline == 3
+    ring.layer.borderColor =
+      ring.followsTint
       ? control.tintColor.cgColor
       : host.packedColour(row.outline_light, row.outline_dark, in: control.traitCollection).cgColor
-    if ring.superlayer == nil { control.layer.addSublayer(ring) }
+    if ring.superview == nil { control.addSubview(ring) }
     CATransaction.commit()
   }
 }

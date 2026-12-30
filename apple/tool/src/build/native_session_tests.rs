@@ -1385,6 +1385,11 @@ fn keyboard_paint_links_without_pointer_tracking() {
         (":focus-visible:\n        scale=1.02", true, false),
         (":focus-visible:\n        outline=\"none\"", true, false),
         (
+            ":focus-visible:\n        outline-style=\"none\"",
+            true,
+            false,
+        ),
+        (
             ":focus-visible:\n        outline=\"2px solid AccentColor\"",
             true,
             false,
@@ -1410,5 +1415,22 @@ fn keyboard_paint_links_without_pointer_tracking() {
             bindings.swift.matches("func paintHover(").count(),
             usize::from(focus || hover)
         );
+    }
+}
+
+#[test]
+fn suppressing_a_keyboard_outline_needs_the_appearance_presenter() {
+    for prop in ["outline", "outline-style"] {
+        let page = plan(&format!(
+            "row role=\"button\" press=go:\n      :focus-visible:\n        {prop}=\"none\"\n      text \"Open card\""
+        ));
+        assert!(crate::selection::focus_look(&page));
+        let missing = refusals(Host::default(), &page);
+        for method in ["native_hints", "appearance"] {
+            assert!(
+                missing.iter().any(|(name, _)| name == method),
+                "{prop}: {missing:?}"
+            );
+        }
     }
 }
