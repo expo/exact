@@ -191,7 +191,7 @@ pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
 mod display;
-pub use concentric::{Concentric, Corners, Declared, Following};
+pub use concentric::{Concentric, Corners, Declared, Following, WindowCorners};
 pub use display::DisplayRadius;
 mod offset;
 pub use offset::{Calculation, Offset, OffsetReader};
