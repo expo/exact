@@ -59,7 +59,7 @@ a host that cannot link these providers.
 - Standalone iOS and macOS apps without collections can read labels and find
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
-  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
+  macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -90,7 +90,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 package.
 
 On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
+with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
+and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -504,8 +505,8 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-four calls. The web supports `cropImage`. Android supports `detectFaces` and bundles the offline
-ML Kit detector only when you call it.
+four calls. The web supports `cropImage`. Android supports `cropImage` and
+`detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
 On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
@@ -657,9 +658,11 @@ component Portrait(src: string, box: VisionBox, width: number, height: number):
 ```
 
 Use the same rectangle for the preview and `cropImage`. The call includes
-every pixel the rectangle touches. It rejects an empty rectangle or one
-outside the upright picture with `invalidArgument`. The original stays
-unchanged. Pass the temporary path to `exactBodyFrom` while the session
+every pixel the rectangle touches. An empty rectangle or one entirely
+outside the upright picture fails with `invalidArgument`. Android clips a
+partly visible rectangle to the picture. Keep the entire rectangle inside
+the picture on iOS, macOS and the web. The original stays unchanged.
+Pass the temporary path to `exactBodyFrom` while the session
 is open. Only the path passes through app code.
 
 In `app.ts`, replace the upload origin in both places with your own.
@@ -685,6 +688,25 @@ On Android, grant `fs.read app:/tmp` to check a photo from `pickMedia`
 or the path from `takeStillPhoto` before discarding it.
 For a saved photo under `app:/data`, grant `fs.read app:/data` and use
 [the visitor example](packages/vision/tests/visitor/app.contract).
+After the checks pass, use the face box directly for a tight portrait.
+Import `cropImage` from `@exact/vision`, use `sendPhoto` from the example
+above and show `Portrait(src=photo, box=face.boundingBox)` in the accepted
+branch. The PNG contains no EXIF location or other EXIF data.
+
+```contract
+component Portrait(src: string, box: VisionBox):
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=box)
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
+  view:
+    button "Send portrait" press=prepare
+```
+
 To catch a blink, ask for another photo when either available eye probability
 is below 0.3. ML Kit returns points for the eyes and nose and up to three for
 the mouth. It reports no capture quality. The detector works on a copy with
@@ -2544,7 +2566,7 @@ the same card.
 ### `@exact/media`
 
 Records audio from the microphone, takes photos with the camera and
-records video with sound. The web records audio and takes photos.
+records video with sound. The web does all three.
 Standalone iOS, Android and macOS apps can record audio or video
 [where packages run](#where-packages-run). iOS and Android apps can also
 take photos. All four hosts support the
@@ -2556,8 +2578,8 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android, iOS and macOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS and macOS: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS, macOS and the web: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
@@ -2575,11 +2597,11 @@ records for up to 30 seconds.
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-On iOS and macOS, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+On iOS, macOS and the web, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
-MP4 with H.264 video and AAC audio.
+MP4 with H.264 video and AAC audio. The web [can differ](#record-video-on-the-web).
 
 To show why recording did not start, declare `mutation started as shape unit`.
 In the button's action, use `send started = startAudioRecording()` or
@@ -2589,7 +2611,7 @@ request for the camera or microphone gives `PermissionDenied` in
 Video asks for the camera first. If the Apple recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS, macOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+On every host, [choose the camera, size and frame rate](#record-video-on-android).
 Keep the app in the foreground. If either input disconnects or capture is
 interrupted after both tracks start, call `stopVideoRecording()` to collect
 the part recorded so far. If either input stops before both tracks start,
@@ -2597,7 +2619,7 @@ or the Apple capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
 width: number?, height: number?, frameRate: number?, size: number? }`. All
-three hosts report the last four fields for video. They are `none` for sound.
+four hosts report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -2817,7 +2839,7 @@ Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS and macOS.
+on iOS, macOS and the web.
 
 **Analyze frames during a recording on Android**
 
@@ -2866,6 +2888,55 @@ Android tries smaller analysis images and then a smaller recording if the
 camera refuses the three outputs together. If `failure(started)?.code` is
 `some("UnsupportedVideoAnalysis")`, no recording started. Detach and try
 Record again.
+
+#### Record video on the web
+
+The calls, the options and the `Viewfinder` are those [above](#record-video-on-android).
+A web app needs both grants and no permission text. This one shows the clip
+when it is finished.
+
+```contract
+use Viewfinder as camera-view, startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+
+component App:
+  mutation started as shape unit
+  mutation clip as shape RecordingOutput
+  action begin:
+    send started = startVideoRecording(width=1280, height=720, maxDuration=5000)
+  action finish:
+    send clip = stopVideoRecording()
+  view:
+    column:
+      box position="relative" width="100%" height=260:
+        camera-view facingMode="environment" width="100%" height=260
+        box position="absolute" inset="20% 10%" border="4px solid white" border-radius=16
+      button "Record" press=begin
+      button "Stop" press=finish
+      if failure(started)?.code == some("PermissionDenied"):
+        text "Allow camera and microphone access to record."
+      match clip:
+        case some(take):
+          video take.path ?? "" controls=true width="100%" height=260
+        case none:
+          text "No clip yet"
+```
+
+- The file is an MP4 with H.264 and AAC where the browser can encode them.
+  Other browsers, such as Firefox, write WebM. Convert it on your server if it
+  has to play everywhere.
+- While it records, the preview has the size and rate of the recording. A
+  browser that cannot change a running camera keeps its size.
+- `width`, `height` and `durationMs` are measured during the recording.
+  `frameRate` counts the pictures of the camera where the browser does, and
+  is the camera's own rate elsewhere.
+- Some browsers write no length into the file. The player then shows none
+  until it has played to the end, so show `durationMs`.
+- The recording also ends when the page is hidden, or when the view closes,
+  scrolls off screen or turns to another camera. `stopVideoRecording()`
+  returns what was recorded until then.
+- The `path` of a voice note or a video plays in an `audio` or `video` of the
+  page until the page closes.
+- A page that records no video loads no code for it.
 
 #### Offer a recording control on iOS
 
@@ -3218,7 +3289,7 @@ uses `tapUrl=path("batch", id)` to open the same page on launch and while
 the app is running. A path identifies a page. It grants no access to its
 data. Look up the import under the current account and show an unavailable
 state if the account cannot read it. Cancel outstanding reminders on sign-out
-with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
+with `cancelLocal(id=id)`. Use `notificationclick` to hear a button press.
 The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
 from an Exact checkout on a Mac with Xcode, `exact dev ios`
 [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
@@ -3337,6 +3408,27 @@ The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
 the action. `exact check` refuses `notificationclick` on Android, Linux and
 Windows. On Android and Linux, use `tapUrl` to open a page instead.
+
+In standalone iOS and macOS apps, import `ReminderAction` from
+`@exact/notifications` to add up to four buttons with distinct action IDs.
+Write the list and its fields as literals so the system stores a bounded
+set of button definitions.
+The [reply example](packages/notifications/tests/replies/app.contract)
+asks where a visitor found an item. The first button says Reply and the
+button beside the text field says Send.
+
+```contract
+action post:
+  scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
+```
+
+Read `e.action` and `e.reply` in the root handler. A reply can open the app
+after it ends. Use `textInputButtonTitle=none` to repeat the action title.
+For a button without a field, write `placeholder=none` and
+`textInputButtonTitle=none`. A submit title needs a field and cannot be
+blank. Omit `at`, `daily` and `tapUrl` when adding buttons. Both
+`actions=none` and `actions=[]` leave the reminder without buttons.
+Android, Linux, Windows and the web do not accept local reminder buttons.
 
 #### Hear that a reminder appeared
 

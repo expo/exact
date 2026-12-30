@@ -730,6 +730,9 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
     column:
       dialog id="help":
         text "Help"
+      column inert=true:
+        button "First" id="field"
+        button "Second" id="field"
       button "Swap" press=swap testId="swap"
       button "Rename" press=change testId="rename"
       for row in rows key=row:
@@ -749,6 +752,10 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         assert_eq!((target.node, target.unique), (node, unique));
     };
     check(&host, a, false);
+    let slot = host.engine.test_target("b").unwrap();
+    let scope = row_scope(host.engine.session.as_ref().unwrap().core(), slot);
+    let scoped = &host.engine.targets_in_scope(&scope)["field"];
+    assert_eq!((scoped.node, scoped.unique), (b, false));
     for (action, node, unique) in [("swap", b, false), ("rename", a, true)] {
         host.apply(&Op::Press(action));
         check(&host, node, unique);

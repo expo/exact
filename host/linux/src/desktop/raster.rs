@@ -305,6 +305,24 @@ impl Cache {
         self.imports.handle(job, &self.events, port, host)
     }
 
+    #[cfg(feature = "transfers")]
+    pub fn transfer(
+        &mut self,
+        event: drag::Event,
+        session: &mut drag::Session,
+        port: Option<&windows::Port>,
+        host: &mut impl backend::Backend,
+    ) -> Result<(), String> {
+        let store = &mut self.imports;
+        match event {
+            drag::Event::Land(landing, paths) => {
+                drag::copy(store, landing, paths, session, &self.events, port, host)
+            }
+            drag::Event::Copied(copied) => drag::deliver(store, copied, session, host),
+            event => host.transfer(session, event),
+        }
+    }
+
     #[cfg(feature = "commands")]
     pub fn revoke(&mut self, host: &impl backend::Backend) {
         self.imports.revoke(host);
