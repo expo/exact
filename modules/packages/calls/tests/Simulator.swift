@@ -10,14 +10,18 @@ import UIKit
   kit.reports[0].2(nil)
   receiver.provider(kit, perform: CXAnswerCallAction(id))
   receiver.provider(kit, didActivate: AVAudioSession.sharedInstance())
-  // Hold launch until the server has acknowledged Answer or the test has failed.
+  let other = UUID(uuidString: "04d6934d-e146-488f-b671-5bb609bfdf30")!
+  receiver.registry.send(["id": other.uuidString, "displayName": "Office", "video": false]) {}
+  kit.reports[1].2(nil)
+  receiver.provider(kit, perform: CXEndCallAction(other))
+  // Hold launch until the server has acknowledged both actions or the test has failed.
   let deadline = Date().addingTimeInterval(5)
-  while !UserDefaults.standard.bool(forKey: "answer") && Date() < deadline {
+  while !UserDefaults.standard.bool(forKey: "decline") && Date() < deadline {
     RunLoop.main.run(mode: .default, before: deadline)
   }
+  let activations = NotificationCenter.default.notifications(named: UIScene.didActivateNotification)
   Task { @MainActor in
-    for await _ in NotificationCenter.default.notifications(named: UIScene.didActivateNotification)
-    {
+    for await _ in activations {
       receiver.provider(kit, perform: CXEndCallAction(id))
       return
     }

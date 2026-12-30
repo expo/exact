@@ -253,7 +253,13 @@ fn ios_answer_before_scene() -> crate::Result<()> {
         device.install(&product)?;
         device.start(&product, &[&server.local_addr()?.port().to_string()])?;
         let deadline = Instant::now() + Duration::from_secs(20);
-        for (kind, scenes) in [("incoming", 0), ("answer", 0), ("end", 1)] {
+        for (kind, suffix, scenes) in [
+            ("incoming", 29, 0),
+            ("answer", 29, 0),
+            ("incoming", 30, 0),
+            ("decline", 30, 0),
+            ("end", 29, 1),
+        ] {
             let mut socket = loop {
                 match server.accept() {
                     Ok((socket, _)) => break socket,
@@ -266,12 +272,15 @@ fn ios_answer_before_scene() -> crate::Result<()> {
                     Err(e) => return Err(format!("waiting for {kind}: {e}").into()),
                 }
             };
+            socket.set_nonblocking(false)?;
             socket.set_read_timeout(Some(Duration::from_secs(5)))?;
             let mut lines = BufReader::new(&socket).lines();
             let request = lines.next().ok_or("missing HTTP request")??;
             eprintln!("{request}");
             if request
-                != format!("GET /{kind}/04D6934D-E146-488F-B671-5BB609BFDF29/{scenes} HTTP/1.1")
+                != format!(
+                    "GET /{kind}/04D6934D-E146-488F-B671-5BB609BFDF{suffix}/{scenes} HTTP/1.1"
+                )
             {
                 return Err(request.into());
             }

@@ -2,15 +2,18 @@ import UIKit
 
 @MainActor func openCallSession(_ host: AppModuleHost?) -> Bool {
   guard let host, let app = UIApplication.shared.delegate as? AppDelegate else { return false }
-  // Once the first scene owns the modules, its subscription receives the push.
+  // A pending session or the first scene may already own the subscription.
   guard AppModuleHost.attached(to: app) === host else { return true }
   guard let view = app.windowlessSession() else { return false }
-  AppModuleHost.move(from: app, to: view)
   finishWindowlessTurn(view)
   return true
 }
 
 @MainActor func pumpWindowlessModules(_ view: SessionView) {
+  // An App Intent can start the same session before the first call arrives.
+  if let app = UIApplication.shared.delegate {
+    AppModuleHost.move(from: app, to: view)
+  }
   view.pumpAppModules()
 }
 

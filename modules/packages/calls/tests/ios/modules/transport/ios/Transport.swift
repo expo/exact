@@ -5,6 +5,7 @@ import ExactModules
 import UIKit
 
 final class TransportModule: ExactModule, ExactCallAudio {
+  private var last: Task<Void, Error>?
   private var audioActive = false
   func callAudio(_ session: AVAudioSession, active: Bool) {
     audioActive = active
@@ -15,7 +16,14 @@ final class TransportModule: ExactModule, ExactCallAudio {
     let port = CommandLine.arguments.last!
     let scenes = UIApplication.shared.connectedScenes.count
     let url = URL(string: "http://127.0.0.1:\(port)/\(args.kind)/\(args.id)/\(scenes)")!
-    _ = try await URLSession.shared.data(from: url)
-    UserDefaults.standard.set(true, forKey: args.kind)
+    // Preserve the order of transport calls across concurrent HTTP connections.
+    let previous = last
+    let send = Task {
+      try await previous?.value
+      _ = try await URLSession.shared.data(from: url)
+      UserDefaults.standard.set(true, forKey: args.kind)
+    }
+    last = send
+    try await send.value
   }
 }
