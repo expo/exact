@@ -275,7 +275,12 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if super::images::uses_images(plan) || crate::selection::native(plan, "Svg") {
         return Some("images or vector drawings");
     }
-    if !plan.fetches.is_empty() || !plan.mutations.is_empty() {
+    if !plan.fetches.is_empty()
+        || plan
+            .mutations
+            .iter()
+            .any(|m| plan.str(m.name) != "@local/effects")
+    {
         return Some("HTTP requests");
     }
     super::account_origin::unsupported(plan, true)

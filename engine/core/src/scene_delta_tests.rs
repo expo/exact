@@ -26,6 +26,8 @@ fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
         .turn(|t| t.set_string_property(next, StringProperty::NavigationKey, "two"))
         .unwrap();
     let current = session.reader();
+    assert!(current.layout_updates_since(&held).is_none());
+    assert!(current.layout_updates_since(&current).unwrap().is_empty());
     let mut indexed = Vec::new();
     held.for_each_named(|row| indexed.push(row.id));
     held.for_each_pane(|_| panic!("unexpected pane"));

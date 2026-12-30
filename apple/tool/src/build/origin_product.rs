@@ -353,6 +353,9 @@ pub(super) fn command(
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
+    if hooks.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if hooks.gestures {
         directory.as_mut_os_string().push("-gestures");
     }
@@ -497,6 +500,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.app_modules {
+        args.extend(strings(&["--features", "app-modules"]));
+    }
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
