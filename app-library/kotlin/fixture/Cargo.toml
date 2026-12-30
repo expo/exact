@@ -39,9 +39,11 @@ cc = "1.1"
 
 [dev-dependencies]
 exact-app = { path = "../../sdk" }
+exact-engine-api = { path = "../../../engine/api" }
 exact-js-value = { path = "../../../js/value" }
 exact-library-carrier = { path = "../../carrier" }
 exact-library-fixtures = { path = "../../fixtures" }
+exact-library-session = { path = "../../session" }
 exact-plan = { path = "../../../plan" }
 ibex-compile.workspace = true
 ibex-seam.workspace = true

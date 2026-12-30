@@ -36,6 +36,10 @@ refusals! {
     particle_rate(effect: &'static str, declared: u32, installation: u32) = "E0851": "FX00: effect {effect} declares {declared} ticks per second; installation uses {installation}: declare effects at the installation tick rate";
     particle(code: &'static str, effect: &'static str, field: &'static str, fix: &'static str) = "E0850": "{code}: effect {effect}, field {field}: {fix}";
     no_texture() = "E0852": "this producer has no layers or file pictures. A `HudSprite` needs `Region::Cell` or `Region::Rect` from `ScreenHud::atlas`. World sprites need `Sprites::layers` for `Region::Layer`. Use `Sprites::pictures` for `Region::Picture` and for particle pictures.";
+    mesh_parts(count: usize, most: u32) = "E0853": "a mesh has {count} parts, past its limit of {most}: join the parts that share a picture and a blend, or draw the mesh as several looks";
+    mesh_part(part: usize, points: usize, uvs: usize, indices: usize) = "E0854": "part {part} of a mesh has {points} points, {uvs} texture coordinates and {indices} indices: give one coordinate for each point, 65,536 points at most, and three indices for each triangle";
+    mesh_index(part: usize, index: u32, points: usize) = "E0855": "part {part} of a mesh has index {index}, past its {points} points: index the points given";
+    mesh_point(part: usize, point: usize) = "E0856": "point {point} of part {part} of a mesh is not finite: give finite positions and texture coordinates";
     atlas_size(w: u32, h: u32, expected: usize, actual: usize) = "E0200": "an atlas of {w} by {h} pixels is {expected} bytes, and {actual} were given: pass four bytes a pixel";
     atlas_grid(gw: u32, gh: u32, w: u32, h: u32) = "E0201": "a grid of {gw} by {gh} cells does not divide an atlas of {w} by {h} pixels: make each cell a whole number of pixels";
     cell(c: u16, cells: u32) = "E0202": "a sprite shows cell {c} of an atlas of {cells} cells: name a cell the atlas has";

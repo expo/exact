@@ -5,6 +5,14 @@ final class ReadingTextView: NSTextView {
   private var selectedDuringClick = false
   private weak var pending: Timer?
 
+  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    let actions = super.accessibilityCustomActions()
+    guard let sentence else { return actions }
+    return sentence.lookupActions(addingTo: actions) { name, activate in
+      NSAccessibilityCustomAction(name: name, handler: activate)
+    }
+  }
+
   override func setSelectedRanges(
     _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
   ) {

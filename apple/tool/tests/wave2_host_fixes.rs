@@ -710,7 +710,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
-    let detach = navigation.split_once("extension SessionView:").unwrap().0;
+    let detach = &navigation[navigation.find("@MainActor func detachStack(").unwrap()
+        ..navigation.find("extension SessionView:").unwrap()];
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
