@@ -320,6 +320,25 @@ fn verify(host: &Path, package: Option<&Path>) -> Result<(), String> {
     ))
 }
 
+/// Verify the resource-stamped program before a release archive is made.
+///
+/// A portable executable takes a no-package check below. Folder releases need
+/// a package check after their version and icon resources have changed the
+/// staged copy, while development builds leave the installed runner intact.
+fn verify_staged_release(
+    release: bool,
+    portable: bool,
+    program: &Path,
+    package: &Path,
+    check: impl FnOnce(&Path, Option<&Path>) -> Result<(), String>,
+) -> Result<(), String> {
+    if release && !portable {
+        check(program, Some(package))
+    } else {
+        Ok(())
+    }
+}
+
 /// Write the package, and beside it the program under the app's name.
 fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
     pack(package, host, dir)?;
@@ -651,6 +670,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         let (version, icon) = package.resources;
         resources::write(&program, version.as_deref(), icon)?;
     }
+    verify_staged_release(release, portable, &program, &built.join(PACKAGE), verify)?;
     if portable {
         verify(&program, None)?;
         publish_exe(program, &output, scan_wait())?;
@@ -865,6 +885,34 @@ mod tests {
         let folder = dir.path().join("folder.exe");
         fs::create_dir(&folder).unwrap();
         assert!(meter(&folder).unwrap_err().contains("unused"));
+    }
+
+    #[test]
+    fn seeded_release_verifies_the_resource_stamped_folder_before_archiving() {
+        let program = PathBuf::from("staged/Meter.exe");
+        let package = PathBuf::from("staged/app.exact");
+        let mut seen = None;
+        verify_staged_release(true, false, &program, &package, |program, package| {
+            seen = Some((program.to_owned(), package.map(Path::to_owned)));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, Some((program.clone(), Some(package.clone()))));
+
+        let error = verify_staged_release(true, false, &program, &package, |_, _| {
+            Err("tampered".into())
+        })
+        .unwrap_err();
+        assert_eq!(error, "tampered");
+
+        verify_staged_release(true, true, &program, &package, |_, _| {
+            panic!("portable releases verify without a package below")
+        })
+        .unwrap();
+        verify_staged_release(false, false, &program, &package, |_, _| {
+            panic!("development builds leave the installed runner intact")
+        })
+        .unwrap();
     }
 
     #[test]
