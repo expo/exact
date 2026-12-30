@@ -959,14 +959,16 @@ fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
     ]);
     run_swift_in(out, &args, out)?;
     let mut device = Simulator::named("reading-editor")?;
-    let result = device.run_probe(&probe);
-    device.delete()?;
-    let output = result?;
+    let output = device.run_probe(&probe)?;
     assert!(
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    Ok(())
+    device.install(&product)?;
+    let source =
+        include_str!("ReadingForm.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadingForm", &source)?;
+    device.delete()
 }
 
 #[test]

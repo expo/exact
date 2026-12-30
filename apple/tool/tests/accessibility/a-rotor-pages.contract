@@ -20,9 +20,9 @@ component Results(visitId: string):
   view:
     column padding=32:
       button "Back" press=leave testId="leave"
-      list height=200 -exact-rotor=Rotor(name="Page", keys=rows):
+      list height=200 -exact-rotor=Rotor(name="\nPage %", keys=rows):
         for row in rows key=row:
-          column role="group" aria-label=`Answer ${row}`:
+          scroll height=90 role="group" aria-label=`Answer ${row}`:
             button row press=leave testId=row
             button "More" press=leave testId=`more${row}`
       button "Show" commandfor="panel" command="show-modal" testId="show"

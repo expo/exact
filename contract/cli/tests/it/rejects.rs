@@ -189,6 +189,7 @@ const SECTIONS: &[Section] = &[
             "ndjson-",
             "orientationlock-",
             "page-platform-",
+            "permission-",
             "screenshot-",
             "send-key-",
             "share-",

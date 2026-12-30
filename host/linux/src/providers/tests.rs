@@ -297,9 +297,10 @@ pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionG
 }
 
 #[test]
-fn a_refused_permission_has_the_code_of_the_other_hosts() {
+fn a_refusal_has_the_code_of_the_other_hosts() {
     for (message, code) in [
         ("PermissionDenied: Allow notifications.", "PermissionDenied"),
+        ("INVALID_IMAGE", "INVALID_IMAGE"),
         ("Unavailable: Check the session bus.", "error"),
     ] {
         let mail = Arc::new(Mailbox::default());

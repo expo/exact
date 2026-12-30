@@ -1,6 +1,6 @@
-//! `uniformLook` reuses the last look while the scene revision, window and traits stay the same,
-//! and resolves it again when appearance, window, or scene revision changes. A macOS `swiftc` runs
-//! the UIKit look helpers from `apple/uniform/` against stand-ins for UIKit's types.
+//! `uniformLook` returns the last look while the traits and the colours behind the view stay the
+//! same, and works it out again when one of them changes. A macOS `swiftc` runs the UIKit helpers
+//! of `apple/uniform/` against stand-ins for UIKit's types.
 #![cfg(target_os = "macos")]
 
 mod screen;
@@ -33,8 +33,14 @@ final class UITraitCollection: NSObject {
   }
 }
 
+/// How often a colour was resolved.
+final class Calls {
+  var resolves = 0
+}
+let calls = Calls()
+typealias PlatformColour = UIColor
+
 final class UIColor: NSObject {
-  static var resolveCalls = 0
   let resolver: (UITraitCollection) -> (CGFloat, CGFloat, CGFloat, CGFloat)
   let rgba: (CGFloat, CGFloat, CGFloat, CGFloat)?
   init(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) {
@@ -46,7 +52,7 @@ final class UIColor: NSObject {
     self.resolver = dynamic
   }
   func resolvedColor(with traits: UITraitCollection) -> UIColor {
-    UIColor.resolveCalls += 1
+    calls.resolves += 1
     let c = resolver(traits)
     return UIColor(c.0, c.1, c.2, c.3)
   }
@@ -58,21 +64,12 @@ final class UIColor: NSObject {
   }
 }
 
-final class UIWindow: NSObject {}
-
 @MainActor class UIView: NSObject {
-  static var superviewWalks = 0
-  weak var window: UIWindow?
-  private weak var _superview: UIView?
-  var superview: UIView? {
-    UIView.superviewWalks += 1
-    return _superview
-  }
+  private(set) weak var superview: UIView?
   var traitCollection = UITraitCollection()
   var backgroundColor: UIColor?
   func addSubview(_ child: UIView) {
-    child._superview = self
-    child.window = self.window
+    child.superview = self
   }
 }
 
@@ -86,10 +83,7 @@ final class UIWindow: NSObject {}
       exit(1)
     }
 
-    let win1 = UIWindow()
-    let win2 = UIWindow()
     let host = SessionView()
-    host.window = win1
     host.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? (0, 0, 0, 1) : (1, 1, 1, 1) }
     let mid = UIView()
     let leaf = UIView()
@@ -103,53 +97,39 @@ final class UIWindow: NSObject {}
     mid.traitCollection = light
     leaf.traitCollection = light
 
-    // 1. First call walks the hierarchy and resolves light ground (#ffffffff).
-    let look1 = uniformLook(host, leaf, 1, nil)
-    check(look1.dark, false)
-    check(look1.scale, 2)
-    check(look1.ground, 0xffff_ffff)
-    let resolvesAfter1 = UIColor.resolveCalls
-    let walksAfter1 = UIView.superviewWalks
-    check(resolvesAfter1, 1)
-    check(walksAfter1 > 0, true)
+    // The first look resolves the colour behind the view.
+    let first = uniformLook(host, leaf, nil)
+    check(first.dark, false)
+    check(first.scale, 2)
+    check(first.ground, 0xffff_ffff)
+    check(calls.resolves, 1)
 
-    // 2. Repeated scroll refreshes with same revision, window and traits hit cache (0 walks, 0 resolves).
-    var last: UniformLook? = look1
-    for _ in 0..<10 {
-      last = uniformLook(host, leaf, 1, last)
-    }
-    check(UIColor.resolveCalls, resolvesAfter1)
-    check(UIView.superviewWalks, walksAfter1)
-    check(last?.ground, 0xffff_ffff)
+    // A look with the same traits and colours resolves nothing.
+    var last = first
+    for _ in 0..<10 { last = uniformLook(host, leaf, last) }
+    check(calls.resolves, 1)
+    check(last.ground, 0xffff_ffff)
 
-    // 3. Appearance change (light -> dark) produces a new trait collection and redraws with dark ground (#000000ff).
-    host.traitCollection = dark
-    mid.traitCollection = dark
-    leaf.traitCollection = dark
-    let lookDark = uniformLook(host, leaf, 1, last)
-    check(lookDark.dark, true)
-    check(lookDark.ground, 0x0000_00ff)
-    check(UIColor.resolveCalls, resolvesAfter1 + 1)
+    // Dark appearance brings new traits.
+    for view in [host, mid, leaf] { view.traitCollection = dark }
+    let inDark = uniformLook(host, leaf, last)
+    check(inDark.dark, true)
+    check(inDark.ground, 0x0000_00ff)
+    check(calls.resolves, 2)
 
-    // 4. Display scale change (new trait collection) invalidates and updates scale.
-    host.traitCollection = scale3
-    mid.traitCollection = scale3
-    leaf.traitCollection = scale3
-    let look3x = uniformLook(host, leaf, 1, lookDark)
-    check(look3x.scale, 3)
-    check(look3x.dark, false)
-    check(look3x.ground, 0xffff_ffff)
+    // So does another scale.
+    for view in [host, mid, leaf] { view.traitCollection = scale3 }
+    let larger = uniformLook(host, leaf, inDark)
+    check(larger.scale, 3)
+    check(larger.dark, false)
+    check(larger.ground, 0xffff_ffff)
 
-    // 5. Scene revision change re-reads background colour even with unchanged traits/window.
+    // A new colour of a view behind, and a view that gets a colour, are seen with the same traits.
     host.backgroundColor = UIColor(0, 1, 0, 1)
-    let lookRev2 = uniformLook(host, leaf, 2, look3x)
-    check(lookRev2.ground, 0x00ff_00ff)
-
-    // 6. Moving to another window re-resolves ground.
-    leaf.window = win2
-    host.backgroundColor = UIColor(0, 0, 1, 1)
-    let lookWin2 = uniformLook(host, leaf, 2, lookRev2)
-    check(lookWin2.ground, 0x0000_ffff)
+    let green = uniformLook(host, leaf, larger)
+    check(green.ground, 0x00ff_00ff)
+    mid.backgroundColor = UIColor(0, 0, 1, 1)
+    check(uniformLook(host, leaf, green).ground, 0x0000_ffff)
   }
 }
 "#;
@@ -165,7 +145,7 @@ fn run_probe(tag: &str, uikit_slice: &str) -> std::process::Output {
 }
 
 #[test]
-fn uniform_look_caches_during_scroll_and_recomputes_on_appearance_window_or_revision_change() {
+fn a_look_is_worked_out_again_when_the_traits_or_a_colour_behind_it_change() {
     let slice = extract(
         UIKIT_PAGES,
         "@MainActor func uniformLook(",
@@ -176,23 +156,13 @@ fn uniform_look_caches_during_scroll_and_recomputes_on_appearance_window_or_revi
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "stdout:\n{log}\nstderr:\n{err}");
 
-    // Seeded refusal: dropping the traits check breaks the appearance-change check.
-    let stale_traits = slice.replace(", last.traits === traits", "");
-    assert_ne!(stale_traits, slice);
-    assert!(
-        !run_probe("uniform-look-stale-traits", &stale_traits)
-            .status
-            .success(),
-        "seeded stale traits must be refused"
-    );
-
-    // Seeded refusal: dropping the revision check breaks the revision-change check.
-    let stale_rev = slice.replace("last.revision == revision, ", "");
-    assert_ne!(stale_rev, slice);
-    assert!(
-        !run_probe("uniform-look-stale-rev", &stale_rev)
-            .status
-            .success(),
-        "seeded stale revision must be refused"
-    );
+    for (seed, check) in [
+        ("traits", ", last.traits === traits"),
+        ("colours", ", last.behind == behind"),
+    ] {
+        let stale = slice.replace(check, "");
+        assert_ne!(stale, slice, "{seed}");
+        let probe = run_probe(&format!("uniform-look-stale-{seed}"), &stale);
+        assert!(!probe.status.success(), "stale {seed}");
+    }
 }

@@ -1472,3 +1472,7 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
     TerminateProcess(*window.process.0, 0)?;
     ended(&window.process)
 }
+
+#[cfg(feature = "modules")]
+#[path = "support/queries.rs"]
+mod queries;

@@ -391,9 +391,18 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
-On macOS, write `textarea bind=note -exact-find=true aria-label="Note"` to search a long note. With the editor focused, press ⌘F to open Find, ⌘G for the next match and ⇧⌘G for the previous one. Press Escape to return to the editor with the match selected. Typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+On iOS and macOS, add `-exact-find=true` to search a long note with the system Find bar.
 
-Omit `-exact-find` on iOS, the web, Android, Linux and Windows. On macOS it takes a literal `true` or `false` and defaults to `false`.
+```contract
+component App:
+  state note = "first match\nsecond match"
+  view:
+    textarea bind=note -exact-find=true aria-label="Note" height=120
+```
+
+Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+
+`-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
 
@@ -909,6 +918,8 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
+
+On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 

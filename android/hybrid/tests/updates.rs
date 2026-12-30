@@ -363,6 +363,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| {
         !path.ends_with("appcode/AppCodeDev.kt")
             && !path.ends_with("RustSources.kt")
+            && !path.ends_with("QueryFolders.kt")
             && !path.ends_with("world/SurfaceKeyboard.kt")
             && !path.ends_with("atoms/MarkdownLabels.kt")
             && !path.ends_with("world/ExactSurfaceHost.kt")
@@ -378,6 +379,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
+    assert!(!host.join("exact/android/QueryFolders.class").exists());
     let client = std::fs::read(host.join("exact/android/ExactDelivery.class")).unwrap();
     let declaration = b"app.collection";
     assert!(client.windows(declaration.len()).any(|w| w == declaration));

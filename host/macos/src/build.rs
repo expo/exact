@@ -205,6 +205,20 @@ fn code_of<'a>(
     }))
 }
 
+pub(crate) fn bundle_app_code(
+    code: Option<app_code::Build<'_>>,
+    bundle: &Path,
+    inputs: Option<&mut Vec<PathBuf>>,
+) -> Result<(), String> {
+    let Some(code) = code else {
+        return Ok(());
+    };
+    let files = code.bundle(bundle)?;
+    if let Some(inputs) = inputs {
+        inputs.extend(files);
+    }
+    Ok(())
+}
 fn stage_mcp_relay(
     config: &MacosAppConfig,
     driver: &[String],
@@ -425,6 +439,7 @@ pub fn build_with_notary_defaults(
         release,
         Product::App,
         None,
+        None,
     )
 }
 
@@ -455,6 +470,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
         &release,
         Product::Update,
         None,
+        None,
     )?;
     Ok((temp, product.bundle.join("Contents/Resources")))
 }
@@ -482,6 +498,7 @@ fn build_compiled(
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let mut compiled = compiled;
     let plan = &compiled.plan;
@@ -516,7 +533,11 @@ fn build_compiled(
     if !matches!(product, Product::Update) {
         plan::check_groups(&groups, options, &compiled.packages)?;
     }
-    let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
+    let crate::calls::Provider {
+        ibc,
+        queries,
+        uses_app_code,
+    } = crate::calls::compile_mapped(
         plan,
         app_dir,
         Some(&compiled.map),
@@ -525,6 +546,7 @@ fn build_compiled(
         options.release,
         compiled.packages.declared_widgets(),
     )?;
+    config.app_code &= uses_app_code;
     if plan::app_store(options) {
         plan::store_category(&mut config, &manifest)
             .map_err(|reason| BuildError::Admission(reason.into()))?;
@@ -550,7 +572,7 @@ fn build_compiled(
         selected.archive_plan.queries = queries;
     }
     if config.app_code {
-        reject_if!(use_pack => BuildError::Admission(app_code::STANDALONE.into()));
+        reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
@@ -965,8 +987,8 @@ fn build_compiled(
             |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
     }
-    if let Some(code) = code.filter(|_| !options.release) {
-        code.bundle(&stage_bundle)?;
+    if !options.release {
+        bundle_app_code(code, &stage_bundle, inputs.as_deref_mut())?;
     }
     if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
@@ -1157,6 +1179,15 @@ pub fn build_dev_launch(
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
     let setup = compiled.map.preview_setup().map(str::to_owned);
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
+    if config.app_code {
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.extend(app_code::c_headers(
+                &app_dir,
+                macos_target_triple(),
+                &config.minimum_os,
+            ));
+        }
+    }
     config.check_containers(&app_dir)?;
     let options = MacosBuildOptions::default();
     plan::check_widget_signing(&options, &compiled.packages)?;
@@ -1189,6 +1220,7 @@ pub fn build_dev_launch(
             &ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
+            inputs.as_deref_mut(),
         )?;
         return Ok((product, setup));
     }

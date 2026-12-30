@@ -53,7 +53,7 @@ Only providers that use this URL change where they store files. The flag leaves 
 
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
-```contract
+```text
 preview "Three words"(setup="words/threeWords"):
   Words()
 
@@ -598,7 +598,8 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 
 | Command | Result |
 | --- | --- |
-| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the page (the default, `"scope":"page"`), or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","scope":"window","path":"/abs/window.png"}` | Start the app without `--exact-background` on an unlocked Mac. This asks macOS for just the app window, including its title bar and native toolbar. The server replies before running the next command. On macOS 14.0 through 14.3 you may need Screen Recording permission. If the window is hidden or macOS cannot capture it, the command returns `ok: false` and leaves the file alone. |
 | `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window, sheet or dialog. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |

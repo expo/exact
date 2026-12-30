@@ -187,12 +187,16 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
 #[test]
 fn covered_text_guards_keep_refusals_without_building_frames() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"type Labels = { names: string[] }
+component App:
+  state labels = Labels(names=["Example"])
   state visible = true
   state limit = 1
   state note: string? = none
   view:
     column:
+      if visible && labels.names.length > 0:
+        text "Label"
       if visible:
         text "Title"
       match note:

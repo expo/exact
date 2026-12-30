@@ -89,8 +89,14 @@ import UIKit
     }
     func accessPathHidden(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
       var at = Int64(id)
+      var covered = covered
       while let node = UInt32(exactly: at) {
         if accessHidden(node) || covered?.contains(node) == true { return true }
+        // UIKit presents a dialog or banner outside its sidebar or arranged pane.
+        // Authored hiding and a covered search result still apply above it.
+        if covered != nil && nativeDialogOwnsAccessibility(node) {
+          covered = coveredSearchRoots(self)
+        }
         at = scene.parent(node)
       }
       return false
@@ -279,18 +285,7 @@ import UIKit
         }
       }
       let covered = coveredControllerRoots(self)
-      // UIKit presents a sheet or banner outside the sidebar that declared it.
-      func hiddenParent(_ id: UInt32) -> Bool {
-        guard let parent = UInt32(exactly: snapshot.parent(id)) else { return false }
-        var ancestors = covered
-        if let sidebar = hiddenSidebarRoots(self), nativeDialogOwnsAccessibility(id) {
-          ancestors?.subtract(sidebar)
-        }
-        return accessPathHidden(parent, in: snapshot, covered: ancestors)
-      }
-      if let root, hiddenParent(root) {
-        return []
-      }
+      if let root, accessPathHidden(root, in: snapshot, covered: covered) { return [] }
       var banner: UInt32?
       var modal: Any?
       func modalScoped(_ elements: [Any]) -> [Any] {
@@ -298,6 +293,23 @@ import UIKit
           let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })
         else { return elements }
         return [top]
+      }
+      // UIKit mounts a banner over the page or sheet. An inline modal in that
+      // page must list its own banners and leave those of its siblings behind.
+      func banners(in modal: UInt32?) -> [Any] {
+        guard banner == nil else { return [] }
+        return openBanners(over: root).flatMap { id -> [Any] in
+          if let modal,
+            !sequence(first: id, next: { UInt32(exactly: snapshot.parent($0)) })
+              .contains(modal)
+          {
+            return []
+          }
+          if accessPathHidden(id, in: snapshot, covered: covered) { return [] }
+          banner = id
+          defer { banner = nil }
+          return accessContent([id])
+        }
       }
       func accessContent(_ ids: [UInt32]) -> [Any] {
         ids.flatMap { id -> [Any] in
@@ -372,9 +384,13 @@ import UIKit
               return identifiedContainer(id, forAutomation: forAutomation, children: children)
                 ?? children()
             }
+            func listedChildren(_ container: NSObject) -> [Any] {
+              let elements = modalScoped(children())
+              return container.accessibilityViewIsModal ? elements + banners(in: id) : elements
+            }
             if let view = views[id] {
               if view.accessibilityViewIsModal { modal = view }
-              let kids = modalScoped(children())
+              let kids = listedChildren(view)
               containerAccess.insert(ObjectIdentifier(view))
               setContainerElements(view, kids, forAutomation: forAutomation)
               return [view]
@@ -387,7 +403,7 @@ import UIKit
             container.accessibilityContainerType = access.container
             container.accessibilityViewIsModal = access.modal
             if container.accessibilityViewIsModal { modal = container }
-            let kids = modalScoped(children())
+            let kids = listedChildren(container)
             containerAccess.insert(ObjectIdentifier(container))
             setContainerElements(
               container, kids, forAutomation: forAutomation, modal: modal as? NSObject)
@@ -396,6 +412,7 @@ import UIKit
           if !forAutomation, role.access == nil, isStructure(id) { return children() }
           let element: NSObject
           if let view = views[id] {
+            if let actions = inlineSearchActions(self, view) { return actions }
             element = view
           } else {
             guard let synthesized = accessObject(id) else { return [] }
@@ -443,12 +460,8 @@ import UIKit
         root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })
       if let modal = modal { return [modal] }
       return content
-        // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
-        + openBanners(over: root).flatMap { id -> [Any] in
-          if hiddenParent(id) { return [] }
-          banner = id
-          return accessContent([id])
-        }
+        // A nonmodal banner follows the contents of its presenter.
+        + banners(in: nil)
     }
     private func openBanners(over root: UInt32?) -> [UInt32] {
       #if ALERTS
@@ -492,13 +505,19 @@ import UIKit
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
       return element
     }
+    func inlineModal(in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil)
+      -> UInt32?
+    {
+      guard scene.hasModal else { return nil }
+      let nodes = root.map { scene.subtree([$0]) } ?? scene.order
+      return nodes.last {
+        $0 != root && scene.role($0).access?.modal == true
+          && accessReachable($0, in: scene, covered: covered, within: root)
+      }
+    }
     func announceModal() {
       guard let snapshot = snapshot, openModal != nil || snapshot.hasModal else { return }
-      let covered = coveredControllerRoots(self)
-      let open = snapshot.order.last {
-        snapshot.role($0).access?.modal == true
-          && accessReachable($0, in: snapshot, covered: covered)
-      }
+      let open = inlineModal(in: snapshot, covered: coveredControllerRoots(self))
       guard open != openModal else { return }
       openModal = open
       let argument = open.flatMap { id in
@@ -563,15 +582,17 @@ import UIKit
           accessState(id) & SceneState.liveOff == 0
         else { return nil }
         var at = Int64(id)
+        var ancestors = covered
         while at >= 0 {
           let ancestor = UInt32(at)
           if ancestor != id {
-            guard covered?.contains(ancestor) != true else { return nil }
+            guard ancestors?.contains(ancestor) != true else { return nil }
             guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
           }
           #if ALERTS
             if nativeDialogOwnsAccessibility(ancestor) {
               guard dialogues.exposesLiveText(ancestor) else { return nil }
+              if ancestors != nil { ancestors = coveredSearchRoots(self) }
             }
           #endif
           at = scene.parent(ancestor)
@@ -894,6 +915,7 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}
+private func inlineSearchActions(_: some UIView, _: Any) -> [Any]? { nil }
 private func clearSectionAccessory(_: some UIView) {}
 private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
