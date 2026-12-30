@@ -4,13 +4,7 @@ use super::*;
 mod list_steps;
 
 fn prelude(plan: &Plan) -> String {
-    let definitions = plan
-        .facts
-        .derive_functions
-        .borrow()
-        .values()
-        .cloned()
-        .collect::<String>();
+    let definitions = emit_definitions(plan);
     // A development page's derives count their list steps.
     let helpers = plan.facts.expr_helpers.get();
     let helpers = helpers
@@ -425,7 +419,7 @@ fn seeded_callback_read_is_lazy_and_local_to_one_evaluation() {
     plan.facts.derive_cache.set(true);
     let read = call(&plan, 1, &Scope::default()).unwrap();
     let functions = plan.facts.derive_functions.borrow();
-    let body = &functions[&1];
+    let body = functions[&1].render_raw(1);
     let check = r#"
 function verify(items, wanted, expected, n) {
     s0=items;
@@ -1026,11 +1020,14 @@ fn a_published_constant_needs_no_cache_entry() {
             define(&plan, id).unwrap();
         }
         let functions = plan.facts.derive_functions.borrow();
-        let cached = [0, 1, 2].map(|id| functions[&id].contains("derived("));
+        let cached = [0, 1, 2].map(|id| functions[&id].render_raw(id).contains("derived("));
         assert_eq!(cached, [development, development, true], "{functions:?}");
         if !development {
-            assert_eq!(functions[&0], "function d0(k){return 5;}");
-            assert_eq!(functions[&1], r#"function d1(k){return "Total";}"#);
+            assert_eq!(functions[&0].render_raw(0), "function d0(k){return 5;}");
+            assert_eq!(
+                functions[&1].render_raw(1),
+                r#"function d1(k){return "Total";}"#
+            );
         }
     }
 }

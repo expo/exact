@@ -748,25 +748,27 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Eq | Opcode::Ne => {
                     let (b, a) = (pop(&mut stack)?, pop(&mut stack)?);
-                    let scalar = a.scalar || b.scalar;
-                    if !scalar {
-                        Helper::Equal.require(plan);
-                    }
-                    if scope.timer_gate && i.op == Opcode::Eq {
-                        if let (Some(a), Some(b)) = (a.literal_text(), b.literal_text()) {
-                            return Ok(known(Value::Bool(a == b)));
+                    if let (true, true, Some(va), Some(vb)) =
+                        (a.pure_known(), b.pure_known(), &a.value, &b.value)
+                    {
+                        let eq = va == vb;
+                        known(Value::Bool(if i.op == Opcode::Eq { eq } else { !eq }))
+                    } else {
+                        let scalar = a.scalar || b.scalar;
+                        if !scalar {
+                            Helper::Equal.require(plan);
                         }
+                        let args = [a, b];
+                        Some(Entry {
+                            scalar_text: true,
+                            bool_val: true,
+                            condition_key: scope.string_choices.then(|| {
+                                let condition_args = args.each_ref().map(Entry::condition_identity);
+                                primitive(i.op, &condition_args, scalar)
+                            }),
+                            ..entry(primitive(i.op, &args, scalar), true)
+                        })
                     }
-                    let args = [a, b];
-                    Some(Entry {
-                        scalar_text: true,
-                        bool_val: true,
-                        condition_key: scope.string_choices.then(|| {
-                            let condition_args = args.each_ref().map(Entry::condition_identity);
-                            primitive(i.op, &condition_args, scalar)
-                        }),
-                        ..entry(primitive(i.op, &args, scalar), true)
-                    })
                 }
                 Opcode::CountScalars => {
                     let arg = pop(&mut stack)?;
@@ -781,8 +783,8 @@ pub(super) fn lower_ops(
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
-                    if scope.timer_gate && op == Opcode::Not {
-                        if let Some(value) = args[0].literal_bool() {
+                    if op == Opcode::Not && args[0].pure_known() {
+                        if let Some(Value::Bool(value)) = args[0].value {
                             return Ok(known(Value::Bool(!value)));
                         }
                     }
