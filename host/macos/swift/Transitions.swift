@@ -168,7 +168,7 @@
       // A centre-relative pivot can stay zero across a resize. AppKit anchors at the corner.
       guard list, view.layer?.animation(forKey: "exact.transform") != nil else { return }
     }
-    if list {
+    if list, view.layer?.value(forKey: "exactList") != nil {
       view.layer?.setValue(listTarget(snapshot, id), forKey: "exactFunctions")
     }
     let placed = row.factors
@@ -314,7 +314,8 @@
         snapshot.node(id)?.generation == old.generation,
         let row: ExactSceneTransform = snapshot.row(id, .transform),
         row.transitions == old.row.transitions,
-        min(row.scale, row.scale_y) > 0, min(old.row.scale, old.row.scale_y) >= 0
+        macListTransitions && row.transitions & 256 != 0
+          || (min(row.scale, row.scale_y) > 0 && min(old.row.scale, old.row.scale_y) >= 0)
       else {
         Self.reset(view)
         if old.row.transitions & 2 != 0 { fadeShadows(nil) }

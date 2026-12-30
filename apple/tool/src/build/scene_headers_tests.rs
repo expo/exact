@@ -368,6 +368,16 @@ fn only_box_lists_extend_the_transform_row() {
         }
     };
     standalone(&animated, true, false);
+    let separate = contract::compile(
+        r#"component App:
+  view:
+    column:
+      box transform="skewX(5deg)"
+      text "Label" transition="transform 1s"
+"#,
+    )
+    .unwrap();
+    standalone(&separate, true, false);
     let error = host().emit(&animated).err().expect("no embedded player");
     assert!(error.to_string().contains("`transform`"), "{error}");
     for (style, uses) in [

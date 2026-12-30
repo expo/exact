@@ -695,6 +695,7 @@ extension SessionView {
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
+    syncMacListShadows(self, snapshot, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -1454,6 +1455,7 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 @inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func retirePhotoZoom(_: some NSView) {}
+@inline(__always) private func syncMacListShadows(_: some NSView, _: Snapshot, _: [UInt32]) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
 private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
 {}

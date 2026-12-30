@@ -52,9 +52,11 @@ pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
 }
 
 pub fn uses_list_transition(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| transition_properties(plan, &b) & LIST_TRANSITION != 0)
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform))
+            && node_bindings(plan, &node)
+                .any(|b| transition_properties(plan, &b) & LIST_TRANSITION != 0)
+    })
 }
 
 /// The flag of a property that a box can transition.

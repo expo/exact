@@ -40,7 +40,7 @@ fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
     fs::write(
         &host,
         concat!(
-            "import AppKit\n",
+            "import AppKit\nlet macListTransitions = false\n",
             include_str!("../../../host/macos/swift/ScaleFactors.swift"),
             include_str!("../../../host/macos/swift/BoxList.swift")
         ),

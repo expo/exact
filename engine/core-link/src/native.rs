@@ -1219,12 +1219,11 @@ pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android
 // A list owns the complete layer transform. A separate keyframe track cannot
 // scale or turn it about the same pivot, even when both use the same clock.
 fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
-    use exact_core_plan::presentation::{
-        may_have_gesture, transition_properties, uses_list_transition, LIST_TRANSITION,
-    };
+    use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
     use exact_motion::Property::{Rotate, Scale, Translate};
-    if !crate::plan_uses_box_lists(p) && !uses_list_transition(p) {
+    if !crate::plan_uses_box_lists(p) && !p.bindings.iter().any(|b| b.is_style(StyleId::Transition))
+    {
         return Ok(());
     }
     for node in p.nodes.iter() {

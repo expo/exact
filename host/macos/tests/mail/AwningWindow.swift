@@ -87,6 +87,13 @@ extension ExactMacAppDelegate {
       renderer.render()
       renderer.endFrame()
     }
+    for name in ["reflected", "hidden", "late"] {
+      layer(name).speed = 0
+      layer(name).timeOffset = 10
+    }
+    let shadow = appOuterShadowCarriers(host, id("moving")).first!.layer!
+    shadow.speed = 0
+    shadow.timeOffset = 10
     centre.speed = 0
     centre.timeOffset = 10
     moving.speed = 0
@@ -111,16 +118,36 @@ extension ExactMacAppDelegate {
     let start = transition().beginTime
     check("start", start, 10)
     moving.timeOffset = start + 0.15
+    shadow.timeOffset = moving.timeOffset
     let box = host.views[id("moving")]!
     box.frame.origin.x += 5
     window.layoutIfNeeded()
     check("destination after layout", moving.transform.m21, tan(.pi / 3) * 2)
     corner(0.5, 30, 1.5)
+    let padWidth = (shadow.bounds.width - moving.bounds.width) / 2
+    check("shadow at rest", shadow.transform.m21, moving.transform.m21)
+    if let track = shadow.animation(forKey: "exact.transform") as? CAKeyframeAnimation {
+      let samples = track.values!
+      let middle = (samples[samples.count / 2] as! NSValue).caTransform3DValue
+      check("shadow clock", track.beginTime, start)
+      check("shadow shear", middle.m21, tan(.pi / 6) * 1.5)
+      check("shadow pivot", middle.m41, -padWidth * middle.m21)
+      if track.delegate != nil { errors.append("shadow owns completion") }
+    } else {
+      errors.append("shadow stayed still")
+    }
+    if layer("reflected").animation(forKey: "exact.transform") == nil {
+      errors.append("reflected box stayed still")
+    }
     let forward = keyframeAnimations(moving)
     centre.timeOffset = start + 0.15
     present()
     precondition(host.performAccessiblePress(id("grow")))
     wait { centre.bounds.height == 80 }
+    if layer("late").animation(forKey: "exact.transform") == nil {
+      errors.append("no first transition after resize")
+    }
+    layer("hidden").timeOffset = start + 0.15
     let resized = centre.animation(forKey: "exact.transform") as! CAKeyframeAnimation
     check("clock after resize", resized.beginTime, start)
     let values = resized.values!
@@ -137,6 +164,14 @@ extension ExactMacAppDelegate {
     }
     precondition(host.performAccessiblePress(id("reset")))
     wait { moving.transform.m21 == 0 }
+    if let restored = layer("hidden").animation(forKey: "exact.transform") as? CAKeyframeAnimation {
+      check("clock after revealing", restored.beginTime, start)
+      let samples = restored.values!
+      let middle = (samples[samples.count / 2] as! NSValue).caTransform3DValue
+      check("shear after revealing", middle.m21, tan(.pi / 12))
+    } else {
+      errors.append("scale restored mid-transition but no clock")
+    }
     check("shortened reversal", transition().duration, 0.15)
     corner(0, 30, 1.5)
     corner(0.5, 15, 1.25)
@@ -145,9 +180,17 @@ extension ExactMacAppDelegate {
     }
     precondition(host.performAccessiblePress(id("instant")))
     wait { moving.transform.m21 != 0 }
-    if moving.animation(forKey: "exact.transform") != nil { errors.append("still motion") }
-    MacTransitions.reset(box)
-    if moving.value(forKey: "exactFunctions") != nil { errors.append("stale functions") }
+    if [moving, shadow].contains(where: { $0.animation(forKey: "exact.transform") != nil }) {
+      errors.append("still motion")
+    }
+    MacTransitions.reset(host.views[id("late")]!)
+    if layer("late").value(forKey: "exactFunctions") != nil { errors.append("stale functions") }
+    var saved = MacRetiredViews()
+    saved.save(box)
+    if saved.boxes.popLast() !== box { errors.append("box did not enter the pool") }
+    if moving.value(forKey: "exactList") != nil { errors.append("pooled observation") }
+    if moving.value(forKey: "exactFunctions") != nil { errors.append("pooled functions") }
+    if !CATransform3DIsIdentity(moving.transform) { errors.append("pooled transform") }
     _ = placeMacView(pad, pad.frame, id("resize"), host.snapshot!)
     precondition(CATransform3DIsIdentity(pad.layer!.transform))
     if !errors.isEmpty { fatalError(errors.joined(separator: "\n")) }
