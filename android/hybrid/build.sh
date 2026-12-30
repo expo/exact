@@ -825,7 +825,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
-    "$has_uniform:uniform:Java_exact_android_UniformScenes_join; exact_uniform_font;" \
+    "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \

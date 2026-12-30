@@ -215,6 +215,11 @@ impl Face {
         FILES.iter().position(draws).expect("a weight up to 900")
     }
 
+    /// The bytes of that file.
+    pub fn bytes(self) -> &'static [u8] {
+        bundled_bytes(self.file())
+    }
+
     /// The point of the font's design space for text of `size` CSS pixels. The optical size is
     /// the font size, as `font-optical-sizing: auto` has it (CSS Fonts 4 §8.1).
     fn location(self, font: &FontRef, size: f32) -> Location {
