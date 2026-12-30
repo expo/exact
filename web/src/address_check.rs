@@ -3,7 +3,7 @@ use crate::{diagnostic, plan::Plan, projection::props, provenance, visit_writes}
 use exact_data_seam::fetch_template::{self, Part};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::PropId;
-use exact_plan::{Stdlib, StrId};
+use exact_plan::{Stdlib, StrId, LOAD_MODEL_SEND, SHARE_SEND};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -47,8 +47,9 @@ pub(crate) const PROPERTIES: [PropId; 9] = [
 ];
 
 pub(crate) fn url_arguments(plan: &Plan) -> Result<BTreeMap<StrId, Vec<usize>>, String> {
-    let shares = (plan.sources.iter()).filter(|s| plan.str(s.name) == exact_plan::SHARE_SEND);
-    let mut arguments: BTreeMap<_, _> = shares.map(|s| (s.name, vec![2])).collect();
+    let names = plan.sources.iter().map(|s| s.name);
+    let own = names.filter(|name| matches!(plan.str(*name), SHARE_SEND | LOAD_MODEL_SEND));
+    let mut arguments: BTreeMap<_, _> = own.map(|name| (name, vec![2])).collect();
     for fetch in &plan.fetches {
         let source = plan.source(fetch.source).name;
         let params: BTreeMap<_, _> = plan
@@ -171,11 +172,10 @@ impl Sink {
                 let action = plan.str(plan.actions[action].name);
                 let name = plan.str(plan.mutations[mutation].name);
                 let sink = match plan.str(source) {
-                    exact_plan::SHARE_SEND => {
-                        format!("the URL passed to `share` in action `{action}`")
-                    }
+                    SHARE_SEND => format!("the URL passed to `share` in action `{action}`"),
                     source => format!(
-                        "the request URL of mutation `{name}` from `{source}` in action `{action}`"
+                        "the request URL of mutation `{name}` from `{}` in action `{action}`",
+                        source.trim_start_matches('@')
                     ),
                 };
                 (sink, declared(name).or_else(|| declared(action)))

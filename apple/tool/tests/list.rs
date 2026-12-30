@@ -309,6 +309,16 @@ fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_row_that_unfolds_near_the_top_stays_there() -> Result<()> {
+    let app = "unfolded-row";
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let path = root().join("host/macos/tests/mail/unfolded-row.contract");
+    let source = include_str!("list/Unfolded.swift");
+    observe_fixture(&device, app, "testUnfolded", source, &path)
+}
+
+#[test]
 #[ignore = "drives the linked release app on an owned iPad simulator"]
 fn readable_rows_keep_their_text_to_the_guide_and_their_width_to_the_list() -> Result<()> {
     let (app, name) = ("readable", format!("li-readable-{}", std::process::id()));

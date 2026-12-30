@@ -282,14 +282,15 @@ impl $($generic)* Solids<$mode> {
                  give unit normals"
             );
         }
-        let (indices, vertices) = self.shapes.iter().fold((0, 0), |(i, v), (shape, _)| {
-            (i + shape.indices.len(), v + shape.vertices.len())
+        let (first_index, base_vertex) = self.shapes.last().map_or((0, 0), |(last, held)| {
+            (held.first_index + held.count, held.base_vertex + last.vertices.len() as i32)
         });
         let held = Held {
-            first_index: indices as u32,
+            replacement: None,
+            first_index,
             reversed: 0,
             count: shape.indices.len() as u32,
-            base_vertex: vertices as i32,
+            base_vertex,
             bounds: shape.bounds(),
         };
         self.shapes.push((shape, held));

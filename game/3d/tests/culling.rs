@@ -372,3 +372,91 @@ fn two_visible_panes_report_the_draws_in_the_linear_pass() {
         }
     }
 }
+
+#[test]
+fn streamed_shapes_refit_stationary_records_and_restore_omitted_slots() {
+    use exact_game_3d::{PreparedShapes, Shape, ShapeId};
+    use exact_game_core::{math::Vec3, Settings};
+    use exact_game_render_core::*;
+
+    struct Stream(Solids, std::vec::IntoIter<PreparedShapes>);
+    impl Producer for Stream {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            self.0.register(r);
+        }
+        fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+            if changes
+                .of::<exact_game_3d::Lamp>()
+                .any(|(_, l)| l.is_some())
+            {
+                self.0.replace_shapes(out, self.1.next().unwrap());
+            }
+            self.0.sync(changes, out);
+        }
+        fn frame(&mut self, at: &FrameAt, out: &mut FrameData<'_>) {
+            self.0.frame(at, out);
+        }
+        fn fit(&mut self, at: &FrameAt, out: &mut Fitted<'_>) {
+            self.0.fit(at, out);
+        }
+        fn draw(&self, role: Role, pass: &mut Pass<'_>) {
+            self.0.draw(role, pass);
+        }
+        fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
+            self.0.report(view, out);
+        }
+    }
+
+    let groups = std::thread::spawn(|| {
+        let cube = |x| {
+            let mut shape = Shape::cuboid(Vec3::splat(0.5));
+            for v in &mut shape.vertices {
+                v.position.x += x;
+            }
+            PreparedShapes::new(vec![(ShapeId(0), shape)])
+        };
+        vec![
+            cube(0.),
+            cube(500.),
+            cube(0.),
+            cube(500.),
+            PreparedShapes::new(vec![(ShapeId(1), Shape::cuboid(Vec3::splat(0.25)))]),
+            PreparedShapes::new(vec![]),
+        ]
+    })
+    .join()
+    .unwrap();
+    let mut solids = room::solids();
+    solids.cull();
+    solids.stream_shapes();
+    let args = room::Args {
+        instances: 0,
+        lamps: 0,
+        ..Default::default()
+    };
+    let (mut sim, mut view, mut r) = room::prepare(args, Stream(solids, groups.into_iter()));
+    let mut frames = vec![room::draw(&sim, &view, &mut r, 1., true)];
+    for (i, expected) in [36, 0, 36, 0, 6, 6].into_iter().enumerate() {
+        sim.edit(|w| {
+            let mut a = w.resource_mut::<room::Args>();
+            a.lamps = 1;
+            a.intensity = 1. + i as f32;
+        });
+        r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+        let frame = room::draw(&sim, &view, &mut r, 1., false);
+        let count: u32 = frame
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::DrawIndexed(indices, _, _) => Some(indices.end - indices.start),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(count, expected, "swap {i}");
+        frames.push(frame);
+    }
+    if let Some(mut gpu) = device::device() {
+        let pixels = device::draw(&mut gpu, &frames);
+        assert_ne!(pixels[1], pixels[2]);
+    }
+}
