@@ -2,6 +2,7 @@
 //! identically, or be refused identically, on both paths (LLP 1191 S4a). Their `test`
 //! blocks are replayed step by step.
 
+use crate::folder::Folder;
 #[path = "injects.rs"]
 mod injects;
 
@@ -455,6 +456,8 @@ mod checks {
       Detail(label="second", hide=false)
       Summary(id="short", hide=true)
       Summary(id="long", hide=false)
+      Counted(id="one", count=1)
+      Counted(id="two", count=2)
 component Detail(label: string, hide: bool):
   view:
     row aria-hidden=hide:
@@ -464,6 +467,11 @@ component Summary(id: string, hide: bool):
     column a11y-merge=true testId=id:
       text "shown"
       text "optional" aria-hidden=hide
+component Counted(id: string, count: number):
+  view:
+    column a11y-merge=true testId=id:
+      text "shown"
+      text "optional" aria-hidden=(count > 1)
 "#,
         );
         for plan in [&inline, &compiled] {
@@ -472,6 +480,8 @@ component Summary(id: string, hide: bool):
                 ("summary", "shown"),
                 ("short", "shown"),
                 ("long", "shown, optional"),
+                ("one", "shown, optional"),
+                ("two", "shown"),
             ] {
                 let view = find_by_test_id(&runner, id).unwrap();
                 let node = runner.kernel().node(view).unwrap();
@@ -482,7 +492,11 @@ component Summary(id: string, hide: bool):
                 );
             }
         }
-        assert_eq!(compiled.component_uses.len(), 2, "the two unmerged details");
+        assert_eq!(
+            compiled.component_uses.len(),
+            4,
+            "the two unmerged details and the two counted labels"
+        );
     }
 
     #[test]
@@ -632,7 +646,16 @@ component Editor(key: string, submit: action()):
     button "Save" testId=key press=save aria-pressed=opened
 "#;
         let (compiled, inline) = accepted(source);
-        assert_eq!(compiled.component_defs.len(), 1, "the badges share a body");
+        let defs: Vec<_> = compiled
+            .component_defs
+            .iter()
+            .map(|d| compiled.str(d.name))
+            .collect();
+        assert_eq!(
+            defs,
+            ["Badge", "Editor"],
+            "Badge and Editor each share a body"
+        );
         for plan in [compiled, inline] {
             let mut runner = boot(plan.redecode().unwrap()).unwrap();
             for (id, expected) in [
@@ -661,8 +684,7 @@ component Editor(key: string, submit: action()):
     fn a_queued_choice_compiles_under_its_own_declaration() {
         // The root's class choice is queued, then a body is lowered, then the choices
         // compile: each must see its own declaration's slots and props.
-        let dir = std::env::temp_dir().join(format!("compiled-choice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new();
         let path = dir.join("app.contract");
         let src = program("class-choice-beside-compiled-uses");
         std::fs::write(&path, src.split("\ntest ").next().unwrap()).unwrap();
@@ -672,7 +694,6 @@ component Editor(key: string, submit: action()):
         assert!(map.is_some());
         let (compiled, inline) = accepted(src);
         assert!(!compiled.component_defs.is_empty() && inline.component_defs.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -701,11 +722,27 @@ component Editor(key: string, submit: action()):
         assert_eq!(plan.component_defs.len(), 1);
         assert_eq!(targets(&plan), ["Badge", "Badge"]);
 
-        for parent in ["column a11y-merge=true", "button"] {
-            let mixed = src.replace("column popover=\"manual\"", parent);
-            let plan = contract::compile_at_tier(&mixed, contract::ComponentTier::Frames).unwrap();
-            assert!(plan.component_uses.is_empty(), "{parent}");
-        }
+        // `a11y-merge=true` conflicts with plain `Badge` at the same `(span, popover_child)`
+        // key and keeps all uses inline.
+        let merged = src.replace("column popover=\"manual\"", "column a11y-merge=true");
+        let merged_plan =
+            contract::compile_at_tier(&merged, contract::ComponentTier::Frames).unwrap();
+        assert!(
+            merged_plan.component_uses.is_empty(),
+            "column a11y-merge=true"
+        );
+
+        // Under a native `button`, exact interned call-chain filtering (`CallChainInterner`)
+        // keeps only the tainted `Pair` uses inside `button` inline while still sharing
+        // the 2 clean `Badge` uses outside `button`, with exact runtime parity.
+        let under_button = src.replace("column popover=\"manual\"", "button");
+        let btn_plan =
+            contract::compile_at_tier(&under_button, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(targets(&btn_plan), ["Badge", "Badge"], "button");
+        let btn_inline = contract::compile_inline(&under_button).unwrap();
+        let tests = contract_syntax::parse(&under_button).unwrap().tests;
+        let outcomes = (Outcome::Accepted(btn_plan), Outcome::Accepted(btn_inline));
+        compare("one-use under button", outcomes, &tests).unwrap();
     }
 
     #[test]
@@ -1145,20 +1182,12 @@ component Badge
 
 #[test]
 fn shared_admission_checks_the_weights_available_in_bundled_faces() {
-    struct Fixture(std::path::PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let path = std::env::temp_dir().join(format!("exact-font-admission-{}", std::process::id()));
-    std::fs::create_dir(&path).unwrap();
-    let dir = Fixture(path);
-    let entry = dir.0.join("app.contract");
-    std::fs::create_dir(dir.0.join("assets")).unwrap();
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::create_dir(dir.join("assets")).unwrap();
     std::fs::copy(
         super::repo_root().join("layout/corpus/data/flow-square.ttf"),
-        dir.0.join("assets/fixture.ttf"),
+        dir.join("assets/fixture.ttf"),
     )
     .unwrap();
     std::fs::write(
@@ -1222,7 +1251,7 @@ component Badge
         source.replace("font-family=\"Bundled\"", "font-family=\"appFace\""),
     )
     .unwrap();
-    let design = dir.0.join("app.forma");
+    let design = dir.join("app.forma");
     std::fs::write(&design, "forma app\n\ntheme\n  appFace: family = serif\n").unwrap();
     let (super::Outcome::Accepted(shared), super::Outcome::Accepted(inline)) =
         super::compile_both_path(&entry).unwrap()
@@ -1251,17 +1280,9 @@ component Badge
 
 #[test]
 fn widget_paragraph_check_omits_callers_for_repeated_uses() {
-    struct Fixture(std::path::PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let path = std::env::temp_dir().join(format!("exact-widget-callers-{}", std::process::id()));
-    std::fs::create_dir(&path).unwrap();
-    let app = Fixture(path);
+    let app = Folder::new();
     for count in [50, 400] {
-        let entry = app.0.join("app.contract");
+        let entry = app.join("app.contract");
         let mut source = String::from(
             r#"type Props = {
   label: string,
@@ -1281,15 +1302,15 @@ component Widget:
         }
         source += "component Badge\n  props\n    id: string\n    label: string\n  view\n    text label testId=id\n";
         std::fs::write(&entry, source).unwrap();
-        std::fs::write(app.0.join("app.json"),
+        std::fs::write(app.join("app.json"),
             r#"{"app":{"id":"example.widget","name":"Badges"},"widgets":[{"kind":"badges","title":"Badges","description":"Badges","component":"Widget","props":"Props","refresh":"read","families":["systemSmall"],"preview":{"label":"Badge"}}]}"#
         ).unwrap();
         let start = std::time::Instant::now();
         let (plan, _) = contract::compile_path_for_verification(&entry).unwrap();
-        let manifest = contract::Manifest::read(&app.0).unwrap();
-        let released = contract::snapshot::compile_entries(&app.0, &manifest).unwrap();
+        let manifest = contract::Manifest::read(&app).unwrap();
+        let released = contract::snapshot::compile_entries(&app, &manifest).unwrap();
         assert_eq!(released["badges"].plan.component_uses.len(), count);
-        let report = contract::check_app_termination(&plan, &app.0, None);
+        let report = contract::check_app_termination(&plan, &app, None);
         assert!(report.refused.is_empty(), "{:?}", report.refused);
         assert!(report
             .entries

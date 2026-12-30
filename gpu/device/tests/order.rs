@@ -3,9 +3,9 @@
 //! the other (`support`) cannot see two checks of an arm exchanged. Each order is held here
 //! by the refusal's whole text and its command: a frame with every fault of its command,
 //! then the same frame with the first fault repaired, and so on to the frame accepted.
+use crate::support;
 use Command::*;
 use exact_gpu_device::*;
-mod support;
 use support::validate;
 
 fn at<K>(index: u32) -> Handle<K> {

@@ -373,6 +373,15 @@ fn lower_for_port_tier(
             next = inline;
             continue;
         }
+        // Dropping an arm can make a shared component expand once per call.
+        // Compare bytes only if those copies add nodes. A region can cost more than a node.
+        let (before, after) = (&full.output.0, &lowered.output.0);
+        if after.component_uses.len() < before.component_uses.len()
+            && after.nodes.len() > before.nodes.len()
+            && after.encode().len() > before.encode().len()
+        {
+            return Ok(full.output);
+        }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
         }
@@ -522,7 +531,13 @@ fn lower_expanded<'a>(
     }
     // Collection origins keep both arms.
     let ordinary = origin.is_none();
-    let excluded = full_ex.folded_arms || full_ex.decided_arms;
+    // Removing a call or changing who owns a declaration can make separate copies cheaper.
+    let excluded = full_ex.folded_arms
+        || full_ex.excluded_calls
+        || full_ex.decided_arms
+            && selective
+                .as_ref()
+                .is_none_or(|p| p.has_constant_condition());
     let reusable = !full_ex.too_large && full_ex.decided_arms && full_ex.owning_arms;
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =
@@ -616,8 +631,7 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
-    let (mut unnamed, described) =
-        warnings::refusals_view(checked.file, full_ex, cx.shortcut_platform);
+    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG
             || result.is_ok() && !cx.titled_alerts.contains(&error.span)
@@ -661,7 +675,7 @@ fn lower_expanded<'a>(
     }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
-        sites.connect_saved_focus(&plan);
+        sites.connect_saved_events(&plan);
     }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
@@ -674,6 +688,7 @@ fn lower_expanded<'a>(
     if let Some(sites) = &mut sites {
         crate::action_bodies::event_readers(&mut plan, sites);
     }
+    crate::sites::compact_strings(&mut plan, sites.as_mut());
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
         let tier = if used_fallback && selective.is_none() {
@@ -850,4 +865,39 @@ pub(super) fn lower_origin(
     )?;
     let (plan, bytes) = origin.encode(plan)?;
     Ok((LoweredPlan::Collection(plan, bytes), sites))
+}
+
+#[test]
+fn pruning_keeps_a_shared_body_when_its_copies_are_larger() {
+    for calls in [1, 3, 32] {
+        let tiles = "      Tile(visible=true, forecast=false)\n".repeat(calls);
+        let source = format!(
+            r#"component App
+  view
+    column
+{tiles}component Tile(visible: bool, forecast: bool)
+  state pending = true
+  view
+    column
+      if visible && forecast:
+        Forecast()
+      else:
+        text "Today"
+component Forecast
+  state width = 12
+  view
+    column width=width
+      text "Later"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let plan = lower_at_tier(&checked, &analysis, None, ComponentTier::Frames).unwrap();
+        assert_eq!(plan.strings.iter().any(|s| s == "Later"), calls == 32);
+        assert_eq!(
+            plan.nodes.len(),
+            if calls == 32 { 5 } else { 2 * calls + 1 }
+        );
+    }
 }

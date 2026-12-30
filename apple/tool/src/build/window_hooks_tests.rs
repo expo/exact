@@ -74,29 +74,50 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
 }
 
 #[test]
-fn only_a_button_with_the_undo_chord_links_an_undo_manager() {
+fn find_and_undo_buttons_link_only_their_own_menu_actions() {
     let links = |keys: &str, reloadable| {
         let plan = contract::compile(&format!(
-            "component App:\n  state keys = \"\"\n  action undo:\n    keys = \"\"\n  view:\n    button \"Undo\" {keys} press=undo\n"
+            "component App:\n  state keys = \"\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Action\" {keys} press=press\n"
         ))
         .unwrap();
         let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.configure_window_hosts(&plan, true, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains("class UndoButtons: UndoManager")
+        let find = source.contains("override func find(");
+        let undo = source.contains("class UndoButtons: UndoManager");
+        assert_eq!(
+            source.matches("override func canPerformAction(").count(),
+            usize::from(find || undo),
+            "{keys}"
+        );
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            find || undo
+        );
+        (find, undo)
     };
-    for (keys, linked) in [
-        ("", false),
-        (r#"aria-keyshortcuts="Meta+s""#, false),
-        (r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#, false),
-        (r#"aria-keyshortcuts="Control+z Meta+z""#, true),
-        (r#"aria-keyshortcuts="Meta+Shift+Z""#, true),
-        ("aria-keyshortcuts=keys", true),
+    for (keys, find, undo) in [
+        ("", false, false),
+        (r#"aria-keyshortcuts="Meta+s""#, false, false),
+        (
+            r#"aria-keyshortcuts="Control+f Meta+Shift+f""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+f Meta+F""#, true, false),
+        (
+            r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, false, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, false, true),
+        ("aria-keyshortcuts=keys", true, true),
     ] {
-        assert_eq!(links(keys, false), linked, "{keys}");
+        assert_eq!(links(keys, false), (find, undo), "{keys}");
     }
-    assert!(links("", true));
+    assert_eq!(links("", true), (true, true));
 }
 
 #[test]
@@ -1047,6 +1068,7 @@ component Home:
             text "First""#;
     for (beside, below) in [
         ("outlet", false),
+        ("head title=\"Library\"\n      outlet", false),
         ("Banner()\n      outlet", true),
         ("if news:\n        Banner()\n      outlet", true),
         ("outlet\n      Banner()", true),
@@ -1199,20 +1221,29 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
 fn shared_labels_need_both_a_name_and_a_layout_transition() {
     for name in ["", r#"sharedElement="label""#] {
         for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
-            let plan = contract::compile(&format!(
-                "component Search:\n  view:\n    text \"Find\" {name} {timing}\n"
-            ))
-            .unwrap();
-            let mut hooks = super::super::SwiftHooks {
-                uses_transform: crate::selection::uses_box_transforms(&plan),
-                ..Default::default()
-            };
-            let mut sources = Vec::new();
-            attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
-                !name.is_empty() && !timing.is_empty()
-            );
+            for (element, images) in [
+                (r#"text "Find""#, false),
+                (r#"image "assets/photo.png" alt="Photo""#, true),
+            ] {
+                let plan = contract::compile(&format!(
+                    "component Search:\n  view:\n    {element} {name} {timing}\n"
+                ))
+                .unwrap();
+                let mut hooks = super::super::SwiftHooks {
+                    uses_transform: crate::selection::uses_box_transforms(&plan),
+                    ..Default::default()
+                };
+                let mut sources = Vec::new();
+                attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                    !name.is_empty() && !timing.is_empty()
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedPictures.swift")),
+                    images && !name.is_empty() && !timing.is_empty()
+                );
+            }
         }
     }
 }
@@ -1246,9 +1277,12 @@ fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
 #[test]
 fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
     let source = include_str!("../../../development/Listener.swift");
+    let location = &source[source.find("  var interactiveLocation:").unwrap()
+        ..source.find("  func openInteractive(").unwrap()];
     let method = &source
         [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
-    let probe = include_str!("../../tests/EditReply.swift").replace("// receiveEdit", method);
+    let probe = include_str!("../../tests/EditReply.swift")
+        .replace("// receiveEdit", &format!("{location}{method}"));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.swift");
     std::fs::write(&file, probe).unwrap();
@@ -1302,3 +1336,107 @@ fn only_a_restorable_window_with_a_lookup_links_the_interval() {
         }
     }
 }
+
+#[test]
+fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
+    let app = include_str!("../../tests/navigation/route_motion.contract");
+    let plain = include_str!("../../tests/navigation/page_ground.contract");
+    use crate::build::{
+        core_archive,
+        core_product::{Own, Selected},
+        prebuilt::{registry, Recipe, ResidentKind},
+        session_archive::SessionArchive,
+        BuildAction,
+    };
+    let flag = "exact_route_motion";
+    let (_, resident_router) = registry(true, true, &[]).unwrap();
+    for (source, blocks) in [(plain, false), (app, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            core_archive::plan_cfgs(&own.config).any(|arg| arg.contains(flag)),
+            blocks
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|arg| arg.contains(flag)), blocks);
+        for (resident, dynamic, canvas) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+            (false, false, true),
+        ] {
+            let mut hooks = crate::build::swift_link::select_opt_in_hosts(
+                &plan,
+                std::path::Path::new(""),
+                canvas,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            if canvas {
+                assert!(!hooks.motion);
+            }
+            if canvas && !resident {
+                let host = crate::build::canvas::Host::Standalone {
+                    declares_activities: false,
+                    ibex_carrier: false,
+                    app_http: false,
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
+                };
+                let config = crate::build::canvas::Configuration::for_host(&plan, host);
+                assert!(!config.rust_flags(host, false).contains(flag));
+            }
+            let router = if resident {
+                resident_router
+            } else {
+                plan.router.is_some()
+            };
+            hooks.configure_window_hosts(&plan, router || dynamic, false, false, false, dynamic);
+            let (mut header, mut swift) = (String::new(), String::new());
+            hooks.emit_field_strings(false, &mut header, &mut swift);
+            emit_owner_hooks(&mut swift, &hooks);
+            let enabled = if resident {
+                let kind = if canvas {
+                    ResidentKind::Canvas
+                } else {
+                    ResidentKind::Core
+                };
+                Recipe::new(kind).rust_flags(false, None).contains(flag)
+            } else {
+                !canvas && (dynamic || blocks)
+            };
+            assert_eq!(swift.contains("class RouteAnimator"), enabled);
+            assert_eq!(header.contains("exact_snapshot_route_motion"), enabled);
+        }
+    }
+}
+
+#[test]
+fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
+    let plan =
+        contract::compile(include_str!("../../tests/navigation/route_motion.contract")).unwrap();
+    let error = crate::build::native_session::Host::default()
+        .navigation()
+        .emit(&plan)
+        .err()
+        .unwrap()
+        .to_string();
+    for part in [
+        "::view-transition-new",
+        "::view-transition-old",
+        "standalone",
+    ] {
+        assert!(error.contains(part), "{error}");
+    }
+}
+
+#[path = "window_record_tests.rs"]
+mod records;

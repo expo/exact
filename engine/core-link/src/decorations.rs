@@ -1,14 +1,40 @@
-//! Compile the scoped declarations once. The editor never parses CSS.
+//! Compile the scoped declarations once. The host never parses CSS.
 use super::style;
 use exact_core_plan::{handles, node_bindings, AdmissionHost, BindingKey};
-use exact_kernel_style::{style::theme, ColorValue, PropId, StyleId, StyleProps, StyleTable};
-use exact_plan::{EventKind, Plan};
+use exact_kernel_style::{
+    style::theme, ColorValue, NodeType, PropId, StyleId, StyleProps, StyleTable,
+};
+use exact_plan::{EventKind, NodesRow, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
-/// Report field errors even when shared admission prevents link generation.
+/// Report decoration errors even when shared admission prevents link generation.
 pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String> {
     if exact_core_plan::field_decorations(plan) {
         field(plan, host)?;
+    }
+    Ok(())
+}
+
+/// Report what is wrong with the `decorations` of one node and the styles that it can name.
+pub fn check_node_decorations(
+    plan: &Plan,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> Result<(), String> {
+    let Some(table) = table(plan, node, host)? else {
+        return Ok(());
+    };
+    let _profiles = style::bind_profiles(plan);
+    let _theme = style::theme_batch::bind(plan);
+    rows(plan, table, &mut String::new())
+}
+
+/// Write what each style of a table paints.
+fn rows(plan: &Plan, table: &str, rows: &mut String) -> Result<(), String> {
+    let styles = decode(plan, "decoration", table)?;
+    for name in styles.names() {
+        let paint = paint(plan, name, styles.get(name).unwrap())?;
+        writeln!(rows, "({table:?}, {name:?}) => Some({paint:?}),").unwrap();
     }
     Ok(())
 }
@@ -49,17 +75,16 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
 fn paint(plan: &Plan, name: &str, style: &StyleProps) -> Result<[u32; 5], String> {
     let owner = format!("decoration {name}");
     if style.text_shadow.shadow().is_some() {
-        return Err(format!("A native field cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
-    }
-    for (id, font) in [
-        (StyleId::FontStyle, "font-style"),
-        (StyleId::FontWeight, "font-weight"),
-    ] {
-        if style.mask.has(id) {
-            return Err(format!("A native field cannot draw the `{font}` of its `decorations`. Remove it from `decoration {name}` to keep the colours."));
-        }
+        return Err(format!("A native app cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
     }
     let mut paint = [0u32; 5];
+    // FieldSpan flags above the paint byte. Zero leaves that trait inherited.
+    if style.mask.has(StyleId::FontStyle) {
+        paint[0] |= (1 + style.font_style as u32) << 8;
+    }
+    if style.mask.has(StyleId::FontWeight) {
+        paint[0] |= u32::from(style.font_weight) << 10;
+    }
     let foreground = style.mask.has(StyleId::TextColor);
     if foreground {
         paint[0] |= 1;
@@ -87,7 +112,8 @@ fn paint(plan: &Plan, name: &str, style: &StyleProps) -> Result<[u32; 5], String
     all(
         any(not(exact_core_product), exact_core_dynamic),
         exact_field_decorations
-    )
+    ),
+    feature = "field-decorations"
 ))]
 pub(super) fn opened(plan: &Plan, table: &str, name: &str) -> Option<[u32; 5]> {
     let _profiles = style::bind_profiles(plan);
@@ -117,41 +143,75 @@ pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable,
     styles.map_err(|e| format!("{kind}s: {e}"))
 }
 
+/// The styles that the ranges of a node name. `None` when it has no ranges.
+fn table<'a>(
+    plan: &'a Plan,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> Result<Option<&'a str>, String> {
+    let prop = |id| node_bindings(plan, node).find(|b| b.is_prop(id));
+    if prop(PropId::Decorations).is_none() {
+        return Ok(None);
+    }
+    if node.node_type == NodeType::Text as u8 {
+        let fields_only = match host {
+            AdmissionHost::AndroidCanvas => Some("Android"),
+            AdmissionHost::Gtk => Some("Linux"),
+            _ => None,
+        };
+        if let Some(name) = fields_only {
+            return Err(format!("{name} draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web."));
+        }
+        if node_bindings(plan, node).any(|b| {
+            b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")
+        }) {
+            return Err(
+                "Vertical text cannot draw `decorations`. Remove `writing-mode` or `decorations`."
+                    .into(),
+            );
+        }
+    } else if prop(PropId::Value).is_none() || !handles(plan, node, EventKind::Input) {
+        return Err("Use `decorations` on a field with `value` and an `input` handler.".into());
+    }
+    prop(PropId::DecorationStyles)
+        .and_then(|b| b.direct_text(plan))
+        .map(Some)
+        .ok_or("Recompile the app to include its decorations table.".into())
+}
+
 /// The link's `decoration` field.
 pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> {
     if !matches!(
         host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+        AdmissionHost::UIKit
+            | AdmissionHost::AppKit
+            | AdmissionHost::AndroidCanvas
+            | AdmissionHost::Gtk
     ) {
-        return Err("Omit `decorations` on this host or build for iOS, macOS or Android.".into());
+        return Err(
+            "Omit `decorations` on this host or build for iOS, macOS, Android or Linux.".into(),
+        );
     }
     let mut tables = BTreeSet::new();
+    let mut labels = false;
     for node in plan.nodes.iter() {
-        let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
-        if prop(PropId::Decorations).is_none() {
+        let Some(table) = table(plan, &node, host)? else {
             continue;
-        }
-        if prop(PropId::Value).is_none() || !handles(plan, &node, EventKind::Input) {
-            return Err("Use `decorations` on a field with `value` and an `input` handler.".into());
-        }
-        tables.insert(
-            prop(PropId::DecorationStyles)
-                .and_then(|b| b.direct_text(plan))
-                .ok_or("Recompile the field to include its decorations table.")?,
-        );
+        };
+        labels |= node.node_type == NodeType::Text as u8;
+        tables.insert(table);
+    }
+    if labels && crate::plan_needs_tier2_text(plan) {
+        return Err("Tier-2 text cannot draw `decorations`. Remove them from `text` or omit the styles that need Tier-2 text.".into());
     }
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
-    let mut rows = String::new();
+    let mut arms = String::new();
     for table in tables {
-        let styles = decode(plan, "decoration", table)?;
-        for name in styles.names() {
-            let paint = paint(plan, name, styles.get(name).unwrap())?;
-            writeln!(rows, "({table:?}, {name:?}) => Some({paint:?}),").unwrap();
-        }
+        rows(plan, table, &mut arms)?;
     }
     Ok(format!(
-        "decoration: |_, table, name| match (table, name) {{ {rows} _ => None }}, "
+        "decoration: |_, table, name| match (table, name) {{ {arms} _ => None }}, "
     ))
 }
 
@@ -193,8 +253,12 @@ component App:
     }
 
     #[test]
-    fn a_native_field_names_the_font_that_it_cannot_draw() {
-        for font in [r#"font-style="italic""#, "font-weight=700"] {
+    fn native_textareas_compile_font_traits_into_the_existing_flags() {
+        for (font, bits) in [
+            (r#"font-style="italic""#, 512),
+            ("font-weight=700", 700 << 10),
+            (r#"font-style="normal""#, 256),
+        ] {
             let source = format!(
                 r##"decoration comment color="#15803d" {font}
 component App:
@@ -206,10 +270,13 @@ component App:
 "##
             );
             let plan = contract::compile(&source).unwrap();
-            let name = font.split('=').next().unwrap();
-            for host in [AdmissionHost::AndroidCanvas, AdmissionHost::UIKit] {
-                let error = check_decorations(&plan, host).unwrap_err();
-                assert!(error.contains(&format!("`{name}`")), "{error}");
+            for host in [
+                AdmissionHost::AndroidCanvas,
+                AdmissionHost::UIKit,
+                AdmissionHost::AppKit,
+            ] {
+                let rows = field(&plan, host).unwrap();
+                assert!(rows.contains(&format!("Some([{},", bits | 1)), "{rows}");
             }
         }
     }

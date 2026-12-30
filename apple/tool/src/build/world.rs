@@ -105,6 +105,20 @@ fn contact_header() -> &'static str {
     include_str!("../../../world/include/exact_world_contacts.h")
 }
 
+// Games choose bindings at run time, including when restoring a save.
+// A drawer, including a generated shader canvas, has no bindings.
+fn has_game(worlds: &BTreeMap<String, String>) -> bool {
+    worlds.values().any(|row| surface::drawer(row).is_none())
+}
+
+pub(super) fn motion_stub(worlds: &BTreeMap<String, String>) -> &'static str {
+    if worlds.is_empty() || has_game(worlds) {
+        ""
+    } else {
+        "struct WorldMotion { func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {} }\n"
+    }
+}
+
 pub(super) fn attach(
     root: &Path,
     worlds: &BTreeMap<String, String>,
@@ -125,11 +139,14 @@ pub(super) fn attach(
     if surface::has_drawer(worlds) {
         *bridge += surface::header();
         if !captured {
-            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
+            *bridge += &surface::surface_args_header("exact_session_");
         }
         for name in ["SurfaceView", "TouchInput", "TouchReader"] {
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
         }
+    }
+    if has_game(worlds) {
+        sources.push(root.join("apple/world/swift/WorldShake.swift"));
     }
     for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
         sources.push(root.join(format!("apple/world/swift/{name}.swift")));
@@ -154,8 +171,11 @@ pub(super) fn prepare(
     build_archive_with_options(&root(), app, worlds, target, out, options).map(Some)
 }
 
-pub(super) fn link(archive: &Path, args: &mut Vec<String>) {
+pub(super) fn link(archive: &Path, worlds: &BTreeMap<String, String>, args: &mut Vec<String>) {
     args.push(archive.display().to_string());
+    if has_game(worlds) {
+        args.extend(swift_args("-framework", ["CoreMotion"]));
+    }
     args.extend(swift_args(
         "-framework",
         [
@@ -182,6 +202,13 @@ fn canvases(plan: &exact_plan::Plan) -> impl Iterator<Item = (usize, Option<&str
 pub(super) fn canvas_digest(plan: &exact_plan::Plan) -> Option<String> {
     let rows: Vec<_> = canvases(plan).collect();
     (!rows.is_empty()).then(|| delivery::digest(format!("{rows:?}")))
+}
+
+/// The world of a `canvas` that names none, on iOS and macOS: the first name in alphabetical
+/// order. A shader's row belongs to the canvas that names the shader.
+pub fn default_world(rows: &BTreeMap<String, String>) -> Option<&str> {
+    let mut names = rows.keys().map(String::as_str);
+    names.find(|name| !name.starts_with(exact_shader_build::SHADER))
 }
 
 /// An app with worlds lists this name, which begins with `prefix`. An update cannot change which
@@ -212,7 +239,10 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     if selection.surfaces {
         out.push_str(&surface::swift_hooks(
             world_type,
+            selection.shaders,
             selection.surface_events,
+            selection.surface_colours,
+            selection.colour_scopes,
             "acknowledgement == nil && !publication.unapplied && !applyingRevision",
             r#"
     guard let target = snapshot?.nativeTarget(id) else { return }
@@ -222,8 +252,13 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     }
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
+    let surface = if selection.surface_editor {
+        "WritingSurface"
+    } else {
+        "SurfaceView"
+    };
     let drawn = format!(
-        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? {surface}.self : {world_type}"
     );
     let canvas_type = if selection.surfaces {
         &drawn
@@ -488,7 +523,8 @@ pub(super) fn table_crate(
     worlds: &BTreeMap<String, String>,
     out: &Path,
 ) -> Result<PathBuf> {
-    table_crate_with_dirs(root, app_dir, worlds, out).map(|(manifest, _)| manifest)
+    table_crate_with_dirs(root, app_dir, worlds, &Default::default(), out)
+        .map(|(manifest, _)| manifest)
 }
 
 /// The crates that an app's rows name, for the manifest of a generated crate that links them.
@@ -550,6 +586,9 @@ pub(super) fn linked(
         None
     };
     for (surface, row) in worlds {
+        if surface.starts_with(exact_shader_build::SHADER) {
+            continue;
+        }
         let drawer = surface::drawer(row);
         let key = if drawer.is_some() {
             "surfaces"
@@ -567,10 +606,13 @@ pub(super) fn linked(
                 .or_else(|| dependency(game_ws.get("workspace")?, &game_dir, package))
                 .or_else(|| game_member_dir(package))
                 .ok_or_else(|| {
-                    format!(
+                    let why = format!(
                         "{key}.{surface} names {package}, which neither {} nor game/Cargo.toml lists as a path dependency; fix: add {package} with its path to the app's [dependencies] or game/Cargo.toml",
                         app_manifest.display()
-                    )
+                    );
+                    crate::Failure::Findings(vec![
+                        Diagnostic::new(ids::CHECK_FINDING, why).actual(key)
+                    ])
                 })?
         };
         world_dirs.insert(surface.clone(), dir.clone());
@@ -600,23 +642,34 @@ fn table_crate_with_dirs(
     root: &Path,
     app_dir: &Path,
     worlds: &BTreeMap<String, String>,
+    shaders: &exact_surface_build::shader::Shaders,
     out: &Path,
 ) -> Result<(PathBuf, BTreeMap<String, PathBuf>)> {
     let Linked {
-        dirs: world_dirs,
+        dirs: mut world_dirs,
         mut dependencies,
         engine,
         patches,
         lock,
     } = linked(root, app_dir, worlds)?;
+    if shaders.rows().next().is_some() {
+        use exact_surface_build::shader::{SHADERS, SHADERS_PACKAGE};
+        let dir = std::path::absolute(out.join(SHADERS))?;
+        shaders.write(&engine, &dir)?;
+        dependencies.insert(
+            SHADERS_PACKAGE.into(),
+            exact_surface_build::path_dependency(&dir),
+        );
+        for (name, _) in shaders.rows() {
+            world_dirs.insert(name, dir.clone());
+        }
+    }
     let host = engine.join("apple/world");
     let mut dep = toml::map::Map::new();
     dep.insert("path".into(), host.display().to_string().into());
-    let drawn = worlds.values().filter(|row| surface::drawer(row).is_some());
-    let drawn = drawn.count();
-    if drawn > 0 {
+    if surface::has_drawer(worlds) {
         dep.insert("features".into(), vec!["surface"].into());
-        if drawn == worlds.len() {
+        if !has_game(worlds) {
             dep.insert("default-features".into(), toml::Value::Boolean(false));
         }
     }
@@ -642,7 +695,7 @@ fn table_crate_with_dirs(
     let mut manifest = toml::Value::Table(manifest);
     let fields = manifest.as_table_mut().expect("a table");
     fields.insert("dependencies".into(), toml::Value::Table(dependencies));
-    if drawn == worlds.len() {
+    if !has_game(worlds) {
         // `ld -r` keeps every symbol that Rust leaves in the archive.
         fields["profile"]["release"]
             .as_table_mut()
@@ -907,7 +960,8 @@ pub(super) fn build_archive_with_options(
         snapshot_capture,
         keep,
     } = options;
-    let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
+    let (manifest, world_dirs) =
+        table_crate_with_dirs(root, app_dir, worlds, &given.shaders, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
@@ -950,6 +1004,13 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    let editor = given.editor && surface::has_drawer(worlds);
+    if editor {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/editor"]));
+    }
+    if given.capture {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
+    }
     for config in world_release_cargo_configs(target, debug_info) {
         cargo_args.extend(strings(&["--config", config]));
     }
@@ -981,6 +1042,8 @@ pub(super) fn build_archive_with_options(
         (snapshot_capture, snapshot),
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
+        (given.capture, surface::CAPTURE_HEADER),
+        (editor, surface::EDITOR_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

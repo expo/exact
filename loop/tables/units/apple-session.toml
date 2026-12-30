@@ -7,10 +7,15 @@ package = "exact-apple-session"
 paths = [
     "layout/api/tests/support/allocations.rs",
     "apps/web-fixture/routes",
+    "apple/transport/TransportHost.swift",
+    "host/macos/swift/WorkerRestart.swift",
     "host/macos/swift/Text.swift",
     "host/macos/swift/TextBox.swift",
     "host/macos/swift/VerticalMetrics.swift",
     "host/macos/swift/VerticalWorker.swift",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
 ]
 
 reason = "Whole suite: 2.076, 10.775 and 2.106 s warm beside an unrelated build; median 2.106 s. The complete library blocks and all targets remain hourly."

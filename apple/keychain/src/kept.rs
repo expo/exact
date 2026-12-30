@@ -8,6 +8,7 @@
 //! which this crate restates because an app without sign-in cannot link that one (P9).
 
 use crate::guard::{Guard, Guarded, Protection, Unlock};
+use crate::unlocks::hold_of;
 use crate::{
     identity, keep_readable, open_lease_directory, open_lease_file, unlocked, write_item, Item,
     SecOps, Unlocks, AUTH_FAILED, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
@@ -65,6 +66,14 @@ fn refusal(status: i32, op: &str) -> String {
     format!("{code}: keychain {op}: OSStatus {status}")
 }
 
+/// The refusal of a protected operation that has no unlock.
+fn presence_required() -> String {
+    format!(
+        "{PRESENCE}: call `authenticate` with `secret` set to this name. Run the operation from \
+         its `then` action when the status is `authenticated`."
+    )
+}
+
 /// What a failed Security call on a protected item means. The context that `authenticate` left
 /// does not satisfy the item's access control, as after a change of enrolled biometry, or it
 /// was cancelled, so the operation needs a new unlock.
@@ -115,12 +124,15 @@ impl<S: SecOps> KeptStore<S> {
     /// No words leave it a plain secret. A refusal names the word this store cannot apply.
     pub fn protect(&self, name: &str, words: &str) -> Result<(), String> {
         check_name(name)?;
-        let Some(protection) =
-            Protection::from_words(words).map_err(|why| format!("{INVALID}: {why}"))?
-        else {
+        let words: Vec<&str> = words.split_whitespace().collect();
+        let presence = exact_grants::presence_words(&words);
+        let Some(presence) = presence.map_err(|why| format!("{INVALID}: {why}"))? else {
             return Ok(());
         };
-        self.unlocks.declare(name, protection);
+        let hold = hold_of(&presence);
+        let protection =
+            Protection::from_presence(presence).map_err(|why| format!("{INVALID}: {why}"))?;
+        self.unlocks.declare(name, protection, hold);
         Ok(())
     }
 
@@ -129,17 +141,42 @@ impl<S: SecOps> KeptStore<S> {
         self.unlocks.policy(name)
     }
 
-    /// The value kept as `name`, `None` when nothing is kept. A protected name takes the
-    /// unlock that `authenticate` left for it.
+    /// The value kept as `name`, `None` when nothing is kept. A protected name uses its live
+    /// hold, else takes the unlock that `authenticate` left for it. A hold the Keychain refuses
+    /// ends.
     pub fn read(&self, name: &str) -> Result<Option<String>, String> {
         check_name(name)?;
         let Some(protection) = self.protection(name) else {
             return self.read_in(&self.ops, self.item(&self.service, name), refusal);
         };
-        let unlock = self.unlock(name)?;
+        let lent = self.unlocks.for_read(name).ok_or_else(presence_required)?;
         let service = self.guarded_service(protection);
-        let guarded = self.guarded(protection, &unlock);
-        self.read_in(&guarded, self.item(&service, name), guarded_refusal)
+        let guarded = self.guarded(protection, &lent.unlock);
+        let read = self.read_in(&guarded, self.item(&service, name), guarded_refusal);
+        if lent.held && read.as_ref().is_err_and(|why| why.starts_with(PRESENCE)) {
+            self.unlocks.end_hold(name, &lent.unlock);
+        }
+        read
+    }
+
+    /// An extension may read an unprotected name but cannot create the unlock marker.
+    pub fn read_only(&self, name: &str) -> Result<Option<String>, String> {
+        check_name(name)?;
+        if self.protection(name).is_some() {
+            return Err(format!("{PRESENCE}: the extension cannot authenticate"));
+        }
+        Self::read_confirming(
+            &self.ops,
+            self.item(&self.service, name),
+            refusal,
+            || match self.ops.copy(self.mark_item()) {
+                Ok(_) => Ok(()),
+                Err(ITEM_NOT_FOUND) => {
+                    Err(format!("{UNAVAILABLE}: cannot confirm Keychain unlock"))
+                }
+                Err(status) => Err(refusal(status, "read")),
+            },
+        )
     }
 
     /// Keep `value` as `name`, or remove it for `None`, under the lease. With `seen`, change the
@@ -174,10 +211,21 @@ impl<S: SecOps> KeptStore<S> {
         item: Item,
         refuse: fn(i32, &str) -> String,
     ) -> Result<Option<String>, String> {
+        Self::read_confirming(ops, item, refuse, || {
+            self.unlocked().map_err(|status| refusal(status, "read"))
+        })
+    }
+
+    fn read_confirming(
+        ops: &impl SecOps,
+        item: Item,
+        refuse: fn(i32, &str) -> String,
+        confirm_unlock: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
         let copied = match ops.copy(item) {
             // The device can be unlocked after this answer, so only a later one means absent.
             Err(ITEM_NOT_FOUND) => {
-                self.unlocked().map_err(|status| refusal(status, "read"))?;
+                confirm_unlock()?;
                 ops.copy(item)
             }
             copied => copied,
@@ -223,12 +271,7 @@ impl<S: SecOps> KeptStore<S> {
 
     /// The unlock for `name`, or the refusal of an operation that has none.
     fn unlock(&self, name: &str) -> Result<Unlock, String> {
-        self.unlocks.take(name).ok_or_else(|| {
-            format!(
-                "{PRESENCE}: call `authenticate` with `secret` set to this name. Run the operation \
-                 from its `then` action when the status is `authenticated`."
-            )
-        })
+        self.unlocks.take(name).ok_or_else(presence_required)
     }
 
     /// The service of the items under `protection`.

@@ -26,9 +26,9 @@ impl From<StreamRefusal> for String {
 }
 
 impl Manifest {
-    /// [`Self::native_streams`] for an Android app, which can also have a sign-in. Its host keeps
-    /// only the subject of the account, so each stream names the subject in its request and
-    /// waits for a sign-in. A new account then replaces the connection (D7).
+    /// [`Self::native_streams`] for an Android app, which can also have a sign-in. Each
+    /// stream names the subject in its request and waits for sign-in. A new account
+    /// then replaces the connection (D7).
     pub fn android_streams(&self, plan: &Plan, standalone: bool) -> Result<String, StreamRefusal> {
         let streams = self.json["event_streams"].is_object();
         if streams && (!standalone || self.draws_in_rust()) {
@@ -101,7 +101,7 @@ fn reads(plan: &Plan, ops: &[Instruction], field: &str) -> Option<usize> {
 }
 
 /// The `exactAccount()` that must be signed in for `code` to be true: it starts with that
-/// comparison, or with a derive of it, and only `&&` follows.
+/// comparison, or with a derive of it, and a false comparison forces a false result.
 fn signed_in(plan: &Plan, code: Code) -> Option<usize> {
     let ops = ops(plan, code);
     let (account, mut rest) = match &ops[..] {
@@ -119,22 +119,36 @@ fn signed_in(plan: &Plan, code: Code) -> Option<usize> {
         }
         _ => return None,
     };
-    // Follow what a false comparison does. A false side of `&&` jumps to where it is loaded again.
-    while let [bind, load, jump, after @ ..] = rest {
-        if [bind.op, load.op, jump.op]
-            != [Opcode::BindLocal, Opcode::LoadLocal, Opcode::JumpIfFalse]
-        {
+    // A signed-out account must take the false arm at every join.
+    while !ends(rest) {
+        // Earlier plans saved the comparison in the first local before branching.
+        let (jump, after, saved) = match rest {
+            [bind, load, jump, after @ ..]
+                if bind.op == Opcode::BindLocal
+                    && load.op == Opcode::LoadLocal
+                    && load.args[0] == 0 =>
+            {
+                (jump, after, true)
+            }
+            [jump, after @ ..] => (jump, after, false),
+            _ => return None,
+        };
+        if jump.op != Opcode::JumpIfFalse {
             return None;
         }
-        let target = after.iter().position(|op| op.pc as u64 == jump.args[0]);
-        rest = match target.map(|at| &after[at..]) {
-            Some([load, drop, end @ ..])
-                if [load.op, drop.op] == [Opcode::LoadLocal, Opcode::DropLocal] =>
+        let target = after.iter().position(|op| op.pc as u64 == jump.args[0])?;
+        rest = match &after[target..] {
+            [value, end @ ..] if !saved && value.op == Opcode::Bool && value.args[0] == 0 => end,
+            [load, drop, end @ ..]
+                if saved
+                    && load.op == Opcode::LoadLocal
+                    && load.args[0] == 0
+                    && drop.op == Opcode::DropLocal =>
             {
                 end
             }
             _ => return None,
         };
     }
-    ends(rest).then_some(account)
+    Some(account)
 }

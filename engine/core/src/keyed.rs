@@ -774,14 +774,15 @@ impl Collections {
     }
 }
 impl CoreSession {
-    fn begin_keyed(&mut self, base: ReceiptBase) -> Result<(), CoreFault> {
+    fn begin_keyed(&mut self, base: ReceiptBase) -> Result<&mut KeyedCollection, CoreFault> {
         let p = base.parent;
         self.scratch.journal.before_keyed(&self.keyed)?;
-        self.keyed.edit(p).base.version = base
+        let collection = self.keyed.edit(p);
+        collection.base.version = base
             .version
             .checked_add(1)
             .ok_or(CoreFault::IntegerOverflow)?;
-        Ok(())
+        Ok(collection)
     }
     pub fn collection(&self, parent: SlotId) -> Option<&KeyedCollection> {
         self.keyed.get(parent)

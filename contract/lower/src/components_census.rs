@@ -128,22 +128,19 @@ impl FramingCensus {
     pub(crate) fn set_contexts(
         &mut self,
         name: &str,
-        entries: &[(Span, Option<ContextKey>, Option<&'static str>)],
+        entries: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
     ) {
         let Some(c) = self.entry_mut(name) else {
             return;
         };
         c.context_counts.clear();
-        for &(_, ctx, bad_kind) in entries {
+        for &(_, _, ctx, bad_kind) in entries {
             let label = match (ctx, bad_kind) {
-                (Some(ctx), _) => match ctx.suffix() {
-                    "" => "default",
-                    suffix => suffix,
-                },
-                (None, Some(kind)) => kind,
-                (None, None) => "tainted",
+                (Some(ctx), _) if ctx == ContextKey::default() => "default".to_owned(),
+                (Some(ctx), _) => ctx.def_name(""),
+                (None, kind) => kind.unwrap_or("tainted").to_owned(),
             };
-            *c.context_counts.entry(label.to_owned()).or_default() += 1;
+            *c.context_counts.entry(label).or_default() += 1;
         }
     }
 
@@ -305,7 +302,7 @@ pub(crate) fn emit_env_report(census: &FramingCensus) {
 
 /// Classify why a candidate failed per-site context grouping (called only when census is active).
 pub(crate) fn site_drop_reason(
-    all: &[(Span, Option<ContextKey>, Option<&'static str>)],
+    all: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
     had_valid_ctx: bool,
     had_groups: bool,
 ) -> &'static str {
@@ -315,7 +312,7 @@ pub(crate) fn site_drop_reason(
     if !had_valid_ctx {
         return if all
             .iter()
-            .all(|&(_, _, kind)| kind == Some("unproved_tint"))
+            .all(|&(_, _, _, kind)| kind == Some("unproved_tint"))
         {
             "unproved-svg-tint"
         } else {

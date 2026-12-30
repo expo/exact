@@ -386,3 +386,112 @@ fn a_health_module_observes_in_each_launch_and_answers_every_delivery() {
     let once = SLEEP.replacen("    observe()\n", "", 1);
     assert!(!deliver("sleep-once", &once).status.success());
 }
+
+#[test]
+fn the_first_window_adopts_the_windowless_session_once() {
+    let transport = include_str!("../transport/TransportHost.swift");
+    let open = &transport[transport.find("func openAppSession(").unwrap()
+        ..transport.find("func pumpAppTransport(").unwrap()];
+    let widgets = include_str!("../widgets/Values.swift");
+    let publish = &widgets[..widgets.find("#if os(macOS)").unwrap()];
+    let save = &widgets[widgets
+        .find("@MainActor private final class WidgetValues")
+        .unwrap()..widgets.rfind("#endif").unwrap()];
+    let mount = &APP[APP
+        .find("  @inline(__always) final func mountSessions")
+        .unwrap()..APP.find("  /// Called at each layout").unwrap()];
+    let defaults = &APP[APP.find("private func deferIntentURL<").unwrap()
+        ..APP
+            .find("@inline(__always)\nprivate func ownsScene(")
+            .unwrap()];
+    let wake = include_str!("../swift/Wake.swift");
+    let route = &APP[APP.find("  func open(_ location: String)").unwrap()
+        ..APP.find("  private func resized(").unwrap()];
+    let source = format!(
+        "{}\n{}\n{}\n{defaults}\n{wake}\n{open}\n{publish}\n{save}\n@MainActor extension ScreenController {{{mount}{route}}}",
+        include_str!("screen/Intent.swift"),
+        include_str!("../intents/Windowless.swift"),
+        include_str!("../intents/Tool.swift"),
+    )
+    .replace("import UIKit", "")
+    .replace("import AppIntents", "");
+    let native = include_str!("../native-views/NativeCalls.swift");
+    let turn = |condition: &str| {
+        native
+            .lines()
+            .find(|line| line.trim_start().starts_with(condition))
+            .unwrap()
+    };
+    let source = format!(
+        "{source}
+@MainActor extension SessionView {{
+  func publish() {{
+    let needsTake = true
+    {}
+  }}
+  func reply() {{
+    let accepted = true
+    {}
+  }}
+}}",
+        turn("if needsTake"),
+        turn("if accepted &&")
+    );
+    let calls = include_str!("../intents/CallSession.swift").replace("import UIKit", "");
+    let run = |name, source: &str| {
+        compile_and_run(
+            name,
+            &[("Check.swift", source), ("CallSession.swift", &calls)],
+            &["-parse-as-library", "-D", "CLOCK"],
+        )
+    };
+    let output = run("intent-launch", &source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    for (name, guard, fault, failure) in [
+        (
+            "call-timer",
+            "if !finishWindowlessWake(host) { host.take() }",
+            "host.take()",
+            "timer pump",
+        ),
+        (
+            "call-publish",
+            "needsTake && !finishPendingModuleTurn(self)",
+            "needsTake",
+            "pending frame",
+        ),
+        (
+            "call-reply",
+            "accepted && !finishPendingModuleTurn(self)",
+            "accepted",
+            "pending frame",
+        ),
+        (
+            "call-replay",
+            "session = pending",
+            "session = pending\n        session.actions.append(\"answer\")",
+            "action order",
+        ),
+        (
+            "intent-no-adoption",
+            "adoptPendingSession(appDelegate, frame(i))",
+            "nil as SessionView?",
+            "handoff",
+        ),
+        (
+            "intent-empty",
+            ", !screen.sessions.isEmpty",
+            "",
+            "connected scene before layout",
+        ),
+    ] {
+        assert!(source.contains(guard));
+        let seeded = run(name, &source.replace(guard, fault));
+        assert_eq!(seeded.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&seeded.stdout).contains(failure));
+    }
+}

@@ -470,6 +470,9 @@ impl Region {
         scope: &mut dyn Scope,
         scratch: &mut exact_core_eval::Scratch,
     ) -> Result<Value, Trap> {
+        if let template::ExecBody::Steps(steps) = &self.subject {
+            return scratch.run_retained(steps, p, scope);
+        }
         let subject = self.subject.run_with(scratch, p, scope)?;
         Ok(if self.computed {
             exact_core_eval::one_nan(subject)
@@ -861,11 +864,25 @@ impl Keys {
         prefix: usize,
     ) -> impl Iterator<Item = alloc::borrow::Cow<'a, str>> {
         use alloc::borrow::Cow;
+        // In a unique list each key occurs at most once in the unchanged prefix, and the
+        // index tells where. Look up the changed keys when there are fewer of them.
+        let indexed = prefix > self.ends.len() && kept.unique_len(true).is_some();
+        let scan = if indexed { 0 } else { prefix };
         #[cfg(not(exact_core_no_std))]
-        let mut counts = std::collections::HashMap::with_capacity(prefix + self.ends.len());
+        let mut counts = std::collections::HashMap::with_capacity(scan + self.ends.len());
         #[cfg(exact_core_no_std)]
         let mut counts = BTreeMap::new();
-        for i in 0..prefix {
+        if indexed {
+            let mut start = 0;
+            for &end in &self.ends {
+                let key = &self.text[start..end];
+                start = end;
+                if kept.identity_index(key).is_some_and(|i| i < prefix) {
+                    counts.insert(key, 1);
+                }
+            }
+        }
+        for i in 0..scan {
             let id = kept.at(i);
             let (key, next) = id
                 .strip_prefix('d')

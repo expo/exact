@@ -1,0 +1,203 @@
+use super::*;
+
+#[test]
+fn popover_range_needs_a_plain_editor() {
+    let source = r#"component App:
+  action invoke:
+    showPopover("reading", source="sentence", selectionStart=2, selectionEnd=4)
+  view:
+    column:
+      textarea id="sentence" aria-label="Sentence" value="😀漢字"
+      button "Invoke" press=invoke
+      column id="reading" popover="auto":
+        text "Reading"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for bad in [r#"input type="password""#, r#"textarea markup="markdown""#] {
+        let (dir, plan) = compile_ios_plan(&source.replace("textarea", bad));
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| r
+                .guidance
+                .as_deref()
+                .is_some_and(|s| s.contains("selectionStart"))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_button_opener_cannot_mask_an_invalid_popover_command() {
+    for command in [
+        r#"showPopover("details", source="absent")"#,
+        r#"showPopover("details", source=(on ? "absent" : "anchor"))"#,
+        r#"showPopover(on ? "missing" : "details")"#,
+        r#"hidePopover("missing")"#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state on = true
+  action invoke:
+    {command}
+  view:
+    main:
+      button "Open" popovertarget="details"
+      button "Invoke" id="anchor" press=invoke
+      column id="details" popover="manual":
+        text "Details"
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let errors = admit_ios_plan(&plan, dir.path(), false).expect_err(command);
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+            "{command}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn interestfor_keeps_only_panels_with_an_explicit_opener() {
+    let source = r#"component App:
+  action open:
+    showPopover("action")
+  view:
+    column:
+      link "Help" href="/help" interestfor="help" aria-describedby="help"
+      text "Read more" id="help" role="tooltip" popover="manual"
+      button "Save" interestfor="save" popovertarget="save" aria-describedby="save"
+      box id="save" role="tooltip" popover="hint":
+        text "Save the draft"
+      button "Show" interestfor="action" press=open
+      column id="action" role="tooltip" popover="manual":
+        text "Details"
+      button "Share" interestfor="share" commandfor="share" command="show-popover"
+      box id="share" role="tooltip" popover="manual":
+        text "Share this page"
+      Toolbar()
+
+component Toolbar:
+  view:
+    row:
+      button "Save" interestfor="save" aria-describedby="save"
+      text "Save a copy" id="save" role="tooltip" popover="manual"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let count = |key| {
+        plan.nodes
+            .iter()
+            .filter(|node| last_prop(&plan, node, key).is_some())
+            .count()
+    };
+    assert_eq!(count(PropId::Popover), 3);
+    assert_eq!(count(PropId::AccessibilityHint), 3);
+    assert_eq!(count(PropId::Interestfor), 0);
+}
+
+#[test]
+fn interestfor_keeps_an_action_target_separate_from_another_components_hint() {
+    let source = r#"component App:
+  action open:
+    showPopover("tip")
+  view:
+    column:
+      button "Show" interestfor="tip" press=open
+      text "Show the draft" id="tip" popover="hint"
+      Help()
+component Help:
+  view:
+    row:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      text "Save a copy" id="tip" popover="hint"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|n| last_prop(&plan, n, PropId::Popover).is_some())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn interestfor_retains_only_the_copy_named_by_the_opener() {
+    let source = r#"component App:
+  view:
+    column:
+      Tool(open="tip")
+      Tool(open="other")
+      text "Other" id="other" popover="auto"
+component Tool(open: string):
+  view:
+    row:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      button "Show" popovertarget=open
+      text "Save a draft" id="tip" role="tooltip" popover="hint"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|n| last_prop(&plan, n, PropId::Popover).is_some())
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_panel_with_overflow_scrolls_and_a_native_menu_stays_a_menu() {
+    let source = |panel: &str| {
+        format!(
+            r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    main:
+      button "Open" popovertarget="details"
+      {panel} id="details" popover="auto" max-height=300:
+        button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
+"#
+        )
+    };
+    for (panel, kind) in [
+        (
+            r#"column overflow="auto" role="group""#,
+            NodeType::ScrollView,
+        ),
+        (r#"column overflow="auto" role="menu""#, NodeType::View),
+        (
+            r#"column overflow="auto" position-area="bottom span-left""#,
+            NodeType::ScrollView,
+        ),
+        (
+            r#"column overflow="auto" navigationDetent="medium large" navigationGrabber="visible""#,
+            NodeType::ScrollView,
+        ),
+        (r#"scroll position-area="top""#, NodeType::ScrollView),
+        (r#"list role="group" position-area="top""#, NodeType::List),
+        (r#"scroll navigationDetent="medium""#, NodeType::ScrollView),
+        (
+            r#"list role="group" navigationDetent="medium""#,
+            NodeType::List,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        let (mut plan, map) = contract::compile_path_source_mapped(&path, &source(panel)).unwrap();
+        select_scroll_views(&mut plan, &map);
+        admit_ios_plan(&plan, dir.path(), false).unwrap_or_else(|e| panic!("{panel}: {e:?}"));
+        let popover = plan
+            .nodes
+            .iter()
+            .find(|n| last_prop(&plan, n, PropId::Popover).is_some());
+        assert_eq!(popover.unwrap().node_type, kind as u8, "{panel}");
+    }
+}

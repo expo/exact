@@ -1,7 +1,9 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
 use crate::paint::{field, PaintField};
-use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
+use crate::style::paint_values::{
+    active_text, has_scroll_container, has_style_value, literal_none, TRANSLATIONS,
+};
 use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
@@ -9,6 +11,29 @@ use exact_kernel_style::{
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Opcode, Plan, Value};
 use std::collections::BTreeMap;
+
+/// The vector catalogue owns the transforms of SVG shapes.
+pub(crate) fn box_lists(p: &Plan) -> impl Iterator<Item = usize> + '_ {
+    p.nodes
+        .iter()
+        .filter(|n| NodeType::from_wire(n.node_type).is_some_and(|ty| ty.svg_tag().is_none()))
+        .flat_map(|n| n.bindings.iter())
+        .filter(|id| p.binding(*id).is_style(StyleId::Transform))
+        .map(|id| id.0 as usize)
+}
+
+pub(crate) fn animates_list(p: &Plan) -> bool {
+    p.keyframes.iter().any(|rule| {
+        let css = p.str(rule.css);
+        css.contains("transform")
+            && exact_motion::Keyframes::parse(css)
+                .is_ok_and(|frames| frames.transforms().next().is_some())
+    })
+}
+
+pub fn plan_uses_box_lists(p: &Plan) -> bool {
+    box_lists(p).next().is_some() || animates_list(p)
+}
 
 /// Whether `p` declares any `Image` node (`LLP 1224.000` D2).
 pub fn plan_uses_images(p: &Plan) -> bool {
@@ -45,6 +70,69 @@ pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
 
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
+}
+
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
+}
+
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole)
+            && any_word(p, &b, |words| {
+                words.split_ascii_whitespace().any(|role| {
+                    role.eq_ignore_ascii_case("toolbar")
+                        || role.eq_ignore_ascii_case("grid")
+                        || role.eq_ignore_ascii_case("tablist")
+                })
+            })
+    })
+}
+
+/// Only pages with a keyboard group need to remember a former row of controls.
+pub fn plan_uses_focus_groups(p: &Plan) -> bool {
+    exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
+}
+
+/// A listener can be on a member, the group itself or a surrounding element.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    if exact_core_plan::routes_keys(p) {
+        return true;
+    }
+    let key = |event| matches!(event, Key | Keycapture | Keyup);
+    if !p.handlers.iter().any(|h| key(h.event)) || !plan_uses_focus_groups(p) {
+        return false;
+    }
+    let listens = |n: &NodesRow| n.handlers.iter().any(|id| key(p.handler(id).event));
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        let group = focus_group(p, &n);
+        let listener = listens(&n);
+        group && listener
+            || (group || listener)
+                && mounts.ancestors(&n).into_iter().any(|id| {
+                    let parent = p.node(id);
+                    group && listens(&parent) || listener && focus_group(p, &parent)
+                })
+    })
 }
 
 fn uses_placement(p: &Plan, placement: &str) -> bool {
@@ -256,7 +344,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
         || exact_core_plan::needs_slider(p)
         || plan_uses_refresh(p)
         || p.bindings.iter().any(|b| {
-            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+            b.is_style(StyleId::CaretColor) && crate::open_colours::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
                     && word_binding_active(p, &b, |name| {
                         exact_kernel_style::generated::button_style(name)
@@ -301,6 +389,10 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
     })
 }
 
+pub fn plan_uses_page_scroll(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
+}
+
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
@@ -310,12 +402,7 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
 pub fn plan_uses_android_overflow(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::ScrollView | NodeType::List)
-        )
-    }) || plan_uses_element_scroll(p)
+    has_scroll_container(p) || plan_uses_element_scroll(p)
 }
 
 fn field_command(name: &str, n: u64) -> bool {
@@ -337,13 +424,19 @@ fn window_command(name: &str, argc: u64) -> bool {
 
 /// Only a bare focus() brings a window forward. Named focus targets a field.
 pub fn plan_uses_window_commands(p: &Plan) -> bool {
-    plan_closes_window(p) || exact_core_plan::any_command(p, window_command)
+    exact_core_plan::any_command(p, |name, argc| {
+        window_command(name, argc) || closes_window(name, argc)
+    })
+}
+
+fn closes_window(name: &str, argc: u64) -> bool {
+    name == "close" && argc == 0
 }
 
 /// Whether an action closes its window. `close("id")` closes a dialog instead. Only a Mac takes
 /// this from its host commands.
 pub fn plan_closes_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, argc| name == "close" && argc == 0)
+    exact_core_plan::any_command(p, closes_window)
 }
 
 /// Host commands share one ordered drain (LLP 1258.001 D3).
@@ -351,12 +444,20 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
         ) || name.starts_with(exact_plan::MOTION_THEN)
             || field_command(name, argc)
             || window_command(name, argc)
     });
     drained || p.uses_text_ranges()
+}
+
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::calls_command(plan, "restartSession")
 }
 
 /// Whether `p` invokes `setScheme(...)`.
@@ -539,7 +640,7 @@ fn system_colours(
                 found.push(form);
                 Some(())
             };
-            crate::style::open_roles(p, &b, read, &mut fallback, false);
+            crate::open_colours::open_roles(p, &b, read, &mut fallback, false);
         }
     }
     let system = |&role: &u8| {
@@ -816,6 +917,11 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// The canvas uses the same coordinate conversion on contact and on hover.
+pub fn android_pointer_events(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
+
 /// Whether a long press or a right click does something: an action, or a menu it opens.
 pub fn plan_uses_context_menus(p: &Plan) -> bool {
     p.handlers
@@ -971,6 +1077,15 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
 
+/// A native view can get all its children from conditional or repeated sites.
+pub fn plan_uses_native_slots(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .filter_map(|node| node.parent)
+        .chain(exact_core_plan::mount_parents(p))
+        .any(|id| p.node(id).node_type == NodeType::NativeView as u8)
+}
+
 /// A text node can own inline runs directly or through a dynamic child site.
 pub fn plan_uses_paragraphs(p: &Plan) -> bool {
     p.nodes
@@ -1034,8 +1149,9 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 /// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
-    plan_uses_standalone_translate(plan)
-        || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b, true))
+    plan_uses_box_lists(plan)
+        || plan_uses_standalone_translate(plan)
+        || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan
             .bindings

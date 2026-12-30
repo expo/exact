@@ -41,17 +41,18 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
     if drags {
         return Err(no_drags(part));
     }
-    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
+    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
 }
 
 pub(super) fn no_drags(part: &str) -> String {
     format!("The Linux window of an app with {part} takes no gesture, no row that a drag reorders and no sheet that a drag sizes. Remove them from its Linux entry")
 }
 
-/// Opacity comes first, because it is all that a dialog plays, and color last, because only a text
-/// plays it.
-const PLAYED: [Property; 6] = [
+/// Opacity comes first, because it is all that a dialog plays. Visibility is all that a popover
+/// plays, and only a text plays color.
+const PLAYED: [Property; 7] = [
     Property::Opacity,
+    Property::Visibility,
     Property::Scale,
     Property::Translate,
     Property::Rotate,
@@ -98,6 +99,8 @@ pub(super) const STYLES: exact_core_plan::StyleUnit = {
 /// Two texts need two declarations, or a change from one to the other changes nothing.
 fn named_by(text: &str, exit: bool) -> AnimList {
     let entry = AnimEntry {
+        transforms: Box::default(),
+        transform_stops: 0,
         name: text.to_owned().into(),
         duration_ms: 0,
         delay_ms: 0,
@@ -128,6 +131,7 @@ pub(super) fn moves(style: StyleId) -> bool {
             | Transition
             | Animation
             | ExitAnimation
+            | Visibility
     ) || names_drag(style)
 }
 
@@ -140,21 +144,26 @@ pub(super) fn names_drag(style: StyleId) -> bool {
     )
 }
 
-/// The bindings that move a box outside a gesture and outside a sheet's own height.
+/// The bindings that move or hide a box, outside a sheet's own height. A gesture moves its box
+/// itself, so only the `visibility` counts there.
 fn motions(
     p: &Plan,
 ) -> impl Iterator<Item = (NodesId, exact_plan::NodesRow, exact_plan::BindingsRow)> + '_ {
     let sheets = sheet_transitions(p).unwrap_or_default();
     let nodes = (0..).map(NodesId).zip(p.nodes.iter());
-    let boxes = nodes.filter(|(_, n)| !gestured(p, n));
-    boxes.flat_map(move |(id, n)| {
+    nodes.flat_map(move |(id, n)| {
+        let gestured = gestured(p, &n);
         // A shape draws its own list.
         let shape = NodeType::from_wire(n.node_type)
             .is_some_and(|kind| kind == NodeType::SvgGroup || kind.is_svg_shape());
         let own = |id: &exact_plan::BindingsId| {
             let style = p.binding(*id).style_id();
             !sheets.contains(&id.0)
-                && style.is_some_and(|s| moves(s) && !(shape && s == StyleId::Transform))
+                && style.is_some_and(|s| {
+                    moves(s)
+                        && !(shape && s == StyleId::Transform)
+                        && (!gestured || s == StyleId::Visibility)
+                })
         };
         let ids: Vec<_> = n.bindings.iter().filter(own).collect();
         ids.into_iter().map(move |own| (id, n, p.binding(own)))
@@ -177,29 +186,56 @@ fn own(p: &Plan, n: &exact_plan::NodesRow, prop: PropId) -> Option<exact_plan::B
     all.find(|b| b.is_prop(prop))
 }
 
-/// What a box plays. The host places a dialog itself, so a dialog only fades.
+/// What a box plays. The host places a dialog and a popover itself, so a dialog only fades, and a
+/// popover only shows and hides.
 fn played(p: &Plan, n: &exact_plan::NodesRow) -> &'static [Property] {
     let tag = own(p, n, PropId::SemanticTag);
     if tag.is_some_and(|b| b.direct_text(p) == Some("dialog")) {
         &PLAYED[..1]
+    } else if own(p, n, PropId::Popover).is_some() {
+        &PLAYED[1..2]
     } else if NodeType::from_wire(n.node_type) == Some(NodeType::Text) {
         // Text inside another box only inherits its color.
         &PLAYED
     } else {
-        &PLAYED[..5]
+        &PLAYED[..6]
     }
 }
 
-/// An element that the host itself moves, opens or draws as part of another.
-fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
-    let kind = |n: &exact_plan::NodesRow| NodeType::from_wire(n.node_type);
-    if kind(n).is_some_and(|k| matches!(k, NodeType::Svg | NodeType::SvgGroup) || k.is_svg_shape())
-    {
-        return Some("An svg or a shape inside one");
+/// The element that plays one property only.
+fn sole(played: &[Property]) -> Option<&'static str> {
+    match played {
+        [Property::Opacity] => Some("a dialog"),
+        [Property::Visibility] => Some("a popover"),
+        _ => None,
     }
-    let around = exact_core_plan::enclosing_row(p, n).map(|id| p.node(id));
-    if kind(n) == Some(NodeType::Text) && around.as_ref().and_then(kind) == Some(NodeType::Text) {
-        return Some("Text inside a paragraph");
+}
+
+/// An element that the host itself moves, opens or draws as part of another, and whether its
+/// `visibility` still hides it. Otherwise, what to write instead.
+fn never_moves(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+) -> Option<(&'static str, Result<(), &'static str>)> {
+    let kind = |n: &exact_plan::NodesRow| NodeType::from_wire(n.node_type);
+    if kind(n) == Some(NodeType::Svg) {
+        return Some(("An svg", Ok(())));
+    }
+    if kind(n).is_some_and(|k| k == NodeType::SvgGroup || k.is_svg_shape()) {
+        // The vector compiler refuses its `visibility`.
+        return Some(("A shape inside an svg", Ok(())));
+    }
+    // The root of a shared component has a parent at each call.
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    let around = mounts.ancestors_until(n.parent, n.arm, None, |_, _, _| true);
+    let mut around = around.into_iter().map(|id| p.node(id));
+    let text = |n: exact_plan::NodesRow| kind(&n) == Some(NodeType::Text);
+    if text(*n) && around.clone().any(text) {
+        return Some((
+            "Text inside a paragraph",
+            Err("Put it under an if, or give it color=\"transparent\" to keep its room. A screen reader still reads transparent text"),
+        ));
     }
     let sticky = n.bindings.iter().map(|id| p.binding(id)).any(|b| {
         b.is_style(StyleId::PositionType)
@@ -209,15 +245,15 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
             .is_none()
     });
     let drops = exact_plan::EventKind::Reorderdrop;
-    let row = around.is_some_and(|list| {
+    let row = around.any(|list| {
         own(p, &list, PropId::ReorderGroup).is_some() || exact_core_plan::handles(p, &list, drops)
     });
-    if sticky {
-        Some("A sticky box")
-    } else if own(p, n, PropId::Popover).is_some() {
-        Some("A popover")
+    if own(p, n, PropId::Popover).is_some() {
+        None
+    } else if sticky {
+        Some(("A sticky box", Ok(())))
     } else {
-        row.then_some("A row that a drag reorders")
+        row.then_some(("A row that a drag reorders", Ok(())))
     }
 }
 
@@ -260,7 +296,11 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             let mut own = n.bindings.iter().map(|id| p.binding(id));
             own.any(|b| b.is_style(style) && exact_core_plan::literal_value(p, &b).is_none())
         };
-        if let Some(kind) = never_moves(p, &n) {
+        if let Some((kind, hides)) = never_moves(p, &n) {
+            if b.is_style(StyleId::Visibility) {
+                let Err(instead) = hides else { continue };
+                return Err(format!("{kind} takes no visibility on Linux. {instead}"));
+            }
             return Err(format!("{kind} takes no transition, animation or transform on Linux. Put them on a box inside or around it"));
         }
         // The style sheet scales a box for a state, inside the box that the window moves.
@@ -282,8 +322,11 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
         };
         let played = played(p, &n);
         let timed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
-        if played.len() == 1 && !timed {
-            return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put an exit animation or a transform on a box inside it".into());
+        match sole(played) {
+            Some("a popover") if b.is_style(StyleId::Visibility) => continue,
+            Some("a popover") if !timed => return Err("A popover only shows and hides on Linux, by its visibility and a transition or keyframes of it. Put an exit animation or a transform on a box inside it".into()),
+            Some(_) if !timed => return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put a visibility, an exit animation or a transform on a box inside it".into()),
+            _ => {}
         }
         if b.is_style(StyleId::TransformOrigin) {
             unscaled("transform-origin")?;
@@ -315,6 +358,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             );
         }
     }
+    if exact_core_plan::visibility::shows_inside_hidden_control(p) {
+        return Err("Linux shows an element with visibility=\"visible\" inside a hidden one only where plain boxes are around it. A button, a list, a scroller or a hint hides all of its content. Write \"unset\" there instead, or put the element beside the hidden one".into());
+    }
     Ok(())
 }
 
@@ -324,10 +370,11 @@ fn transitions(
     changes: impl Fn(StyleId) -> bool,
 ) -> Result<(), String> {
     let refuse = |name: &str| {
-        Err(if played.len() == 1 {
-            format!("Linux plays no transition of {name} on a dialog. Name only opacity there, and put the rest on a box inside the dialog")
+        Err(if let Some(owner) = sole(played) {
+            let own = played[0].name();
+            format!("Linux plays no transition of {name} on {owner}. Name only {own} there, and put the rest on a box inside it")
         } else {
-            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, transform, background-color, or color on a text")
+            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, visibility, scale, translate, rotate, transform, background-color, or color on a text")
         })
     };
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());
@@ -378,11 +425,7 @@ fn animations(p: &Plan, text: &str, played: &[Property]) -> Result<bool, String>
             };
             return Err(format!(
                 "Linux plays no keyframes of {name}{}. Remove it from the keyframes {:?}{color}",
-                if played.len() == 1 {
-                    " on a dialog"
-                } else {
-                    ""
-                },
+                sole(played).map_or_else(String::new, |owner| format!(" on {owner}")),
                 animation.name
             ));
         }

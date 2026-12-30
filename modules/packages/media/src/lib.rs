@@ -165,7 +165,7 @@ fn video_options() -> Vec<FieldDecl> {
 
 pub fn schema() -> ModuleSchema {
     let video_hint = format!(
-        "Use {START_VIDEO} and {STOP_VIDEO} only in an iOS or Android app, and {MUTE_VIDEO} only in an iOS app."
+        "Use {START_VIDEO} and {STOP_VIDEO} on iOS, macOS or Android. Use {MUTE_VIDEO} on iOS or macOS."
     );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS, macOS or Android app.");
     let still_hint =
@@ -499,6 +499,7 @@ pub fn schema() -> ModuleSchema {
             },
         ],
         views: vec![ViewDecl {
+            slot: false,
             name: VIEW.into(),
             slice: CAMERA.into(),
             props: vec![
@@ -595,15 +596,13 @@ pub fn schema() -> ModuleSchema {
         let mut hint = still_hint.clone();
         if matches!(target.target, Target::Web | Target::Ios) {
             served.push(CAMERA.into());
-            if target.target == Target::Ios {
-                served.push(VIDEO.into());
-            } else {
-                hint = format!("{video_hint} {hint}");
-            }
         } else {
-            hint = format!(
-                "{video_hint} {hint} Use Viewfinder with takePhoto on iOS, Android or the web."
-            );
+            hint = format!("{hint} Use Viewfinder with takePhoto on iOS, Android or the web.");
+        }
+        if matches!(target.target, Target::Ios | Target::Macos) {
+            served.push(VIDEO.into());
+        } else {
+            hint = format!("{video_hint} {hint}");
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),

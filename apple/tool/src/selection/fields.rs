@@ -100,6 +100,33 @@ pub fn search_field(plan: &Plan) -> bool {
     field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
 }
 
+fn may_search(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node).any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "search"))
+}
+
+fn bar_owns_search(plan: &Plan, mounts: &Mounts<'_>, node: &NodesRow) -> bool {
+    plan.router.is_some()
+        && mounts.ancestors(node).into_iter().any(|id| {
+            let parent = plan.node(id);
+            is_header(plan, &parent) && projects_bar(plan, &parent)
+                || super::bars::bottom_toolbar(plan, &parent)
+        })
+}
+
+pub(crate) fn inline_cancel(plan: &Plan) -> bool {
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    inputs(plan).any(|node| {
+        handles(plan, &node, EventKind::Cancel)
+            && may_search(plan, &node)
+            && !bar_owns_search(plan, &mounts, &node)
+    })
+}
+
+pub(crate) fn number_field(plan: &Plan) -> bool {
+    field_property(plan, PropId::Type, |b| can_have_type(plan, b, "number"))
+}
+
 fn can_have_type(plan: &Plan, b: &BindingsRow, wanted: &str) -> bool {
     let mut found = false;
     let closed = exact_core_plan::closed_words(plan, b, |ty| {
@@ -118,6 +145,11 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
 /// Both hosts draw tasks in read-only previews. Plain fields with atoms need only the reader.
 pub fn markdown_editor(plan: &Plan) -> bool {
     markdown_fields(plan).next().is_some()
+}
+
+/// An action formats the Markdown of a field.
+pub fn markdown_format(plan: &Plan) -> bool {
+    markdown_editor(plan) && exact_core_plan::any_command(plan, |name, _| name == "format")
 }
 
 /// Only a dataset on a field can select the grapheme boundary check.
@@ -320,15 +352,7 @@ pub(crate) fn unsupported_keyboard_contexts(plan: &Plan) -> Vec<NodesId> {
             {
                 return true;
             }
-            let search = plan.router.is_some()
-                && node_props(plan, node)
-                    .any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "search"));
-            search
-                && mounts.ancestors(node).into_iter().any(|id| {
-                    let parent = plan.node(id);
-                    is_header(plan, &parent) && projects_bar(plan, &parent)
-                        || super::bars::bottom_toolbar(plan, &parent)
-                })
+            may_search(plan, node) && bar_owns_search(plan, &mounts, node)
         })
         .map(|(id, _)| id)
         .collect()

@@ -24,10 +24,7 @@ use finite_eval::StyleType;
 pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
 mod lowered;
-pub(crate) use lowered::{
-    collect, collect_with_sites, expr, finite, lower, lower_with_literal_length_arms,
-    CollectedError,
-};
+pub(crate) use lowered::{collect, collect_with_sites, expr, finite, lower, CollectedError};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_scope.rs"]
@@ -96,10 +93,13 @@ pub(crate) struct Scope {
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
+    /// Compiler-owned callee capture used during single-pass derive lowering.
+    pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
+    pub(crate) timer_gate: bool,
     /// The body runs for a caller that is not the person, so it leaves their view alone.
     pub(crate) tool: bool,
     pub(crate) root_background: bool,
@@ -108,6 +108,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
+    named_frames: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,
@@ -142,7 +143,12 @@ pub(crate) struct Scope {
     /// Whether the active compiled-once component def receives `$a` (action props) or `$s` (slot).
     pub(crate) component_def_has_actions: bool,
     pub(crate) component_def_has_slot: bool,
+    pub(crate) enclosing_list: Option<std::rc::Rc<str>>,
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
+    /// A direct call appends writes to its caller's turn.
+    pub(crate) shared_stores: bool,
+    /// A caller of this action can lengthen a list that the action reads.
+    counts_steps: bool,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -162,6 +168,8 @@ struct Entry {
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
     scalar: bool,
+    /// A closed literal or a reference to one. Reading it cannot fail or observe a write.
+    const_literal: bool,
     option: bool,
     option_tag: Option<bool>,
     failure: bool,
@@ -173,10 +181,12 @@ struct Entry {
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
     choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
-    negates: Option<Condition>,
+    negates: Option<Box<Condition>>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
     slot: Option<u32>,
+    /// The literal list that `at` took this item from.
+    among: Option<Value>,
     carried: bool,
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
@@ -185,8 +195,6 @@ struct Entry {
     bool_text: bool,
     scalar_text: bool,
     bool_val: bool,
-    data_key: Option<(usize, usize)>,
-    data_words: Vec<dataset::Word>,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
 }
 
@@ -205,6 +213,26 @@ impl Condition {
 }
 
 impl Entry {
+    // A known result can still wrap a binding that must run. Only a bare
+    // literal can be discarded when printing a timer gate.
+    fn literal_bool(&self) -> Option<bool> {
+        match self.js.as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    }
+
+    fn selected_arm(&self, scope: &Scope) -> Option<bool> {
+        if scope.timer_gate {
+            self.literal_bool()
+        } else if scope.finite_items || scope.string_choices {
+            self.value.as_ref()?.as_bool()
+        } else {
+            None
+        }
+    }
+
     fn condition_identity(&self) -> &str {
         self.condition_key.as_deref().unwrap_or(&self.js)
     }
@@ -255,6 +283,7 @@ fn known(v: Value) -> Option<Entry> {
     Some(Entry {
         js: literal(&v)?,
         scalar: !option,
+        const_literal: true,
         option,
         option_tag: match &v {
             Value::Option(payload) => Some(payload.is_some()),

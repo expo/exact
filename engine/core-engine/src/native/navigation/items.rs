@@ -145,9 +145,10 @@ impl Navigation {
         numbers: &NodeNumbers,
         sides: &mut Sides,
         route: u32,
+        page: u32,
         mut search: bool,
     ) {
-        let Some(&bar) = self.nodes[&route].children.last() else {
+        let Some(&bar) = self.nodes[&page].children.last() else {
             return;
         };
         let row = &self.nodes[&bar];
@@ -163,7 +164,7 @@ impl Navigation {
             }
             let item = if props.facts & fact::SEARCH != 0 {
                 std::mem::take(&mut search).then(|| {
-                    let (flags, ..) = self.search_item(reader, numbers, id, route, bar);
+                    let (flags, ..) = self.search_item(reader, numbers, id, page, bar);
                     let flags = TOOL | flags | (u32::from(props.disabled) << 1);
                     (
                         ChromeItem::new(id, route, bar, ordinal as u32, flags, 0),
@@ -226,6 +227,12 @@ impl Navigation {
         let node = self.nodes.get(&id)?;
         let facts = node.props.facts;
         let item = |bits| ChromeItem::new(id, route, bar, ordinal as u32, flags | bits, 0);
+        if facts & fact::SELECT != 0 {
+            return (!self.drawn_bars && flags <= 1).then(|| {
+                let row = item(u32::from(node.props.disabled) << 1);
+                (row, encode_chrome_spec("", "", ""))
+            });
+        }
         let action = facts & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK) != 0;
         let readout = flags != TOOL
             && node.props.readout_kind

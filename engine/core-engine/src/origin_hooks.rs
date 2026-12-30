@@ -110,6 +110,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn set_action_hook(&mut self, hook: Option<Rc<RefCell<dyn ActionHook>>>) {
         if let Some(session) = self.session.as_mut() {
             session.set_action_hook(hook);
+            self.view.forget_frames();
         }
     }
 
@@ -126,46 +127,55 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn sync_input_frames(&mut self, origin: Option<SlotId>) {
+        if !exact_core_plan::LayoutReads::LINKED {
+            return;
+        }
         self.refresh_input_frames(origin);
         #[cfg(any(exact_point_reads, not(exact_core_product)))]
         self.sync_points();
     }
 
     fn refresh_input_frames(&mut self, origin: Option<SlotId>) {
+        use exact_core::scene_delta::StringProperty;
         let Some(session) = &self.session else { return };
-        if !session.layout_reads().any {
+        let reads = session.layout_reads();
+        if !reads.any {
             return;
         }
         let scope = origin
             .map(|slot| host_commands::row_scope(session.core(), slot))
             .unwrap_or_default();
-        let targets = (!scope.is_empty()).then(|| self.targets_in_scope(&scope));
-        if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, targets.as_ref());
-        }
-    }
-
-    fn refresh_frames(
-        session: &mut Session<DATA, SELECT>,
-        view: &mut PublicationState<SELECT>,
-        _inspect: &InspectionState,
-        targets: Option<&BTreeMap<String, host_commands::CommandTarget>>,
-    ) {
-        use exact_core::scene_delta::StringProperty;
+        // Two rows can give different elements the same name. A mounted slot
+        // and its generation identify the row until the next publication.
+        let row = origin.filter(|_| !scope.is_empty());
         let epoch = session.core().scene_base().head;
-        let reads = session.layout_reads();
-        if !reads.any {
+        let reusable = if row.is_some() {
+            self.published_rows().is_some()
+        } else {
+            self.view.last.is_some()
+        };
+        if reusable
+            && self.view.frame_epoch.is_some_and(|(at, source, shared)| {
+                at == epoch && (source == row || shared && row.is_some())
+            })
+        {
             return;
         }
+        let targets = row.map(|_| self.targets_in_scope(&scope));
+        let targets = targets.as_ref();
+        // Only equally uncovered matches compete on row scope. An unscoped action
+        // still reads the last mounted match, even if another one is uncovered.
+        let shared = targets.is_some_and(|map| map.values().all(|target| target.unique));
+        let session = self.session.as_mut().expect("open session");
+        let view = &mut self.view;
         // A hostless session can run actions without ever taking a revision.
         #[cfg(exact_engine_development)]
         let walked;
         let tables = match &view.last {
-            Some(_) if targets.is_none() && view.frame_epoch == Some(epoch) => return,
             Some(last) => &last.tables,
             #[cfg(exact_engine_development)]
-            None if _inspect.dev.is_some() => {
-                let Ok(current) = Self::walked(session, view, _inspect.dev.as_deref()) else {
+            None if self.inspect.dev.is_some() => {
+                let Ok(current) = Self::walked(session, view, self.inspect.dev.as_deref()) else {
                     return;
                 };
                 walked = current;
@@ -175,7 +185,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut geometry = exact_core_plan::Geometry::default();
-        (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
+        #[cfg(not(exact_core_product))]
+        let page = view.measured.as_ref().map_or([0.; 2], |m| m.page);
+        #[cfg(exact_core_product)]
+        let page = [0_f32; 2];
+        #[cfg(not(any(exact_native, exact_core_product)))]
+        let poses = {
+            #[cfg(exact_engine_development)]
+            let authored = self.inspect.dev.as_ref().is_some_and(|dev| dev.authored);
+            #[cfg(not(exact_engine_development))]
+            let authored = false;
+            point_reads::DRAWS_POSES || authored
+        };
+        const LAYERS: bool = cfg!(any(exact_point_reads, not(exact_core_product)));
+        let read = |node: &exact_scene::Node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row
                 .properties
@@ -218,19 +241,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .fields
                     .insert(id.clone(), [node.node, node.generation]);
             }
-            Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
-        });
+            Some(exact_scene::Mounted {
+                key: row.id,
+                parent: row.layout.and_then(|l| l.parent),
+                name,
+                travel,
+                #[cfg(any(exact_point_reads, not(exact_core_product)))]
+                stand: view.stand(node, &row),
+                #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
+                stand: exact_scene::Stand::Parent,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                pose: poses
+                    .then(|| terminal_motion::pose(session, view, node, &row))
+                    .flatten(),
+            })
+        };
+        (geometry.frames, geometry.transformed) =
+            tables.action_frames::<LAYERS, _>(page.map(f64::from), read);
         #[cfg(any(exact_range_frames, not(exact_core_product)))]
         {
             geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
         }
         session.set_action_geometry(geometry);
-        // A later action in the same revision can run in a different row.
-        view.frame_epoch = view
-            .last
-            .as_ref()
-            .filter(|_| targets.is_none())
-            .map(|_| epoch);
+        view.frame_epoch = reusable.then_some((epoch, row, shared));
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -238,13 +271,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
+        current: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
-        let offset = Self::release_offset(view, session, node, release);
+        let target_offset = Self::release_offset(view, session, node, release);
+        // The painted border belongs to the target. An ancestor has its own padding box.
+        let offset = if current == node {
+            target_offset
+        } else {
+            Self::release_offset(
+                view,
+                session,
+                current,
+                exact_engine_api::MouseRelease {
+                    border: None,
+                    ..release
+                },
+            )
+        };
         let record =
             exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
-        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+        Self::press_facts(
+            view,
+            session,
+            node,
+            release.modifiers,
+            Some(target_offset),
+            record,
+        )
     }
 
     /// Adds the fields that this app reads to the record of a press with a pointer. `at` is
@@ -260,7 +315,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::EVENT_FACTS {
             return record;
         }
-        let [left, top] = view.scene.snapshot().padding_edge(node);
+        let [left, top] = Self::padding_edge(view, session, node);
         let point = at.map(|[x, y]| [x + left, y + top]);
         match Self::event_target(view, session, node, point) {
             Some(inner) => {
@@ -289,6 +344,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         slot(inner).or_else(|| slot(node))
     }
 
+    /// The padding edge of an element in its border box. Native widgets take their borders from the
+    /// styles, so the scene of their window has no paint to read.
+    fn padding_edge(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+    ) -> [f64; 2] {
+        if cfg!(feature = "placed-boxes") {
+            let id = view.numbers.resolve(&session.reader(), node);
+            let row = id.and_then(|id| session.core().reader_extended(id));
+            let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);
+            return [left, top].map(|width| f32::from_bits(width).into());
+        }
+        view.scene.snapshot().padding_edge(node)
+    }
+
     /// The place of a pointer in the padding box of an element.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn release_offset(
@@ -297,13 +368,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         release: exact_engine_api::MouseRelease,
     ) -> [f64; 2] {
-        let scene = view.scene.snapshot();
         if let Some([u, v]) = release.border {
-            let [left, top] = scene.padding_edge(node);
+            let [left, top] = Self::padding_edge(view, session, node);
             [f64::from(u) - left, f64::from(v) - top]
         } else {
             let reader = session.reader();
-            scene
+            view.scene
+                .snapshot()
                 .press_offset(node, release.client.map(f64::from), |port| {
                     view.numbers
                         .resolve(&reader, port)
@@ -341,8 +412,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let mut offset = travel;
         // Such a scroller starts at its right end, and a browser counts down from there.
-        let left =
-            core.is_scroller(id) && style.scrolls_left() && Self::scrolls_across(&style, &port);
+        let left = core.is_scroller(id)
+            && style.scrolls_left()
+            && style.report_across((port.horizontal_maximum, port.maximum));
         if left {
             offset[0] = port.horizontal_maximum - offset[0];
         }
@@ -728,6 +800,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         self.view.generation = generation;
+        self.view.forget_frames();
         #[cfg(not(exact_native))]
         self.view.scene.set_generation(generation);
         #[cfg(exact_native)]
@@ -911,7 +984,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
     pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
-        self.calls.refusals.get(&ticket).map(String::as_str)
+        self.calls
+            .replies
+            .as_ref()?
+            .refusals
+            .get(&ticket)
+            .map(String::as_str)
     }
 
     /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).

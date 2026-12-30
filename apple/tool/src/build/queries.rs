@@ -7,7 +7,7 @@ pub use live::Selection;
 
 pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a standalone macOS build. Run `exact build macos` from source without a host pack.";
 
-pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release. Sign device bundles separately.";
+pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Build from source without a host pack. Add `--release` for an unsigned release.";
 
 /// The crate that answers live queries. One in `rust/` has fixed answers instead.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {
@@ -42,9 +42,6 @@ pub fn select(
     plan: &exact_plan::Plan,
     origin: bool,
 ) -> std::result::Result<Selection, String> {
-    if native_views::local::has_calls(plan) {
-        return Err(format!("rust.module.package `{package}` cannot also dispatch local module calls. Export the sources from app.ts instead."));
-    }
     let mut selected = live::resource_queries(app, package, plan, origin)?;
     selected.grants = contract::data_grants(app)?;
     Ok(selected)

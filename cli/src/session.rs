@@ -2,6 +2,9 @@
 //! its state under `dir`, as `exact open` starts it. It prints one line, `ready` once it
 //! answers on its socket, `attached` when a session already does, or the reason it could
 //! not start, and then runs until a client closes it.
+#[cfg(target_os = "macos")]
+mod mac;
+
 use exact_session_host_engine::Interim;
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,7 +29,17 @@ pub fn main() {
         .carrier_with_staged_style(
             "ios",
             Arc::new(|app, dir| Ok(Box::new(exact_session_ios::Ios::launch_at(app, dir)?))),
+        )
+        .attaching(
+            "macos",
+            Arc::new(|socket| Box::new(exact_session_ios::Attached::macos(socket))),
+        )
+        .attaching(
+            "ios",
+            Arc::new(|socket| Box::new(exact_session_ios::Attached::new(socket))),
         );
+    #[cfg(target_os = "macos")]
+    let hosts = hosts.carrier("macos", Arc::new(mac::launch));
     let builder = exact_cli::APP_BUILDER;
     let verifier = exact_session_verify::with_builder(builder);
     let start = |hosts, verifier, platform| {
@@ -43,7 +56,7 @@ pub fn main() {
                 None => Err(format!("unknown platform `{}`", name.display())),
             }
         }
-        [host] if host == "web" || host == "verify" => {
+        [host] if host == "web" || host == "verify" || host == "dev" => {
             exact_session::start_deferred(dir, app, hosts, builder, verifier)
         }
         [host] if host == "ios" => exact_session::compiles(app)

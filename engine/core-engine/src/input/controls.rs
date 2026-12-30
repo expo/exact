@@ -131,21 +131,34 @@ pub(crate) fn control_args(
     })
 }
 
-/// The only import failure a handler receives. Keep provider URLs and system errors private.
+/// Keep provider URLs and system errors private.
 #[cfg(any(
     not(exact_core_product),
     exact_file_error,
     all(exact_host_appkit, exact_mac_file_drops),
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
+#[cfg_attr(not(feature = "form-controls"), allow(dead_code))]
 pub(crate) const COPY_FAILED: &str = "copy-failed";
 
-/// A desktop host turned a folder away for its number of files.
-#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+/// A folder holds too many matching files.
+#[cfg(any(
+    all(feature = "form-controls", not(exact_core_no_std)),
+    all(
+        exact_native,
+        any(not(exact_core_product), all(exact_file_folders, exact_file_error))
+    )
+))]
 pub const TOO_MANY_FILES: &str = "too-many-files";
 
 /// The failure that a host reports in place of files, whose list has a NUL.
-#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+#[cfg(any(
+    all(feature = "form-controls", not(exact_core_no_std)),
+    all(
+        exact_native,
+        any(not(exact_core_product), all(exact_file_folders, exact_file_error))
+    )
+))]
 pub(crate) fn import_failure(wire: &str) -> Option<&'static str> {
     match wire {
         "" => Some(COPY_FAILED),
@@ -235,29 +248,75 @@ fn paste_parts(wire: &str, relative: bool) -> Option<(Value, &str)> {
     Some((picked_files(files, true, relative)?, text))
 }
 
-#[cfg(any(test, all(exact_native, exact_paste, not(exact_paste_html))))]
-pub(super) fn clipboard_event(wire: &str, relative: bool) -> Option<Value> {
-    let (files, text) = paste_parts(wire, relative)?;
-    Some(Value::record(vec![Value::str(text), files]))
-}
-
-/// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
-/// field for it.
-#[cfg(any(test, all(exact_native, exact_paste_html)))]
-pub(super) fn clipboard_html_event(
+/// Ordinary pastes carry file records, then `bytes` of HTML, then plain text.
+/// A private copy carries the provider's generation in place of the HTML length.
+/// Generations are at least 2^52, beyond the size of a paste.
+#[cfg(any(test, all(exact_native, exact_paste)))]
+pub(super) fn clipboard_event(
     wire: &str,
     bytes: u64,
-    field: bool,
+    html: bool,
+    generation: Option<u64>,
     relative: bool,
 ) -> Option<Value> {
+    #[cfg(any(test, exact_paste_items))]
+    if generation == Some(bytes) {
+        return copied_items(wire, html);
+    }
     let (files, body) = paste_parts(wire, relative)?;
-    let (html, text) = body.split_at_checked(usize::try_from(bytes).ok()?)?;
+    let (fragment, text) = body.split_at_checked(usize::try_from(bytes).ok()?)?;
     let mut fields = vec![Value::str(text), files];
-    if field {
-        fields.push(match html {
+    if generation.is_some() {
+        fields.push(Value::list(vec![]));
+    }
+    if html {
+        fields.push(match fragment {
             "" => Value::NONE,
             html => Value::some(Value::str(html)),
         });
+    }
+    Some(Value::record(fields))
+}
+
+/// Byte lengths keep NULs, punctuation and line breaks inside each value.
+#[cfg(any(test, all(exact_native, exact_paste_items)))]
+fn copied_items(mut wire: &str, html: bool) -> Option<Value> {
+    let mut text = String::new();
+    let mut items = Vec::new();
+    let mut remaining = 1usize << 20;
+    while !wire.is_empty() {
+        if items.len() == 256 {
+            return None;
+        }
+        let mut next = || {
+            let (length, body) = wire.split_once(':')?;
+            let bytes = length.parse().ok()?;
+            remaining = remaining.checked_sub(bytes)?;
+            let (value, rest) = body.split_at_checked(bytes)?;
+            wire = rest;
+            Some(value)
+        };
+        let (plain, kind, data) = (next()?, next()?, next()?);
+        if plain.trim().is_empty() || !kind.starts_with("x-exact/") {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(plain);
+        // Contract imports package records in declaration key order.
+        items.push(Value::record(vec![
+            Value::str(data),
+            Value::str(plain),
+            Value::str(kind),
+        ]));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let mut fields = vec![Value::str(&text), Value::list(vec![]), Value::list(items)];
+    if html {
+        fields.push(Value::NONE);
     }
     Some(Value::record(fields))
 }
@@ -623,7 +682,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return self.deliver_action_args(id, kind, &[record], writes);
             }
             #[cfg(feature = "form-controls")]
-            Hover(bounds) => {
+            Hover(bounds, crossing) => {
                 let kind = exact_plan::EventKind::Hover;
                 if session.handler(id, kind).is_none()
                     || session
@@ -633,7 +692,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                return self.deliver_action_args(id, kind, &mouse_hover(*bounds), writes);
+                let args = self.hover_args(node, *bounds, crossing.as_deref());
+                return self.deliver_action_args(id, kind, &args, writes);
             }
             #[cfg(feature = "context-input")]
             ContextMenu => {
@@ -765,7 +825,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let verdict = match (event, input.release) {
                 #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                 (Press, Some(release)) if release.valid() => {
-                    self.deliver_mouse(target, release, writes)
+                    self.deliver_press(target, target, Some(release), writes)
                 }
                 (Press, Some(_)) => Verdict::AppRefused,
                 _ => self.deliver_action(target, event, None, writes),
@@ -1302,7 +1362,7 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
     let b = "app:/tmp/picked/key/1/c.png\0c.png\0image/png\x002";
     let files = format!("{a}\0{b}");
     assert_eq!(
-        clipboard_event(&format!("{files}\0\0one\0two"), false),
+        clipboard_event(&format!("{files}\0\0one\0two"), 0, false, None, false),
         Some(Value::record(vec![
             Value::str("one\0two"),
             picked_files(&files, true, false).unwrap()
@@ -1316,15 +1376,19 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
         "app:/tmp/picked/../a\0",
         "/etc/passwd\0",
     ] {
-        assert_eq!(clipboard_event(refused, false), None, "{refused}");
         assert_eq!(
-            clipboard_html_event(refused, 0, true, false),
+            clipboard_event(refused, 0, false, None, false),
+            None,
+            "{refused}"
+        );
+        assert_eq!(
+            clipboard_event(refused, 0, true, None, false),
             None,
             "{refused}"
         );
     }
     let html = |wire: &str, bytes, field| {
-        clipboard_html_event(wire, bytes, field, false).map(|event| match event {
+        clipboard_event(wire, bytes, field, None, false).map(|event| match event {
             Value::Record(fields) => fields.to_vec(),
             other => panic!("{other:?}"),
         })
@@ -1345,4 +1409,42 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
     for bytes in [4, 99, u64::MAX] {
         assert_eq!(html(&wire, bytes, true), None, "{bytes}");
     }
+}
+
+#[test]
+fn a_private_paste_is_length_delimited_and_opt_in() {
+    let wire = "2:é9:x-exact/a4:a:\0b1:B9:x-exact/b0:";
+    let item = |text, kind, data| {
+        Value::record(vec![Value::str(data), Value::str(text), Value::str(kind)])
+    };
+    assert_eq!(
+        clipboard_event(wire, 1 << 52, true, Some(1 << 52), false),
+        Some(Value::record(vec![
+            Value::str("é\nB"),
+            Value::list(vec![]),
+            Value::list(vec![
+                item("é", "x-exact/a", "a:\0b"),
+                item("B", "x-exact/b", "")
+            ]),
+            Value::NONE
+        ]))
+    );
+    assert!(clipboard_event(wire, 1 << 52, true, None, false).is_none());
+    assert!(clipboard_event(wire, 1 << 52, true, Some((1 << 52) + 1), false).is_none());
+    for invalid in [
+        "",
+        "1:é9:x-exact/a0:",
+        "1:A9:x-exact/a2:a",
+        &wire.repeat(129),
+    ] {
+        assert!(clipboard_event(invalid, 1 << 52, false, Some(1 << 52), false).is_none());
+    }
+    assert_eq!(
+        clipboard_event("\0external", 0, false, Some(1 << 52), false),
+        Some(Value::record(vec![
+            Value::str("external"),
+            Value::list(vec![]),
+            Value::list(vec![])
+        ]))
+    );
 }

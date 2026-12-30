@@ -1,6 +1,6 @@
 use crate::tool_command;
 use exact_session_host::lease::{process_identity, PROCESS_START_ENV};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const CHECKSUM: &str = "executable.sha256";
 
@@ -94,6 +94,7 @@ impl Drop for BuilderLock {
 impl HostBuild {
     fn publish(self, host: &Path) -> Result<()> {
         let pending = &self.pending;
+        mark_used(&self._lock.0);
         fs::remove_file(pending.join(BUILDER_HOLDER))
             .and_then(|()| fs::rename(pending, host))
             .map_err(|e| {
@@ -104,6 +105,49 @@ impl HostBuild {
                 .into()
             })
     }
+}
+
+/// A development host that nobody has used for this long is removed when a new one is published.
+const UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The time of the last use is that of the host's lock file. If this fails, the host goes too early.
+fn mark_used(lock: &fs::File) {
+    let _ = lock.set_modified(SystemTime::now());
+}
+
+/// Whether the host is there to use. A removal holds its lock, so it is over or sees this use.
+fn restore(host: &Path) -> bool {
+    return_if!(!host.exists() => false);
+    if let Ok(lock) = open_builder_lock(&host.with_extension("lock")) {
+        let _ = lock.lock_shared();
+        mark_used(&lock);
+    }
+    host.exists()
+}
+
+fn remove_unused_hosts(cache: &Path, now: SystemTime) -> std::io::Result<()> {
+    for entry in fs::read_dir(cache)?.flatten() {
+        let host = entry.path();
+        // The modules and packs of a checkout are in folders of this cache too.
+        if !host.join(CHECKSUM).is_file() {
+            continue;
+        }
+        let path = host.with_extension("lock");
+        let lock = open_builder_lock(&path)?;
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let lock = BuilderLock(lock);
+        let used = lock.0.metadata()?.modified()?;
+        if now.duration_since(used).is_ok_and(|age| age > UNUSED) {
+            // An interrupted removal leaves no part of a host under its key.
+            let unused = host.with_extension("unused");
+            fs::rename(&host, &unused)?;
+            fs::remove_dir_all(unused)?;
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 fn claim_host_build(host: &Path, key: &str) -> Result<Option<HostBuild>> {
@@ -133,7 +177,7 @@ fn open_builder_lock(path: &Path) -> std::io::Result<fs::File> {
 fn claim_host_build_with(
     host: &Path,
     key: &str,
-    open_lock: impl FnOnce(&Path) -> std::io::Result<fs::File>,
+    open_lock: impl Fn(&Path) -> std::io::Result<fs::File>,
     wait: Duration,
     notice: impl FnOnce(&str),
 ) -> Result<Option<HostBuild>> {
@@ -150,12 +194,13 @@ fn claim_host_build_with(
             lock_path.display()
         )
     };
-    let lock = open_lock(&lock_path).map_err(unavailable)?;
     let deadline = Instant::now() + wait;
     let mut notice = Some(notice);
-    loop {
+    let lock = loop {
+        // The removal of an unused host takes its lock file away.
+        let lock = open_lock(&lock_path).map_err(unavailable)?;
         match lock.try_lock() {
-            Ok(()) => break,
+            Ok(()) => break lock,
             Err(fs::TryLockError::Error(e)) => return Err(unavailable(e).into()),
             Err(fs::TryLockError::WouldBlock) => {}
         }
@@ -165,7 +210,7 @@ fn claim_host_build_with(
         let remaining = deadline.saturating_duration_since(Instant::now());
         reject_if!(remaining.is_zero() => waiting().into());
         std::thread::sleep(remaining.min(Duration::from_millis(100)));
-    }
+    };
     let lock = BuilderLock(lock);
     return_if!(host.exists() => Ok(None));
     let holder = pending.join(BUILDER_HOLDER);
@@ -256,7 +301,7 @@ fn keep_in(
     };
     build(&building.pending)?;
     reject_if!(current()? != *key =>
-        "a file of the Exact checkout changed while its module SDK was built. Start again.");
+        "a file of the Exact checkout changed while its host was built. Start again.");
     verify(&building.pending)?;
     building.publish(&kept)?;
     for entry in fs::read_dir(dir)?.flatten() {
@@ -300,7 +345,7 @@ pub(super) fn prepare_for(
     let cache = cache()?;
     fs::create_dir_all(&cache)?;
     let host = cache.join(&key);
-    let building = if host.exists() {
+    let building = if restore(&host) {
         None
     } else {
         reject_if!(kind == ResidentKind::Core && !recipe.live && super::catalogue::declared("cache:apple-resident") =>
@@ -387,6 +432,9 @@ pub(super) fn prepare_for(
         Ok(recipe.key(|file| fs::read(file))?.key)
     })?;
     building.publish(&host)?;
+    if let Err(e) = remove_unused_hosts(&cache, SystemTime::now()) {
+        eprintln!("Unused development hosts stay in {}: {e}", cache.display());
+    }
 
     Ok(Prepared {
         host,

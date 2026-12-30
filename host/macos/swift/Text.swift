@@ -130,7 +130,8 @@ func measureStyledTextMac(
           as CFDictionary
       let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        inLanguage(content, run, arena), font as CTFont, field: p.field != 0)
+        inLanguage(content, run, arena), font as CTFont, field: p.field == 1,
+        editorWidth: p.field >= 2 ? offer : nil)
       if let metrics = verticalMetrics(p, label, runFont(p.strut), lineHeight, offer) {
         out.pointee = metrics
         return
@@ -361,7 +362,7 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 // An app with fonts of its own links the concrete overloads. The system fonts have no line gap.
 @inline(__always) func normalBox<T>(_: T) -> (above: CGFloat, below: CGFloat)? { nil }
 @inline(__always) func strutted<T>(
-  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false
+  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false, editorWidth: Float? = nil
 ) -> T { text }
 @inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
@@ -662,6 +663,7 @@ struct MacLabel: Hashable {
   let insetSize: CGSize
   let font: NSFont
   let smoothing: MacSmoothing
+  let lineInk: TextLineInk
   let language: TextLanguage
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
@@ -693,6 +695,17 @@ struct MacLabel: Hashable {
 // Drawing uses the retained label so scrolling never needs a snapshot read.
 final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
   var inlineHits = MacInlineHits()
@@ -738,7 +751,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
-    smoothing: MacSmoothing = MacSmoothing(), language: TextLanguage = TextLanguage()
+    smoothing: MacSmoothing = MacSmoothing(), lineInk: TextLineInk = TextLineInk(),
+    language: TextLanguage = TextLanguage()
   ) {
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
@@ -749,7 +763,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       ellipsis: ellipsis, keepsEnd: keepsEnd, tightening: tightening,
       inset: CGPoint(x: insets.left, y: insets.top),
       insetSize: CGSize(width: insets.left + insets.right, height: insets.top + insets.bottom),
-      font: font, smoothing: smoothing, language: language,
+      font: font, smoothing: smoothing, lineInk: lineInk, language: language,
       source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
       && hasInk == hasAuthoredInk && (boxPaint == nil) == (paint == nil)
@@ -803,6 +817,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if label.spacing != 0 { attrs[.kern] = CGFloat(label.spacing) }
     if macosHasTypography && label.decoration != 0 && !drawsColumns(label) {
       for (k, v) in macTextDecoration(label.decoration) { attrs[k] = v }
+      label.lineInk.mark(&attrs, dark: dark ?? isDark)
     }
     let content = NSAttributedString(string: label.text, attributes: attrs)
     return strutted(inLanguage(content, label.language), label.font as CTFont)
@@ -825,8 +840,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let rect = label.contentRect(bounds)
       if reader.frame != rect { reader.frame = rect }
       orientReader(reader, label, rect)
-      edgeLayers?.layout(self)
     }
+    edgeLayers?.layout(self)
     inlineToolTips.sync(self)
     layAtoms(self)
     laySymbols(self)
@@ -1023,6 +1038,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+          drawHighlights(label.runs, line, in: ctx)
           drawAtoms(line, rect, ctx)
           CTLineDraw(line, ctx)
         }
@@ -1168,6 +1184,8 @@ func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
 
 func macViewIsDark(_ view: NSView) -> Bool { macAppearanceIsDark(macViewAppearance(view)) }
 
+@inline(__always) func macTemplateSpace<T>(_: T) -> CGColorSpace? { nil }
+
 class SceneDrawingView: SceneIdentifiedView {
   override var wantsUpdateLayer: Bool { true }
   func clearDisplay() { layer?.contents = nil }
@@ -1231,7 +1249,7 @@ class SceneBitmapView: SceneDrawingView {
       bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
-    let space = space ?? macWindowRGBSpace(window)
+    let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
     let key = (bounds.size, scale, appearance, space)
     if let bitmap, bitmap == key, layer.contents != nil { return }
     guard let image = draw(scale, space) else { return clearDisplay() }
@@ -1276,3 +1294,5 @@ class SceneBitmapView: SceneDrawingView {
 @MainActor @inline(__always) private func hoverHit<T>(_: T, _: NSPoint) -> Bool { false }
 
 @inline(__always) private func hasSpacedRun<T>(_: T) -> Bool { false }
+
+@inline(__always) private func drawHighlights<T>(_: T, _: CTLine, in _: CGContext) {}

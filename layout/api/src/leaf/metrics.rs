@@ -57,7 +57,7 @@ pub struct LeafMetrics {
     pub ratio: Option<f64>,
     pub baseline: Option<U>,
     /// The widest line of text, which can exceed the inline size it was given. An answer
-    /// read from a memo has zero: its lines fit, or its style shows none past the box.
+    /// read from a memo can have zero: its lines fit, or its style shows none past the box.
     pub widest_line: U,
 }
 
@@ -76,6 +76,10 @@ pub trait MeasureLeaf {
     /// Unwrapped text width, height and baseline when no minimum is requested.
     fn unwrapped_text(&self) -> Result<Option<[U; 3]>, LeafFailure> {
         Ok(None)
+    }
+    /// Whether text on one line has the height of `unwrapped_text` at every width that line fits.
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        true
     }
     /// The last measured first line from the content top, wherever the box puts its baseline.
     fn first_line(&self) -> i32 {

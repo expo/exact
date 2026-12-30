@@ -5,10 +5,11 @@ use std::{collections::BTreeMap, io::Read, sync::Arc};
 const MIB: usize = 1024 * 1024;
 const MAX_COUNT: usize = 4096;
 const MAX_BYTES: usize = 64 * MIB;
+const MAX_FILE: usize = 32 * MIB;
 
 /// Outstanding offers retain their original resources across window updates.
 #[derive(Clone, Default, Debug)]
-pub struct Photos(Arc<BTreeMap<String, Arc<[u8]>>>);
+pub struct Photos(Arc<Album>);
 
 /// Whether the app calls `writeImage`.
 fn copies(plan: &Plan) -> bool {
@@ -77,30 +78,35 @@ fn valid(path: &str, bytes: &[u8]) -> bool {
     }
 }
 
-#[derive(Default)]
+/// Why a drag or a copy cannot carry this file.
+fn fault(name: &str, data: &[u8]) -> Result<(), &'static str> {
+    if data.len() > MAX_FILE {
+        return Err("it is larger than 32 MiB");
+    }
+    if !valid(name, data) {
+        return Err("it is damaged, or not the kind of picture that its name says");
+    }
+    Ok(())
+}
+
+#[derive(Default, Debug)]
 struct Album {
     files: BTreeMap<String, Arc<[u8]>>,
     bytes: usize,
+    /// What the packager left out, each with its reason. A package does not hold it.
+    left: Vec<String>,
 }
 impl Album {
     fn add(&mut self, name: String, data: &[u8]) -> Result<(), String> {
-        if self.files.len() >= MAX_COUNT
-            || data.len() > 32 * MIB
-            || data.len() > MAX_BYTES - self.bytes
-        {
-            return Err(
-                "Linux transfer assets exceed 4,096 files, 32 MiB per file or 64 MiB in total"
-                    .into(),
-            );
-        }
-        if !valid(&name, data) {
-            return Err(format!("invalid Linux transfer photo {name:?}"));
+        fault(&name, data).map_err(|why| format!("Linux cannot drag or copy `{name}`: {why}."))?;
+        if self.files.len() >= MAX_COUNT || data.len() > MAX_BYTES - self.bytes {
+            return Err("Linux transfer assets exceed 4,096 files or 64 MiB in total".into());
         }
         self.bytes += data.len();
         self.files.insert(name, Arc::from(data));
         Ok(())
     }
-    /// An app that only copies pictures leaves out a file that it cannot copy and does not name.
+    /// Leaves out a file that cannot be carried, unless Contract names it.
     fn collect(&mut self, root: &Path, dir: &Path, plan: &Plan) -> Result<(), String> {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -112,38 +118,46 @@ impl Album {
                 .to_str()
                 .ok_or("expected a UTF-8 asset name")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
-            let optional = || !transfers(plan) && !named(plan, &key);
-            if kind.is_symlink() {
-                if optional() {
-                    continue;
-                }
-                return Err("Linux transfer assets cannot contain symbolic links".into());
-            }
             if kind.is_dir() {
                 self.collect(root, &path, plan)?;
                 continue;
             }
-            if mime(&key).is_none() && !(copies(plan) && webp(&key)) {
+            let picture = mime(&key).is_some() || copies(plan) && webp(&key);
+            // A link to a folder, or to nothing, can stand for pictures below its name.
+            if !picture && !(kind.is_symlink() && !path.is_file()) {
                 continue;
-            }
-            if !kind.is_file() || path.canonicalize().map_err(|e| e.to_string())? != path {
-                return Err(format!("expected a regular transfer photo at {key}"));
             }
             let mut bytes = Vec::new();
-            fs::File::open(&path)
-                .and_then(|f| f.take((32 * MIB + 1) as u64).read_to_end(&mut bytes))
-                .map_err(|e| e.to_string())?;
-            if (bytes.len() > 32 * MIB || !valid(&key, &bytes)) && optional() {
-                continue;
+            let carried = if kind.is_symlink() {
+                Err("it is a symbolic link")
+            } else if !kind.is_file() {
+                Err("it is not a regular file")
+            } else {
+                fs::File::open(&path)
+                    .and_then(|f| f.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|e| format!("{key}: {e}"))?;
+                fault(&key, &bytes)
+            };
+            match carried {
+                Ok(()) => self.add(key, &bytes)?,
+                Err(why) if named(plan, &key) => {
+                    return Err(format!("Linux cannot drag or copy `{key}`: {why}."));
+                }
+                Err(why) => self
+                    .left
+                    .push(format!("Linux drags and copies leave out `{key}`: {why}.")),
             }
-            self.add(key, &bytes)?;
         }
         Ok(())
     }
 }
 impl Photos {
     pub fn get(&self, path: &str) -> Option<Arc<[u8]>> {
-        self.0.get(path).cloned()
+        self.0.files.get(path).cloned()
+    }
+    /// The pictures below `assets/` that the package does not hold, each with its reason.
+    pub fn left_out(&self) -> &[String] {
+        &self.0.left
     }
     pub(super) fn collect(root: &Path, p: &Plan) -> Result<Self, String> {
         if !requested(p) {
@@ -157,22 +171,24 @@ impl Photos {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err("expected a real assets directory for Linux transfers".into()),
         }
-        Ok(Self(Arc::new(album.files)))
+        album.left.sort_unstable();
+        Ok(Self(Arc::new(album)))
     }
     pub(super) fn check(&self, plan: &Plan) -> Result<(), String> {
-        if !self.0.is_empty() && !requested(plan) {
+        if !self.0.files.is_empty() && !requested(plan) {
             return Err("unexpected Linux transfer photos".into());
         }
         Ok(())
     }
     pub(super) fn index(&self) -> Vec<(String, usize)> {
         self.0
+            .files
             .iter()
             .map(|(path, data)| (path.clone(), data.len()))
             .collect()
     }
     pub(super) fn append(&self, bytes: &mut Vec<u8>) {
-        for data in self.0.values() {
+        for data in self.0.files.values() {
             bytes.extend_from_slice(data)
         }
     }
@@ -196,7 +212,7 @@ impl Photos {
             album.add(key, data)?;
             payload = tail;
         }
-        *self = Self(Arc::new(album.files));
+        *self = Self(Arc::new(album));
         Ok(payload)
     }
 }
@@ -205,35 +221,71 @@ impl Photos {
 mod tests {
     use super::*;
 
+    const DRAG: &str = r#"component App:
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=["assets/badge.png"], names=["Badge"]):
+      text "Badge"
+"#;
+
     #[test]
-    fn only_a_picture_that_the_app_names_stops_the_build_of_a_copying_app() {
+    fn only_a_picture_that_the_app_names_stops_the_build() {
         let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../modules/packages/clipboard/tests/image");
         let app = tempfile::tempdir().unwrap();
         let app = app.path().canonicalize().unwrap();
-        fs::create_dir(app.join("assets")).unwrap();
+        let assets = app.join("assets");
+        fs::create_dir(&assets).unwrap();
         for file in ["app.json", "app.contract", "assets/badge.png"] {
             fs::copy(sample.join(file), app.join(file)).unwrap();
         }
-        fs::write(app.join("assets/damaged.png"), b"Tea").unwrap();
-        fs::File::create(app.join("assets/large.png"))
+        fs::write(assets.join("damaged.png"), b"Tea").unwrap();
+        fs::File::create(assets.join("large.png"))
             .and_then(|file| file.set_len(33 << 20))
             .unwrap();
-        std::os::unix::fs::symlink(sample.join("assets"), app.join("assets/linked")).unwrap();
+        #[cfg(unix)]
+        {
+            let link = |to: &str, name: &str| {
+                std::os::unix::fs::symlink(sample.join(to), assets.join(name)).unwrap();
+            };
+            link("assets", "linked");
+            link("assets/badge.png", "other.png");
+            link("app.json", "notes.txt");
+            link("gone", "missing");
+        }
         let entry = app.join("app.contract");
-        let source = fs::read_to_string(&entry).unwrap();
-        let build = |named: &str| {
-            fs::write(&entry, source.replace("assets/badge.png", named)).unwrap();
-            Photos::collect(&app, &contract::compile_path(&entry).unwrap())
-        };
-        let held = build("assets/badge.png").unwrap();
-        assert_eq!(held.0.keys().collect::<Vec<_>>(), ["assets/badge.png"]);
-        for named in [
-            "assets/damaged.png",
-            "./assets/large.png",
-            "assets/linked/badge.png",
-        ] {
-            assert!(build(named).is_err(), "{named}");
+        let copy = fs::read_to_string(&entry).unwrap();
+        for source in [copy.as_str(), DRAG] {
+            let build = |named: &str| {
+                fs::write(&entry, source.replace("assets/badge.png", named)).unwrap();
+                Photos::collect(&app, &contract::compile_path(&entry).unwrap())
+            };
+            let held = build("assets/badge.png").unwrap();
+            assert_eq!(
+                held.0.files.keys().collect::<Vec<_>>(),
+                ["assets/badge.png"]
+            );
+            let left = [
+                ("assets/damaged.png", "damaged"),
+                ("assets/large.png", "32 MiB"),
+                #[cfg(unix)]
+                ("assets/linked", "symbolic link"),
+                #[cfg(unix)]
+                ("assets/missing", "symbolic link"),
+                #[cfg(unix)]
+                ("assets/other.png", "symbolic link"),
+            ];
+            assert_eq!(held.left_out().len(), left.len(), "{:?}", held.left_out());
+            for (told, (name, why)) in held.left_out().iter().zip(left) {
+                assert!(told.contains(&format!("`{name}`")) && told.contains(why));
+                for spelled in [name.to_owned(), format!("./{name}")] {
+                    let spelled = match name {
+                        "assets/linked" | "assets/missing" => format!("{spelled}/badge.png"),
+                        _ => spelled,
+                    };
+                    let refused = build(&spelled).unwrap_err();
+                    assert!(refused.contains(&format!("`{name}`")) && refused.contains(why));
+                }
+            }
         }
     }
 }

@@ -67,7 +67,7 @@ impl Windows {
 }
 
 #[test]
-fn window_readers_reserve_field_cells_only_for_record_resources() {
+fn window_readers_skip_field_cells_for_lists_and_single_field_records() {
     for (shape, subject) in [("Catalog", "stock.items"), ("Product[]", "stock")] {
         let p = contract::compile(&format!(
             r#"type Product = {{
@@ -89,13 +89,13 @@ component App:
         ))
         .unwrap();
         let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 120 * 64)).unwrap();
+        let state = s.state.as_ref().unwrap();
+        let windows = state.region.as_ref().unwrap().windows().unwrap();
+        assert_eq!(windows.readers.len(), state.graph.clock_source() + 1);
         let items = Value::list(vec![Value::record(vec![Value::Number(1.)])]);
         let value = if shape == "Catalog" {
             Value::record(vec![items])
         } else {
-            let state = s.state.as_ref().unwrap();
-            let windows = state.region.as_ref().unwrap().windows().unwrap();
-            assert_eq!(windows.readers.len(), state.graph.clock_source() + 1);
             items
         };
         s.overlay_resources(vec![(0, value)]).unwrap();

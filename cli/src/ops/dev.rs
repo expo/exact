@@ -1,16 +1,23 @@
 //! `exact dev`: local web development server with live reload and interactive
 //! platform shortcuts, including human iOS Simulator targets (LLP 1199).
 
+mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
-mod server;
+mod macos;
+mod phone;
+mod preview;
+pub(crate) mod server;
+mod sharing;
+mod simulators;
 mod terminal;
 pub(super) mod watch;
 
+use exact_apple_tool::build::app_code;
 use exact_apple_tool::{
     build::resident::{InteractiveHost, Publication, Resident},
-    interactive::{self, HumanSimulator, Selection},
+    interactive::{self, HumanSimulator},
 };
 use exact_diag::{ids, Diagnostic};
 use exact_macos::build::{self, BuildError};
@@ -26,7 +33,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use macos::MacosRunner;
 use server::DevServer;
+use sharing::Sharing;
+use simulators::{resolve_simulator, simulator_json, simulator_label};
 use terminal::TerminalGuard;
 use watch::{InputWatch, SourceTarget};
 
@@ -44,14 +54,35 @@ pub fn run(request: &Request) -> Outcome {
         .fix(super::help::step("dev", "See `exact dev` usage"))]);
     }
 
+    if let Err(why) = phone::check(request) {
+        return Outcome::refused(vec![refused(why.to_string(), None)]);
+    }
     let host = request.host;
+    let (ios_share, mac_share) = match Sharing::pair(request) {
+        Ok(sharing) => sharing,
+        Err(why) => return Outcome::refused(vec![refused(why, None)]),
+    };
     let preview = request.string("preview");
-    if preview.is_some() && host != Some("macos") {
+    if preview.is_some() && !matches!(host, Some("ios" | "macos")) {
         return Outcome::refused(vec![refused(
-            "To open a named preview, use exact dev macos --preview <name>.",
+            "To open a named preview, use exact dev macos --preview <name> or exact dev ios --preview <name>.",
             None,
         )]);
     }
+    let data_dir = match request.string("data-dir") {
+        None => None,
+        Some(_) if host != Some("macos") || request.flag("once") => {
+            return Outcome::refused(vec![refused(
+                "Use --data-dir with exact dev macos without --once so the app opens.",
+                None,
+            )]);
+        }
+        Some("") => return Outcome::refused(vec![refused("Give --data-dir a folder.", None)]),
+        Some(path) => match checked_directory(&app.join(path)) {
+            Ok(folder) => Some(folder),
+            Err(reason) => return Outcome::refused(vec![refused(reason, None)]),
+        },
+    };
     if host == Some("linux") {
         return super::linux::dev(request);
     }
@@ -68,11 +99,14 @@ pub fn run(request: &Request) -> Outcome {
         && !request.flag("json")
         && terminal::interactive_tty();
 
-    if pick && (!can_tty || matches!(host, Some("web" | "macos"))) {
+    if pick && (!can_tty || matches!(host, Some("web" | "macos" | "android"))) {
         let reason = match host {
             Some("web") => "`--pick` selects an iOS Simulator and cannot be combined with host `web`",
             Some("macos") => {
                 "`--pick` selects an iOS Simulator and cannot be combined with host `macos`"
+            }
+            Some("android") => {
+                "`--pick` selects an iOS Simulator and cannot be combined with host `android`"
             }
             _ => "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)",
         };
@@ -84,8 +118,11 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
+
+    let mut phone = None;
     let mut ios_host = None;
-    if host == Some("ios") {
+    if host == Some("ios") && !request.flag("phone") {
+        ios.preview = preview.map(str::to_owned);
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
             Err(err) => return Outcome::refused(ios_refusals(request, err)),
@@ -97,19 +134,25 @@ pub fn run(request: &Request) -> Outcome {
         let first = server.rebuild();
         eprintln!("exact dev: serving {}", server.url());
         if lan {
-            eprintln!("exact dev: replace 127.0.0.1 with this computer's LAN IPv4 address");
+            eprintln!(
+                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
+                server.port()
+            );
         }
         report_build(inputs, first);
         Ok(server)
     };
 
     // A save during startup must still be visible to the first poll.
-    let mut inputs = InputWatch::new(&app);
+    let mut inputs = InputWatch::excluding(&app, data_dir.as_deref());
     inputs.opens(host);
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
-    let native = matches!(host, Some("ios" | "macos"));
+    let native = matches!(host, Some("ios" | "macos" | "android"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(host == Some("macos"), Duration::ZERO);
+    let mut interval = poll_interval(
+        matches!(host, Some("macos" | "ios" | "android")),
+        Duration::ZERO,
+    );
 
     let mut server: Option<DevServer> = if native {
         None
@@ -135,19 +178,37 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
-    macos.preview = preview.map(str::to_owned);
+    let mut android = android::AndroidRunner::new(app.clone());
+    macos.sharing = Some(mac_share);
+    ios.sharing = Some(ios_share);
+    ios.keys = interactive;
+    let mut last_mac = host == Some("macos");
+    if host == Some("macos") {
+        macos.data_dir = data_dir;
+        macos.preview = preview.map(str::to_owned);
+    }
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
-        open_browser(&s.url());
+        open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
-            observe_ios(&mut inputs, &app);
-            ios.stamp_and_launch(ios_host)
-                .map_err(|err| ios_refusals(request, err))
+            ios::observe(&mut inputs, &ios);
+            if request.flag("phone") {
+                phone::Phone::launch(request)
+                    .map(|running| {
+                        phone = Some(running);
+                        ios.generation += 1;
+                    })
+                    .map_err(|why| vec![refused(why.to_string(), None)])
+            } else {
+                ios.stamp_and_launch(ios_host)
+                    .map_err(|err| ios_refusals(request, err))
+            }
         }
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(request, err)),
+        Some("android") => android.launch(&mut inputs),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -155,7 +216,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     if interactive {
-        print_keybar();
+        print_keybar(phone.is_some());
     }
 
     let mut stdin = io::stdin();
@@ -168,6 +229,7 @@ pub fn run(request: &Request) -> Outcome {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
                 }
+                Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
@@ -180,7 +242,7 @@ pub fn run(request: &Request) -> Outcome {
                         if let Some(s) = server.as_ref() {
                             let url = s.url();
                             eprintln!("exact dev: opening {url}");
-                            open_browser(&url);
+                            open_browser(url);
                         }
                     }
                     b'r' => manual = true,
@@ -188,16 +250,31 @@ pub fn run(request: &Request) -> Outcome {
                         inputs.opens(Some("macos"));
                         if let Err(err) = macos.launch(&mut inputs) {
                             report_macos_error(request, err);
+                        } else {
+                            last_mac = true;
                         }
                     }
                     key @ (b'i' | b'I') => {
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            observe_ios(&mut inputs, &app);
+                            ios::observe(&mut inputs, &ios);
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
+                        } else {
+                            last_mac = false;
+                        }
+                    }
+                    b'a' => {
+                        let sharing = if last_mac {
+                            &mut macos.sharing
+                        } else {
+                            &mut ios.sharing
+                        };
+                        let sharing = sharing.as_mut().expect("set above");
+                        if let Err(err) = sharing.toggle_input() {
+                            eprintln!("exact dev (agent input): {err}");
                         }
                     }
                     b'l' => {
@@ -205,14 +282,17 @@ pub fn run(request: &Request) -> Outcome {
                             eprintln!("exact dev (logs): {err}");
                         }
                     }
-                    b'?' => print_keybar(),
+                    b'?' => print_keybar(phone.is_some()),
                     _ => {}
                 },
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
                 Err(_) => break,
             }
         } else {
-            thread::sleep(interval.min(Duration::from_millis(200)));
+            let wait = interval.saturating_sub(last_poll.elapsed());
+            if !wait.is_zero() {
+                thread::sleep(wait.min(Duration::from_millis(200)));
+            }
         }
 
         if manual || last_poll.elapsed() >= interval {
@@ -227,31 +307,49 @@ pub fn run(request: &Request) -> Outcome {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
                 }
-                if ios.active_sim.is_some() {
-                    observe_ios(inputs, &app);
+                if ios.active_sim.is_some() || phone.is_some() {
+                    ios::observe(inputs, &ios);
                 }
-                if manual {
-                    (ios.running, macos.running) = (None, None);
+                if let Some(phone) = &mut phone {
+                    ios.generation += 1;
+                    if let Err(error) = phone.reload(request, manual) {
+                        eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
+                    }
                 }
-                if let Err(err) = ios.reload() {
+                if manual && ios.store.is_none() {
+                    ios.running = None;
+                }
+                if let Err(err) = ios.reload(inputs.changed()) {
                     report_ios_error(request, err);
                 }
-                if let Err(err) = macos.reload(inputs) {
+                inputs.observe(SourceTarget::Ios, ios.code_files.clone(), false);
+                if let Err(err) = macos.rebuild(inputs, manual) {
                     report_macos_error(request, err);
+                }
+                for refusal in android.reload(inputs).err().into_iter().flatten() {
+                    eprint!("{}", exact_diag::render(&refusal));
                 }
                 scan = Instant::now();
             });
-            interval = poll_interval(macos.active, scan.elapsed());
+            interval = poll_interval(
+                macos.active
+                    || android.active
+                    || phone.is_some()
+                    || ios.active_sim.is_some()
+                    || (server.is_some() && app_code::file(&app).is_some()),
+                scan.elapsed(),
+            );
         }
     }
 
     ios.stop_logs();
     macos.stop();
     drop(term);
-    let url = server.as_ref().map(DevServer::url);
-    let rebuilds = server
-        .as_ref()
-        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
+    let url = server.as_ref().map(|s| s.url().to_owned());
+    let rebuilds = server.as_ref().map_or(
+        macos.generation + ios.generation + android.generation,
+        DevServer::rebuilds,
+    );
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -342,6 +440,7 @@ fn run_once(request: &Request) -> Outcome {
     let sim_arg = request.string("sim");
     if host == Some("ios") {
         let mut runner = IosRunner::new(app.to_owned());
+        runner.preview = request.string("preview").map(str::to_owned);
         let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
             Err(error) => return Outcome::refused(ios_refusals(request, error)),
@@ -355,9 +454,12 @@ fn run_once(request: &Request) -> Outcome {
         eprintln!("exact dev (iOS): building for {}...", simulator_label(&sim));
         return stamp_ios_once(request, &sim, remember, |out| {
             if matches!(host, InteractiveHost::Resident) {
-                return Resident::launch_live(DEV_SESSION, out, app).map(|_| None);
+                return runner.build_resident(out).map(|_| None);
             }
-            let (bundle, _) = runner.modules.build(&host, app, out)?;
+            let bundle = runner
+                .modules
+                .build(&host, app, out, runner.preview.as_deref())?
+                .bundle;
             Ok(Some(bundle).filter(|bundle| !bundle.starts_with(out)))
         });
     }
@@ -370,6 +472,19 @@ fn run_once(request: &Request) -> Outcome {
             };
         remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
+        return dev_result(host, None, 1, None, false, text);
+    }
+
+    if host == Some("android") {
+        let runner = android::AndroidRunner::new(app.to_owned());
+        let apk = match runner.build_once() {
+            Ok(apk) => apk,
+            Err(refusals) => return Outcome::refused(refusals),
+        };
+        let text = format!(
+            "exact dev --once: Android dev APK build passed. To install and open the app, leave out --once.\nApp: {}\n",
+            apk.display()
+        );
         return dev_result(host, None, 1, None, false, text);
     }
 
@@ -417,60 +532,69 @@ fn stamp_ios_once(
         text += &format!("App: {}\n", bundle.display());
     }
     let mut out = dev_result(Some("ios"), None, 1, Some(sim), false, text);
+    let mut argv = ["exact", "dev", "ios"].map(String::from).to_vec();
+    if let Some(name) = request.string("preview") {
+        argv.extend(["--preview".to_owned(), name.to_owned()]);
+    }
     out.next.push(Next {
-        argv: ["exact", "dev", "ios"].map(String::from).to_vec(),
+        argv,
         why: "Build, install and open the app".into(),
         applicability: exact_diag::Applicability::None,
     });
     out
 }
 
-// A cancelled picker returns None. Only an explicit choice should be remembered.
-// Without `term`, there is no terminal to ask.
-fn resolve_simulator(
-    app: &Path,
-    host: &InteractiveHost,
-    sim_arg: Option<&str>,
-    force_pick: bool,
-    term: Option<&mut Option<TerminalGuard>>,
-) -> Result<Option<(HumanSimulator, bool)>, String> {
-    let candidates = interactive::list_available().map_err(|e| e.to_string())?;
-    let installed = installed_for_app(app, host, &candidates);
-    let remembered = interactive::read_remembered(app);
-    let remembered = remembered.as_deref();
-    let choices = if force_pick {
-        interactive::sort_candidates(&candidates, remembered)
-    } else {
-        let env = std::env::var("EXACT_SIM").ok();
-        let query = sim_arg.or_else(|| env.as_deref().filter(|s| !s.trim().is_empty()));
-        match interactive::select_simulator(&candidates, query, &installed, remembered) {
-            Selection::Chosen { device, .. } => {
-                if let (None, Some(note)) = (query, also_booted(&device, &candidates)) {
-                    eprintln!("{note}");
-                }
-                return Ok(Some((device, query.is_some())));
-            }
-            Selection::Ambiguous(list) if term.is_some() => list,
-            Selection::Ambiguous(list) => return Err(format_ambiguous(&list)),
-            // The list is empty if no Simulator is available, and then the message says so.
-            Selection::NotFound(msg) => return Err(msg + &simulator_list(&candidates)),
-        }
-    };
-    let chosen = pick_simulator_interactive(&choices, remembered, term.unwrap_or(&mut None))?;
-    Ok(chosen.map(|sim| (sim, true)))
+/// The app on the Simulator, while it has every change except ones to `app.rs`.
+struct InstalledAppCode {
+    container: PathBuf,
+    identifier: String,
+    manifest: serde_json::Value,
+    sources: Vec<String>,
+    direct: Vec<(String, String)>,
+    /// The digest of its library.
+    code: String,
+}
+
+pub(super) fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+        .functions
+        .into_iter()
+        .map(|f| {
+            let digest = f.digest();
+            (f.name, digest)
+        })
+        .collect();
+    sigs.sort();
+    Ok(sigs)
+}
+
+fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
+    dir.as_ref().map(|dir| dir.path().join("edit"))
 }
 
 struct IosRunner {
+    preview: Option<String>,
+    store: Option<preview::Store>,
     app: PathBuf,
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
-    edits: Option<tempfile::TempDir>,
+    /// Where the running app listens, for a host with a listener.
+    listener: Option<tempfile::TempDir>,
+    /// Whether that app takes a save in place.
+    accepts_edits: bool,
+    /// Whether a person can press `r`. Without a terminal, a save that needs a new launch gets it.
+    keys: bool,
+    /// How the app's session reaches the running app.
+    sharing: Option<Sharing>,
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
     /// What the running app was built into.
     running: Option<String>,
+    installed: Option<InstalledAppCode>,
+    /// What `app.rs` was last compiled from. Some files can lie outside the app.
+    code_files: Vec<PathBuf>,
     active_sim: Option<HumanSimulator>,
     warned_split: bool,
     /// Why the last build linked the whole app.
@@ -486,13 +610,20 @@ impl IosRunner {
         Self {
             app,
             run_root,
+            preview: None,
+            store: None,
             generation: 0,
             current: None,
-            edits: None,
+            listener: None,
+            accepts_edits: false,
+            keys: false,
+            sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
             current_dir: None,
             running: None,
+            installed: None,
+            code_files: Vec::new(),
             active_sim: None,
             warned_split: false,
             whole: None,
@@ -500,6 +631,10 @@ impl IosRunner {
             log_child: None,
             logs_enabled: false,
         }
+    }
+
+    fn build_resident(&self, out: &Path) -> exact_apple_tool::Result<Publication> {
+        Resident::launch_selection(DEV_SESSION, out, &self.app, self.preview.as_deref())
     }
 
     fn warn_split(&mut self, omitted: bool, mut warnings: impl Write) -> io::Result<()> {
@@ -512,8 +647,12 @@ impl IosRunner {
     }
 
     fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
-        let mut preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        let mut preview =
+            Resident::preflight_selection(DEV_SESSION, &self.app, self.preview.as_deref())?;
         let omitted = if preview.uses_split && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+            if self.preview.is_some() {
+                return Err("The installed iOS host cannot open a named preview with a split view. Use a CLI built from an Exact checkout or omit --preview to open the app.".into());
+            }
             // Only a checkout can compile the resident host from source.
             preview.host = InteractiveHost::Modules;
             !self.modules.split_presenter(&self.app)?
@@ -554,28 +693,128 @@ impl IosRunner {
         if remember {
             let _ = interactive::write_remembered(&self.app, &chosen.udid);
         }
+        let moved = self.active_sim.as_ref();
+        if moved.is_some_and(|sim| sim.udid != chosen.udid) {
+            // What is open there says nothing about the new one.
+            self.close_preview();
+            self.stop_logs();
+            (self.installed, self.running) = (None, None);
+            (self.launched_pid, self.listener) = (None, None);
+        }
         self.active_sim = Some(chosen);
         Ok(Some(host))
     }
 
-    fn reload(&mut self) -> exact_apple_tool::Result<()> {
+    fn reload(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> exact_apple_tool::Result<()> {
         if self.active_sim.is_none() {
             return Ok(());
         }
-        let host = self.preflight(io::stderr())?;
-        self.stamp(Some(host), self.running.is_some())
+        // The HTTP client owns automatic reloads. A manual rebuild clears running.
+        if self.current.is_some()
+            && self.running.is_some()
+            && self.listener.is_none()
+            && self.launched_pid.is_some_and(pid_alive)
+        {
+            return Ok(());
+        }
+        if let Some(result) = self.reload_app_code(changed) {
+            return result;
+        }
+        let host = self.preflight(io::stderr());
+        if host.is_err() {
+            self.installed = None;
+        }
+        let host = host?;
+        let reset = self.store.is_some() && changed.is_none();
+        self.stamp(Some(host), self.running.is_some(), reset)
+    }
+
+    /// Compiles `app.rs` alone if nothing else changed, puts the library into the installed app
+    /// and starts that again at its page. `None` means that the app needs a whole build.
+    fn reload_app_code(
+        &mut self,
+        changed: Option<&BTreeSet<PathBuf>>,
+    ) -> Option<exact_apple_tool::Result<()>> {
+        let (sim, installed) = (self.active_sim.clone()?, self.installed.as_ref()?);
+        let only_code = changed?.iter().all(|path| self.code_files.contains(path));
+        if !only_code || changed?.is_empty() || app_code::file(&self.app).is_none() {
+            return None;
+        }
+        self.launched_pid.filter(|pid| pid_alive(*pid))?;
+        let refused = |why| Some(Err(exact_apple_tool::Failure::check(why)));
+        match app_code::sources(&self.app) {
+            Ok(sources) if sources == installed.sources => {}
+            Ok(_) => return None,
+            Err(why) => return refused(why),
+        }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
+            Err(why) => return refused(why),
+        }
+        let work = self.run_root.join("app-code");
+        let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
+        let built = match built.compile_bundle() {
+            Ok(built) => built,
+            Err(why) => return refused(why),
+        };
+        let code = exact_toolchain::digest(&fs::read(&built.library).ok()?);
+        let same = code == installed.code;
+        let (container, identifier) = (installed.container.clone(), installed.identifier.clone());
+        // Without a full success below, the next build is a whole one.
+        let mut installed = self.installed.take()?;
+        installed.code = code;
+        self.code_files = built.files;
+        if same {
+            self.installed = Some(installed);
+            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            return Some(Ok(()));
+        }
+        let current = self.current.as_ref()?;
+        let url = self.listener.as_ref();
+        let url = url.and_then(|dir| ios::current_url(dir.path()));
+        let url = match url {
+            Some(url) => url,
+            None => {
+                interactive::launch_details(&self.app, &current.bundle)
+                    .ok()?
+                    .0
+            }
+        };
+        let listener = make_listener(self.listener.is_some()).ok()?;
+        let socket = listener_socket(&listener);
+        ios::replace_dylib(&built.library, &container).ok()?;
+        let pid =
+            interactive::relaunch_with_edits(&sim, &identifier, &url, socket.as_deref()).ok()?;
+        (self.listener, self.launched_pid) = (listener, pid);
+        // The next whole build compares itself with this bundle.
+        if ios::replace_dylib(&built.library, &current.bundle).is_ok() {
+            self.running = bundle_digest(&current.bundle);
+            self.installed = Some(installed);
+        }
+        if self.logs_enabled {
+            if let Err(err) = self.restart_logs() {
+                return Some(Err(err.into()));
+            }
+        }
+        eprintln!("{}", running_ios(&identifier, &sim, pid));
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(socket);
+        }
+        Some(Ok(()))
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
-        self.stamp(host, false)
+        self.stamp(host, false, false)
     }
 
     fn stamp(
         &mut self,
         host: Option<InteractiveHost>,
         saving: bool,
+        reset: bool,
     ) -> exact_apple_tool::Result<()> {
-        let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
+        let Some((sim, host)) = self.active_sim.clone().zip(host) else {
             return Ok(());
         };
         prune_stale_runs(self.run_root.parent().unwrap());
@@ -588,66 +827,141 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let (bundle, identifier, publication) = match host {
+        let (bundle, identifier, publication, setup) = match host {
             InteractiveHost::Resident => {
-                let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
+                let publication = self.build_resident(&gen_dir)?;
                 let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
-                (bundle, id, Some(publication))
+                (bundle, id, Some(publication), None)
             }
             linked => {
-                let (bundle, id) = self.modules.build(&linked, &self.app, &gen_dir)?;
-                (bundle, id, None)
+                let built =
+                    self.modules
+                        .build(&linked, &self.app, &gen_dir, self.preview.as_deref())?;
+                (built.bundle, built.identifier, None, built.setup)
             }
         };
+        let candidate = preview::prepare(
+            &self.app,
+            setup.as_ref().map(|(name, _)| name.as_str()),
+            self.store.as_ref(),
+            reset,
+            preview::Target::Simulator(&sim),
+        )
+        .map_err(|why| {
+            let _ = fs::remove_dir_all(&gen_dir);
+            match &setup {
+                Some((_, location)) => format!("{location}: {why}"),
+                None => why,
+            }
+        })?;
+        self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
         let built = bundle_digest(&bundle);
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
-        if open.is_some() && built.is_some() && built == self.running {
+        if candidate.is_none() && open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
+            // `exact close ios` can have let the app go.
+            if let Some(sharing) = self.sharing.as_mut().filter(|_| !saving) {
+                sharing.opened(listener_socket(&self.listener));
+            }
             return Ok(());
         }
+        let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
-            if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
-                let result = ios::publish(
-                    edits.path(),
-                    ios::bundle(current),
-                    publication.as_ref().and_then(ios::bundle),
-                    &mut self.running,
-                    built,
-                );
-                if let Err(why) = result {
-                    drop(publication);
-                    let _ = fs::remove_dir_all(gen_dir);
-                    return Err(
-                        format!("{why} Press r or restart `exact dev ios` to rebuild.").into(),
+            if let (Some(listener), Some(current)) = (&self.listener, &self.current) {
+                let next = publication.as_ref().and_then(ios::bundle);
+                if ios::needs_restart(ios::bundle(current), next) {
+                    restart_url = ios::current_url(listener.path());
+                } else if self.accepts_edits {
+                    let result = ios::publish(
+                        listener.path(),
+                        ios::bundle(current),
+                        next,
+                        &mut self.running,
+                        built.clone(),
                     );
+                    match result {
+                        Ok(()) => {
+                            self.follow_watch(&sim, &bundle);
+                            drop(publication);
+                            let _ = fs::remove_dir_all(gen_dir);
+                            eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                            return Ok(());
+                        }
+                        Err(why) if self.preview.is_some() => {
+                            eprintln!("exact dev (iOS): {why} Reopening the selected preview.");
+                        }
+                        Err(why) if !self.keys => {
+                            eprintln!(
+                                "exact dev (iOS): {why} Opening the app again with this save."
+                            );
+                            restart_url = ios::current_url(listener.path());
+                        }
+                        Err(why) => {
+                            drop(publication);
+                            let _ = fs::remove_dir_all(gen_dir);
+                            return Err(format!(
+                                "{why} Press r or restart `exact dev ios` to rebuild."
+                            )
+                            .into());
+                        }
+                    }
                 }
-                self.follow_watch(&sim, &bundle);
-                drop(publication);
-                let _ = fs::remove_dir_all(gen_dir);
-                eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
-                return Ok(());
             }
         }
-        let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-        let edits = (cfg!(unix) && publication.is_some() && accepts_edits)
-            .then(|| {
-                let mut builder = tempfile::Builder::new();
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    builder.permissions(fs::Permissions::from_mode(0o700));
-                }
-                builder.prefix("exact-edit-").tempdir_in("/tmp")
-            })
-            .transpose()?;
-        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
-        interactive::boot_and_raise(&sim)?;
-        let pid =
-            interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
-        self.edits = edits;
+        let store = candidate.as_ref().or(self.store.as_ref());
+        if candidate.is_none() {
+            interactive::boot_and_raise(&sim)?;
+        }
+        let listener = make_listener(
+            cfg!(unix)
+                && publication.is_some()
+                && Resident::live_server(
+                    self.preview.is_some(),
+                    bundle.join("canvas-drawers.json").is_file(),
+                )
+                .is_none(),
+        )?;
+        let socket = listener_socket(&listener);
+        let (pid, accepts_edits) = if let Some(store) = store {
+            let pid = interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())?;
+            (pid, false)
+        } else {
+            let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
+            let url = restart_url.unwrap_or(default_url);
+            let pid = interactive::launch_with_edits(
+                &sim,
+                &bundle,
+                &identifier,
+                &url,
+                socket.as_deref(),
+            )?;
+            (pid, accepts_edits)
+        };
+        if candidate.is_some() {
+            self.store = candidate;
+        }
+        self.listener = listener;
+        self.accepts_edits = accepts_edits;
+        self.installed = publication
+            .as_ref()
+            .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
+            .and_then(|pub_| {
+                let container = interactive::app_container(&sim, &identifier).ok()?;
+                let sources = app_code::sources(&self.app).ok()?;
+                let direct = direct_fingerprint(&self.app).ok()?;
+                let code = fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?;
+                Some(InstalledAppCode {
+                    container,
+                    identifier: identifier.clone(),
+                    manifest: pub_.manifest().json.clone(),
+                    sources,
+                    direct,
+                    code: exact_toolchain::digest(&code),
+                })
+            });
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
@@ -662,6 +976,9 @@ impl IosRunner {
             self.restart_logs()?;
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(socket);
+        }
         self.follow_watch(&sim, &bundle);
         Ok(())
     }
@@ -671,6 +988,12 @@ impl IosRunner {
         let line = self.watch.follow(&self.app, sim, phone, &out, pid_alive);
         if let Some(line) = line {
             eprintln!("exact dev (iOS): {line}");
+        }
+    }
+
+    fn close_preview(&mut self) {
+        if let (Some(sim), Some(_store)) = (&self.active_sim, self.store.take()) {
+            self.modules.close_preview(&sim.udid);
         }
     }
 
@@ -710,13 +1033,34 @@ impl IosRunner {
     }
 }
 
+fn make_listener(enabled: bool) -> io::Result<Option<tempfile::TempDir>> {
+    enabled
+        .then(|| {
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o700));
+            }
+            builder.prefix("exact-edit-").tempdir_in("/tmp")
+        })
+        .transpose()
+}
+
 /// A build that makes what is running came from an edit to a file the app does not use.
 fn bundle_digest(bundle: &Path) -> Option<String> {
+    digest_without(bundle, Path::new(""))
+}
+
+fn digest_without(bundle: &Path, file: &Path) -> Option<String> {
+    let except = bundle.join(file);
     let files = exact_engine_carrier::contents(bundle).into_iter();
-    let read = files.filter(|path| path.is_file()).map(|path| {
-        let name = path.strip_prefix(bundle).ok()?.to_owned();
-        Some((name, exact_toolchain::digest(&fs::read(path).ok()?)))
-    });
+    let read = files
+        .filter(|path| path.is_file() && *path != except)
+        .map(|path| {
+            let name = path.strip_prefix(bundle).ok()?.to_owned();
+            Some((name, exact_toolchain::digest(&fs::read(path).ok()?)))
+        });
     let read = read.collect::<Option<Vec<_>>>()?;
     Some(exact_toolchain::digest(format!("{read:?}").as_bytes()))
 }
@@ -731,134 +1075,28 @@ fn running_ios(identifier: &str, sim: &HumanSimulator, pid: Option<u32>) -> Stri
 impl Drop for IosRunner {
     fn drop(&mut self) {
         self.stop_logs();
+        self.close_preview();
     }
 }
 
-struct MacosRunner {
-    preview: Option<String>,
-    app: PathBuf,
-    cache_dir: PathBuf,
-    generation: u64,
-    current_bundle: Option<PathBuf>,
-    running: Option<String>,
-    child: Option<Child>,
-    active: bool,
-}
+pub(super) const DATA_DIR: &str = "EXACT_MAC_DEVELOPMENT_DATA";
 
-impl MacosRunner {
-    fn new(app: PathBuf) -> Self {
-        let cache_dir = dev_cache(&app, "dev-macos");
-        Self {
-            app,
-            cache_dir,
-            preview: None,
-            generation: 0,
-            current_bundle: None,
-            running: None,
-            child: None,
-            active: false,
+fn checked_directory(path: &Path) -> Result<PathBuf, String> {
+    let check = || -> io::Result<PathBuf> {
+        let folder = path.canonicalize()?;
+        if folder.to_str().is_none() {
+            return Err(io::Error::other("the path must be UTF-8"));
         }
-    }
-
-    fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
-        self.active = true;
-        self.reload(inputs)
-    }
-
-    /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
-    /// next generation bundle BEFORE terminating the running app or deleting the prior bundle.
-    fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
-        if !self.active {
-            return Ok(());
-        }
-        eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
-        let next_gen = self.generation + 1;
-        let mut paths = Vec::new();
-        let product = build::build_dev_selection(
-            &self.app,
-            &self.cache_dir,
-            Some(next_gen),
-            Some(&mut paths),
-            self.preview.as_deref(),
-        );
-        inputs.observe(SourceTarget::Macos, paths, product.is_ok());
-        let product = product?;
-        let built = bundle_digest(&product.bundle);
-        let child = self.child.as_mut();
-        let open = child.is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-        if open && built.is_some() && built == self.running {
-            Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
-            eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
-            return Ok(());
-        }
-        let child = match Command::new(&product.executable)
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
-                return Err(format!("launch {}: {e}", product.executable.display()).into());
-            }
-        };
-        let pid = child.id();
-        // New generation is live: now stop the old process and clean up its generation directory.
-        let prev_child = self.child.replace(child);
-        let prev_bundle = self.current_bundle.replace(product.bundle.clone());
-        self.generation = next_gen;
-        self.running = built;
-        if let Some(mut old) = prev_child {
-            let _ = old.kill();
-            let _ = old.wait();
-        }
-        if let Some(old_bundle) = prev_bundle {
-            if old_bundle != product.bundle {
-                Self::prune_generation_bundle(&self.cache_dir, &old_bundle);
-            }
-        }
-        eprintln!(
-            "exact dev (macOS): running {} [pid {pid}]",
-            product.bundle.display()
-        );
-        Ok(())
-    }
-
-    fn prune_generation_bundle(cache_dir: &Path, bundle: &Path) {
-        if let Some(parent) = bundle.parent() {
-            if parent != cache_dir
-                && parent.parent() == Some(cache_dir)
-                && parent
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.starts_with("app-gen-"))
-            {
-                let _ = fs::remove_dir_all(parent);
-                return;
-            }
-        }
-        if bundle.parent() == Some(cache_dir)
-            && bundle
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.starts_with("ExactDevHost.app.gen-"))
-        {
-            let _ = fs::remove_dir_all(bundle);
-        }
-    }
-
-    fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-impl Drop for MacosRunner {
-    fn drop(&mut self) {
-        self.stop();
-    }
+        fs::read_dir(&folder)?;
+        tempfile::tempfile_in(&folder)?.write_all(&[0])?;
+        Ok(folder)
+    };
+    check().map_err(|e| {
+        format!(
+            "--data-dir {}: {e}. Choose an existing folder you can read and write.",
+            path.display()
+        )
+    })
 }
 
 fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
@@ -887,6 +1125,12 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
     use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
+    }
+    if request.host == Some("ios") && request.string("preview").is_some() {
+        return match error {
+            exact_apple_tool::Failure::Admission(findings) | DevelopmentHost(findings) => findings,
+            error => vec![launch_refusal(app, error)],
+        };
     }
     let argv = ["check", "ios"].map(String::from);
     let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
@@ -1026,24 +1270,6 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         ))
 }
 
-fn installed_for_app(
-    app: &Path,
-    host: &InteractiveHost,
-    candidates: &[HumanSimulator],
-) -> BTreeSet<String> {
-    let booted: Vec<_> = candidates
-        .iter()
-        .filter(|d| d.is_booted())
-        .cloned()
-        .collect();
-    if booted.len() < 2 {
-        return BTreeSet::new();
-    }
-    ios::bundle_id(app, host)
-        .map(|id| interactive::installed_on(&booted, &id))
-        .unwrap_or_default()
-}
-
 fn stamped_bundle_id(app: &Path) -> Option<String> {
     let value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
     let id = value
@@ -1051,90 +1277,6 @@ fn stamped_bundle_id(app: &Path) -> Option<String> {
         .or_else(|| value.get("id"))?
         .as_str()?;
     Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
-}
-
-fn pick_simulator_interactive(
-    candidates: &[HumanSimulator],
-    remembered: Option<&str>,
-    term: &mut Option<TerminalGuard>,
-) -> Result<Option<HumanSimulator>, String> {
-    if candidates.is_empty() {
-        return Err(
-            "no available iOS 16+ simulator was found; install an iOS simulator runtime in Xcode"
-                .into(),
-        );
-    }
-    let prompt_fn = || -> Result<Option<HumanSimulator>, String> {
-        let mut err = io::stderr();
-        let _ = writeln!(err, "\nSelect an iOS Simulator:");
-        for (i, sim) in candidates.iter().enumerate() {
-            let suffix = match (sim.is_booted(), remembered == Some(sim.udid.as_str())) {
-                (true, true) => " [booted, last]",
-                (true, false) => " [booted]",
-                (false, true) => " [last]",
-                (false, false) => "",
-            };
-            let number = i + 1;
-            let _ = writeln!(err, "  {number}) {} ({}){suffix}", sim.name, sim.os_label());
-        }
-        let count = candidates.len();
-        let _ = write!(err, "Enter 1-{count} (default 1, q to cancel): ");
-        let _ = err.flush();
-        let mut line = String::new();
-        if io::stdin().read_line(&mut line).is_err() {
-            return Ok(None);
-        }
-        let trimmed = line.trim();
-        if trimmed.eq_ignore_ascii_case("q") {
-            return Ok(None);
-        }
-        if trimmed.is_empty() {
-            return Ok(Some(candidates[0].clone()));
-        }
-        let idx: usize = trimmed
-            .parse()
-            .map_err(|_| format!("invalid selection `{trimmed}`"))?;
-        if idx == 0 || idx > candidates.len() {
-            return Err(format!(
-                "selection {idx} is out of range 1..={}",
-                candidates.len()
-            ));
-        }
-        Ok(Some(candidates[idx - 1].clone()))
-    };
-    match term {
-        Some(guard) => guard.suspend(prompt_fn),
-        None => prompt_fn(),
-    }
-}
-
-fn simulator_label(sim: &HumanSimulator) -> String {
-    format!("{} ({}, {})", sim.name, sim.os_label(), sim.udid)
-}
-
-/// Names the other running Simulators, when `exact dev` chose one of them by itself.
-fn also_booted(chosen: &HumanSimulator, all: &[HumanSimulator]) -> Option<String> {
-    let mut others = all.to_vec();
-    others.retain(|sim| sim.is_booted() && sim.udid != chosen.udid);
-    (!others.is_empty()).then(|| {
-        format!(
-            "exact dev (iOS): chose {}. To use another booted Simulator, pass `--sim <udid|name>`.{}",
-            simulator_label(chosen),
-            simulator_list(&others)
-        )
-    })
-}
-
-fn format_ambiguous(list: &[HumanSimulator]) -> String {
-    format!(
-        "Multiple iOS Simulators match. Pass `--sim <udid|name>` or use `--pick` on a TTY.{}",
-        simulator_list(list)
-    )
-}
-
-fn simulator_list(list: &[HumanSimulator]) -> String {
-    let line = |sim| format!("\n  - {}", simulator_label(sim));
-    list.iter().map(line).collect()
 }
 
 fn prune_stale_runs(root: &Path) {
@@ -1192,22 +1334,6 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-fn observe_ios(inputs: &mut InputWatch, app: &Path) {
-    let entry = app.join("app.contract");
-    let (built, paths) = contract::CompileSession::new()
-        .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "ios"));
-    if let Ok(product) = &built {
-        let plan = match product {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(app) => app.plan.plan(),
-        };
-        inputs.draws_ios_canvas(exact_apple_tool::selection::app_drawers_requested(
-            plan, app, false,
-        ));
-    }
-    inputs.observe(SourceTarget::Ios, paths, built.is_ok());
-}
-
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     inputs.observe(SourceTarget::Web, outcome.source_paths, outcome.passed);
     if outcome.repeated {
@@ -1226,16 +1352,11 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     }
 }
 
-fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · l logs · ? keys · q quit");
-}
-
-fn simulator_json(sim: &HumanSimulator) -> Value {
-    json!({
-        "udid": sim.udid,
-        "name": sim.name,
-        "runtime": sim.runtime,
-    })
+fn print_keybar(phone: bool) {
+    if phone {
+        return eprintln!("{}", phone::KEYS);
+    }
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input for last app · l logs · ? keys · q quit");
 }
 
 fn refused(message: impl Into<String>, hint: Option<&str>) -> Diagnostic {

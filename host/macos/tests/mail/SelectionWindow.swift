@@ -90,6 +90,14 @@ extension ExactMacAppDelegate {
     inspect(box.offsetBy(dx: 0, dy: -80))
     outer.contentView.scroll(to: .zero)
     inspect(box)
+    let dialogs = host.dialogHostStorage as! MacDialogHost
+    let target = find("wave")!
+    press("point")
+    until("field editor anchor") {
+      guard let anchor = dialogs.openBackgroundOverlays[target]?.frame else { return false }
+      return anchor.minX == floor(max(8, box.minX))
+    }
+    dialogs.dismissDialog(target, notifyClose: true)
     press("mask")
     until("unfocused password") { secure.stringValue == "ax" }
     precondition(field.activeEditor?.selectedRange() == wave)
@@ -222,6 +230,50 @@ extension ExactMacAppDelegate {
     precondition(area.selectedRange() == caret)
     guard clears == 1 else {
       fatalError("expected one document selection notification, got \(clears)")
+    }
+    for mode in ["normal", "nowrap", "pre-line", "pre", "pre-wrap"] {
+      let label = host.views[find(mode)!] as! SceneTextView
+      let paragraph = MacParagraph.reader(label)!
+      let start = mode == "pre" || mode == "pre-wrap" ? 7 : 4
+      paragraph.setSelectedRange(NSRange(location: start, length: 3))
+      until(mode) { text("reading") == "two" }
+      precondition(
+        text("fragments")?.hasPrefix("7:10:") == true, "\(mode) \(text("fragments") ?? "-")")
+      paragraph.setSelectedRange(NSRange(location: start + 3, length: 4))
+      until(mode) { text("reading") == "🌊é" && text("fragments")?.hasPrefix("10:14:") == true }
+      paragraph.setSelectedRange(NSRange(location: 0, length: start + 3))
+      until(mode) {
+        text("reading") == "One    two" && text("fragments")?.hasPrefix("0:10:") == true
+      }
+      paragraph.setSelectedRange(NSRange(location: start, length: 0))
+      until(mode) { text("reading") == "" && text("fragments") == "7:7:0" }
+    }
+    let badge = MacParagraph.reader(host.views[find("badge")!] as! SceneTextView)!
+    precondition(badge.string == "By \u{fffc} now")
+    for (source, shown, mode, caret, offset) in [
+      ("  One", "One", SceneKernelWhiteSpace.normal, 0, 2),
+      ("  One", "One", .nowrap, 0, 2),
+      ("A  \n  B", "A\nB", .preline, 2, 6),
+    ] {
+      let mapped = paragraphSourceRange(
+        NSRange(caret..<caret), source, shown, mode.rawValue, labelAt: { _ in nil })
+      precondition(mapped == NSRange(offset..<offset))
+    }
+    // Markdown folds the badge label. Match the mounted pill against a source
+    // that retains both spaces and reject an unrelated label of the same size.
+    func mappedBadge(_ range: Range<Int>, _ source: String) -> NSRange? {
+      paragraphSourceRange(
+        NSRange(range), source, badge.string, SceneKernelWhiteSpace.nowrap.rawValue,
+        labelAt: { paragraphLabel(badge.textStorage!, $0) })
+    }
+    precondition(mappedBadge(3..<4, "By  A  B  now") == NSRange(4..<8))
+    precondition(mappedBadge(5..<8, "By  A  B  now") == NSRange(10..<13))
+    precondition(mappedBadge(3..<4, "By  X B  now") == nil)
+    for (range, word, offsets) in [
+      (0..<2, "By", "0:2:"), (3..<4, "A B", "4:7:"), (5..<8, "now", "9:12:"),
+    ] {
+      badge.setSelectedRange(NSRange(range))
+      until(word) { text("reading") == word && text("fragments")?.hasPrefix(offsets) == true }
     }
     func checkArticle(_ order: [MacParagraph]) {
       for paragraph in order {

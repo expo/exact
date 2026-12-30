@@ -29,6 +29,7 @@ mod compute;
 mod containment;
 mod controls;
 mod definite;
+mod digits;
 mod fieldset;
 mod first_line;
 mod flex_overlap;
@@ -78,6 +79,7 @@ struct Resolved {
     reading: String,
     unstyled: bool,
     only_margins: bool,
+    digit_style: digits::Style,
     normal_flow_path: bool,
     nested_grid_box: Option<first_line::NestedGridBox>,
     font: FontStyle,
@@ -117,7 +119,7 @@ mod trim;
 pub struct Case {
     tree: SimpleTree,
     quirks_percentage_heights: bool,
-    buttons: BTreeMap<NodeKey, bool>,
+    buttons: BTreeSet<NodeKey>,
     pub lines: flow::LineChecks,
     pub nodes: Vec<NodeKey>,
     pub hidden: Vec<bool>,
@@ -242,7 +244,7 @@ pub fn convert_with_overrides(
         }
         computed.push(style);
     }
-    tables::validate_positioned(doc, &styles, &computed)?;
+    tables::validate_positioned(doc, &computed)?;
     let mut before_boxes: Vec<Option<(parity::Computed, String)>> =
         (0..styles.len()).map(|_| None).collect();
     let rem = styles.first().map_or(16., |r| r.font.size);
@@ -308,7 +310,7 @@ pub fn convert_with_overrides(
     }
     let mut nodes = vec![NodeKey::default(); styles.len()];
     let mut glyphs = BTreeMap::new();
-    let mut buttons = BTreeMap::new();
+    let mut buttons = BTreeSet::new();
     let mut add = Build {
         doc,
         buttons: &mut buttons,
@@ -319,6 +321,7 @@ pub fn convert_with_overrides(
             !styles[i].hidden && computed[i].style.position == Position::Sticky
         }),
         independent_text,
+        digit_paragraphs: digits::paragraphs(doc, &styles, generated)?,
         flex_progress: None,
         lines: flow::line_checks(doc, &styles, generated),
         styles: &styles,
@@ -351,6 +354,7 @@ pub fn convert_with_overrides(
     add.validate_stretched_parts()?;
     add.flex_progress = add.flex_progress_log();
     add.node(0, None, false)?;
+    add.validate_inline_wrapping(0)?;
     let (lines, flex_progress) = (add.lines, add.flex_progress);
     controls::validate_box_sizing_edits(doc, &styles)?;
     trim::apply(doc, &styles, &nodes, &mut tree)?;
@@ -400,10 +404,11 @@ pub fn convert_with_overrides(
 
 struct Build<'a, 'doc, 'font> {
     doc: &'a Document<'doc>,
-    buttons: &'a mut BTreeMap<NodeKey, bool>,
+    buttons: &'a mut BTreeSet<NodeKey>,
     first_float: Option<usize>,
     checks_sticky_offset: bool,
     independent_text: BTreeSet<usize>,
+    digit_paragraphs: bool,
     flex_progress: Option<usize>,
     lines: flow::LineChecks,
     styles: &'a [Resolved],
@@ -445,11 +450,7 @@ impl Build<'_, '_, '_> {
         }
         let key = self.tree.insert(parent, outer);
         if computed.style.leaf_sizing == LeafSizing::Button {
-            let parent = parent.map(|p| self.tree.style(p).display);
-            self.buttons.insert(
-                key,
-                exact_layout_block::button_fits(&computed.style, parent),
-            );
+            self.buttons.insert(key);
         }
         self.nodes[index] = key;
         self.tree.set_text_style(key, computed.text.clone());
@@ -489,7 +490,8 @@ impl Build<'_, '_, '_> {
             computed.text.white_space,
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces
         );
-        let verified_font = style.font.ready(self.doc);
+        let digits = self.digit_paragraphs && style.digit_style != digits::Style::Other;
+        let verified_font = style.font.ready(self.doc) || digits;
         let local_scroll =
             node.name == "body" && !maintained_space && self.local_scroll_checks(index);
         let mut independent_labels = self.independent_text.contains(&index)
@@ -646,6 +648,13 @@ impl Build<'_, '_, '_> {
                     self.nodes[*id] = bkey;
                 }
                 Child::Element(id) => {
+                    if verified_font
+                        && self.styles[*id].float != FloatSide::None
+                        && (style.display == Display::Inline
+                            || self.between_inlines(&children, child_index, maintained_space))
+                    {
+                        return Err("inline float".into());
+                    }
                     if local_geometry {
                         self.fixed_grids[*id] =
                             grid_labels::independent(self.doc, self.computed, *id);
@@ -668,8 +677,7 @@ impl Build<'_, '_, '_> {
                         || (atomic(style.display) && css_whitespace(text))
                         || (collapsible
                             && style.display != Display::Inline
-                            && (!self.inline_neighbor(children[..child_index].iter().rev())
-                                || !self.inline_neighbor(children[child_index + 1..].iter())))
+                            && !self.between_inlines(&children, child_index, maintained_space))
                     {
                         continue;
                     }
@@ -690,8 +698,10 @@ impl Build<'_, '_, '_> {
                         if self.glyphs.contains_key(&ch) {
                             continue;
                         }
-                        let Some(glyph) = self.font.glyph(ch) else {
-                            return Err("font missing glyph".into());
+                        let glyph = if digits && ch.is_ascii_digit() {
+                            GlyphMetric::serif_digit(ch)
+                        } else {
+                            self.font.glyph(ch).ok_or("font missing glyph")?
                         };
                         self.glyphs.insert(ch, glyph);
                     }

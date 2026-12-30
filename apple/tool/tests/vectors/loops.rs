@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use exact_apple_tool::root;
 #[path = "../../../../vector/tests/loops/chart.rs"]
 mod chart;

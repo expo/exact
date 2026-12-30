@@ -19,6 +19,8 @@
 mod cover;
 #[path = "account_origin/link.rs"]
 mod link;
+#[path = "account_simulator/links.rs"]
+mod links;
 #[path = "account_simulator/password.rs"]
 mod password;
 #[path = "account_simulator/scenes.rs"]
@@ -717,15 +719,17 @@ fn product(port: u16, options: build::Options) -> build::Product {
     product_of(port, options, str::to_owned)
 }
 
-fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
+fn notebook_at(port: u16, edit: impl Fn(&str) -> String) -> tempfile::TempDir {
     let live = format!("127.0.0.1:{port}");
     let app = notebook_auth(|text| edit(text).replace(AUTHORED, &live));
-    let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        manifest.replace(AUTHORED, &live),
-    )
-    .unwrap();
+    let path = app.path().join("app.json");
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, manifest.replace(AUTHORED, &live)).unwrap();
+    app
+}
+
+fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
+    let app = notebook_at(port, edit);
     let (name, source) = ("notebook-auth", app.path().join("app.contract"));
     match options.development {
         true => build::build_path(options, name, &source, true),
@@ -1030,6 +1034,76 @@ fn checkpoint(
         keychain,
     };
     (name, seen, frames)
+}
+
+#[test]
+#[ignore = "runs the account actor in a development app on the iOS Simulator"]
+fn account_actor_uses_the_sources_in_the_archive() {
+    let idp = provider(0, "acct-a");
+    let app = notebook_at(port(&idp), |source| {
+        source
+            .replace(
+                "  action signIn:",
+                r#"  mutation visits as shape number
+  derive count = match visits { case some(n) => n.toString(), case none => "Ready" }
+  action increment:
+    send visits = visit()
+  action signIn:"#,
+            )
+            .replace(
+                "    column gap=8:",
+                r#"    column gap=8:
+      text `Visits ${count}`
+      button "Count" press=increment"#,
+            )
+    });
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    std::fs::write(path, manifest.to_string()).unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        format!(
+            r#"import {{fetch}} from "exact:http"
+export const grants = "net.fetch {0}"
+let n = 0
+export async function visit(): Promise<number> {{
+  const response = await fetch("{0}/api/me", {{}})
+  if (response.status !== 200) return -1
+  return ++n
+}}"#,
+            idp.issuer()
+        ),
+    )
+    .unwrap();
+    let options = build::Options {
+        development: true,
+        ..OPTIONS
+    };
+    let entry = app.path().join("app.contract");
+    let product = build::build_path(options, "account-actor", &entry, true).unwrap();
+    let held = link::account_link(&link::link_map(&product)).unwrap();
+    assert!(held.iter().any(|s| s == "_exact_account_origin_begin"));
+
+    let driver = Driver::build_in(app.path().join("driver"));
+    let device = simulator::Simulator::fresh_named("f3-mac-account-actor").unwrap();
+    device.install(&product).unwrap();
+    driver.drive(
+        &device,
+        &product.identifier,
+        &[
+            "launch",
+            "tap Sign in",
+            "sheet required",
+            "wait Profile acct-a",
+            "wait Visits Ready",
+            "tap Count",
+            "wait Visits 1",
+            "tap Count",
+            "wait Visits 2",
+        ],
+    );
 }
 
 #[test]

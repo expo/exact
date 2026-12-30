@@ -5,16 +5,19 @@
 //! - A write or removal runs only in the one-shot `send` that the HTTP gate also opens.
 //! - A write or removal of a name the call read or wrote fails with `ECHANGED` when another
 //!   writer changed the item since.
+//! - In a session actor all three run in every turn once the module has loaded, and what the
+//!   instance read or wrote takes the place of what the call did.
 //! - Every call settles a promise. A failure carries a code and never a value.
 //!
 //! An engine reaches this module only through the [`Bind`] that `with_secret_store` makes, so
 //! a host that never calls it links neither this carrier nor the disclosure check (P9). It
 //! keeps only the check that refuses a module with `secret.keep` lines.
 
-use crate::capsec::{js_str, wrap_frozen_binding, CapSecSession, DenialReason, DenialRecord};
-use crate::capsec_carriers::CarrierError;
+use crate::capsec::{carrier_error_js, js_str, wrap_frozen_binding};
 use crate::capsec_disclosure::Disclosure;
 use exact_js_api::RuntimeFault;
+use exact_service_authority::{CapSecSession, DenialReason, DenialRecord};
+use exact_service_http::CarrierError;
 use ibex_value::Value as JsValue;
 use ibex_vm::promise::{alloc_promise, settle_promise, PROMISE_FULFILLED, PROMISE_REJECTED};
 use ibex_vm::Vm;
@@ -255,7 +258,7 @@ fn unavailable(cause: String) -> SecretFailure {
 impl SecretFailure {
     fn into_js_error(self, vm: &mut Vm) -> JsValue {
         match self {
-            Self::Carrier(error) => error.into_js_error(vm),
+            Self::Carrier(error) => carrier_error_js(vm, error),
             Self::Coded(code, message) => coded_error(vm, code, &message),
         }
     }

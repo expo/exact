@@ -61,6 +61,10 @@ impl Surface for Terminal {
                 }
             }
             surface::Input::Message("connect") => self.connect = true,
+            surface::Input::Key(key) if key.down => {
+                let heard = format!("{} {} {}", key.code, key.key, key.modifiers.control);
+                cx.send(heard).unwrap();
+            }
             _ => {}
         }
     }
@@ -178,6 +182,19 @@ fn a_surface_at_rest_wakes_for_its_page_and_for_its_own_thread() {
         Arc::new(|_, _| None),
     );
     drawn.set_args(&size(12.0));
+    let press = |drawn: &Drawn| {
+        let modifiers = surface::Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert!(drawn.key(surface::Key {
+            key: "c",
+            modifiers,
+            ..surface::Key::new("KeyC", true)
+        }));
+    };
+    // The person types before the first picture.
+    press(&drawn);
 
     let (main, mut frame) = ShellCrossing::<()>::new().split();
     let now = monotonic_ns();
@@ -239,7 +256,7 @@ fn a_surface_at_rest_wakes_for_its_page_and_for_its_own_thread() {
             assert!(inbox.push(monotonic_ns(), text.into()));
         };
         let steps = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            did(&["size 12", "draw"]);
+            did(&["size 12", "KeyC c true", "draw"]);
             drawn.set_args(&size(14.0));
             did(&["size 14", "draw"]);
             drawn.set_args(&size(14.0));
@@ -249,6 +266,9 @@ fn a_surface_at_rest_wakes_for_its_page_and_for_its_own_thread() {
             did(&["one", "two", "draw"]);
             post("connect");
             did(&["draw", "draw $"]);
+
+            press(&drawn);
+            did(&["KeyC c true", "draw"]);
         }));
         let at = monotonic_ns();
         assert!(main.lifecycle(Lifecycle::Destroy, 1_000_000 + at, at));

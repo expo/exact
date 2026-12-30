@@ -93,6 +93,21 @@ impl From<String> for AppleAccessError {
 pub(super) const CALLS: &str = "device.calls";
 use calls::PUSH;
 const LIVE_ACTIVITIES: &str = "device.live-activities";
+pub const ALARMS: &str = "device.alarms";
+pub const ALARM_PROVIDER: &str = "local/alarms";
+
+pub fn alarm_countdown(app: &Path, plan: &exact_plan::Plan) -> Result<bool, String> {
+    if !provider_ids(plan).any(|id| id == ALARM_PROVIDER) {
+        return Ok(false);
+    }
+    let schema = interface(app, ALARM_PROVIDER)?;
+    let grants = &schema.slices[0].grants;
+    if !capabilities(grants).any(|name| name == ALARMS) {
+        return Ok(false);
+    }
+    apple_access(app, ALARM_PROVIDER, Target::Ios, grants).map_err(|e| e.message)?;
+    Ok(true)
+}
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push from the local provider. Use callEvents from @exact/calls. \
     Keep device.calls on the iOS transport.";
@@ -389,7 +404,7 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
 }
 
 /// The entries of `host.ios.backgroundModes` that no build writes to `Info.plist`, by index,
-/// each with its repair. The builder derives every mode except `audio`.
+/// each with its repair. The builder derives every mode except `audio` and `remote-notification`.
 pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize, String)> + '_ {
     let modes = background_modes(manifest).iter().enumerate();
     modes.filter_map(|(index, mode)| {
@@ -399,6 +414,8 @@ pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize
         let mode = mode.as_str().unwrap_or_default();
         let repair = match mode {
             "audio" => return None,
+            REMOTE_NOTIFICATION if approves(manifest, "notifications.push") => return None,
+            REMOTE_NOTIFICATION => "Add notifications.push to app.json grants.".into(),
             "location" => {
                 let field = "location from host.ios.backgroundModes";
                 return Some((index, location_refusal(field)));
@@ -408,7 +425,7 @@ pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize
             "fetch" | "processing" => {
                 "Declare scheduled work in background_tasks. The builder then adds the mode.".into()
             }
-            _ => "Only audio works there, for an app that keeps playing in the background.".into(),
+            _ => "Only audio and remote-notification can be listed here.".into(),
         };
         Some((
             index,
@@ -426,6 +443,23 @@ fn background_modes(manifest: &Value) -> &[Value] {
     manifest["host"]["ios"]["backgroundModes"]
         .as_array()
         .map_or(&[], Vec::as_slice)
+}
+
+pub const REMOTE_NOTIFICATION: &str = "remote-notification";
+
+pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
+    let event = super::push_messages(plan);
+    if event && !approves(manifest, "notifications.push") {
+        return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
+    }
+    Ok(event
+        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+}
+
+pub fn requests_remote_notification(manifest: &Value) -> bool {
+    background_modes(manifest)
+        .iter()
+        .any(|mode| mode == REMOTE_NOTIFICATION)
 }
 
 pub fn requests_background_audio(manifest: &Value) -> bool {
@@ -535,6 +569,24 @@ pub fn apple_access(
     required: &[GrantSpec],
 ) -> Result<AppleAccess, AppleAccessError> {
     let mut result = AppleAccess::default();
+    let pulse = match id {
+        "local/watch-pulse" => app
+            .join("modules/watch-pulse/ios/Subscription.swift")
+            .is_file(),
+        "local/watch-workout" => app
+            .join("modules/watch-workout/watchos/Feed.swift")
+            .is_file(),
+        _ => false,
+    };
+    if target == Target::Ios && pulse {
+        let manifest = release::read_manifest(app)?;
+        if manifest["watch"].get("sync").is_some() {
+            return Err(format!("{id} and watch.sync both use the WatchConnectivity delegate. Remove watch.sync from app.json or remove {id}.").into());
+        }
+        if !manifest["watch"].is_object() {
+            return Err(format!("{id} needs an Apple Watch companion. Declare watch.source and watch.component in app.json.").into());
+        }
+    }
     if required.is_empty() {
         return Ok(result);
     }
@@ -614,7 +666,7 @@ pub fn apple_access(
                     .extend(service_types(&manifest).map(str::to_owned));
                 &["NSLocalNetworkUsageDescription"]
             }
-            "signin.apple" if id == SIGN_IN => continue,
+            "signin.apple" | "signin.google" if id == SIGN_IN => continue,
             passkeys::GRANT => {
                 result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
                 continue;
@@ -807,6 +859,7 @@ pub fn apple_provider(
     | sensors::PACKAGE_ID
     | calls::PACKAGE_ID
     | login_item::PACKAGE_ID
+    | vision::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
@@ -831,28 +884,14 @@ pub fn apple_provider(
                 &[("core", &["callEvents"])],
                 include_bytes!("../../../registry/declarations/calls.json"),
             ),
-            login_item::PACKAGE_ID => linked_slice(
-                plan,
-                id,
-                login_item::schema(),
-                &[(
-                    "core",
-                    &["loginItem", "setLoginItem", "openLoginItemSettings"],
-                )],
-                include_bytes!("../../../registry/declarations/login-item.json"),
-            ),
+            login_item::PACKAGE_ID => login_item::provider(plan, id),
+            vision::PACKAGE_ID => vision::linked(plan, id),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             photos::PACKAGE_ID => photos_provider(plan, id, photos_schema()),
-            SIGN_IN => linked_slice(
-                plan,
-                id,
-                sign_in_schema(),
-                &[("apple", &["signInWithApple", "getAppleCredentialState"])],
-                include_bytes!("../../../registry/declarations/sign-in.json"),
-            ),
+            SIGN_IN => sign_in_provider(plan, id, sign_in_schema(), target),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];
@@ -863,6 +902,15 @@ pub fn apple_provider(
                 .adapter_sources(target)
                 .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
             sources.extend(paths.iter().map(|path| folder.join(path)));
+        }
+        if package == clipboard::PACKAGE_ID
+            && (schema.slice(clipboard::IMAGE).is_some()
+                || schema.slice(clipboard::PASTE).is_some())
+        {
+            sources.insert(root.join("apple/image-pipeline/ExactAppFiles.swift"));
+        }
+        if package == device::PACKAGE_ID && schema.slice(device::CORE).is_some() {
+            sources.remove(&folder.join("swift/DeviceModule.swift"));
         }
         (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos) && id == SCANNER_PROVIDER {
@@ -895,9 +943,11 @@ pub fn apple_provider(
         let mut allowed: Vec<(&str, &[&str])> =
             vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
-            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
+            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE, PUSH_SUBSCRIPTION]));
         }
         allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
+        allowed.push(("status", &[STATUS]));
+        allowed.push(("permission", &[REQUEST_PERMISSION]));
         let schema = linked_slice(
             plan,
             id,
@@ -912,8 +962,20 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if hears_reminders(plan).is_some() {
+            sources.push(folder.join("ReminderShows.swift"));
+        }
         if calls(SCHEDULE) || calls(SUBSCRIBE) {
             sources.push(folder.join("NotificationPath.swift"));
+        }
+        if calls(STATUS) || calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("Permission.swift"));
+        }
+        if calls(STATUS) {
+            sources.push(folder.join("NotificationStatus.swift"));
+        }
+        if calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("RequestPermission.swift"));
         }
         if calls(NOTIFICATION_SETTINGS) {
             sources.push(folder.join("SettingsProvider.swift"));
@@ -1024,13 +1086,23 @@ pub fn apple_provider(
             }
         }
     }
-    let access = apple_access(app, &schema.package_id, target, &grants)?;
+    let mut access = apple_access(app, &schema.package_id, target, &grants)?;
+    if schema.package_id == vision::PACKAGE_ID {
+        for folder in vision::folders(app)? {
+            access.names.push(format!("fs.read {folder}"));
+        }
+        access.names.sort_unstable();
+        access.names.dedup();
+    }
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
         let package = &schema.package_id;
-        // An update can change none of these: the binary holds the purposes, the domain and the types.
+        // Pin the values that registration bakes into the installed binary.
         let fixed = match &access.passkey_domain {
             Some(domain) => serde_json::to_vec(domain),
+            None if package == vision::PACKAGE_ID => {
+                serde_json::to_vec(&(&access.purposes, &access.names))
+            }
             None if !access.service_types.is_empty() => {
                 serde_json::to_vec(&(&access.purposes, &access.service_types))
             }
@@ -1038,10 +1110,23 @@ pub fn apple_provider(
         }
         .map_err(|e| e.to_string())?;
         implementations.insert(package.clone(), crate::digest::sha256_hex(&fixed));
+        // A binary that links both providers can still take an Apple-only update.
+        // Apple hosts sign in with the iOS client alone. Their compiled code also refuses
+        // an iOS client equal to the server's, so an update must keep both.
+        if package == SIGN_IN && schema.slice("google").is_some() {
+            let manifest = release::read_manifest(app)?;
+            let clients =
+                serde_json::to_vec(&google_clients(&manifest)?).map_err(|e| e.to_string())?;
+            implementations.insert(
+                format!("{package}/google"),
+                crate::digest::sha256_hex(&clients),
+            );
+        }
         // Pin files separately so an update can drop a slice and its sources.
         for file in &sources {
             let name = file
                 .strip_prefix(&folder)
+                .or_else(|_| file.strip_prefix(root))
                 .map_err(|e| e.to_string())?
                 .display();
             let bytes = fs::read(file).map_err(|e| {
@@ -1058,7 +1143,11 @@ pub fn apple_provider(
         library = rust::inputs(&folder)?;
         sources.clear();
     }
-    let picked_files = schema.package_id == photos::PACKAGE_ID
+    let picked_files = matches!(
+        schema.package_id.as_str(),
+        photos::PACKAGE_ID | vision::PACKAGE_ID
+    ) || (schema.package_id == clipboard::PACKAGE_ID
+        && schema.slice(clipboard::PASTE).is_some())
         || access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,

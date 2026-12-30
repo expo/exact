@@ -145,14 +145,14 @@ fn seeded_shared_pixels_are_handed_off_once_and_retired_with_the_image() {
 #[test]
 fn seeded_handing_pixels_to_the_window_keeps_the_session_charge() {
     let mut cache = Cache::new(api::Images::default(), mpsc::channel().0);
-    for i in 0..4 {
+    for i in 0..HELD / (16 << 20) {
         let state = cache.decoded(Some(Decoded::new(api::Raster {
             width: 2048,
             height: 2048,
             rgba: vec![0; 2048 * 2048 * 4],
         })));
         let State::Ready(Asset::Pixels(image)) = &state else {
-            panic!("four 16 MiB images fit");
+            panic!("images of 16 MiB fit up to the limit");
         };
         image.pixels.lock().unwrap().take().unwrap();
         cache.current.insert(i.to_string(), state);
@@ -919,6 +919,37 @@ fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
     assert_eq!(image.dimensions(), (64., 128.));
 }
 
+#[cfg(feature = "clipboard-paste")]
+#[test]
+fn a_pasted_picture_shows_in_its_own_window() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut png = Vec::new();
+    let mut writer = png::Encoder::new(&mut png, 2, 1).write_header().unwrap();
+    writer.write_image_data(&[0, 255]).unwrap();
+    writer.finish().unwrap();
+    let pasted = api::pasted::Pasted::default();
+    let picture = api::pasted::Picture::save(&png, folder.path(), "one").unwrap();
+    let url = pasted.keep("one", picture).unwrap();
+    for (pasted, shown) in [(Some(pasted), true), (Some(Default::default()), false)] {
+        let (send, events) = std::sync::mpsc::channel();
+        let mut inputs = api::Images::default();
+        inputs.pasted = pasted;
+        let mut cache = Cache::new(inputs, send);
+        assert_eq!(cache.permits(&url), shown);
+        if shown {
+            cache.start(&(), &url, (80, 60), &mut None);
+            let Ok(Action::Image(source, serial, image)) = events.recv() else {
+                panic!("expected a picture")
+            };
+            cache.finish(source, serial, image);
+            let State::Ready(image) = &cache.current[&url] else {
+                panic!("the picture is shown")
+            };
+            assert_eq!(image.dimensions(), (2., 1.));
+        }
+    }
+}
+
 #[cfg(all(feature = "commands", feature = "reads", feature = "wayland-desktop"))]
 #[test]
 fn seeded_picked_photos_keep_to_the_limit_of_their_format() {
@@ -1025,6 +1056,10 @@ fn seeded_checked_pngs_expand_opaque_pixels_in_window_order() {
 #[path = "saved.rs"]
 mod saved;
 
+#[cfg(feature = "reads")]
+#[path = "source_pictures.rs"]
+mod source_pictures;
+
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 #[path = "../photos/large.rs"]
 mod photos;
@@ -1032,7 +1067,7 @@ mod photos;
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 mod large {
     use super::*;
-    use photos::{framed, jpeg, near, padded, turned, TURNED};
+    use photos::{framed, jpeg, near, padded, png, turned, TURNED};
 
     const PAGE: &str = r#"type Row = { id: number }
 source rows() -> Row[]:
@@ -1067,8 +1102,12 @@ component App:
     }
 
     impl Window {
-        fn open(source: &str, mut web: Vec<Vec<u8>>, packed: Option<&[u8]>) -> Self {
-            let plan = contract::compile(&PAGE.replace("SOURCE", source)).unwrap();
+        fn open(source: &str, web: Vec<Vec<u8>>, packed: Option<&[u8]>) -> Self {
+            Self::page(PAGE, source, web, packed)
+        }
+
+        fn page(page: &str, source: &str, mut web: Vec<Vec<u8>>, packed: Option<&[u8]>) -> Self {
+            let plan = contract::compile(&page.replace("SOURCE", source)).unwrap();
             let root = tempfile::tempdir().unwrap();
             std::fs::create_dir(root.path().join("assets")).unwrap();
             if let Some(bytes) = packed {
@@ -1151,25 +1190,52 @@ component App:
     fn seeded_a_phones_photo_shows_upright_from_the_package_and_the_network() {
         let photo = jpeg(4000, 3000);
         for (orientation, corners) in (1..).zip(TURNED) {
-            let bytes = turned(&photo, orientation);
-            let (natural, said) = match orientation {
-                1..5 => ((4000., 3000.), "4000x3000."),
-                _ => ((3000., 4000.), "3000x4000."),
-            };
-            let mut web = Window::open(URL, vec![bytes.clone()], None);
-            web.resolve();
-            web.arrive();
-            for mut window in [web, Window::open("assets/a.jpg", vec![], Some(&bytes))] {
-                let (photo, size) = window.resolve();
-                assert_eq!(size, Some(natural), "{orientation}");
-                for (got, corner) in painted(&photo, &mut Sources::default(), (80, 60))
-                    .into_iter()
-                    .zip(corners)
-                {
-                    assert!(near(got, corner), "{orientation}: {got:?} for {corner:?}");
+            for (name, (w, h), bytes) in [
+                ("a.jpg", (4000, 3000), turned(&photo, orientation)),
+                ("a.png", (400, 300), png(400, 300, orientation)),
+            ] {
+                let (w, h) = if orientation < 5 { (w, h) } else { (h, w) };
+                let mut web = Window::open(URL, vec![bytes.clone()], None);
+                web.resolve();
+                web.arrive();
+                let packed = Window::open(&format!("assets/{name}"), vec![], Some(&bytes));
+                for mut window in [web, packed] {
+                    let (photo, size) = window.resolve();
+                    assert_eq!(size, Some((w as f32, h as f32)), "{name} {orientation}");
+                    let painted = painted(&photo, &mut Sources::default(), (80, 60));
+                    for (got, corner) in painted.into_iter().zip(corners) {
+                        assert!(
+                            near(got, corner),
+                            "{name} {orientation}: {got:?} for {corner:?}"
+                        );
+                    }
+                    assert_eq!(window.told(), format!("{w}x{h}."), "{name} {orientation}");
                 }
-                assert_eq!(window.told(), said, "{orientation}");
             }
+        }
+    }
+
+    /// A box as wide as the turned picture is high shows all of it with `contain`, between two
+    /// empty sides, and its middle with `cover`.
+    #[test]
+    fn a_turned_png_fits_its_box_by_its_upright_shape() {
+        let bytes = png(400, 200, 6);
+        for (fit, sides, middle) in [("contain", 0, 220), ("cover", 220, 220)] {
+            let source = format!("assets/a.png\" object-fit=\"{fit}");
+            let mut window = Window::open(&source, vec![], Some(&bytes));
+            let (photo, _) = window.resolve();
+            let ink = rgba(0xff);
+            let mut shown = photo
+                .compose((80, 60), (80, 60), &mut Sources::default(), false, ink)
+                .unwrap();
+            let stride = shown.stride() as usize;
+            let data = shown.data().unwrap();
+            // The upright picture has red in its top right quarter.
+            let red = |x: usize| {
+                let at = 20 * stride + x * 4;
+                (u32::from_ne_bytes(data[at..at + 4].try_into().unwrap()) >> 16) as u8
+            };
+            assert_eq!((red(78), red(50)), (sides, middle), "{fit}");
         }
     }
 
@@ -1194,7 +1260,7 @@ component App:
             window.cache.finish(own.0, own.1, own.2);
             let (shown, size) = window.resolve();
             if loads {
-                assert_eq!((width(&shown), size), (400, Some((400., 300.))));
+                assert_eq!((width(&shown), size), (100, Some((400., 300.))));
                 assert_eq!(window.told(), "400x300.");
                 window.resolve();
                 assert!(!window.cache.current.contains_key(small_url));
@@ -1234,8 +1300,8 @@ component App:
         window.resolve();
         window.arrive();
         let (small, _) = window.resolve();
-        assert_eq!(width(&small), 500);
-        painted(&small, &mut sources, (500, 375));
+        assert_eq!(width(&small), 84);
+        painted(&small, &mut sources, (84, 63));
         assert!(window.events.try_recv().is_err(), "it covers this box");
         let file = |photo: &Photo| match &photo.asset {
             Some(Asset::Pixels(p)) => p.file().map(Arc::as_ptr),
@@ -1280,6 +1346,37 @@ component App:
     }
 
     #[test]
+    fn seeded_a_photo_that_can_be_shown_larger_keeps_its_pixels() {
+        use crate::desktop::backend::Backend;
+        let around = |style: &str| {
+            let page = PAGE.replace(
+                "align-items=\"start\"",
+                &format!("align-items=\"start\" {style}"),
+            );
+            let mut window = Window::page(&page, URL, vec![jpeg(400, 300)], None);
+            window.cache.enlarge(&window.host.surface(), &window.rows);
+            window.resolve();
+            window.arrive();
+            width(&window.resolve().0)
+        };
+        assert_eq!(around("translate=\"4px 0\""), 100);
+        assert_eq!(around("scale=0.5"), 100);
+        assert_eq!(around("scale=2"), 400);
+        let mut window = Window::open(URL, vec![jpeg(400, 300)], None);
+        window.resolve();
+        window.arrive();
+        // A gesture that comes later gets them from the file.
+        window.cache.enlarged.insert(window.rows[0].node);
+        assert_eq!(width(&window.resolve().0), 100);
+        window.arrive();
+        window.resolve();
+        window.arrive();
+        assert_eq!(width(&window.resolve().0), 400);
+        window.resolve();
+        assert!(window.events.try_recv().is_err(), "it asks once");
+    }
+
+    #[test]
     fn seeded_a_growing_photo_is_not_counted_beside_the_one_it_replaces() {
         const MIB: usize = 1 << 20;
         let mut sources = Sources::default();
@@ -1287,7 +1384,7 @@ component App:
         let files = vec![padded(&jpeg(4000, 3000), 17 * MIB), vec![]];
         let mut window = Window::open(URL, files, None);
         // The largest of the three pictures fits beside this one only alone.
-        let pixels = (4096, 3264, vec![0; 51 * MIB]);
+        let pixels = (8, 8, vec![0; HELD - 13 * MIB]);
         let other = State::Ready(Asset::Pixels(Decoded::sized(pixels, (8, 8), None)));
         window.cache.current.insert("other".into(), other);
         window.cache.displayed.insert((u32::MAX, 0), "other".into());
@@ -1317,6 +1414,7 @@ component App:
             let larger = Larger {
                 source: String::new(),
                 serial: 0,
+                cover: (0, 0),
                 file: Some(vec![0].into()),
                 events: window.cache.events.clone(),
                 asked: false.into(),
@@ -1334,7 +1432,7 @@ component App:
         window.resolve();
         window.arrive();
         let (still, _) = window.resolve();
-        assert_eq!(width(&still), 500);
+        assert_eq!(width(&still), 84);
         assert!(
             window.web.0.borrow().is_empty(),
             "the file was asked for again"

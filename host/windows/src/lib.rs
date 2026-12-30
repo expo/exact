@@ -1,4 +1,14 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "login-item")]
+pub const LOGIN_ARGUMENT: &str = "--exact-login";
+
+#[cfg(feature = "login-item")]
+pub fn launched_at_login() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == LOGIN_ARGUMENT)
+}
+
 #[cfg(feature = "pointers")]
 pub use display::host::Button;
 use display::host::ExactApp;
@@ -9,6 +19,8 @@ pub use display::paint::{self, Effect, Quad};
 pub use display::place;
 #[cfg(feature = "modules")]
 pub use display::providers as modules;
+#[cfg(feature = "picture-cache")]
+pub use display::reads::Reads;
 /// What an embedding gives a window that writes or keeps values.
 #[cfg(feature = "storage")]
 pub use display::{
@@ -20,6 +32,8 @@ pub use display::{
 pub use display::{Answer, Calls, Frame, Held};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
+#[cfg(all(windows, feature = "own-pictures"))]
+pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script<S = ()> = display::worker::Worker<false, S>;
@@ -42,6 +56,8 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
+mod paste;
 #[cfg(feature = "artwork")]
 pub use artwork::Artwork;
 #[cfg(feature = "fields")]
@@ -50,12 +66,16 @@ pub mod field;
 mod fonts;
 #[cfg(feature = "forms")]
 pub use fonts::Fonts;
+#[cfg(feature = "controls")]
+pub mod files;
 #[cfg(feature = "forms")]
 pub mod forms;
 #[cfg(feature = "web")]
 pub mod frames;
 #[cfg(feature = "hints")]
 pub mod hints;
+#[cfg(all(feature = "controls", any(windows, test)))]
+mod options;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
@@ -66,10 +86,16 @@ pub use picture::{Codec, Decode};
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(feature = "dialog-blur")]
+mod backdrop;
+#[cfg(feature = "canvas-capture")]
+mod canvas_capture;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
 mod surfaces;
+#[cfg(feature = "canvas-capture")]
+pub use canvas_capture::CanvasRead;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -110,6 +136,8 @@ pub use win32::*;
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
+#[cfg(all(windows, feature = "uniform"))]
+mod uniform;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]
@@ -133,6 +161,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "surfaces")]
+pub use sources::SurfaceLibrary;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -241,6 +271,17 @@ impl<C: Sources> Animation<C> {
     }
 }
 
+const fn forms<C: Sources>() -> bool {
+    #[cfg(feature = "forms")]
+    {
+        C::FORMS
+    }
+    #[cfg(not(feature = "forms"))]
+    {
+        false
+    }
+}
+
 const LINKS: Links = Links {
     data: None,
     fetches: None,
@@ -252,8 +293,9 @@ const LINKS: Links = Links {
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
-    let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
+    let tables =
+        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -269,6 +311,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
+        .with_windows_display(forms::<C>())
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -281,6 +324,19 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     }
 }
 
+#[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
+fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    }
+    options.open(path)
+}
+
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
@@ -291,15 +347,7 @@ pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<V
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-    }
-    let file = options.open(path).map_err(|e| e.to_string())?;
+    let file = open_selection(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("Choose a regular file.".into());
@@ -430,14 +478,28 @@ impl Program {
             || C::DATA
             || !C::NAMES.is_empty()
             || !offline;
-        let mut links = LINKS;
+        let mut links = Links {
+            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            ..LINKS
+        };
         if needs_wake {
             #[cfg(any(feature = "artwork", feature = "surfaces"))]
-            let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+            let window = {
+                const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+                Links {
+                    native: Some(
+                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
+                    ),
+                    ..DESKTOP
+                }
+            };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
-            let window = match pictures {
-                true => exact_core_link::dynamic_images(StyleColumn::Neutral),
-                false => exact_core_link::dynamic(StyleColumn::Neutral),
+            let window = Links {
+                native: links.native,
+                ..match pictures {
+                    true => exact_core_link::dynamic_images(StyleColumn::Neutral),
+                    false => exact_core_link::dynamic(StyleColumn::Neutral),
+                }
             };
             links = exact_core_link::split_readers(window, false);
         } else if plan.mutations.is_empty()
@@ -476,7 +538,7 @@ impl Program {
         #[cfg(any(feature = "range-text", feature = "before-unload"))]
         let links = if guarded || range {
             Links {
-                native: Some(&const { display_tables() }),
+                native: Some(&const { display_tables::<C>() }),
                 ..links
             }
         } else {
@@ -502,7 +564,7 @@ impl Program {
             }
             #[cfg(not(feature = "outside"))]
             let links = Links {
-                native: Some(&const { display_tables().with_text_export() }),
+                native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
             };
             links
@@ -524,8 +586,7 @@ impl Program {
         };
         // The checks below read a sound plan, and name an unsupported construct for Windows.
         let plan = plan.into_plan();
-        #[cfg(feature = "forms")]
-        let links = links.with_windows_fields(C::FORMS);
+        let links = links.with_windows_events();
         let admitted = Host::<C>::admit(plan.clone(), links);
         if admitted.is_err() {
             links.admit(&plan)?;
@@ -547,6 +608,13 @@ impl Program {
                 #[cfg(not(feature = "slider"))]
                 Some(Control) if exact_core_plan::range_input(&plan, &node) => {
                     return Err("Enable the slider feature for input type=range on Windows".into());
+                }
+                Some(Control) if exact_core_plan::takes_folder(&plan, &node) => {
+                    return Err("Replace `webkitdirectory` with `multiple` on Windows.".into());
+                }
+                #[cfg(not(feature = "controls"))]
+                Some(Control) if exact_core_plan::file_input(&plan, &node) => {
+                    return Err("Enable the controls feature for input type=file on Windows".into());
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
@@ -605,7 +673,8 @@ impl Program {
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus" | "setLocale", 1)
             | ("preventDefault" | "stopPropagation", 0)
-            | ("scrollIntoView", 4) => false,
+            | ("scrollIntoView", 4)
+            | ("scrollBy", 2 | 3) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]
@@ -619,6 +688,8 @@ impl Program {
             ("setSelectionRange", 3 | 4) if C::FORMS => false,
             ("copyText", 1) if writer => false,
             #[cfg(feature = "outside")]
+            ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
+            #[cfg(feature = "outside")]
             ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
             ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
@@ -628,6 +699,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "canvas-capture")]
+            ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -683,6 +756,8 @@ impl Program {
 /// Client coordinates are physical pixels. Wheel travel is in layout pixels.
 #[derive(Clone, Copy)]
 pub enum Input {
+    #[cfg(feature = "dialog-blur")]
+    EffectsChanged,
     Size(u32, u32),
     /// A physical extent and DPI for a window with a persistent viewport.
     Resize((u32, u32), u32),
@@ -715,7 +790,10 @@ pub enum Input {
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
-    Physical(&'static str, bool),
+    Physical(display::surface_worker::Key),
+    /// What points from now on and the modifiers with it, in the flags of a surface's point.
+    #[cfg(feature = "surfaces")]
+    Pointing(u8),
     #[cfg(feature = "surfaces")]
     BlurCanvas,
     /// A key that types a character, outside a field.
@@ -830,7 +908,7 @@ struct Viewport {
     #[cfg(feature = "shell")]
     generations: Vec<u32>,
     sampled: bool,
-    /// The page has a `scale`, so each frame asks for the poses of its boxes.
+    /// The page has a transform, so each frame asks for the poses of its boxes.
     #[cfg(feature = "scales")]
     scales: bool,
     pending: Vec<Quad>,
@@ -941,6 +1019,34 @@ impl<C: Sources> Display<C> {
             .map_err(|e| e.to_string())?;
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
+        // A standalone display has no window thread to watch the settings.
+        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
+            targets.look.blur.update(win32::appearance::read_effects());
+        }
+        #[cfg(feature = "artwork")]
+        let detail = detail::Detail::default();
+        #[cfg(all(windows, feature = "uniform"))]
+        let labels = labels.map(|mut labels| {
+            let artwork = calls.artwork().cloned().unwrap_or_default();
+            labels.uniform = Some(uniform::Uniform::new(artwork, detail.files.clone(), dpi));
+            labels
+        });
+        #[cfg(all(windows, feature = "uniform"))]
+        let prepare = uniform::measure;
+        #[cfg(not(all(windows, feature = "uniform")))]
+        let prepare = |_: &mut _| ();
+        // The first requests of the page can depend on the turn of the display.
+        #[cfg(all(windows, feature = "appearance"))]
+        let prepare = {
+            let turn = targets.look.turn();
+            move |engine: &mut _| {
+                prepare(engine);
+                if let Some(turn) = turn {
+                    display::host::turn(engine, turn);
+                }
+            }
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),
@@ -949,44 +1055,49 @@ impl<C: Sources> Display<C> {
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = display::font::platform(program.app.plan())?;
         #[cfg(feature = "scales")]
-        let scales = {
-            use exact_core_plan::{vocab::StyleId, BindingKey};
-            let mut bindings = program.app.plan().bindings.iter();
-            bindings.any(|b| b.is_style(StyleId::Scale))
-        };
+        let scales = program
+            .app
+            .plan()
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::presentation::transform_binding(&b));
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
-        let surfaces = Box::new(surfaces::Canvases::new(
-            wake.clone(),
-            calls.surface_library(),
-        ));
+        let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
         let host = if !program.needs_wake {
-            Host::boot_window_measured(
+            Host::boot_window_with(
                 (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, Default::default()),
                 size,
                 wake,
-                platform,
+                (platform, prepare),
             )?
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
-            #[cfg(feature = "picture-preview")]
-            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
             #[cfg(feature = "loopback")]
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls, notify.clone())?;
-            let mut host = Host::boot_window_measured(
+            #[cfg(feature = "picture-preview")]
+            let pictures = reads::provider(
+                program.app.plan(),
+                &calls,
+                &http,
+                notify.clone(),
+                #[cfg(feature = "artwork")]
+                detail,
+            )?;
+            let mut host = Host::boot_window_with(
                 (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, http),
                 size,
                 move || wake(),
-                platform,
+                (platform, prepare),
             )?;
             #[cfg(feature = "picture-preview")]
             if let Some(install) = pictures {
@@ -1074,6 +1185,22 @@ impl<C: Sources> Display<C> {
         self.view.targets.clone()
     }
 
+    /// Show the page in a window, by its handle, as the uniform renderer draws it. Whether it does,
+    /// and the frames then have nothing to show. `wake` asks the engine for a turn.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub(crate) fn present_uniform(
+        &mut self,
+        window: usize,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<bool, String> {
+        let labels = self.view.labels.as_mut();
+        let Some(uniform) = labels.and_then(|labels| labels.uniform.as_mut()) else {
+            return Ok(false);
+        };
+        uniform.present(uniform::Presenter::start(window, wake)?);
+        Ok(true)
+    }
+
     fn receive(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.read(message)?;
         #[cfg(feature = "hints")]
@@ -1128,3 +1255,6 @@ impl<C: Sources> Display<C> {
         self.dispatch(input, show)
     }
 }
+
+#[cfg(all(feature = "outside", any(windows, test)))]
+mod shown_file;

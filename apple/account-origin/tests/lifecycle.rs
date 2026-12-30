@@ -1097,6 +1097,8 @@ fn seeded_early_cancel_without_gate_lets_retired_exchange_send() {
         Request {
             id: 1,
             picture: None,
+            #[cfg(feature = "account-actor")]
+            peer: None,
             method: "POST".into(),
             url: world.auth().token_endpoint,
             headers: vec![(
@@ -1370,3 +1372,7 @@ fn a_preference_follows_its_account_across_restarts() {
     host.sign_in("acct-a");
     check(&mut host, "dark");
 }
+
+#[cfg(feature = "account-actor")]
+#[path = "lifecycle/actor.rs"]
+mod actor;

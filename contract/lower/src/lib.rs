@@ -42,15 +42,18 @@ mod class;
 mod collection;
 mod components;
 mod components_admit;
+mod components_admit_sites;
 mod components_census;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
+mod components_empty;
 mod components_frames;
+mod components_frames_exprs;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
-pub use collection::check_collection_port;
+pub use collection::{check_collection_port, strip_reorder_refusal};
 mod color_profile;
 mod contain;
 mod containment;
@@ -83,6 +86,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+pub use frames::app_file;
 mod gesture_handlers;
 mod grouped;
 mod handlers;
@@ -174,18 +178,18 @@ pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
 use lint::unknown_tag;
-pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
+pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views, shown};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
     Backdrop, ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite,
-    Origin, Presentation, Sites, Written,
+    Origin, Presentation, SiteDesign, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
-pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
+pub use theme::{design_refusals, lint_folding, native_palette, vocab as forma_vocab};
 
 /// The base scale's names.
 pub const BASE_SCALE: [&str; 9] = theme::packages::BASE;
@@ -285,6 +289,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
+    /// Whether a state can hold an event with fields that only some handlers fill.
+    saves_events: std::cell::OnceCell<bool>,
     /// Boxed, since unoptimised code copies a lowerer on the stack.
     sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
@@ -390,6 +396,7 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    pub(crate) in_radio_row: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
@@ -458,6 +465,7 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_radio_row: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
     in_window_toolbar: bool,
@@ -548,6 +556,7 @@ fn lower_with_sites(
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
+        saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &full_ex.root.view,
@@ -589,6 +598,7 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
         in_window_toolbar: false,
@@ -741,6 +751,11 @@ fn lower_body<'a>(
         l.slots.push(id);
     }
     l.declare_routes(file);
+    if l.cx.shortcut_platform == Some("macos") {
+        if let Some(split) = file.routes.iter().flat_map(|r| &r.rows).find(|r| r.split) {
+            l.declare_pane_slots(split.span)?;
+        }
+    }
     for (i, d) in root.derives.iter().enumerate() {
         let ty = l.ty_id(&root_types.derives[i])?;
         let id = l.b.derive(&d.name, ty, placeholder);
@@ -755,11 +770,7 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
-    let interest = menu_rows::interest(
-        &full_ex.root.view,
-        &mut l.hint_ids,
-        l.cx.shortcut_platform == Some("android"),
-    )?;
+    let interest = menu_rows::interest(full_ex, &mut l.hint_ids, &mut l.cx)?;
     let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
@@ -932,7 +943,17 @@ fn lower_body<'a>(
     for m in &root.mutations {
         if ex.instance_mutations.contains(&m.name) {
             for (name, _) in m.continuations() {
-                callbacks.insert(l.action_names[name.as_str()], ex.requests[&m.name]);
+                callbacks.insert(l.action_names[name.as_str()], (ex.requests[&m.name], false));
+            }
+        }
+    }
+    for (owner, instance, range) in &ex.visit_tasks {
+        for task in &ex.framed_tasks[range.clone()] {
+            if task.timer.1.starts_with("@task:") {
+                callbacks.insert(
+                    l.action_names[task.timer.1.as_str()],
+                    ((*owner, *instance), true),
+                );
             }
         }
     }
@@ -1053,6 +1074,7 @@ fn lower_body<'a>(
             &prep.site_contexts,
             &ex.body_instances,
             &ex.owners,
+            &prep.keyed,
         )?;
     }
     let view = l.scene_view(view);
@@ -1120,11 +1142,14 @@ fn lower_body<'a>(
             }
         }
     }
-    for (i, (owner, instance)) in callbacks {
+    for (i, ((owner, instance), timer)) in callbacks {
         let Owner::Arm { tag, arm } = owner else {
             unreachable!()
         };
-        let (id, scope) = l.arm_scopes[&(tag, arm)].clone();
+        let (id, mut scope) = l.arm_scopes[&(tag, arm)].clone();
+        if timer {
+            scope.push_none();
+        }
         l.sharing.arm = Some(id);
         l.sharing.instance = instance;
         body(l, i, scope)?;
@@ -1134,6 +1159,7 @@ fn lower_body<'a>(
         l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
     }
     l.lower_component_bodies()?;
+    l.visit_timers(ex)?;
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
@@ -1310,6 +1336,10 @@ impl<'a> Lowerer<'a> {
         };
         self.swap_inside(&mut inside);
         let mut next = 0;
+        let depth = self.inherited_styles.len();
+        if let Some(size) = step.control_size {
+            self.inherited_styles.push(vec![*size]);
+        }
         for (nodes, scope) in fieldset::parts(&step.children, scope, step.group.as_deref()) {
             self.nodes_ordered(
                 nodes,
@@ -1321,6 +1351,7 @@ impl<'a> Lowerer<'a> {
                 Some(step.tag),
             );
         }
+        self.inherited_styles.truncate(depth);
         self.swap_inside(&mut inside);
         self.leave_children(step.id);
         Ok(())
@@ -1390,6 +1421,7 @@ impl<'a> Lowerer<'a> {
                 n => n,
             },
             site_parent: Some(step.id.0),
+            in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
             in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
@@ -1417,6 +1449,7 @@ impl<'a> Lowerer<'a> {
         );
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
+        swap(&mut self.in_radio_row, &mut inside.in_radio_row);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);

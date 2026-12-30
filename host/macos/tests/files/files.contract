@@ -7,6 +7,8 @@ component App:
   state paths: string[] = []
   state many = true
   state shown = true
+  action album(files: Picked[]):
+    log = log + (files.length == 0 ? "[]" : files.map(f => f.relativePath + "=" + f.name).join(","))
   action preview(files: Picked[]):
     log = `${log}[${files.map(f => f.name).join(",")}`
   action picked(files: Picked[]):
@@ -31,12 +33,16 @@ component App:
   view:
     column gap=8 padding=20:
       if shown:
-        input type="file" accept=".txt,image/png" id="attachments" multiple=many input=preview change=picked cancel=cancelled error=failed aria-label="Attach" testId="attach"
+        input type="file" accept=(many ? ".txt,image/png" : ".zip") id="attachments" multiple=many input=preview change=picked cancel=cancelled error=failed aria-label="Attach" testId="attach"
       input type="file" aria-label="Unheard" testId="unheard"
+      input type="file" webkitdirectory=true accept="image/*" change=album error=failed aria-label="Album" testId="album"
+      input type="file" webkitdirectory=true aria-label="Folder" testId="folder"
+      input type="file" accept=(many ? "image/*" : ".zip") change=picked cancel=cancelled aria-label="Photos" testId="photos"
       input type="file" id="docs" display="none" accept=".txt" multiple input=preview change=picked cancel=cancelled aria-label="Documents" testId="docs"
       button "Import" press=choose testId="import"
       button "More" popovertarget="more" testId="more"
       column id="more" popover="auto" role="menu" aria-label="More":
+        text "Choose where the menu goes"
         button "Import from the menu" press=choose popovertarget="more" popovertargetaction="hide" testId="menu-import"
         button "Import beside the menu" press=choose testId="menu-stays"
       button "Row" press=single contextPopover="row" testId="row"

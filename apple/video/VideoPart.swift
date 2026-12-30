@@ -227,6 +227,7 @@ private final class PartObservers {
     guard view.resumeAt == nil, let time = observers?.player.currentTime().seconds,
       time < span.start - 0.2 || time > span.end + 0.1
     else { return }
+    movePoster(view)
     if next?.contains(time) == true { view.seek(to: time, notify: false) } else { begin() }
   }
 }
@@ -241,6 +242,7 @@ private final class PartObservers {
 @MainActor func enterPart(_ view: SceneVideoView, _ player: AVPlayer?) {
   VideoPart.of(view)?.enter(player)
 }
+@MainActor func followVideoPart(_ view: SceneVideoView) { VideoPart.of(view)?.follow() }
 @MainActor func changePart(_ view: SceneVideoView, paused: Bool) -> (start: Double, goesOn: Bool)? {
   VideoPart.of(view)?.change(paused: paused)
 }
@@ -256,6 +258,9 @@ private final class PartObservers {
   guard let part = view.flatMap(VideoPart.of) else { return seconds }
   return max(part.span.start, min(seconds, part.span.end))
 }
+
+// VideoPoster.swift replaces this in an app with a poster.
+@MainActor private func movePoster<T>(_: T) {}
 
 // VideoReports.swift replaces this in an app that handles a playback event of a video.
 @MainActor private func reportEnd<T>(_: T, goesOn: Bool) {}

@@ -58,7 +58,7 @@ fn left_out(
         .filter_map(|path| Some((modules::source_name(app, path)?, path)));
     let named: Vec<_> = assets
         .iter()
-        .map(|(name, asset)| (name.clone(), &asset.published_path))
+        .map(|(name, asset)| (name.clone(), asset.published_path()))
         .chain(own)
         .collect();
     let mut later = BTreeSet::new();
@@ -106,8 +106,8 @@ pub(crate) fn finish(
             .iter()
             .map(|(name, bytes)| (name.as_str(), format!("{:x}", Sha256::digest(bytes))))
             .collect();
-        for asset in assets.values() {
-            known.insert(&asset.published_path, asset.published_digest().into());
+        for file in crate::assets::published(assets) {
+            known.insert(&file.path, file.digest.clone());
         }
         // The worker carries the route table itself.
         known.remove("routes.json");

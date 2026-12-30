@@ -55,11 +55,32 @@ internal class PushProvider(private val reminders: ReminderProvider) {
         if (!manager.areNotificationsEnabled()) throw ExactPermissionDenied("Allow notifications for this app in Settings")
         // The person can find the channels in Settings before the first message.
         manager.prepare(app, pushChannels)
-        return PushSubscription(messaging(app).token.answer(), null, "fcm")
+        val subscription = PushSubscription(messaging(app).token.answer(), null, "fcm")
+        registration(app).edit().putString("active", "yes").apply()
+        return subscription
+    }
+
+    // Asking Firebase for a token can create one. Only renew an existing opt-in.
+    private fun registration(app: Context) = app.getSharedPreferences("exact.push", Context.MODE_PRIVATE)
+
+    suspend fun pushSubscription(context: ExactModuleContext): PushSubscription? {
+        val app = checkNotNull(context.androidContext).applicationContext
+        if (registration(app).all["active"] != "yes") return null
+        val token = messaging(app).token.answer()
+        return if (registration(app).all["active"] == "yes") PushSubscription(token, null, "fcm") else null
     }
 
     suspend fun unsubscribePush(context: ExactModuleContext) {
-        messaging(checkNotNull(context.androidContext).applicationContext).deleteToken().answer()
+        val app = checkNotNull(context.androidContext).applicationContext
+        val active = registration(app).all["active"] == "yes"
+        // A read during the deletion would ask Firebase for a new token.
+        registration(app).edit().clear().apply()
+        try {
+            messaging(app).deleteToken().answer()
+        } catch (error: Throwable) {
+            if (active) registration(app).edit().putString("active", "yes").apply()
+            throw error
+        }
     }
 
     /** Follows the messages that [PushService] gets, from now until the page stops reading. */
@@ -154,14 +175,17 @@ class PushService : FirebaseMessagingService() {
                 ?: listOf("title", "body", "channelId", "tag").map(data::get)
         val (title, body, named, chosen) = fields.map { it?.ifEmpty { null } }
         val path = data["navigate"]?.takeIf { it.startsWith("/") }
-        if (PUSH_EVENTS) announce(title, body, chosen, data, path)
+        // The answer is for the service of a button, not for the page.
+        if (PUSH_EVENTS) announce(title, body, chosen, if (PUSH_ANSWERS == "") data else data - "answer", path)
         if (title == null && body == null) return
         if (QUIET_PUSH && path != null && quietPush(path)) return
         val channel = pushChannels.find { it.id == named }?.id ?: CHANNEL
         // Firebase uses the tag of a message in the same way, so both kinds of post replace each other.
         val tag = chosen ?: "exact.push.${message.messageId}"
-        getSystemService(NotificationManager::class.java)
-            .notify(tag, 0, note(this, channel, tag, title ?: label(this), body, path).build())
+        val heading = title ?: label(this)
+        val post = note(this, channel, tag, heading, body, path)
+        if (PUSH_ANSWERS != "") pushButtons(this, post, data, arrayOf(tag, channel, heading.toString(), body, path))
+        getSystemService(NotificationManager::class.java).notify(tag, 0, post.build())
     }
     private fun announce(title: String?, body: String?, tag: String?, data: Map<String, String>, path: String?) {
         val fields = arrayOf(title.orEmpty(), body.orEmpty(), tag.orEmpty(), JSONObject(data).toString(), path.orEmpty())

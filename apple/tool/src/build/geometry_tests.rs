@@ -761,6 +761,52 @@ component App
     }
 }
 
+/// A page that reports its controller needs a document as large as the window. In a smaller
+/// document the bars would take their height from the page twice.
+#[test]
+fn a_loaded_plan_gives_the_document_and_its_pages_one_viewport() {
+    let tabs = r#"
+routes nav:
+  tab one "/"
+  tab two "/two"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      header:
+        text "One"
+      row role="tablist":
+        for tab in ["one", "two"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab):
+            image "symbol:book"
+            text tab
+"#;
+    let searched = tabs.replace(
+        "text \"One\"",
+        "input type=\"search\" aria-label=\"Search\"",
+    );
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    for (source, enabled) in [(tabs, false), (&*searched, true), (favorites, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut owner = owner_policy(&plan);
+        assert_eq!(owner.enabled, enabled, "{source}");
+        owner.reloadable = true;
+        let mut out = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            owner,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(
+            out.contains("route != 0 && usesLoadedOwners(view)"),
+            !enabled
+        );
+        assert_eq!(out.contains("(routes.insets.controller && ("), !enabled);
+    }
+}
+
 #[test]
 fn only_navigation_hierarchy_readers_observe_stack_insets() {
     for (window, chain, live, observes) in [
@@ -868,6 +914,7 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
         ("plain", "", false),
         ("grouped", "", true),
         ("grouped", "loop", true),
+        ("grouped", "header", true),
         ("grouped compact", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
@@ -887,7 +934,9 @@ component App:
           list id="places" listStyle="STYLE" height=300:
             BODY
 "#;
-        let body = if section == "loop" {
+        let body = if section == "header" {
+            "section:\n              header:\n                text \"Nearby\"\n              row height=52".into()
+        } else if section == "loop" {
             "for n in range(2) key=n:\n              section:\n                row height=52".into()
         } else {
             format!("section {section}:\n              row height=52")
@@ -903,6 +952,7 @@ component App:
     let standalone = contract::compile(
         "component App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row height=52\n",
     ).unwrap();
+    assert!(selection::fold_env(&standalone));
     assert!(!owner_policy(&standalone).reports_owners());
     assert!(!exact_apple_session::inset_readers::inset_readers(&standalone).controller);
 }
@@ -1111,4 +1161,20 @@ component App:
     assert!(!hooks.owner.scroll_geometry);
     assert!(!out.contains("exact_session_update_scroll_geometry("));
     assert!(hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false));
+}
+
+#[test]
+fn reloadable_selection_shares_the_inline_layout() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut hooks = super::super::SwiftHooks::default();
+    let mut sources = Vec::new();
+    crate::build::swift_link::text_sources(&mut sources, true, true, &plan, Some(&hooks));
+    super::attach_text_selection(&mut hooks, &plan, true, &mut sources);
+    assert_eq!(
+        sources
+            .iter()
+            .filter(|p| p.ends_with("TextSelectionLayout.swift"))
+            .count(),
+        1
+    );
 }

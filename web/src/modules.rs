@@ -1,21 +1,26 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod runtime;
 mod rust;
 mod split;
+use crate::app_data::rust_module;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
+use exact_js_ts_build::{Factory, RustBuild};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
-    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
+    PACKAGE_ID as CLIPBOARD, READ_IMAGE, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
-    device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
+    device, media, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
+pub(crate) use runtime::{host_address, note_refreshes, runtime};
+pub(crate) use rust::check as check_wasm;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +57,7 @@ const WAITS: [&str; 8] = [
     "sign-in",
 ];
 const BETA: &[(&str, &[Adapter])] = &[
+    package!("app-icon"),
     package!("auth-session"),
     package!("background"),
     package!("clipboard"),
@@ -66,6 +72,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("passkeys"),
     package!("photos"),
     package!("sign-in", "apple", "google"),
+    package!("vision"),
     package!("webview"),
 ];
 
@@ -206,6 +213,8 @@ impl Modules {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
+        // The files and folders whose WebAssembly and worker the page's policy admits.
+        let mut in_rust = Vec::new();
         let mut configs = BTreeMap::new();
         let mut modules = Self::default();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -265,6 +274,7 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
+        let crop = packages.values().any(|&id| id == vision::PACKAGE_ID);
         let mut own = Vec::new();
         let mut providers = Vec::new();
         for (ext, pkg) in packages {
@@ -281,26 +291,42 @@ impl Modules {
                 modules.needs_activation = true;
                 continue;
             } else if pkg == NOTIFICATIONS {
-                let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
-                let others = ["local", "push", "events"].into_iter().any(has);
+                let shows = exact_module_schema::local::hears_reminders(plan).is_some();
+                let has = |slice: &str| {
+                    slice == "local" && shows || reached.iter().any(|(p, s)| p == pkg && s == slice)
+                };
+                let routed = exact_module_schema::local::routed_reminders(plan);
+                let status = has("status") || has("permission");
+                let registration = has("push") || routed;
+                let combined = registration || status || has("events");
+                let others = has("local") || combined;
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
-                    let local = include_bytes!(
-                        "../../modules/packages/notifications/web/notifications.mjs"
+                    let local =
+                        include_str!("../../modules/packages/notifications/web/notifications.mjs");
+                    let local = select_template(local, "show", shows);
+                    let local = select_template(
+                        &local,
+                        "click",
+                        exact_module_schema::local::notification_clicks(plan),
                     );
-                    assets.insert(entry.into(), local.to_vec());
+                    assets.insert(entry.into(), local.into_bytes());
                 }
-                if has("push") {
+                if registration {
                     let worker =
-                        include_bytes!("../../modules/packages/notifications/web/push-worker.js");
-                    assets.insert(PUSH_WORKER.into(), worker.to_vec());
+                        include_str!("../../modules/packages/notifications/web/push-worker.js");
+                    let worker = select_template(worker, "push", has("push"));
+                    assets.insert(PUSH_WORKER.into(), worker.into_bytes());
                 }
-                if has("push") || has("events") {
+                if combined {
                     entry = "exact-pkg/notifications/push.mjs";
                     let mut source =
                         include_str!("../../modules/packages/notifications/web/push.mjs")
                             .to_owned();
-                    for slice in ["local", "push", "events"] {
+                    source = select_template(&source, "registration", registration);
+                    source = select_template(&source, "route", routed);
+                    source = select_template(&source, "status", status);
+                    for slice in ["local", "push", "events", "permission"] {
                         source = select_template(&source, slice, has(slice));
                     }
                     assets.insert(entry.into(), source.into_bytes());
@@ -363,13 +389,19 @@ impl Modules {
                             select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
                             .into_bytes()
+                    } else if pkg == photos::PACKAGE_ID {
+                        select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
+                            .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "markup", html || link);
                         let source = select_template(&source, "html", html);
                         let source = select_template(&source, "link", link);
-                        select_template(&source, "image", calls(WRITE_IMAGE)).into_bytes()
+                        let (copies, pastes) = (calls(WRITE_IMAGE), calls(READ_IMAGE));
+                        let source = select_template(&source, "picture", copies || pastes);
+                        let source = select_template(&source, "image", copies);
+                        select_template(&source, "paste", pastes).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -397,7 +429,10 @@ impl Modules {
                 );
             }
             let config_id = if pkg == MAPS_PROVIDER { MAPS } else { pkg };
-            if let Some(cfg) = map.web_module_config(plan, config_id)? {
+            if pkg == vision::PACKAGE_ID {
+                let folders = vision::folders(app)?;
+                configs.insert(ext.to_owned(), serde_json::json!({"folders": folders}));
+            } else if let Some(cfg) = map.web_module_config(plan, config_id)? {
                 configs.insert(ext.to_owned(), cfg);
             }
         }
@@ -449,7 +484,13 @@ impl Modules {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
                     let tools = crate::app_data::types::required(app)?;
-                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
+                    let entry = exact_js_ts_build::factory_esm(
+                        &tools,
+                        Factory::Login,
+                        entry_rel,
+                        files,
+                        None,
+                    )?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                 }
                 loaders.insert("app".to_owned(), format!("exact-app-modules/{entry_rel}"));
@@ -469,6 +510,19 @@ impl Modules {
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
                 .collect();
+                let watched = std::cell::RefCell::new(&mut *resolve);
+                let observe = |path: &Path| {
+                    let _ = (watched.borrow_mut())(path);
+                };
+                let package = manifest["rust"]["module"]["package"].as_str();
+                let mut rust = package.map(|package| {
+                    |names: &[String]| rust_module::build(app, package, plan, names, observe)
+                });
+                let factory = if account {
+                    Some(Factory::Login)
+                } else {
+                    (!manifest["dataActor"].is_null()).then_some(Factory::Client)
+                };
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -478,13 +532,23 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
-                    account,
+                    crop,
+                    factory,
+                    rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
-                    |path| {
-                        let _ = resolve(path);
-                    },
+                    observe,
                 )
                 .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
+                if files.contains_key("exact-rust.wasm") {
+                    modules.workers.verified = true;
+                    in_rust.push(format!("{APP_FILES}exact-rust.wasm"));
+                    // The entry starts the worker of the Rust sources. The policy refuses one that
+                    // the app starts from an address, there or in another file.
+                    let index = String::from_utf8_lossy(&files["index.mjs"]);
+                    if index.matches("Worker").count() == 1 {
+                        in_rust.push(format!("{APP_FILES}index.mjs"));
+                    }
+                }
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
@@ -493,9 +557,16 @@ impl Modules {
         }
 
         // A provider can address the files published above, so its own digest covers theirs.
-        let mut in_rust = Vec::new();
         for (ext, pkg) in own {
-            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
+            let mut grants = BTreeSet::new();
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut grants)?;
+            if grants.contains("storage.files") {
+                configs.insert(
+                    ext.to_owned(),
+                    serde_json::json!({"appId": plan.facts.app_id}),
+                );
+            }
+            local_grants.extend(grants);
             modules.needs_activation |= bundle.needs_activation;
             let free = bundle.press_free.into_iter();
             modules
@@ -552,22 +623,27 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let crop_app = crop && app_sources && app_web_entry(app).is_none();
+        runtime = select_template(&runtime, "crop-app", crop_app);
+        runtime = select_template(&runtime, "crop", crop);
         let clipboard = waits(&loaders, "clipboard");
-        runtime = select_template(&runtime, "write-queue", account && clipboard);
+        runtime = select_template(&runtime, "write-queue", account && (clipboard || crop));
         let reads = clipboard
             && plan.modules.iter().any(|row| {
-                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+                row_name(plan, row) == "clipboard"
+                    && matches!(plan.str(row.declared), READ_TEXT | READ_IMAGE)
             });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
             .map(|name| format!("extension === \"{name}\""))
             .collect();
-        runtime = select_template(&runtime, "waits", !waits.is_empty())
-            .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "reads", reads);
+        runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account);
+        runtime = select_template(&runtime, "waits", !waits.is_empty())
+            .replace("extension === \"location\"", &waits.join(" || "));
         let inert = crate::control::Inert::for_plan(plan);
         let modal = inert != crate::control::Inert::Ancestors;
         runtime = select_template(&runtime, "modal", modal);
@@ -606,7 +682,7 @@ impl Modules {
             let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
-            let verified = in_rust.iter().any(|folder| path.starts_with(folder));
+            let verified = in_rust.iter().any(|at| path.starts_with(at));
             page && beyond_policy(
                 path,
                 js,
@@ -728,6 +804,7 @@ impl Modules {
             let row = &plan.modules[i];
             let package = plan.str(row.package);
             package.starts_with("local/")
+                || package == exact_module_schema::local::app_icon::PACKAGE_ID
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::contacts::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
@@ -914,6 +991,19 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
         .uses_module_request(plan, plan.str(row.source))
 }
 
+/// The names under which the app calls the writes of the clipboard package.
+pub(crate) fn copy_names<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> {
+    let writes = plan.modules.iter().filter(|row| {
+        plan.str(row.package) == CLIPBOARD && plan.str(row.declared).starts_with("write")
+    });
+    writes.map(|row| plan.str(plan.sources[row.source.0 as usize].name))
+}
+
+/// Whether `name` writes the clipboard through its package.
+pub(crate) fn copies(plan: &Plan, name: &str) -> bool {
+    copy_names(plan).any(|write| write == name)
+}
+
 /// Whether the app loads the standard package of this name.
 fn waits(loaders: &BTreeMap<String, String>, extension: &str) -> bool {
     let standard = format!("exact-pkg/{extension}/");
@@ -963,221 +1053,34 @@ pub(crate) fn handler(
     local::handler(plan, h, handler)
 }
 
-pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
-    if !plan.facts.modules.enabled() {
-        return String::new();
+/// The functions that run the root's actions for the events of packages, by extension and event.
+/// The module host calls one with the event's arguments.
+pub(crate) fn events(plan: &Plan) -> Result<String, String> {
+    let mut rows = String::new();
+    for event in &plan.module_events {
+        let action = plan.action(event.action);
+        let extension = page_name(plan.str(event.extension), plan.str(event.package));
+        let name = plan.str(event.declared);
+        let shapes = local::shapes(plan, event.action, 0)?;
+        let params = (0..action.params.len).map(|i| format!("p{i}"));
+        let params = params.collect::<Vec<_>>().join(",");
+        let mut scope = crate::expr::Scope::default();
+        scope.action = Some(event.action);
+        scope.turns = plan.facts.development || crate::resource::transactional(plan);
+        scope.ordered = true;
+        scope.shares_fns = true;
+        let body = crate::expr::lower(plan, action.body, &scope)?;
+        rows.push_str(&format!(
+            "{}:(...sent)=>{{const args=$modHost.decode(sent.slice(0,{}),{shapes},{});if(!args)return;const [{params}]=args;turn(({})=>{{{body}}});}},",
+            quote(&format!("{extension}.{name}")),
+            action.params.len,
+            quote(&format!("exact:event:{name}")),
+            crate::window_mode::argument(plan),
+        ));
     }
-    let m = &plan.facts.modules;
-    // A popup must open in the press handler, even before the module host downloads.
-    let mut init = optional(m.browser, || {
-        let source = include_str!("../../modules/packages/in-app-browser/web/in-app-browser.mjs")
-            .strip_prefix("export ")
-            .unwrap();
-        let adapter = crate::sanitize::escape_inline_script(&crate::events::compact_script(source));
-        format!("const $browser=({adapter})({{root:r}});")
-    });
-    let host = !m.loaders.is_empty();
-    let mut sample = String::from("v=>moduleSample(entry,v)");
-    if plan.timers.iter().any(|t| t.change && t.interval_ms == 0) {
-        let ordered = stream_tests(plan, |row| exact_core_plan::lossless_stream(plan, row));
-        if !ordered.is_empty() {
-            let limit = exact_plan_analysis::TIMER_FIRE_LIMIT;
-            let ordered = ordered.join("||");
-            // A provider can yield its whole burst before the browser runs a zero-delay timeout.
-            let drain = include_str!("lossless-changes.js");
-            sample = format!(
-                "v=>{{moduleSample(entry,v);if({ordered}){{const limit={limit};{drain}}}}}"
-            );
-        }
-    }
-    let mounted = format!("$modReady.then(h=>h.call(ext,op,args,signal,command,{sample}))");
-    let direct = "$browser[op](args[0],signal)";
-    let (call, stop) = match (m.browser, host) {
-        (true, true) => (
-            format!("(ext==='{BROWSER}'?{direct}:{mounted})"),
-            "{$browser.destroy();$modHost?.destroy();}",
-        ),
-        (true, false) => (direct.into(), "$browser.destroy();"),
-        _ => (mounted, "$modHost?.destroy();"),
-    };
-    let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
-    let gone = pick(command_answers(plan), "e?.cause==='targetGone'?e.cause:");
-    if host {
-        init.push_str(&module_host(plan, census));
-    }
-    let shared = shared_streams(plan);
-    let share = optional(!shared.is_empty(), || {
-        let fails = crate::media::reads_level(plan);
-        let source = select_template(include_str!("shared-streams.js"), "fails", fails);
-        init.push_str(&crate::events::compact_script(&source));
-        let open = "$modReady.then(h=>h.call(ext,op,args,signal,command,take))".into();
-        // A test can answer the call while any of its readers waits.
-        let entry = "{capability,live:()=>!signal.aborted}";
-        let open = crate::test_hooks::operation_call(plan, "ext", "args", open, entry);
-        format!(
-            "if({})return moduleShare(entry,(signal,take)=>{open});",
-            shared.join("||")
-        )
-    });
-    let [key, sent] = if plan.has_send_keys() {
-        ["key,", ",key"]
-    } else {
-        [""; 2]
-    };
-    format!(
-        "{init}const moduleCode=(e,code=e?.code)=>{gone}typeof code==='string'&&/^[!-~]{{1,64}}$/.test(code)?code:'refused';\
-        function moduleRefuse(entry,e){{let code='refused',message='module failure';try{{code=moduleCode(e);message=String(e?.message??e);}}catch{{}}complete(entry.capability,{{kind:'Refused',code,message}});}}\
-        function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
-        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)moduleRefuse(entry,e);}});}}\
-        addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
-    )
-}
-
-/// A test for each stream that several resources read, so that they share the calls they have in
-/// common.
-fn shared_streams(plan: &Plan) -> Vec<String> {
-    stream_tests(plan, |row| {
-        let source = plan.sources[row.source.0 as usize].name;
-        let readers = plan.resources.iter().filter(|r| r.source == source);
-        exact_core_plan::shares_stream(plan, row) && readers.count() > 1
-    })
-}
-
-fn stream_tests(plan: &Plan, read: impl Fn(&exact_plan::ModulesRow) -> bool) -> Vec<String> {
-    let test = |row: &exact_plan::ModulesRow| {
-        let (ext, op) = (plan.str(row.extension), plan.str(row.declared));
-        format!("ext==={}&&op==={}", quote(ext), quote(op))
-    };
-    plan.modules
-        .iter()
-        .filter(|row| read(row))
-        .map(test)
-        .collect()
-}
-
-/// Keep the resources that a turn refreshes until it sends their requests. The gates empty
-/// `forced`, and a gate that opens again asks as a refresh does.
-pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
-    if !plan.facts.modules.enabled() || shared_streams(plan).is_empty() {
-        return runtime;
-    }
-    let gates = crate::resource::sources::gate_call(&runtime);
-    runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
-}
-
-/// Where a page finds a published file. Every page of a `standalone` app with routes has the root.
-fn address(plan: &Plan, file: &str, standalone: bool) -> String {
-    let routed = standalone && !plan.routes.is_empty();
-    format!("{}{file}", if routed { "/" } else { "./" })
-}
-
-/// The address of the module that loads the others, in an app that has one.
-pub(crate) fn host_address(plan: &Plan) -> Option<String> {
-    let modules = &plan.facts.modules;
-    let used = modules.enabled() && !modules.host.is_empty();
-    used.then(|| address(plan, &modules.host, true))
-}
-
-fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
-    let m = &plan.facts.modules;
-    let standalone = census.embed.is_none() && census.fragment.is_none();
-    let import = |file: &str| quote(&address(plan, file, standalone));
-    let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
-        if let Some(batches) = m.split.get(ext) {
-            let batches = batches.iter().map(|files| {
-                let files = files
-                    .iter()
-                    .map(|(path, integrity)| format!("[{},'{integrity}']", import(path)));
-                format!("[{}]", crate::resource::comma(files))
-            });
-            let batches = crate::resource::comma(batches);
-            format!("{}:()=>m.pinnedAll([{batches}])", quote(ext))
-        } else if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
-            use base64::Engine;
-            let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
-            let bytes = (0..hex.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                .collect::<Vec<_>>();
-            let sri = base64::engine::general_purpose::STANDARD.encode(bytes);
-            format!("{}:()=>pinned({},'sha256-{sri}')", quote(ext), import(path))
-        } else {
-            format!("{}:()=>import({})", quote(ext), import(path))
-        }
-    }));
-    let mut configs = m.configs.clone();
-    for name in crate::assets::map_images(plan) {
-        let (extension, _) = &m.views["exact-map"];
-        let urls = &mut configs.entry(extension.clone()).or_default()["images"];
-        urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
-    }
-    if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
-        let urls = plan.facts.asset_urls.iter();
-        let urls: Value = urls
-            .filter(|(name, _)| crate::assets::picture(name).is_some())
-            .map(|(name, url)| (name.clone(), format!("/{url}")))
-            .collect();
-        configs.entry("clipboard".into()).or_default()["images"] = urls;
-    }
-    let configs = crate::sanitize::escape_inline_script(
-        &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
-    );
-    let views = crate::sanitize::escape_inline_script(
-        &serde_json::to_string(&m.views).unwrap_or_else(|_| "{}".into()),
-    );
-    let grants = quote(&m.grants);
-    let host_url = import(&m.host);
-    let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
-        let folder = m.file_input && exact_core_plan::folder_input(plan);
-        let warn = m.file_input && plan.facts.development && exact_core_plan::computed_accept(plan);
-        let mut picker = include_str!("file-picker.js").to_owned();
-        for (name, on) in [
-            ("warn", warn),
-            ("folder", folder),
-            ("kinds", folder || warn),
-            ("input", m.file_input),
-        ] {
-            picker = select_template(&picker, name, on);
-        }
-        let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
-        let picker = select_template(&picker, "paste", m.file_paste);
-        crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
-    });
-    let login = pick(m.account_sources, ",login:accountSource");
-    let command = if m.account_sources {
-        "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
-    } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
-    };
-    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
-        function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
-        function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
-    let cancel = crate::commands::reaches_command(plan, "preventDefault");
-    let view_helpers = select_template(view_helpers, "cancel", cancel);
-    // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
-    let sample = select_template(
-        "const /*fails{*/fault=v instanceof Error,value=fault?row.value:/*}else{*/value=/*}fails*/row.decode(v);\
-        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?[moduleCode(v),v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
-        "fails",
-        crate::media::reads_level(plan),
-    );
-    // This failure does not pass the log of `wire_unhandled_failure_log`.
-    let log = optional(plan.facts.development, || {
-        let read = crate::resource::comma(&crate::resource::sources::failures(plan).head);
-        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
-    });
-    let sample = sample.replace("LOG", &log);
-    // Start the import after the session script returns. Otherwise V8 can reparse
-    // that script to find the source positions of the callers on the stack.
-    format!(
-        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
-        {command}\
-        function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
-        function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
-        {sample}{view_helpers}{picker}"
-    )
+    Ok(optional(!rows.is_empty(), || {
+        format!("const moduleEvents={{{rows}}};\n")
+    }))
 }
 
 pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -> Option<&'a str> {
@@ -1188,7 +1091,7 @@ pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -
         .find_map(|b| crate::plan::literal_string(plan, b.expr))
 }
 
-fn app_web_entry(app: &Path) -> Option<&'static str> {
+pub(crate) fn app_web_entry(app: &Path) -> Option<&'static str> {
     let dir = app.join("modules/web");
     ["index.mjs", "index.js"]
         .into_iter()
@@ -1261,6 +1164,9 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     if package == MEDIA_PROVIDER {
         // The view shares its camera with `takePhoto`.
         "media"
+    } else if package == NOTIFICATIONS {
+        // The event carries its schema digest but shares the session that posted the reminder.
+        "notifications"
     } else if package.starts_with("local/") && !extension.starts_with("local/") {
         package
     } else {
@@ -1268,10 +1174,28 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     }
 }
 
+fn calls_clipboard(plan: &Plan, call: &str) -> bool {
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == call)
+}
+
 /// Whether the app copies pictures by their address.
 pub(crate) fn copies_pictures(plan: &Plan) -> bool {
-    let mut rows = plan.modules.iter();
-    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == WRITE_IMAGE)
+    calls_clipboard(plan, WRITE_IMAGE)
+}
+
+/// Whether the app shows pictures that a person pastes, which have `blob:` addresses.
+pub(crate) fn pastes_pictures(plan: &Plan) -> bool {
+    calls_clipboard(plan, READ_IMAGE)
+}
+
+/// Whether an image or a player can show a file that `pickFiles` has stored.
+pub(crate) fn shows_picked(plan: &Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    let source = |b: &exact_plan::BindingsRow| {
+        (b.is_prop(PropId::ImageSource) || b.is_prop(PropId::Src)) && b.direct_text(plan).is_none()
+    };
+    plan.facts.modules.file_picker && plan.bindings.iter().any(|b| source(&b))
 }
 
 /// The page's name for the module of an operation.

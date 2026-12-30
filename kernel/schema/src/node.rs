@@ -17,6 +17,7 @@ impl NodeType {
                 | NodeType::Pressable
                 | NodeType::Text
                 | NodeType::Control
+                | NodeType::NativeView
                 | NodeType::Canvas
                 | NodeType::Svg
                 | NodeType::SvgGroup

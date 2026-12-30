@@ -66,6 +66,7 @@ pub struct DevSession {
 struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
+    app_code: crate::app_data::code::Cache,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -80,6 +81,11 @@ impl DevSession {
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn app_code_builds(&self) -> usize {
+        self.cache.app_code.builds()
     }
 
     /// Report the actual lookups of this generation even when publication fails.
@@ -99,6 +105,21 @@ pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn build_dev_with_census(
+    options: &Build,
+    dev: &mut DevSession,
+    census: &mut census::Census,
+) -> Envelope {
+    build_cached_in(
+        options,
+        &mut dev.compiler,
+        Measure::RawOnly,
+        Some(&mut dev.cache),
+        census,
+    )
+}
+
 /// Build inside an explicit [`contract::CompileSession`] so `exact dev` reuses Layer 1
 /// parsed-file, design, and static-data caches across rebuilds (`LLP 1243.003` D2/D3).
 pub fn build_in_session(
@@ -113,18 +134,29 @@ fn build_cached(
     options: &Build,
     session: &mut contract::CompileSession,
     measure: Measure,
-    mut cache: Option<&mut DevCache>,
+    cache: Option<&mut DevCache>,
 ) -> Envelope {
     let mut census = census::Census::default();
+    build_cached_in(options, session, measure, cache, &mut census)
+}
+
+fn build_cached_in(
+    options: &Build,
+    session: &mut contract::CompileSession,
+    measure: Measure,
+    mut cache: Option<&mut DevCache>,
+    census: &mut census::Census,
+) -> Envelope {
     if let Some(cache) = &mut cache {
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
+        census.app_code = Some(std::mem::take(&mut cache.app_code));
         census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
     let prepared = prepare_for(
         options,
-        &mut census,
+        census,
         None,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
@@ -132,10 +164,13 @@ fn build_cached(
         Some(session),
         &mut Path::canonicalize,
     );
-    let result = publish(options, &mut census, measure, start, prepared);
-    if let Some(cache) = cache.filter(|_| result.exit_code == 0) {
-        cache.assets = census.asset_cache.unwrap_or_default();
-        cache.app_bundle = census.app_bundle.unwrap_or_default();
+    let result = publish(options, census, measure, start, prepared);
+    if let Some(cache) = cache {
+        cache.app_code = census.app_code.take().unwrap_or_default();
+        if result.exit_code == 0 {
+            cache.assets = census.asset_cache.take().unwrap_or_default();
+            cache.app_bundle = census.app_bundle.take().unwrap_or_default();
+        }
     }
     result
 }
@@ -222,13 +257,16 @@ fn publish(
         Ok(mut prepared) => {
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
-            match output::publish_recorded(
-                &options.out,
-                prepared.files,
-                prepared.receipt,
-                &mut prepared.assets,
-                measure,
-            ) {
+            let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+                output::publish_recorded(
+                    &options.out,
+                    prepared.files,
+                    prepared.receipt,
+                    &mut prepared.assets,
+                    measure,
+                )
+            });
+            match published {
                 Ok(mut outcome) => {
                     if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
@@ -284,6 +322,9 @@ fn publish(
                     }
                     if let Some(policies) = prepared.head_policies {
                         outcome.result["head_policies"] = policies;
+                    }
+                    if let Some(policy) = prepared.permissions_policy {
+                        outcome.result["permissions_policy"] = policy.into();
                     }
                     if prepared.local_workers {
                         outcome.result["local_workers"] = true.into();

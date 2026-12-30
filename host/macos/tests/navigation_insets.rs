@@ -135,10 +135,14 @@ fn vector_sources(full_text: bool) -> String {
 }
 
 #[cfg(target_os = "macos")]
+fn row_cache() -> &'static str {
+    let recycle = include_str!("../swift/RowRecycle.swift");
+    &recycle[recycle.find("struct MacTextImageKey").unwrap()..]
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
-    let recycle = include_str!("../swift/RowRecycle.swift");
-    let cache = &recycle[recycle.find("struct MacTextImageKey").unwrap()..];
     let plan = contract::compile(include_str!("mail/positions.contract")).unwrap();
     let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("rows"), true);
     assert!(selected.worker_engine);
@@ -150,7 +154,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         &stub[..stub.find("\n}").unwrap() + 2],
         include_str!("../swift/DeferredDisplays.swift"),
         include_str!("../swift/BitmapCache.swift"),
-        cache,
+        row_cache(),
         &base[..base.find("\n}").unwrap() + 2],
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
@@ -163,6 +167,105 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     .join("\n");
     let (header, _) = exact_apple_tool::build::scene_headers(false, true, true, true, false, true);
     run_swift(&source, Some(header));
+}
+
+#[test]
+fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
+    let cfg = MacosAppConfig::defaults_for("Lines");
+    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
+    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
+    let both = format!("column:\n      {area}\n      {reader}");
+    for (view, editor, selection) in [
+        (area, true, false),
+        (reader, false, true),
+        (both.as_str(), true, true),
+        (r#"text "Title" user-select="text""#, false, false),
+        (r#"text "Title" font-family="Poppins""#, false, false),
+    ] {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(
+            links.contains("func installLines<"),
+            editor || selection,
+            "{view}"
+        );
+        assert_eq!(links.contains("class EditorLines:"), editor, "{view}");
+        assert_eq!(links.contains("class ReaderLines:"), selection, "{view}");
+        assert_eq!(
+            links.contains("func readerPill(_ bounds:"),
+            selection,
+            "{view}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_inline_and_selectable_line_boxes() {
+    // Compile the reader up to its scene bindings. Drive display and resizing offscreen.
+    let paragraph = include_str!("../swift/SelectableParagraph.swift");
+    let (view, scene) = paragraph
+        .split_once("  @inline(__always) static func isReader")
+        .unwrap();
+    let hooks = &scene[scene
+        .find("@inline(__always) private func placeAtoms")
+        .unwrap()..];
+    let source = [
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../apple/selection/NoParagraphLinks.swift"),
+        view,
+        "}",
+        hooks,
+        include_str!("../../../apple/swift/FittingWidth.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../../../apple/fonts/NoAtomPress.swift"),
+        include_str!("../../../apple/fonts/ShownWords.swift"),
+        include_str!("../../../apple/fonts/RunRoom.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
+        include_str!("../../../apple/tests/swift/ReaderLines.swift"),
+    ]
+    .join("\n");
+    run_appkit(&[
+        &source,
+        r#"MainActor.assumeIsolated {
+  let failures = checkReaderLines()
+  precondition(failures.isEmpty, failures.joined(separator: "\n"))
+}"#,
+    ]);
+    for (find, replace, expected) in [
+        ("resizeReader(textLayoutManager)", "", "wrapped at 240"),
+        (
+            "guard text.length > 0, fonts.contains(where: needsLineBox)",
+            r#"guard text.length > 0, !text.string.contains("\u{FFFC}"), fonts.contains(where: needsLineBox)"#,
+            "reader picture",
+        ),
+        (
+            "readerDescent(bounds.minY)",
+            "bounds.minY",
+            "reader picture",
+        ),
+        (
+            "rect.size.height = bounds.maxY.rounded() - rect.minY",
+            "",
+            "pill ink",
+        ),
+    ] {
+        let seed = source.replace(find, replace);
+        assert_ne!(seed, source, "{find}");
+        run_appkit(&[
+            &seed,
+            &format!(
+                r#"MainActor.assumeIsolated {{
+  precondition(checkReaderLines().contains {{ $0.hasPrefix("{expected}") }})
+}}"#
+            ),
+        ]);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -226,12 +329,22 @@ fn layer_parity(check: &str) {
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),
         include_str!("../swift/GrowingEditor.swift"),
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        include_str!("../../../apple/fonts/EditorLines.swift"),
+        include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
         include_str!("MixedLines.swift"),
+        include_str!("../../../apple/fonts/TextLineInk.swift"),
+        include_str!("../swift/BitmapCache.swift"),
+        // Controls.swift already supplies the sidebar fallback in this file.
+        row_cache().split_once("// An app whose tabs").unwrap().0,
         include_str!("IdleLayerParity.swift"),
         &format!("MainActor.assumeIsolated {{ {check} }}"),
     ]
     .join("\n");
-    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
+    let mut flags = exact_macos::build::swift_defines(&selected);
+    flags.push(concat!(env!("CARGO_MANIFEST_DIR"), "/swift/InlineRuns.swift").into());
+    run_swift_flags(&source, None, &flags);
 }
 
 #[cfg(target_os = "macos")]
@@ -627,9 +740,13 @@ fn image_extension_links_only_for_authored_edges() {
     assert!(header.contains("exact_snapshot_box_edges"));
     assert!(links.contains("class BoxMirror"));
     assert!(!links.contains("enum ImagePixels"));
-    for edges in ["", " -exact-safe-area-extend=\"top start\""] {
+    for attribute in [
+        "",
+        " -exact-safe-area-extend=\"top start\"",
+        " -exact-symbol-scale=\"small\"",
+    ] {
         let plan = contract::compile(&format!(
-            "component App\n  view\n    image \"symbol:star\"{edges}\n"
+            "component App\n  view\n    image \"symbol:star\"{attribute}\n"
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &cfg, true);
@@ -637,14 +754,17 @@ fn image_extension_links_only_for_authored_edges() {
         assert!(swift.contains("enum ImagePixels"));
         assert_eq!(
             swift.contains("NSBackgroundExtensionView()"),
-            !edges.is_empty()
+            attribute.contains("extend")
+        );
+        assert_eq!(
+            swift.contains("func scaledSymbol("),
+            attribute.contains("symbol-scale")
         );
     }
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+fn image_sources() -> String {
     let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
@@ -659,11 +779,33 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
-        include_str!("ImageEdges.swift"),
         include_str!("../../../apple/share-files/ShareCopies.swift"),
         include_str!("images/AppImageFiles.swift"),
+    ));
+    source
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+    let source = image_sources()
+        + include_str!("../../../apple/image-pipeline/SymbolScale.swift")
+        + "final class SessionView: NSView {}\n"
+        + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
+        + include_str!("ImageEdges.swift");
+    run_swift(&source, Some(exact_scene_images::C_HEADER));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_results_follow_the_upright_source() {
+    let mut source = image_sources();
+    source += exact_apple_tool::build::images::load_size_swift(true);
+    source.push_str(concat!(
         include_str!("../../../apple/swift/ImageLoad.swift"),
         include_str!("../swift/ImageEvents.swift"),
+        include_str!("../swift/ImageLoadSVG.swift"),
+        include_str!("../../../apple/tool/tests/images/LoadPhoto.swift"),
         include_str!("ImageResults.swift"),
     ));
     run_swift(&source, Some(exact_scene_images::C_HEADER));

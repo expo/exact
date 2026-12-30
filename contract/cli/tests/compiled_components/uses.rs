@@ -5,8 +5,8 @@ use super::{
     accepted, assert_both_refused, boot, compare, compile_both_source, explore, find_by_test_id,
     pressable_views, Event,
 };
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
-use std::path::PathBuf;
 
 /// From eight calls on, the type pass leaves a plain component unexpanded.
 const USES: [usize; 4] = [1, 7, 8, 60];
@@ -25,15 +25,14 @@ fn page(args: &[&str], props: &str, body: &str) -> String {
     src
 }
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str) -> App {
-        let dir =
-            std::env::temp_dir().join(format!("exact-contract-{name}-{}", std::process::id()));
+    fn new() -> App {
+        let dir = Folder::new();
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("assets/broken.svg"), "<svg><path").unwrap();
-        App(dir.canonicalize().unwrap())
+        App(dir)
     }
 
     /// The ids of a page's refusals and warnings, each once.
@@ -49,15 +48,9 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn a_page_is_told_the_same_however_often_it_calls_a_component() {
-    let app = App::new("uses");
+    let app = App::new();
     for (id, body) in [
         ("lower-asset-path", r#"image "missing.png" alt="x""#),
         ("lower-image-svg", r#"image "assets/broken.svg" alt="x""#),
@@ -114,7 +107,7 @@ fn a_body_and_its_fill_are_read_where_they_stand() {
     const WIDE: &str = "column width=\"100%\" padding=8";
     const BUTTON: &str = "button \"in\" press=go";
     const BARE: &str = "button appearance=\"none\" press=tap";
-    let app = App::new("fills");
+    let app = App::new();
     let [text, width, button] = [
         "lower-text-px-width",
         "lower-width-padding",
@@ -568,5 +561,50 @@ fn a_title_names_its_control_through_calls() {
                 "{label}"
             );
         }
+    }
+}
+
+#[test]
+fn repeated_calls_check_each_variant_once() {
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..8 {
+        source += &format!("      Card(kind=\"{i}\")\n");
+    }
+    source += "component Card(kind: string):\n  view:\n    column:\n";
+    for i in 0..64 {
+        source += &format!("      if kind == \"{i}\":\n        Variant{i}()\n");
+    }
+    for i in 0..64 {
+        source += &format!("component Variant{i}:\n  view:\n    text \"{i}\"\n");
+    }
+    // No call selects the last arm. Its body still has to pass lowering.
+    let invalid = source.replace("text \"63\"", "text \"63\" \"extra\"");
+    assert_both_refused(compile_both_source(&invalid).unwrap(), "lower-positional");
+
+    let file = contract_syntax::parse(&source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    assert_eq!(checked.expanded.instances.len(), 1 + 8 + 64);
+    let (shared, inline) = accepted(&source);
+    assert_eq!(shared.component_defs.len(), 1);
+    explore("variants", shared, inline).unwrap();
+}
+
+#[test]
+fn a_copy_in_a_shared_body_needs_no_frame_or_slot() {
+    let calls = "      Card()\n".repeat(8);
+    let plain = "  view:\n    column:\n      Label()";
+    let slot = "  slot\n  view:\n    column:\n      children";
+    let wrapper = "  slot\n  view:\n    column:\n      Label()\n      children";
+    for (parent, child) in [
+        (plain, "  state n = 1\n  view:\n    text `${n}`"),
+        (plain, slot),
+        (wrapper, "  view:\n    text \"label\""),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n{calls}component Card:\n{parent}\ncomponent Label:\n{child}\n"
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        assert!(checked.expanded.unexpanded.is_empty(), "{source}");
     }
 }

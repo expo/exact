@@ -10,6 +10,22 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "opens a list menu on an owned iOS simulator"]
+fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
+    drag_test(
+        "gestures/list-menu",
+        "w3-swipe-shared-action",
+        "testListMenu",
+    )
+}
+
+#[test]
+#[ignore = "pinches a grid and scrolls it on an owned simulator"]
+fn pinch_grid() -> Result<()> {
+    drag_test("gestures/d2-pinch-rest", "d2-pinch-rest", "testPinchGrid")
+}
+
+#[test]
 #[ignore = "checks accessible zoom and fitted image geometry on an owned simulator"]
 fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -129,6 +145,12 @@ fn a_choice_starts_a_presenting_call_and_a_drag_does_not() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags a row far past its own place with real touches on an owned iOS simulator"]
+fn a_drag_outlives_the_row_it_started_from() -> Result<()> {
+    drag_test("gestures/long-order", "long-order", "testLongOrder")
+}
+
+#[test]
 #[ignore = "drags sheets, drawers and photos by their buttons with real touches on an owned iOS simulator"]
 fn a_drag_takes_the_press_under_it() -> Result<()> {
     drag_test("gestures/drag-press", "drag-press", "testDragTakesThePress")
@@ -173,6 +195,21 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    assert_eq!(
+        samples["styled"],
+        serde_json::json!([[100, 10, 2, 0.5], [100, 10, 2, 0.5]])
+    );
+    assert_eq!(
+        samples["unstyled"],
+        serde_json::json!([[0, 0, 1, 1], [0, 0, 1, 1]])
+    );
+    assert_eq!(
+        samples["photos"],
+        serde_json::json!([[25, 25], [25, 25], [25, 25]])
+    );
+    assert_eq!(samples["rotation"], serde_json::json!([1, 0]));
+    assert_eq!(samples["ends"], "a150a100b100");
+    assert_eq!(samples["blocks"], true);
     let destinations = &samples["destinations"];
     for name in [
         "pan",
@@ -227,6 +264,16 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     assert_eq!(samples["card"], 150.0);
     assert_eq!(samples["swipe"], serde_json::json!([150, 150, 40, 160]));
     Ok(())
+}
+
+#[test]
+#[ignore = "drags in four directions on an owned iOS simulator"]
+fn touch_action_keeps_the_initial_direction() -> Result<()> {
+    drag_test(
+        "gestures/touch-directions",
+        "touch-directions",
+        "testDirections",
+    )
 }
 
 #[test]
@@ -334,6 +381,16 @@ fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
         "turned-pager",
         ["testPagerKeepsItsPage", "testSeededPagerLosesItsPage"],
         &[lost("pager"), lost("cards"), lost("mirrored")],
+    )
+}
+
+#[test]
+#[ignore = "swipes a strip and drags a clip with real touches on an owned simulator"]
+fn reorder_a_horizontal_strip() -> Result<()> {
+    drag_test(
+        "gestures/strip-reorder",
+        "w2-strip-reorder",
+        "testStripReorder",
     )
 }
 

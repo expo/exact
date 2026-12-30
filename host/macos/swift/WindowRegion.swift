@@ -36,12 +36,36 @@ func macKeepsTextPress(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 }
 
 extension ExactWindow {
-  // AppKit offers a press to each view under the pointer first, so a control, selectable text or
-  // a scroll bar has taken its own.
-  override func mouseDown(with event: NSEvent) {
-    guard macMovesWindow(sessionView?.contentHit(at: event.locationInWindow)) == true else {
-      return super.mouseDown(with: event)
+  /// Look ahead without taking the release away from the view that owns the click.
+  func startsRegionDrag(_ event: NSEvent) -> Bool {
+    guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
+      event.belongs(to: self), attachedSheet == nil, let host = sessionView,
+      host.activePointerRoot(in: self) != nil,
+      hasHiddenWindowButtons || contentLayoutRect.contains(event.locationInWindow),
+      macMovesWindow(host.contentHit(at: event.locationInWindow)) == true
+    else { return false }
+    let wasKey = isKeyWindow
+    let start = event.locationInWindow
+    // AppKit can send small movements during a click. Leave the release for normal dispatch.
+    while (!wasKey || isKeyWindow) && attachedSheet == nil
+      && host.activePointerRoot(in: self) != nil
+    {
+      guard
+        let next = nextEvent(
+          matching: [.leftMouseDragged, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.05),
+          inMode: .eventTracking, dequeue: false)
+      else {
+        if !isVisible || NSEvent.pressedMouseButtons & 1 == 0 { return false }
+        continue
+      }
+      guard next.belongs(to: self), next.type == .leftMouseDragged else { return false }
+      let point = next.locationInWindow
+      if point.startsDrag(from: start) {
+        performDrag(with: event)
+        return true
+      }
+      _ = nextEvent(matching: .leftMouseDragged, until: nil, inMode: .eventTracking, dequeue: true)
     }
-    performDrag(with: event)
+    return false
   }
 }

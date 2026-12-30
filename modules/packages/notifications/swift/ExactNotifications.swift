@@ -84,6 +84,9 @@ public struct ExactLocalReminder: Sendable, Equatable {
   public let time: ExactReminderTime?
   public let tapUrl: String?
 
+  // A path can start another session. Only the app can withdraw that reminder.
+  var lasting: Bool { time != nil || tapUrl?.hasPrefix("/") == true }
+
   public init(
     id: String,
     title: String,
@@ -102,11 +105,13 @@ public struct ExactLocalReminder: Sendable, Equatable {
 public struct ExactNotificationTap: Sendable, Equatable {
   public let notificationId: String
   public let actionId: String
+  public let reply: String?
   public let tapUrl: String?
 
-  public init(notificationId: String, actionId: String, tapUrl: String?) {
+  public init(notificationId: String, actionId: String, tapUrl: String?, reply: String? = nil) {
     self.notificationId = notificationId
     self.actionId = actionId
+    self.reply = reply
     self.tapUrl = tapUrl
   }
 }
@@ -209,6 +214,14 @@ public func exactValidateNotificationTapUrl(
 // PushRequest.swift supplies the concrete overload in apps that subscribe.
 private func remoteRequest(_: some NSObject) -> Bool { false }
 
+// ReminderShows.swift supplies the concrete overloads for a notificationshow listener.
+@MainActor private func startListening(_: some AnyObject, _: ExactNotificationsSession) {}
+private func stopListening(_: some AnyObject) {}
+private func markReminder(_: some AnyObject, _: UNMutableNotificationContent, _: String) {}
+private func showReminder(
+  _: some AnyObject, _: UNNotification, _: UNNotificationPresentationOptions
+) {}
+
 extension UNNotificationResponse {
   /// The app path that this response opens. Nil for a push, for an action other than the tap
   /// itself and for a reminder without a path.
@@ -267,7 +280,7 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     lock.withLock { onTap = nil }
   }
 
-  func handle(identifier fullId: String, actionId: String, rawUrl: String?) {
+  func handle(identifier fullId: String, actionId: String, rawUrl: String?, reply: String?) {
     let localId = String(fullId.dropFirst(prefix.count))
     let validatedUrl = rawUrl.flatMap {
       try? exactValidateNotificationTapUrl(
@@ -278,7 +291,8 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     }
     let handler = lock.withLock { onTap }
     handler?(
-      ExactNotificationTap(notificationId: localId, actionId: actionId, tapUrl: validatedUrl)
+      ExactNotificationTap(
+        notificationId: localId, actionId: actionId, tapUrl: validatedUrl, reply: reply)
     )
   }
 }
@@ -296,7 +310,7 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
 public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationCenterDelegate,
   @unchecked Sendable
 {
-  fileprivate let lock = NSLock()
+  let lock = NSLock()
   fileprivate var nextCall: UInt64 = 0
   fileprivate var pending: [String: [UInt64]] = [:]
   fileprivate var posting: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -364,12 +378,14 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   }
 
   /// Hands a response to the session whose prefix `identifier` carries; false when none does.
-  func deliverTap(identifier: String, actionId: String, userInfo: [AnyHashable: Any]) -> Bool {
+  func deliverTap(
+    identifier: String, actionId: String, userInfo: [AnyHashable: Any], reply: String? = nil
+  ) -> Bool {
     guard let proxy = route(for: identifier) else { return false }
     proxy.handle(
       identifier: identifier,
       actionId: actionId,
-      rawUrl: userInfo["exact.tapUrl"] as? String
+      rawUrl: userInfo["exact.tapUrl"] as? String, reply: reply
     )
     return true
   }
@@ -388,6 +404,7 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     if !remoteRequest(notification.request),
       let shown = presentation(of: notification.request.identifier)
     {
+      showReminder(self, notification, shown)
       completionHandler(shown)
     } else if let prior,
       prior.responds(
@@ -409,7 +426,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if remoteRequest(request) || response.exactReminderPath != nil,
+    if remoteRequest(request) || response.exactReminderPath != nil
+      || (request.identifier.hasPrefix(exactReminderPrefix)
+        && route(for: request.identifier) == nil),
       let reminderDelegate,
       reminderDelegate.responds(
         to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
@@ -419,7 +438,8 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     } else if deliverTap(
       identifier: request.identifier,
       actionId: response.actionIdentifier,
-      userInfo: request.content.userInfo
+      userInfo: request.content.userInfo,
+      reply: (response as? UNTextInputNotificationResponse)?.userText
     ) || request.identifier.hasPrefix(exactReminderPrefix) {
       completionHandler()
     } else if let prior,
@@ -450,7 +470,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   private let allowedHosts: Set<String>
   private var center: (any ExactNotificationCenter)?
   private var delegateProxy: ExactNotificationsDelegateProxy?
-  private let router: ExactNotificationsCenterRouter
+  let router: ExactNotificationsCenterRouter
   /// The requests that leave with the session. One with a time is not among them.
   private var scheduledIdentifiers: Set<String> = []
   private var destroyed: Bool { center == nil }
@@ -526,6 +546,23 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     context: CallContext,
     claimed: UInt64? = nil
   ) async throws {
+    try await post(reminder, context: context, claimed: claimed, prepare: nil)
+  }
+
+  var hasTapHandler: Bool { lock.withLock { delegateProxy != nil } }
+
+  func checkPost(_ request: String, call: UInt64, context: CallContext) throws {
+    try lock.withLock {
+      guard !destroyed, router.pending[request]?.contains(call) == true else {
+        throw ModuleCallError.cancelled(requestId: context.requestId)
+      }
+    }
+  }
+
+  func post(
+    _ reminder: ExactLocalReminder, context: CallContext, claimed: UInt64?,
+    prepare: ((any ExactNotificationCenter, String, UInt64) async throws -> String)?
+  ) async throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
     }
@@ -546,16 +583,20 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       ).absoluteString
     }
 
-    let ids = identifiers(for: reminder.id, lasting: reminder.time != nil)
+    let ids = identifiers(for: reminder.id, lasting: reminder.lasting)
     let (targetCenter, call): (any ExactNotificationCenter, UInt64) = try lock.withLock {
       guard let center else { throw ModuleCallError.cancelled(requestId: context.requestId) }
       return (center, claimed ?? claim(ids))
     }
     defer { if claimed == nil { release(ids, call) } }
-    try await beginPost(ids.added, call: call, context: context)
+    try await acquire(ids.added, request: ids.added, call: call, context: context)
     defer { postSettled(ids.added) }
 
     let content = UNMutableNotificationContent()
+    if let prepare {
+      content.categoryIdentifier = try await prepare(targetCenter, ids.added, call)
+    }
+    markReminder(self, content, reminder.id)
     content.title = reminder.title
     content.body = reminder.body
     content.sound = .default
@@ -569,27 +610,35 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     if trigger != nil { targetCenter.removeDeliveredNotifications(withIdentifiers: [ids.added]) }
     try await targetCenter.add(request)
     try lock.withLock {
-      let owned = !destroyed || reminder.time != nil
+      let owned = !destroyed || reminder.lasting
       guard owned, router.commit(call, for: ids.added) else {
         targetCenter.withdraw([ids.added])
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
-      if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }
+      if !reminder.lasting { scheduledIdentifiers.insert(ids.added) }
       if router.commit(call, for: ids.replaced) { targetCenter.withdraw([ids.replaced]) }
     }
   }
 
-  /// Wait only for an add already at the center. Its cleanup must finish before another
-  /// add with the same identifier can land. A permission prompt never holds this place.
-  private func beginPost(_ id: String, call: UInt64, context: CallContext) async throws {
+  // Request identifiers all start with "exact.".
+  var categoryLock: String { "categories" }
+
+  func releaseCategories() {
+    let waiting = lock.withLock { router.posting.removeValue(forKey: categoryLock) ?? [] }
+    for waiter in waiting { waiter.resume() }
+  }
+
+  func acquire(
+    _ id: String, request: String, call: UInt64, context: CallContext
+  ) async throws {
     while true {
       let ready = try lock.withLock {
-        guard !destroyed, router.pending[id]?.contains(call) == true else {
+        guard !destroyed, router.pending[request]?.contains(call) == true else {
           throw ModuleCallError.cancelled(requestId: context.requestId)
         }
         guard router.posting[id] == nil else { return false }
         router.posting[id] = []
-        postsInFlight += 1
+        if id == request { postsInFlight += 1 }
         return true
       }
       if ready { return }
@@ -626,7 +675,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
   }
 
-  /// Removes this session's reminder and the one with a time that any session of the app left.
+  /// Removes this session's reminder and any app reminder with the same id.
   public func cancelLocal(id: String, context: CallContext) throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
@@ -661,7 +710,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     guard context.userActivation, context.foreground else {
       throw ModuleCallError.grantDenied(capability: "userActivation")
     }
-    let ids = identifiers(for: args.id, lasting: time != nil)
+    let ids = identifiers(for: args.id, lasting: reminder.lasting)
     let (target, call): (any ExactNotificationCenter, UInt64) = try lock.withLock {
       guard let center else { throw ModuleCallError.cancelled(requestId: context.requestId) }
       return (center, claim(ids))
@@ -691,9 +740,9 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   }
 
   /// Detaches delegate handlers and cancels only notifications belonging to this session. A
-  /// reminder with a time belongs to the app.
-  /// Taps stop at once; the returned task completes when the session has left the router and
-  /// every post that passed its check before teardown has been swept from the center.
+  /// reminder with a time or path belongs to the app.
+  /// Taps and shows stop at once. The task completes when the session has left the router
+  /// and the center has removed every session post that passed its check before teardown.
   @discardableResult
   public func destroy() -> Task<Void, Never> {
     let (targetCenter, ids, proxy) = lock.withLock {
@@ -704,6 +753,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       }
       return (center, Array(scheduledIdentifiers), delegateProxy)
     }
+    stopListening(self)
     proxy?.detach()
     if !ids.isEmpty {
       targetCenter?.withdraw(ids)
@@ -716,7 +766,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
 }
 
 final class ExactNotificationsModule: ExactModule {
-  var cancelPush: (() -> Void)?
+  var pushReply: ((Result<(Data, String), Error>?) -> Void)?
   private var session: ExactNotificationsSession?
   /// Shows reminders in front from the start of the window, also those of an earlier run.
   private var router: ExactNotificationsCenterRouter? = .attach(
@@ -728,6 +778,7 @@ final class ExactNotificationsModule: ExactModule {
       ?? ExactNotificationsSession(
         sessionId: call.sessionId, generation: call.generation, allowedSchemes: [], allowedHosts: []
       )
+    if session == nil { startListening(self, current) }
     session = current
     return current
   }
@@ -743,7 +794,7 @@ final class ExactNotificationsModule: ExactModule {
   }
 
   override func destroy() {
-    cancelPush?()
+    pushReply?(nil)
     session?.destroy()
     session = nil
     router?.detach(from: UNUserNotificationCenter.current())

@@ -21,5 +21,14 @@ and sign with a profile that allows Sign in with Apple. The system sheet
 returns a single-use `authorizationCode` alongside the token. Send both
 to your server and clear the mutation after the exchange.
 
-On **Android**, use the web flow for Apple. For the built-in account
-flow, see [OAuth sign-in](oauth.md).
+On **Android**, use the same Google operation, grant and client ID.
+Android 14 and later use the system's Credential Manager. For Android
+10 through 13, add `"google.androidLegacy": "play-services"` under
+`config["@exact/sign-in"]` and rebuild. Without it the call reports
+`Unavailable` on those versions. Also [register the app's signing certificate](../../../../modules/PACKAGES.md#exactsign-in)
+with Google. Use the web flow for Apple. For the built-in account flow, see
+[OAuth sign-in](oauth.md).
+
+On **iOS and macOS**, use `signInWithGoogle` in a standalone app without
+collections. Keep the web client ID and add `google.iosClientId` for the
+signed bundle. Check the iOS client ID as the token audience on your server.

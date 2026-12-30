@@ -165,7 +165,7 @@ struct MacTextImageKey: Hashable {
   let size: CGSize
   let scale: CGFloat
   let space: CGColorSpace
-  var inlineDark = false, centered = false
+  var dark = false, centered = false
 }
 
 typealias MacRowImages = MacImageClockCache<MacTextImageKey>
@@ -179,7 +179,9 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   func makeKey() -> MacTextImageKey {
     MacTextImageKey(
       label: label, ink: ink, size: view.bounds.size, scale: scale, space: space,
-      inlineDark: label.runs.joined != nil && macViewIsDark(view), centered: centered)
+      dark: (label.runs.joined != nil || label.lineInk.changesWithAppearance)
+        && macViewIsDark(view),
+      centered: centered)
   }
   if macCoreOffMain, !centered, let list = view.enclosingScrollView as? SceneScrollView {
     guard utf8Count <= 64 else { return draw() }
@@ -193,6 +195,7 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   }
   guard let window = view.window,
     let host = window.contentView as? SessionView ?? pageBesideSidebar(window)
+      ?? previewPage(window)
   else { return draw() }
   let reports = host.scrollReports
   let images =
@@ -205,3 +208,4 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }

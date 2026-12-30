@@ -8,11 +8,24 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
+private struct NoControlRecovery {
+  @inline(__always) func restore(_: SessionView) -> Bool { false }
+}
+private func holdControlFocus(_: some UIView, _: Revision) -> NoControlRecovery {
+  NoControlRecovery()
+}
 private func offerDefaultFocus(_: some UIView) {}
+@inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
+private func refreshPageTurn(_: some UIView) {}
+private func pagePressCompletion(_: some UIView, _: ExactSceneTarget) -> ((Bool) -> Void)? { nil }
+private func settlePageTurn(_: some UIView, _: Bool) {}
+private func refreshListActions(_: some UIView, _: Revision?) {}
+private func settleListAction(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
+private func settlingRotor(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -189,6 +202,7 @@ extension SessionView {
       CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
+    let recovery = holdControlFocus(self, revision)
     let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
@@ -247,6 +261,7 @@ extension SessionView {
       #endif
       if finishCommands {
         settleSheetReturn(self, false)
+        settlePageTurn(self, false)
         completeModuleCommands(self, false)
         guard hatchSessionAlive(self, session) else { return }
       }
@@ -278,10 +293,14 @@ extension SessionView {
       }
       return
     }
+    // A separate capture for recovery grows the acknowledgement even when the app has no controls.
+    let focus = (recovery: recovery, autofocus: autofocus)
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
+    refreshListActions(self, revision)
+    refreshPageTurn(self)
     refreshAccessDetails(self, revision)
     refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
@@ -358,7 +377,10 @@ extension SessionView {
       if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
         !fields.placed
       {
-        self.applyAutofocus(autofocus, owner: session)
+        if focus.recovery.restore(self) {
+          guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+        }
+        self.applyAutofocus(focus.autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
@@ -366,6 +388,8 @@ extension SessionView {
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
+      settlePageTurn(self, accepted)
+      if accepted { settleListAction(self) }
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
         // layout needs the previous revision's acknowledgement to be clear.
@@ -428,7 +452,8 @@ extension SessionView {
     #endif
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
-    if flushOwnerLayout(self, revision) || resizingDialog {
+    // A rotor can seek again before UIKit returns to the run loop.
+    if flushOwnerLayout(self, revision) || resizingDialog || settlingRotor(self) {
       acknowledge(acknowledgement, .beforeWaiting)
     }
   }
@@ -502,6 +527,7 @@ extension SessionView {
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
     shown: CapturedPress? = nil, value: String
   ) {
+    settleFocusLoss(self)
     var value = value
     if let node {
       if scanText(node) || followHref(node) { return }
@@ -525,7 +551,7 @@ extension SessionView {
       if pointerPress(target, value: value) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
-      runPosted(activation: true)
+      runPosted(activation: true, completion: pagePressCompletion(self, target))
     #endif
   }
 
@@ -539,7 +565,9 @@ extension SessionView {
       if !exact_session_press(session, &target, shown.authority.raw, &queued) {
         refuse(sessionError())
       }
-      if queued { runPosted(shown: true, activation: true) }
+      if queued {
+        runPosted(shown: true, activation: true, completion: pagePressCompletion(self, target))
+      }
     }
   #else
     typealias CapturedPress = Never

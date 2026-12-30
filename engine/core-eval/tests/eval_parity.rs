@@ -105,6 +105,36 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
 }
 
 #[test]
+fn a_repeated_body_counts_each_reader() {
+    for repeated in [false, true] {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let mut floor = Asm::new();
+        floor.number(1.).call(Stdlib::Floor);
+        let body = b.code(floor);
+        let value = b.derive("value", ty, body);
+        b.set_derive_unsettled(value, None);
+        let mut reader = Asm::new();
+        reader.load_derive(value);
+        for _ in 0..410 {
+            reader.number(1.).simple(Opcode::Add);
+        }
+        let expr = b.code(reader);
+        let style = exact_plan::BindingsRow {
+            kind: exact_plan::BindingKind::Style,
+            id: 0,
+            expr,
+            written: true,
+        };
+        b.node(0, None, None, 0, &[style], &[], None);
+        if repeated {
+            b.derive("another", ty, expr);
+        }
+        assert_eq!(exact_core_eval::shares(&b.finish().unwrap()), repeated);
+    }
+}
+
+#[test]
 fn fixed_rounds_the_binary_value_and_decimal_places_whole_units() {
     use exact_plan::Stdlib::{FormatDecimal, ToFixed};
 
@@ -580,6 +610,34 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
 }
 
 #[test]
+fn short_circuit_reads_only_the_needed_slots_without_binding_a_local() {
+    let plan = contract::compile(
+        r#"component App:
+  state a = false
+  state b = false
+  derive both = a && b
+  derive either = a || b
+  view:
+    text "Ready"
+"#,
+    )
+    .unwrap();
+    for (index, decisive) in [(0, false), (1, true)] {
+        let code = plan.code(plan.derives[index].body);
+        assert!(
+            exact_plan::bytecode::instructions(code).all(|op| op.unwrap().op != Opcode::BindLocal)
+        );
+        let steps = lower(code).unwrap();
+        let check = |slots| run(&steps, &plan, &mut TestScope::new(slots));
+        use Value::Bool;
+        assert_eq!(check(vec![Bool(decisive)]), Ok(Bool(decisive)));
+        for b in [false, true] {
+            assert_eq!(check(vec![Bool(!decisive), Bool(b)]), Ok(Bool(b)));
+        }
+    }
+}
+
+#[test]
 fn map_measures_a_shared_row_once_and_charges_every_copy() {
     let (plan, ids, data) = test_plan();
     let mut wire = Asm::new();
@@ -626,4 +684,27 @@ fn reusing_a_row_preserves_which_limit_fails_first() {
         run(&lower(&wire.finish()).unwrap(), &plan, &mut scope),
         Err(Trap::ValueTooLarge { pc })
     );
+}
+
+#[test]
+fn retention_checks_numbers_inside_and_beside_a_measured_list() {
+    let (plan, a, b) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(a).list(1).load_slot(b).list(2);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let number = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let option = Value::some(number.clone());
+    let zero = Value::Number(-0.0);
+    for (inside, beside) in [
+        (number, zero.clone()),
+        (option.clone(), zero.clone()),
+        (zero, option),
+    ] {
+        let mut scope = TestScope::new(vec![Value::list(vec![inside; 64]), beside]);
+        let raw = scratch.run(&steps, &plan, &mut scope).unwrap();
+        let retained = scratch.run_retained(&steps, &plan, &mut scope).unwrap();
+        assert!(!equivalent(&raw, &retained));
+        assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+    }
 }

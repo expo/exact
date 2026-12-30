@@ -83,25 +83,27 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
             auth: names.auth,
             headers: names.headers,
         });
-        calls::compile_hostless(
+        let direct = if input.direct {
+            let inspected = exact_library_build::direct::inspect(input.app)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        calls::compile_hostless_with_direct(
             input.app,
             input.declarations,
             input.sources,
             &env,
             kept.as_ref(),
             input.actor,
+            direct.as_ref(),
         )
     },
     rust: rust_answers,
-    // Without the tools, the web check leaves out the types.
-    web: |app| {
-        if exact_js_ts_build::Tools::resolve().is_err() {
-            return false;
-        }
-        let mut session = contract::CompileSession::for_target(Some("web"));
-        let findings = exact_static_web::check_session(&app.join("app.contract"), &mut session);
-        (findings.iter()).all(|finding| finding.severity != exact_diag::Severity::Error)
-    },
+    web: exact_static_web::test_sources_build,
 };
 
 #[cfg(any(unix, windows))]

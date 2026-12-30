@@ -225,6 +225,7 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
             "swiftc",
             "-parse-as-library",
             "-DCAPTURED_SHOWN",
+            "-DTYPOGRAPHY",
             "-target",
             &format!("{arch}-apple-ios17.0-simulator"),
             "-import-objc-header",

@@ -1,5 +1,5 @@
 //! Items whose content sizes a grid's columns. The boxes are Chromium's and Firefox's.
-use super::implicit_column::{assert_cold, box_of};
+use super::implicit_column::{assert_cold, assert_cold_with_flex, box_of};
 use super::*;
 
 /// A grid of 320px with `item` in its first column and a box of 30px in its second.
@@ -454,6 +454,87 @@ fn a_grid_keeps_its_width_limits_where_a_column_fits_it() {
                 assert_eq!(boxes[1], [0., 0., width + 200., 8.]);
                 assert_eq!(boxes[2][2], width);
             }
+        }
+    }
+}
+
+/// A growing table is as high as its rows, so the growing column around it is no lower, whatever the
+/// basis and minimum of the table are. The boxes are Chromium's.
+#[test]
+fn a_growing_column_holds_the_rows_of_the_table_that_grows_in_it() {
+    let (auto, zero) = (LengthValue::Auto, LengthValue::Percent(0.));
+    let growing = |display, basis| BoxStyle {
+        flex_grow: 1.,
+        flex_basis: basis,
+        flex_direction: FlexDirection::Column,
+        ..style(display)
+    };
+    for basis in [px(15.), px(0.), auto, zero] {
+        for outer in [px(0.), auto, zero] {
+            for (hidden, least) in [(false, auto), (false, px(0.)), (true, auto), (true, px(0.))] {
+                for (height, above, used) in [(100., 70., 60.), (100., 20., 80.), (30., 0., 60.)] {
+                    let mut table = growing(Display::Table, basis);
+                    table.box_sizing = BoxSizing::BorderBox;
+                    table.grid.columns = vec![GridTrackSize::Auto];
+                    table.min_size[1] = least;
+                    if hidden {
+                        table.overflow = [Overflow::Hidden; 2];
+                    }
+                    let cell = node(style(Display::TableCell), vec![box_of(8., 60.)]);
+                    let column = node(growing(Display::Flex, outer), vec![node(table, vec![cell])]);
+                    let mut first = box_of(10., above);
+                    first.0.flex_shrink = 0.;
+                    let mut page = growing(Display::Flex, auto);
+                    page.size = [px(200.), px(height)];
+                    assert_boxes(
+                        node(page, vec![first, column]),
+                        &[
+                            [0., 0., 200., height],
+                            [0., 0., 10., above],
+                            [0., above, 200., used],
+                            [0., 0., 200., used],
+                            [0., 0., 200., used],
+                            [0., 0., 8., 60.],
+                        ],
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A text keeps the height it has at the column's width, 40px, where the line of a wrapping column
+/// stretches it (CSS Flexbox 1 §9.4). Its baseline is that of its first line at the wider width.
+#[test]
+fn a_text_unwrapped_by_its_line_has_the_baseline_of_the_line_it_is_on() {
+    let auto = |_: &mut BoxStyle| {};
+    let cases: [(fn(&mut BoxStyle), f32, [f32; 4], i32); 5] = [
+        (auto, 80., [0., 0., 80., 40.], 20),
+        (auto, 40., [0., 0., 40., 40.], 12),
+        (|s| s.max_size[0] = px(60.), 80., [0., 0., 60., 40.], 12),
+        (|s| s.margin[3] = px(8.), 80., [8., 0., 72., 40.], 12),
+        (|s| s.padding[0] = px(6.), 80., [0., 0., 80., 46.], 26),
+    ];
+    for (edit, beside, item, baseline) in cases {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        column.size[0] = px(40.);
+        let mut wrapped = text(style(Display::Block));
+        edit(&mut wrapped.0);
+        wrapped.1 = Source::Fallback;
+        let page = node(column, vec![wrapped, box_of(beside, 16.)]);
+        assert_cold_with_flex(&page);
+        let boxes = [
+            [0., 0., 40., item[3] + 16.],
+            item,
+            [0., item[3], beside, 16.],
+        ];
+        for layout in LAYOUTS {
+            let tree = layout(&page);
+            assert_eq!(super::boxes(&tree), boxes);
+            let first = tree.fragments[tree.root.0 as usize].baselines.first;
+            assert_eq!(first, Some(units(baseline)), "{item:?}");
         }
     }
 }

@@ -343,6 +343,39 @@ fn enclosing_offsets_keep_the_edit_name_and_never_round_or_clip() {
     }
 }
 
+#[test]
+fn restart_session_discards_waiting_window_intents_and_command_calls() {
+    let mut app = open_with(
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  mutation outcome as shape string
+  action send:
+    openWindow(path("home"))
+    send outcome = share(text="Review")
+  view:
+    button "Share" press=send id="send"
+"#,
+    );
+    let (_, commands) = app.post("send", NativeEvent::Activate, 0, "");
+    assert!(matches!(
+        commands[..],
+        [HostCommand::ShareTicket(_), HostCommand::Share(_)]
+    ));
+    let waiting = |host: &CoreEngine| (host.window.intents.len(), host.window.command_calls.len());
+    assert_eq!(waiting(&app.host), (1, 1));
+    app.host
+        .window
+        .pending_host_commands
+        .push(HostCommand::RestartSession("/login".into()));
+    assert!(matches!(
+        app.host.take_host_commands()[..],
+        [HostCommand::RestartSession(_)]
+    ));
+    assert_eq!(waiting(&app.host), (0, 0));
+}
+
 #[cfg(exact_reader_selection)]
 #[test]
 fn a_reader_press_supplies_the_selection_only_to_an_unbound_parameter() {

@@ -44,10 +44,14 @@ macro_rules! assert_with_values {
 mod animate;
 mod arch;
 pub use arch::MAX_HEIGHTFIELD_VERTICES;
+mod joints;
+pub use joints::{list as joint_list, JointTurn, JointTurns};
+mod morphs;
+pub use morphs::{list as morph_list, MorphWeights};
 mod sockets;
 pub use sockets::{list as socket_list, AtJoint};
 mod cascade;
-pub use animate::{animation_list, Animate, AnimationState};
+pub use animate::{animation_list, Animate, AnimationState, Morphed, Turned};
 pub use cascade::{shadow_receiver_wgsl, SHADOW_PASSES};
 mod finishes;
 pub use finishes::FINISHES;
@@ -94,7 +98,10 @@ mod text;
 use exact_game_core::components;
 use exact_game_core::math::Vec3;
 
-pub use producer::models::{Animated, ArrivalFault, ModelArrival, ModelAssets, ModelLook};
+pub use producer::models::{
+    Animated, ArrivalFault, LateModels, LoadRefused, ModelArrival, ModelAssets, ModelLoad,
+    ModelLook,
+};
 #[doc(hidden)]
 pub use producer::SolidsFault;
 pub use producer::{Solids, MODEL_PARTS, RESERVED_PARTS};

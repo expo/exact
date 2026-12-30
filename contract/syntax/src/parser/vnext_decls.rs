@@ -266,7 +266,7 @@ impl Parser<'_> {
         if !matches!(self.peek_kind(), TokenKind::Dedent) {
             return self.err(
                 "syntax-expected-expression",
-                "a `fn`'s body is `let` bindings followed by one result expression",
+                "an indented value is `let` bindings followed by one result expression",
             );
         }
         self.next(); // Dedent
@@ -999,8 +999,10 @@ impl Parser<'_> {
     pub(super) fn parse_source_target(&mut self, owner: Span) -> R<String> {
         let first = self.source_ident(owner)?;
         if self.eat_punct(".") {
-            let (ep, _) = self.ident()?;
-            if let Some(lowered) = self
+            let (ep, at) = self.ident()?;
+            if self.namespaces.contains_key(&first) {
+                Ok(self.namespace_member(&first, ep, at))
+            } else if let Some(lowered) = self
                 .names
                 .vnext()
                 .and_then(|v| v.api_aliases.get(&(first.clone(), ep.clone())))

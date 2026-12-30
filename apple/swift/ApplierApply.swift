@@ -373,6 +373,7 @@ extension SessionView {
     captureListPlacementsHook(self, revision)
     let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
+    let oldGrid = retiringGridMembers(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -392,6 +393,7 @@ extension SessionView {
     defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
+      settleRoundedClips(self, [], [], [], revision)
       return []
     }
     mountedRoots = newRoots
@@ -407,9 +409,14 @@ extension SessionView {
     updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
-    var touched = Set(withTextSizeLimits(withLanguages(revision.presented, revision), revision))
+    var touched = Set(
+      withTextSizeLimits(
+        withLanguages(
+          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
+        revision))
     #if APPEARANCE
-      for id in raisedNodes(self, revision, revision.raising) + movedChildren {
+      let raised = raisedNodes(self, revision, revision.raising)
+      for id in withTitleChanges(raised, revision) + movedChildren {
         let view = views[id]
         let mounted: SceneTier = view != nil ? .view : layers[id] != nil ? .layer : .nothing
         let next = snapshot.node(id).map { presentationTier($0, snapshot) } ?? .nothing
@@ -423,6 +430,7 @@ extension SessionView {
         gates.insert(id)
       }
     #endif
+    retireKeyboardLook(self, snapshot)
     let recycled = detachRecycledViews(recycle)
     holdLeavingField(self, whole, replaced, removed)
     generations.forEach { remove($0) }
@@ -442,6 +450,7 @@ extension SessionView {
         }
       }
       applyRouteSources(self, revision)
+      applyRouteMotions(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -607,6 +616,7 @@ extension SessionView {
       containers.formUnion((unpaired + reordered + entryScope).compactMap(containerID))
     }
     var (ordered, tailOrdered) = ([UInt32](), [UInt32]())
+    updateSlotHeights(self, revision)
     var stacked = Set<Int64>()
     #if APPEARANCE
       if whole || !containers.isEmpty {
@@ -672,7 +682,9 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
+        // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+        guard scroll.contentSize != size, scroll.bounds.size != .zero, !zoomOwnsExtent(scroll)
+        else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -820,6 +832,7 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
+    bindGrids(self, touched, ancestors, oldGrid)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -954,6 +967,8 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
+    settleRoundedClips(self, touched, ancestors, frameSet, revision)
+    refreshKeyboardLook(self, frameSet)
     return autofocus
   }
 
@@ -1009,8 +1024,10 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
   false
 }
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
+@inline(__always) private func withTitleChanges<T>(_ ids: T, _: Revision) -> T { ids }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
+private func applyRouteMotions(_: some UIView, _: Revision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
@@ -1076,3 +1093,17 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 
 @inline(__always) private func beginMotionResults(_: some UIView) {}
+
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func settleRoundedClips(
+  _: some UIView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>, _: Revision?
+) {}
+
+@inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+@inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
+@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
+
+@MainActor private func retireKeyboardLook<T>(_: T, _: Snapshot) {}
+@MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}

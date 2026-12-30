@@ -1,6 +1,7 @@
 //! Transitions and keyframes, sampled at the session's own time.
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
+use exact_core_plan::paint::Calculation;
 use exact_core_plan::{
     binding_closed_values, literal_value, node_bindings,
     presentation::{planar_degrees, transition_text},
@@ -15,27 +16,26 @@ pub(super) struct Motion {
     engine: Engine,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
-    /// The nodes that declare motion, by their engine key.
-    nodes: HashMap<u32, u64>,
+    /// The generation of each node that declares motion, and the calculation of its `translate`.
+    nodes: HashMap<u32, (u32, Calculation)>,
     effects: HashMap<u32, Effect>,
 }
 
 /// Keep the two numbers of a mounted node in one key, so that a reused number starts afresh.
-fn key(node: &exact_scene::Node) -> u64 {
-    u64::from(node.generation) << 32 | u64::from(node.node)
+fn key(node: u32, generation: u32) -> u64 {
+    u64::from(generation) << 32 | u64::from(node)
 }
 
 /// The whole layout pixels that a pose only moves a box by, when they are whole in the frame too.
-fn steps(pose: Pose, density: (f32, f32)) -> Option<[i16; 2]> {
+fn steps(shift: [f64; 2], density: (f32, f32)) -> Option<[i16; 2]> {
     let whole = |shift: f64, density: f32| {
         let step = shift.round();
         let even = |n: f64| (n - n.round()).abs() < 1e-4;
         let fits = even(shift) && even(step * f64::from(density));
         (fits && step.abs() <= f64::from(i16::MAX)).then_some(step as i16)
     };
-    let upright = pose.scale == [1.; 2] && pose.degrees % 360. == 0.;
-    let [x, y] = pose.shift;
-    (whole(x, density.0).filter(|_| upright))
+    let [x, y] = shift;
+    whole(x, density.0)
         .zip(whole(y, density.1))
         .map(|(x, y)| [x, y])
 }
@@ -146,7 +146,8 @@ impl Motion {
             }
             rest.extend(&item.children);
             let node = &item.node;
-            let (id, key) = (node.node, key(node));
+            let (id, generation) = (node.node, node.generation);
+            let key = key(id, generation);
             let size = [node.width, node.height];
             let Some((declaration, paint)) = host.engine.painted_motion(id, size) else {
                 continue;
@@ -160,10 +161,13 @@ impl Motion {
             let transitions = self.declared.get(&declaration);
             let still = transitions.is_none() && entering.is_empty();
             let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
-            if still && at_rest && self.nodes.get(&id) != Some(&key) {
+            let before = self.nodes.get(&id).filter(|(held, _)| *held == generation);
+            if still && at_rest && before.is_none() {
                 continue;
             }
-            nodes.insert(id, key);
+            let calculation = paint.calculation();
+            let same = before.is_some_and(|(_, held)| calculation.stays(*held));
+            nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
@@ -207,8 +211,12 @@ impl Motion {
                     value,
                     velocity: None,
                 };
+                // The viewport or the box moved the node, and not the app.
+                let resized = same
+                    && property == Property::Translate
+                    && self.engine.target(key, property) != Some(value);
                 self.engine.observe(change).map_err(refused)?;
-                if at_once {
+                if at_once || resized {
                     // A transition that ran before stops too.
                     (self.engine.snap(key, property, value)).map_err(refused)?;
                 }
@@ -217,25 +225,32 @@ impl Motion {
             let at = sample(Property::Translate);
             let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
             let scale = sample(Property::Scale);
-            let pose = Pose {
-                shift: [at.x + at.z * width / 100., at.y + at.w * height / 100.],
-                degrees: sample(Property::Rotate).x,
-                scale: [scale.x, scale.y],
+            let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
+            let degrees = sample(Property::Rotate).x;
+            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0.;
+            let whole = steps(shift, density).filter(|_| upright);
+            let pose = || {
+                Pose(exact_core_engine::compose_pose(
+                    shift,
+                    degrees,
+                    [scale.x, scale.y],
+                    [width / 2., height / 2.],
+                    None,
+                ))
             };
-            let whole = steps(pose, density);
             let [dx, dy] = whole.unwrap_or_default();
             let effect = Effect {
                 dx,
                 dy,
-                pose: whole.is_none().then_some(pose),
+                pose: whole.is_none().then(pose),
                 background: (shown != fill).then_some(shown),
                 opacity: Some(sample(Property::Opacity).x as f32),
             };
             effects.insert(id, effect);
         }
-        for (id, key) in &self.nodes {
-            if nodes.get(id) != Some(key) {
-                self.engine.remove(*key);
+        for (&id, &(generation, _)) in &self.nodes {
+            if nodes.get(&id).is_none_or(|(held, _)| *held != generation) {
+                self.engine.remove(key(id, generation));
             }
         }
         self.nodes = nodes;

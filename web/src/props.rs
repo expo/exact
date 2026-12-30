@@ -138,7 +138,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
-        P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
+        P::SearchBarPlacement | P::SearchScopeActivation | P::HidesNavigationBar =>
+            Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
@@ -147,6 +148,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
+        P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
@@ -159,7 +161,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Screencapture =>
             NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
         P::Screenbrightness =>
-            NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
+            NotYet("only Android and standalone iOS apps set the brightness with `screenbrightness`; put the element under `if page.platform == \"android\":` or `if page.platform == \"ios\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
@@ -375,6 +377,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
+                || binding.id == PropId::HidesNavigationBar as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
                 || binding.id == PropId::ScrollStart as u16
@@ -900,7 +903,15 @@ pub(crate) fn expression_scoped(
 ) -> Result<String, String> {
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
-        return Ok(format!("'{}':{}", id.name(), retained()?));
+        if value.is_empty() {
+            return Ok("...{}".into());
+        }
+        let expr = retained()?;
+        return Ok(if expr.is_empty() {
+            "...{}".into()
+        } else {
+            format!("'{}':{expr}", id.name())
+        });
     }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
@@ -1345,7 +1356,15 @@ pub(crate) fn media_runtime(plan: &Plan) -> String {
 /// `blob` lets object URLs through: a web module can create them for picked files and media
 /// streams, and the page for the pictures of sources.
 fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
-    let base = guard(pick(blob, &["blob"]));
+    let mut base = guard(pick(blob, &["blob"]));
+    if crate::modules::shows_picked(plan) {
+        base = base.replacen("(s){", "(s){s=r._picked?.get(s)??s;", 1);
+        if plan.facts.development {
+            let remedy =
+                "URL. For a picked file, return path: URL.createObjectURL(file) from pickFiles'";
+            base = base.replacen("URL'", remedy, 1);
+        }
+    }
     if plan.facts.asset_urls.is_empty() {
         return base;
     }

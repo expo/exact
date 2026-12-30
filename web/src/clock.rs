@@ -1,7 +1,7 @@
 //! Deadlines use the runner's gate/key transition (LLP 1172.011 E10).
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
-use crate::{expr::Scope, plan::Plan, resource};
+use crate::{expr::Scope, plan::Plan};
 use exact_plan::{Opcode, Stdlib};
 
 const HOOKS: [&str; 4] = [
@@ -13,8 +13,9 @@ const HOOKS: [&str; 4] = [
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
 const ARM_TEST_FRAME: &str = "if(t.frame)armTestFrame(t,n);";
+const SELECT_TASK: &str = "D=T.reduce((a,b)=>a.at>b.at?b:a)";
 /// The delay of the timer that `clock.js` sets.
-const WAIT: &str = "Math.min(2**31-1,Math.ceil(t.at-n))";
+const WAIT: &str = "Math.min(2**31-1,Math.ceil(D.at-n))";
 
 /// The timer that a deadline of the app sets. A development session finds the next deadline by it.
 pub(crate) fn deadline(development: bool) -> &'static str {
@@ -134,7 +135,7 @@ pub(crate) fn wire(
             ));
         }
     }
-    let mut rows = Vec::new();
+    let mut callbacks = Vec::new();
     let mut keys = Vec::new();
     // Keep every timer visible to dependency and command analysis. Only root
     // rows are installed here. A component factory supplies its own closures.
@@ -146,6 +147,11 @@ pub(crate) fn wire(
         .skip(root)
         .any(|t| reads(plan, plan.action(t.action).body));
     let frames = plan.timers.iter().any(|t| t.frame);
+    let mut gate_scope = Scope::default();
+    gate_scope.timer_gate = true;
+    gate_scope.shares_fns = true;
+    let mut expr_scope = Scope::default();
+    expr_scope.shares_fns = true;
     for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -153,29 +159,23 @@ pub(crate) fn wire(
         let mut scope = Scope::default();
         scope.timer_clock = timer_clock;
         scope.action = Some(t.action);
-        rows.push(format!(
-            "{{d:{},{}k:null,at:Infinity,f:({})=>{{{}{}}}}}",
-            if t.frame {
-                "Infinity".into()
-            } else {
-                t.interval_ms.to_string()
-            },
-            if t.frame {
-                "frame:true,epoch:0,"
-            } else if t.once || t.change {
-                ""
-            } else {
-                "repeat:true,"
-            },
+        scope.shares_fns = true;
+        callbacks.push(format!(
+            "({})=>{{{}{}}}",
             crate::window_mode::argument(plan),
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
-        let gate = resource::expr(plan, t.gate)?;
-        keys.push(if t.keyed {
-            format!("({gate})?({}):null", resource::expr(plan, t.key)?)
-        } else {
-            format!("({gate})||null")
+        let gate = crate::expr::lower(plan, t.gate, &gate_scope)?;
+        keys.push(match (gate.as_str(), t.keyed) {
+            ("false", _) => "null".into(),
+            ("true", true) => crate::expr::lower(plan, t.key, &expr_scope)?,
+            ("true", false) => gate,
+            (_, true) => format!(
+                "({gate})?({}):null",
+                crate::expr::lower(plan, t.key, &expr_scope)?
+            ),
+            (_, false) => format!("({gate})||null"),
         });
     }
     let runtime = if writes {
@@ -197,7 +197,7 @@ pub(crate) fn wire(
         } else {
             format!("T[{i}].k")
         };
-        let delay = resource::expr(plan, code)?;
+        let delay = crate::expr::lower(plan, code, &expr_scope)?;
         // A departing field can replace the enclosing turn's timing array before release.
         let (declaration, slot) = if plan.facts.route_blur.get() {
             ("", format!("timing.d{i}"))
@@ -229,17 +229,19 @@ pub(crate) fn wire(
     // `s` is the deadline that the timeout `h` waits for, or -1. A turn that does not move it leaves `h`
     // alone, and a `change` task (`d` is 0) whose key changes again keeps its place. Otherwise turns
     // that follow each other faster than a timeout comes due would put off every task.
+    // The first task D can change even when s stays the same. The callback keeps a local
+    // copy because the turn can arm another task before an interval updates its phase.
     let mut helper = String::from(include_str!("clock.js"));
     helper.patch("setTimeout", deadline(plan.facts.development))?;
     if plan.facts.development {
         // The clock of a browser test runs each task at its exact time.
         helper.patch(
             WAIT,
-            &format!("{WAIT},globalThis.exactClock?t.at:Math.ceil(t.at-n)"),
+            &format!("{WAIT},globalThis.exactClock?D.at:Math.ceil(D.at-n)"),
         )?;
     }
     if instances {
-        helper.before("const t=T.reduce", "if(clockRunning)return;")?;
+        helper.before(SELECT_TASK, "if(clockRunning)return;")?;
         helper.patch(
             "t.at=Infinity;turn(t.f);",
             "clockRun(t,t=>{t.at=Infinity;turn(t.f);});",
@@ -256,7 +258,7 @@ pub(crate) fn wire(
     helper.push_if(intervals, include_str!("clock-interval.js"));
     if frames {
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
-        helper.before("const t=T.reduce", "syncFrames();")?;
+        helper.before(SELECT_TASK, "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
         if plan.facts.development {
             // The clock of a browser test has no display. A frame task runs on it at 60 Hz from
@@ -310,6 +312,10 @@ pub(crate) fn wire(
         }
         helper.push_str(&rows);
     }
+    // A page with a single fixed task needs no search for the next one.
+    if root == 1 && !instances {
+        helper.patch(SELECT_TASK, "D=T[0]")?;
+    }
     let origin = optional(reads_clock, || {
         format!(
             concat!(
@@ -324,10 +330,44 @@ pub(crate) fn wire(
         )
     });
     let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
-    Ok(format!(
-        "const T=[{}];{helper}{origin}{bridge}{runtime}",
-        rows.join(",")
-    ))
+    let rows = timer_rows(plan, &callbacks);
+    Ok(format!("{rows}{helper}{origin}{bridge}{runtime}"))
+}
+
+fn timer_rows(plan: &Plan, callbacks: &[String]) -> String {
+    let (declarations, names) =
+        crate::shapes::shared_constants(callbacks.iter().map(String::as_str), "$tf", 0);
+    let mut js = declarations.concat();
+    let mut rows = String::from("const T=[");
+    let mut factories = std::collections::BTreeSet::new();
+    for (i, (t, callback)) in plan.timers.iter().zip(callbacks).enumerate() {
+        rows.push_if(i != 0, ",");
+        let f = names.get(callback).unwrap_or(callback);
+        let delay = if t.frame {
+            "Infinity".into()
+        } else {
+            t.interval_ms.to_string()
+        };
+        let (factory, fields) = if t.frame {
+            ("$trF", "frame:true,epoch:0,")
+        } else if t.once || t.change {
+            ("$tr", "")
+        } else {
+            ("$trR", "repeat:true,")
+        };
+        // Eight rows pay for all three factories. Each builds only the fields its timer uses.
+        if callbacks.len() >= 8 {
+            if factories.insert(factory) {
+                js.push_str(&format!(
+                    "const {factory}=(d,f)=>({{d,{fields}k:null,at:Infinity,f}});"
+                ));
+            }
+            rows.push_str(&format!("{factory}({delay},{f})"));
+        } else {
+            rows.push_str(&format!("{{d:{delay},{fields}k:null,at:Infinity,f:{f}}}"));
+        }
+    }
+    js + &rows + "];"
 }
 
 fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
@@ -371,7 +411,7 @@ fn interval(source: &str) -> Result<String, String> {
     crate::active::events::replace_once(
         source,
         "t.at=Infinity;turn(t.f);",
-        "const at=t.at,key=t.k;t.at=t.repeat?at+t.d:Infinity;turn(t.f);if(t.repeat&&t.k===key&&t.at===at+t.d&&!globalThis.exactClock)t.at=at+(Math.floor((c.now()-at)/t.d)+1)*t.d;",
+        "const {at,k}=t;t.at=t.repeat?at+t.d:Infinity;turn(t.f);if(t.repeat&&t.k===k&&t.at===at+t.d&&!globalThis.exactClock)t.at=at+(Math.floor((c.now()-at)/t.d)+1)*t.d;",
     )
 }
 

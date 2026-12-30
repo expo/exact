@@ -63,6 +63,8 @@ enum RegisteredProgram {
         active: Option<ActiveSingle>,
         /// The place that the last swipe measured from. Zero for every other program.
         origin: f64,
+        /// A percentage introduced mid-drag also measures from the width at contact.
+        width: f64,
     },
     TransformPair {
         id: ProgramId,
@@ -331,6 +333,7 @@ impl GestureRuntime {
                         program: p,
                         active: None,
                         origin: 0.0,
+                        width: 0.0,
                     },
                 );
             }
@@ -406,7 +409,13 @@ impl GestureRuntime {
                 self.by_gesture.remove(&gesture_id);
                 let _ = self.arena.unregister(gesture_id, now_s);
                 if let Some(a) = active {
-                    let _ = engine.end_hold(a.token, now_s, HoldEnd::Cancel);
+                    let fallback = if program.is_swipe() {
+                        program.spring
+                    } else {
+                        None
+                    };
+                    let _ =
+                        engine.end_hold_with_fallback(a.token, now_s, HoldEnd::Cancel, fallback);
                     out.push(cancelled_event(id, program.node, program.property));
                 }
             }
@@ -717,6 +726,34 @@ impl SwipePlace<'_> {
     }
 }
 
+impl SingleProgram {
+    // Only the offset where the drag caught an open card extends its free travel.
+    fn hold_origin(&self, x: f64, caught: f64) -> (f64, f64, f64) {
+        match self.bounds {
+            TransferBounds::Clamp { min, max } => (x, min.min(x), max.max(x)),
+            TransferBounds::RubberBand {
+                min,
+                max,
+                resistance,
+                ..
+            } => {
+                let open = matches!(
+                    self.release,
+                    ReleaseRule::CommitThreshold { committed_target: Some(_), direction, threshold, .. }
+                        if direction.commits(caught, threshold)
+                );
+                let (min, max) = if open {
+                    (min.min(caught), max.max(caught))
+                } else {
+                    (min, max)
+                };
+                (rubber_band_inv(x, min, max, resistance), min, max)
+            }
+            TransferBounds::Unbounded => (x, f64::NEG_INFINITY, f64::INFINITY),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_single_event(
     pid: ProgramId,
@@ -757,30 +794,8 @@ fn apply_single_event(
             *place.origin = place.authored(program, engine);
             let caught_scalar =
                 read_bound_scalar(program.property, program.channel, start.value) - *place.origin;
-            let committed_rest = matches!(
-                program.release,
-                ReleaseRule::CommitThreshold {
-                    committed_target: Some(_),
-                    threshold,
-                    ..
-                } if caught_scalar.abs() >= threshold
-            );
-            let (dyn_clamp_min, dyn_clamp_max) = match program.bounds {
-                TransferBounds::Clamp { min, max } => {
-                    (min.min(caught_scalar), max.max(caught_scalar))
-                }
-                TransferBounds::RubberBand { min, max, .. } if committed_rest => {
-                    (min.min(caught_scalar), max.max(caught_scalar))
-                }
-                TransferBounds::RubberBand { min, max, .. } => (min, max),
-                TransferBounds::Unbounded => (f64::NEG_INFINITY, f64::INFINITY),
-            };
-            let origin_scalar = match program.bounds {
-                TransferBounds::RubberBand { resistance, .. } => {
-                    rubber_band_inv(caught_scalar, dyn_clamp_min, dyn_clamp_max, resistance)
-                }
-                _ => caught_scalar,
-            };
+            let (origin_scalar, dyn_clamp_min, dyn_clamp_max) =
+                program.hold_origin(caught_scalar, caught_scalar);
             let haptics = SchmittTracker::new(&program.haptics, caught_scalar);
             *active = Some(ActiveSingle {
                 token: start.token,

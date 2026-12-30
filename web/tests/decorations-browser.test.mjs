@@ -191,12 +191,18 @@ test('a check names what a host cannot paint',()=>{
       ['background-color="currentcolor" color="#0000ff"','background-color="currentcolor"',/explicit `color`/],
     ])expect(check(host,input.replace(from,to))).toMatch(why);
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
-    const italic=code(SOURCE);
-    expect(check('web',italic)).toBe('');
-    for(const host of ['ios','macos','android'])
-      expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`.*Remove `font-style` from the declaration to keep its colours, or target web/);
+    const italic=area.replace('decoration mention','decoration comment font-style="italic"')
+      .replace('name="mention"','name="comment"');
+    for(const host of ['web','ios','macos','android'])expect(check(host,italic)).toBe('');
     for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
-    expect(check('web',italic.replace('textarea id','input id'))).toMatch(/An `input` has one font/);
+    expect(check('web',italic.replace('textarea value','input value'))).toMatch(/An `input` has one font/);
+    const label=area.replace('textarea value=note input=typed aria-label="Note"','text note');
+    for(const host of ['web','ios','macos'])expect(check(host,label)).toBe('');
+    for(const host of ['android','linux','windows'])expect(check(host,label)).toMatch(/`decorations`/);
+    expect(check('web',label.replace('decoration mention','decoration mention font-weight=700')))
+      .toMatch(/Remove `font-weight`/);
+    expect(check('ios',label.replace('text note decorations=', 'text:\n          text note decorations=')))
+      .toMatch(/outside an inline run/);
     const unset=code(SOURCE,{style:'font-style="unset"'});
     for(const [host,contract] of [['web',unset.replace('textarea id','input id')],['ios',unset]])
       expect(check(host,contract)).toBe('');
@@ -572,3 +578,74 @@ test('a browser without ranges in fields shows an ordinary field',()=>open(sourc
   expect(await page.getByTestId('out').textContent()).toBe('hi @sam 🌊ok');
   expect(await page.evaluate(()=>CSS.highlights.size)).toBe(0);
 },{init:()=>{for(const kind of [HTMLInputElement,HTMLTextAreaElement])delete kind.prototype.createValueRange;}}),30000);
+
+test('text highlights cross Markdown runs and clear without replacing the selection',()=>open(`decoration found background-color="#ffe08a"
+component App:
+  state showing = true
+  derive line = "🌊 The quick brown fox"
+  derive mark = TextDecorationSpan(name="found", start=7, end=12)
+  derive paint = TextDecorations(value=line, spans=showing ? [mark] : [])
+  action clear:
+    showing = false
+  view:
+    column:
+      text line text-transform="uppercase" decorations=paint
+      text "🌊 The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+      button "Clear" press=clear
+`,async page=>{
+  const marks=()=>page.evaluate(()=>[...CSS.highlights.values()].flatMap(set=>[...set].map(String)));
+  expect(await marks()).toEqual(['quick','quick']);
+  await page.evaluate(()=>{
+    const ranges=[...CSS.highlights.values()].flatMap(set=>[...set]);
+    const selection=getSelection();
+    selection.removeAllRanges();
+    selection.addRange(ranges.find(r=>r.startContainer!==r.endContainer).cloneRange());
+    document.querySelector('button').click();
+  });
+  await until(async()=>!(await marks()).length,'clear both highlights');
+  expect(await page.evaluate(()=>getSelection().toString())).toBe('quick');
+}));
+
+const matchLine='text "The quick brown fox" decorations=TextDecorations(value="The quick brown fox", spans=[TextDecorationSpan(name="found", start=4, end=9)])';
+async function checkFirstPaint(page){
+  expect(await page.evaluate(()=>[...CSS.highlights.values()].flatMap(h=>[...h].map(String)))).toEqual(['quick']);
+}
+
+test('text highlights appear before input on a large page',()=>open(`decoration found background-color="#ffe08a"
+component App:
+  view:
+    column:
+      ${matchLine}
+${'      text "Row"\n'.repeat(48)}`,checkFirstPaint));
+
+test('text highlights appear before input on a split route',()=>open(`routes nav:
+  home "/"
+  more "/more"
+  notfound render=build
+decoration found background-color="#ffe08a"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        ${matchLine}
+        link "More" href="/more"
+      if top(nav).name == "more":
+        link "Home" href="/"
+        text "${'more '.repeat(250)}"
+`,checkFirstPaint));
+
+test('a page with labels keeps other highlights when a field range loses its owner',()=>open(
+  source('input').replace('text note testId="out"',`text note decorations=TextDecorations(value=note, spans=[mention])
+      textarea value=note input=typed aria-label="Other" decorations=TextDecorations(value=note, spans=[mention])`),async page=>{
+    const counts=await page.evaluate(()=>{
+      const marks=()=>[...CSS.highlights.values()].flatMap(h=>[...h]);
+      const before=marks();
+      for(const r of before)delete r.field;
+      document.querySelector('textarea').dispatchEvent(new Event('focusout'));
+      const after=marks();
+      return [before.length,after.length,after.filter(r=>before.includes(r)).length];
+    });
+    expect(counts).toEqual([3,3,2]);
+  }));

@@ -3,10 +3,9 @@
 
 use std::path::Path;
 
+use super::seed::{self, Seed};
 use exact_vector::lower::lower_plan;
-mod seed;
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
-use seed::Seed;
 
 fn plan(dir: &str) -> exact_plan::Plan {
     contract::compile_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join("app.contract")).unwrap()
@@ -282,6 +281,38 @@ component Tile(x: number, tint: string):
             panic!("expected a rectangle");
         };
         assert_eq!(x, expected);
+    }
+}
+
+/// The body around a drawing is shared if the drawing is fixed. Otherwise each call bakes its own.
+#[test]
+fn a_drawing_in_a_shared_body_is_baked_once() {
+    let source = |r: &str| {
+        format!(
+            r#"component App:
+  view:
+    column:
+      Tile(r=2)
+      Tile(r=4)
+
+component Tile(r: number):
+  state n = 0
+  action tap:
+    n = n + 1
+  view:
+    row:
+      button press=tap appearance="none":
+        text `${{n}}`
+      svg width=r height=24 viewBox="0 0 24 24":
+        circle cx=12 cy=12 r={r} fill="currentColor"
+"#
+        )
+    };
+    for (r, expected) in [("3", 1), ("r", 2)] {
+        let plan = contract::compile(&source(r)).unwrap();
+        let (records, refusals) = lower_plan(&plan, None);
+        assert!(refusals.is_empty(), "{refusals:?}");
+        assert_eq!(records.len(), expected, "r={r}");
     }
 }
 

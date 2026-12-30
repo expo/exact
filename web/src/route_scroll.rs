@@ -127,7 +127,7 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
     enabled(plan).then_some(())?;
     let depth = entry_depth(plan, code)?;
     entries(plan, scope.frame_region(depth)?, true)?;
-    Some(scope.route_depth(depth) as u64)
+    Some(scope.frame_offset(plan, depth) as u64)
 }
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
@@ -154,6 +154,8 @@ pub(crate) fn wire_mount(hooks: &mut crate::control_emission::RowHooks) {
 }
 
 // Select shown scrollers before returning candidates to script.
+// A zoom change can round either saved offset. After placement, a difference
+// of less than one CSS pixel must not keep retrying on every mutation.
 // Task placement leaves the frame epoch and retry state alone. Each pass captures
 // the covered pane before it places or queues the reset. The frame pass
 // keeps the pane selected by the accepted turn.
@@ -235,14 +237,14 @@ function placeNow(apply){
 /*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(Math.abs(node.scrollLeft-x)>=1||Math.abs(node.scrollTop-y)>=1)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);
 if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);routePageSeen(nav.stack);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
   let part=location.hash.slice(1);
   try{part=decodeURIComponent(part);}catch{}
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
 }/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
-/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
@@ -418,28 +420,51 @@ fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
         })
 }
 
-pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
+const MIN_SCROLL_GROUP: usize = 5;
+
+// Test a common prefix before the alternatives that imply it. The browser
+// can then reject a branch without trying every scroll box in that branch.
+fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
     let mut selectors = Vec::new();
+    for group in keys.chunk_by(|a, b| a.0.get(..depth) == b.0.get(..depth)) {
+        match group[0].0.get(..depth) {
+            Some(prefix) if group.len() >= MIN_SCROLL_GROUP => {
+                let inner = scroll_keys(group, depth + 1);
+                selectors.push(format!("[data-k^={prefix}]:is({inner})"));
+            }
+            _ => selectors.extend(group.iter().map(|(_, selector)| selector.clone())),
+        }
+    }
+    selectors.join(",")
+}
+
+pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
+    let mut keys = Vec::new();
     for &id in kinds {
-        if id == 0 || id * 10 >= plan.nodes.len() {
-            selectors.push(format!("[data-k^=n{id}]"));
+        let selector = if id == 0 || id * 10 >= plan.nodes.len() {
+            format!("[data-k^=n{id}]")
         } else {
-            selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
             // A slot's content belongs to the component that wrote it.
             let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
             let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
-            if arms.iter().any(|(arm, _)| shared(*arm)) {
-                selectors.push(format!(r#"[data-k^="n{id}:"]"#));
-            }
-        }
+            let slot = optional(arms.iter().any(|(arm, _)| shared(*arm)), || {
+                format!(r#",[data-k^="n{id}:"]"#)
+            });
+            format!(r#"[data-k=n{id}],[data-k^="n{id}["]{slot}"#)
+        };
+        keys.push((format!("n{id}"), selector));
         if crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Markup) {
-            selectors.push(format!("[data-k^=m{id}-]"));
+            keys.push((format!("m{id}"), format!("[data-k^=m{id}-]")));
         }
     }
-    if selectors.is_empty() {
-        selectors.push(":not(*)".to_owned());
+    if keys.len() >= MIN_SCROLL_GROUP {
+        keys.sort_unstable();
     }
-    let selector = selectors.join(",");
+    let selector = if keys.is_empty() {
+        ":not(*)".to_owned()
+    } else {
+        scroll_keys(&keys, 2)
+    };
     if literal {
         format!(":is({selector}):not([hidden],[inert],:scope :is([hidden],[inert]) *)")
     } else {
@@ -459,8 +484,9 @@ pub(crate) fn scroll_session(
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
     const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
-    let split = crate::routes::split::selected(plan);
-    let columns = !plan.route_splits.is_empty();
+    // A fragment has no split runtime, also when its routes declare a split.
+    let split = plan.facts.split_navigation;
+    let columns = split && !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
         crate::routes::split::pane(plan, site)
@@ -499,7 +525,7 @@ pub(crate) fn scroll_session(
                 let name = choose(literal, "routeScrollQuery", "scrollers");
                 let selector = scroll_selector(plan, kinds, literal);
                 let runtime = format!("const {name}='{selector}';{SCROLL_RUNTIME}");
-                crate::list_window::route_restore(&runtime, keep_rows, document_window, split, task)?
+                crate::list_window::route_restore(&runtime, keep_rows, document_window, split)?
             },
             if keep_rows {
                 format!(

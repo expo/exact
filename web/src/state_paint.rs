@@ -23,8 +23,15 @@ pub(crate) fn state_paint(
     // keyboard focus above hover, then press above both.
     let declaration = css.trim_end_matches(';');
     let selector = state_selector(plan, site, property, selector);
+    // A shared control can expand to hundreds of selectors. Reject an idle control
+    // before matching its number. Keep relational selectors behind the number.
+    let (press, state) = if selector == ":active" {
+        (selector, "")
+    } else {
+        ("", selector)
+    };
     format!(
-        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
+        r#"{press}[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){state}{{{declaration}!important}}"#
     )
 }
 
@@ -188,7 +195,7 @@ pub(crate) fn control_paint(
         let value = crate::expr::constant(plan, b.expr, &Default::default())
             .ok_or_else(|| (site, format!("a literal {selector} style")))?;
         // Contract divides a pressed scale by the element's own; the `scale` property takes the product.
-        let own = (owner.is_none() && selector == ":active" && b.id == StyleId::Scale as u16)
+        let own = (b.id == StyleId::PressScale as u16)
             .then(|| exact_plan::NodesId(site as u32))
             .and_then(|id| crate::mode::style(plan, &plan.node(id), StyleId::Scale))
             .and_then(|own| crate::expr::constant(plan, own.expr, &Default::default()));
@@ -286,11 +293,12 @@ pub(crate) fn control_paint(
             .or_default()
             .push_str(hover("}"));
     }
+    let mut choices = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (site, node) in plan.view_nodes() {
         if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
             rule.push_str(&format!(
-                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+                r#":disabled[data-exact-control="{site}"]{{opacity:.45}}"#
             ));
         }
         let mut slop = std::collections::BTreeMap::new();
@@ -339,11 +347,21 @@ pub(crate) fn control_paint(
                         continue;
                     }
                     if crate::bindings::styles::live_choice(plan, &b) {
-                        // The live template adds rules to this site after admission.
-                        separate.insert(site);
+                        // Group matching expressions so each number has few choices. The
+                        // template still selects each declaration by its property and digest.
+                        census.control_paint.entry(site).or_default();
+                        if property == StyleId::Cursor {
+                            // A canvas can own the press.
+                            separate.insert(site);
+                        } else {
+                            choices
+                                .entry(site)
+                                .or_default()
+                                .push((b.id, plan.code(b.expr)));
+                        }
                         continue;
                     }
-                    b.id = property as u16;
+                    b.id = super::styles::part_row(b.id, property);
                     if let Some(length) = paint(census, site, None, selector, b)? {
                         slop.insert(property, length);
                     }
@@ -396,7 +414,8 @@ pub(crate) fn control_paint(
             return true;
         }
         let owner = format!(r#"[data-exact-control="{site}"]"#);
-        let number = *first.entry(rules.replace(&owner, "&")).or_insert(site);
+        let key = (rules.replace(&owner, "&"), choices.remove(&site));
+        let number = *first.entry(key).or_insert(site);
         if site == number {
             return true;
         }

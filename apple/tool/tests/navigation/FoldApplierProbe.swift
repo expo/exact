@@ -417,9 +417,6 @@ final class SessionView: UIView {
     label.text = snapshot?.text(id)
   }
   func viewShapeFlags() -> UInt32 { 0 }
-  func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
-    if layer.superlayer !== parent { parent.insertSublayer(layer, below: upper) }
-  }
   func controlFace(_ id: UInt32) {}
   func vectorFace(_ id: UInt32) {}
   func hrefFace(_ id: UInt32) {}
@@ -464,7 +461,36 @@ struct FoldApplierProbeMain {
     }
     func check(_ ok: Bool, _ msg: String) { if !ok { fail(msg) } }
 
+    do {
+      let host = SessionView()
+      let scene = Snapshot()
+      host.snapshot = scene
+      scene.nodes[4] = ExactSceneNode(node: 4, width: 80, height: 40)
+      scene.parents[4] = 3
+      let box = UIView()
+      let kept = UIView()
+      host.views = [3: kept, 4: box]
+      host.addSubview(box)
+      box.addSubview(kept)
+      host.mount(4)
+      check(box.superview === host && box.frame == .zero, "a cyclic mount moved the box")
+      host.addSubview(kept)
+      host.mount(4)
+      check(box.superview === kept && box.frame.width == 80, "a valid remount failed")
+
+      let paint = CALayer()
+      let parent = CALayer()
+      let upper = CALayer()
+      paint.addSublayer(parent)
+      parent.addSublayer(upper)
+      host.placeLayer(paint, below: upper, in: parent)
+      check(paint.superlayer == nil, "a cyclic paint mount moved the layer")
+      parent.removeFromSuperlayer()
+      host.placeLayer(paint, below: upper, in: parent)
+      check(parent.sublayers?.first === paint, "a valid paint mount failed")
+    }
     checkReadingPosition(check)
+    checkHiddenScroll(check)
     checkWidthChanges(check)
     checkFlatRows(check)
     checkContainerRows(check)
@@ -1147,6 +1173,43 @@ struct FoldApplierProbeMain {
     list.noteListPlacements([])
     render(23, reply: 500, drop: true)
     check(port.contentOffset.y == 480, "settled windowed list took a plain row correction")
+  }
+
+  private static func checkHiddenScroll(_ check: (Bool, String) -> Void) {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let list = SessionView(frame: window.bounds)
+    window.addSubview(list)
+    window.isHidden = false
+    list.snapshot = Snapshot()
+    var revision: UInt64 = 0
+    func render(hidden: Bool = false, rows: Float = 1000) {
+      revision += 1
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: revision, whole: revision == 1 ? 1 : 0)
+      change.children = [1, 2]
+      // The layout gives nothing under `display: none` a box.
+      let (width, height, content): (Float, Float, Float) = hidden ? (0, 0, 0) : (300, 200, rows)
+      change.nodes = [
+        ExactSceneNode(
+          node: 1, flags: SceneFlag.scrolls, children_offset: 1, children_count: 1,
+          width: width, height: height),
+        // A row that is new each time leaves no reading position to restore.
+        ExactSceneNode(
+          node: 2, generation: UInt32(revision), kind: SceneKind.text.rawValue, width: width,
+          height: content),
+      ]
+      change.scroll_extents = [.init(node: 1, width: 0, height: content)]
+      _ = try! list.apply(change)
+    }
+    render()
+    let port = list.views[1] as! PlatformScroll
+    port.contentOffset.y = 600
+    render(hidden: true)
+    render()
+    check(port.contentOffset.y == 600, "hiding a list lost its place")
+    render(hidden: true)
+    render(rows: 300)
+    check(port.contentOffset.y == 100, "a list that lost rows while hidden is past its end")
   }
 
   private static func checkContainerRows(_ check: (Bool, String) -> Void) {

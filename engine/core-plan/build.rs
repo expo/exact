@@ -105,14 +105,16 @@ macro_rules! admission {
     ) => {
         fn styles() -> Vec<StyleId> {
             let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
+            let views = product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
             StyleId::ALL.into_iter()
+                .filter(|id| views || !matches!(id, StyleId::ViewTimelineName | StyleId::ViewTimelineAxis | StyleId::ViewTimelineInset))
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| face_options || !FACE_OPTIONS.contains(id))
                 .filter(|id| text_limit || *id != StyleId::MaxTextSize)
                 .filter(|id| numerals || *id != StyleId::ContentTransition)
-                .filter(|id| decoration_ink || *id != StyleId::TextDecorationColor)
+                .filter(|id| decoration_ink || !matches!(id, StyleId::TextDecorationColor | StyleId::TextUnderlineOffset))
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -153,6 +155,7 @@ macro_rules! admission {
                 emit(&format!("prop.{}", prop.name()), rule);
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let lists = host_tool || env::var_os("CARGO_CFG_EXACT_BOX_TRANSFORMS").is_some();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
             let inset = host_tool || env::var_os("CARGO_CFG_EXACT_INSET_CLIP").is_some();
             let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
@@ -172,7 +175,7 @@ macro_rules! admission {
                     continue;
                 }
                 // A product reads the lists of an `svg` from its vector catalogue.
-                if id == StyleId::Transform && !host_tool {
+                if id == StyleId::Transform && !lists {
                     continue;
                 }
                 let text = match id {
@@ -209,9 +212,9 @@ macro_rules! admission {
                 && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
                 && (text_limit || $key != "style.max_text_size")
                 && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
-                && (decoration_ink || $key != "style.text_decoration_color")
+                && (decoration_ink || !matches!($key, "style.text_decoration_color" | "style.text_underline_offset"))
                 && (image_nodes || $key != "node.Image")
-                && (vectors && !host_tool || $key != "style.transform")
+                && (vectors && !lists || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
                 && (clips || inset || $key != "style.clip_path")
                 && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
@@ -342,8 +345,16 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
+    product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
+    product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
+    product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
+    product::marked("exact_dialog_rows", product::code_links::DIALOG_ROWS);
+    product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
+    println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_disabled)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
@@ -365,6 +376,7 @@ fn main() {
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     update_kinds();
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
@@ -391,6 +403,36 @@ fn main() {
     let mut format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
     assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
+    // The native provider and the test clock both deliver the notification event slice.
+    let notifications = "../../modules/registry/declarations/notifications.json";
+    println!("cargo:rerun-if-changed={notifications}");
+    let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let provider = package["name"].as_str().unwrap();
+    writeln!(out, "pub const NOTIFICATIONS_PACKAGE: &str = {provider:?};").unwrap();
+    let mut emitted = Vec::new();
+    for (name, stream) in package["streams"].as_object().unwrap() {
+        let contract = &stream["contract"];
+        if contract["kind"] != "event" {
+            continue;
+        }
+        let slice = &package["slices"][stream["slice"].as_str().unwrap()];
+        let supports = |host: &str| {
+            package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
+        };
+        emitted.push((
+            provider,
+            name,
+            contract["hold"].as_u64().unwrap(),
+            supports("ios"),
+            supports("macos"),
+        ));
+    }
+    writeln!(
+        out,
+        "#[cfg(any(not(exact_core_product), feature = \"app-modules\"))]\n\
+         pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
+    )
+    .unwrap();
     // Only names are needed at admission. The links already carry each column's values.
     let bases: Vec<_> = exact_schema::SCALE.iter().map(|row| row.name).collect();
     writeln!(out, "pub const BASE_LENGTHS: &[&str] = &{bases:?};").unwrap();
@@ -422,10 +464,12 @@ fn main() {
         println!("cargo:rustc-cfg=exact_motion_results");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_forget)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_url_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_restart_session)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
@@ -455,13 +499,19 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
+    println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_strip)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_pins)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
+    if opens_any_plan() && env::var_os("CARGO_CFG_EXACT_NATIVE").is_some() {
+        println!("cargo:rustc-cfg=exact_window_rotors");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     if opens_any_plan() {

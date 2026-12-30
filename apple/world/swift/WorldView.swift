@@ -54,12 +54,63 @@ private final class LifecycleObservers {
   }
 }
 
+/// Only a world that requests device input observes its window and ancestors.
+@MainActor
+private final class DeviceObservers {
+  let focus: LifecycleObservers
+  let visibility: [NSKeyValueObservation]
+
+  init(
+    _ view: UIView, window: UIWindow, moved: @escaping @MainActor () -> Void,
+    changed: @escaping @MainActor () -> Void
+  ) {
+    var watches: [NSKeyValueObservation] = []
+    for ancestor in sequence(first: view, next: { $0.superview }) {
+      watches.append(
+        ancestor.observe(\.isHidden) { _, _ in
+          MainActor.assumeIsolated { changed() }
+        })
+      // UIKit does not tell a descendant when its ancestor moves within the
+      // window. On removal the new parent is not installed until the move ends.
+      guard ancestor !== view, let parent = ancestor.superview else { continue }
+      watches.append(
+        parent.layer.observe(\.sublayers) { [weak ancestor] layer, _ in
+          MainActor.assumeIsolated {
+            if ancestor?.superview?.layer !== layer { DispatchQueue.main.async(execute: moved) }
+          }
+        })
+    }
+    visibility = watches
+    let names = [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification]
+    focus = LifecycleObservers(
+      names.map { name in
+        NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
+          MainActor.assumeIsolated { changed() }
+        }
+      })
+  }
+}
+
+@MainActor
+private final class WorldDevices {
+  var observers: DeviceObservers?
+  var generation: UInt32 = 0
+  var motion = WorldMotion()
+}
+
 /// Native UIKit view hosting a 3D/2D `exact-game` world on a `CAMetalLayer`.
 @MainActor
 class WorldView: UIView, WorldGamepadHost {
   override class var layerClass: AnyClass { CAMetalLayer.self }
 
+  var isShader: Bool { false }
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    let hit = super.hitTest(point, with: event)
+    return hit === self && isShader ? nil : hit
+  }
+
   var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+  var shaderLayer: CAMetalLayer? { metalLayer }
 
   /// Declared surface name routed to `exactSurface(<name>)` and `postMessage(..., <name>)`.
   var surfaceName = ""
@@ -88,8 +139,7 @@ class WorldView: UIView, WorldGamepadHost {
   private let audio = WorldAudioController()
   private var lifecycleObservers: LifecycleObservers?
   private var gamepads = WorldGamepadMount()
-  private var gamepadFocus: LifecycleObservers?
-  private var gamepadVisibility: [NSKeyValueObservation] = []
+  private var devices: WorldDevices?
   private var sceneFocused = true
   private var suspended = false
   var acceptsInput: Bool { window != nil && sceneFocused && !suspended }
@@ -158,11 +208,9 @@ class WorldView: UIView, WorldGamepadHost {
   func mountIfNeeded() {
     guard !surfaceName.isEmpty else { return }
     guard handle == nil, failure == nil else { return }
-    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
-    let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
-    let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
     // A drawable already in flight can outlive the bounds it was drawn for.
-    contentMode = .scaleAspectFit
+    contentMode = isShader ? .scaleToFill : .scaleAspectFit
+    updateDrawable()
     let wake = Unmanaged.passRetained(WorldWake(self)).toOpaque()
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
@@ -175,15 +223,15 @@ class WorldView: UIView, WorldGamepadHost {
           dirBytes == nil ? nil : dir.baseAddress,
           dir.count,
           layerPtr,
-          widthPx,
-          heightPx,
-          Float(scale),
+          UInt32(lastDrawableSize.width),
+          UInt32(lastDrawableSize.height),
+          Float(lastScale),
           UInt(bitPattern: wake),
-          { token in
+          { @Sendable token in
             guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
             Unmanaged<WorldWake>.fromOpaque(raw).takeUnretainedValue().source.add(data: 1)
           },
-          { token in
+          { @Sendable token in
             guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
             Unmanaged<WorldWake>.fromOpaque(raw).release()
           }
@@ -247,19 +295,24 @@ class WorldView: UIView, WorldGamepadHost {
   }
 
   func drainWorldOutputs() {
-    if let handle {
-      if gamepads.attachIfReady(self) { syncGamepads() }
-      audio.attachIfReady(worldHandle: handle, active: acceptsInput)
+    guard let handle else { return }
+    var generation: UInt32 = 0
+    let ended = exact_world_status(handle, &generation)
+    if gamepads.attachIfReady(self) || generation != (devices?.generation ?? 0) {
+      if devices == nil { devices = WorldDevices() }
+      devices?.generation = generation
+      syncDevices()
     }
+    audio.attachIfReady(worldHandle: handle, active: acceptsInput)
     drainSurfaceRecord()
     drainAnchors()
     drainHaptics()
-    drainRefusals()
+    drainRefusals(endedBefore: ended)
   }
 
   /// Logs each refusal the world reports; a world that ended is closed, and
   /// its last refusal is the failure the view keeps (reported at most once on terminal end).
-  func drainRefusals() {
+  private func drainRefusals(endedBefore: Bool) {
     guard let handle else { return }
     var reasons: [String] = []
     func collectRefusals() {
@@ -274,7 +327,6 @@ class WorldView: UIView, WorldGamepadHost {
         lastRefusal = reason
       }
     }
-    let endedBefore = exact_world_ended(handle)
     collectRefusals()
     let ended = endedBefore || exact_world_ended(handle)
     if ended {
@@ -283,8 +335,7 @@ class WorldView: UIView, WorldGamepadHost {
       feedback?.stop()
       self.handle = nil
       lifecycleObservers = nil
-      gamepadFocus = nil
-      gamepadVisibility.removeAll()
+      devices = nil
       gamepads = WorldGamepadMount()
       forgetTouches()
       exact_world_close(handle)
@@ -351,11 +402,17 @@ class WorldView: UIView, WorldGamepadHost {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    updateDrawable()
+    if isShader && handle == nil && window != nil {
+      mountIfNeeded()
+    } else {
+      updateDrawable()
+    }
     pushSafeArea()
   }
 
-  private func updateDrawable() {
+  var pictureScale: CGFloat { 1 }
+
+  func updateDrawable() {
     var size = bounds.size
     // UIKit commits the destination bounds before the first frame of a turn.
     if #available(iOS 18.0, *), window != nil, handle != nil,
@@ -373,7 +430,7 @@ class WorldView: UIView, WorldGamepadHost {
       stopTrackingSize?()
       stopTrackingSize = nil
     }
-    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
+    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0) * pictureScale
     let widthPx = max(UInt32((size.width * scale).rounded()), 1)
     let heightPx = max(UInt32((size.height * scale).rounded()), 1)
     let nextSize = CGSize(width: CGFloat(widthPx), height: CGFloat(heightPx))
@@ -398,19 +455,27 @@ class WorldView: UIView, WorldGamepadHost {
       feedback?.stop()
     }
     audio.setActive(acceptsInput)
-    syncGamepads()
+    syncDevices()
   }
 
   private func setFocused(_ next: Bool) {
     guard sceneFocused != next else { return }
     sceneFocused = next
+    if isShader { syncVisibility() }
     if let handle { exact_world_set_focus(handle, next) }
     updateActivity()
+  }
+
+  var shaderVisible: Bool { window != nil && !suspended }
+
+  func syncVisibility() {
+    if let handle { exact_world_set_visible(handle, window != nil) }
   }
 
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if isShader { syncVisibility() }
     if !next && memoryPressure > 0 {
       memoryPressure = 0
       pushPressure(force: true)
@@ -480,20 +545,19 @@ class WorldView: UIView, WorldGamepadHost {
     stopTrackingSize?()
     stopTrackingSize = nil
     feedback?.moved(to: window)
-    gamepadFocus = nil
-    gamepadVisibility.removeAll()
+    devices?.observers = nil
     lifecycleObservers = nil
     if let window {
       mountIfNeeded()
       if let handle {
-        exact_world_set_visible(handle, true)
+        syncVisibility()
         if !sceneFocused { exact_world_set_focus(handle, false) }
         if suspended { exact_world_set_suspended(handle, true) }
       }
       installLifecycleObservers(for: window)
       setNeedsLayout()
-    } else if let handle {
-      exact_world_set_visible(handle, false)
+    } else {
+      syncVisibility()
     }
     updateActivity()
   }
@@ -554,7 +618,8 @@ class WorldView: UIView, WorldGamepadHost {
     }
   }
 
-  private func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
+  @objc dynamic func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval)
+    -> Bool
   {
     guard let handle else { return false }
     var handled = false
@@ -577,28 +642,35 @@ class WorldView: UIView, WorldGamepadHost {
     return handled
   }
 
-  private func syncGamepads() {
-    guard let input = gamepads.input else { return }
-    if gamepadFocus == nil, let window {
-      for view in sequence(first: self as UIView, next: { $0.superview }) {
-        gamepadVisibility.append(
-          view.observe(\.isHidden) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.syncGamepads() }
-          })
-      }
-      let names = [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification]
-      gamepadFocus = LifecycleObservers(
-        names.map { name in
-          NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
-            [weak self] _ in
-            MainActor.assumeIsolated { self?.syncGamepads() }
-          }
-        })
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    refreshParents()
+  }
+
+  private func refreshParents() {
+    guard devices?.observers != nil else { return }
+    devices?.observers = nil
+    syncDevices()
+  }
+
+  private func syncDevices() {
+    guard let devices else { return }
+    let generation = devices.generation
+    if generation == 0 && gamepads.input == nil {
+      devices.observers = nil
+    } else if devices.observers == nil, let window {
+      devices.observers = DeviceObservers(
+        self, window: window, moved: { [weak self] in self?.refreshParents() },
+        changed: { [weak self] in self?.syncDevices() })
     }
     let active =
       acceptsInput && window?.isKeyWindow == true
       && (window?.windowScene?.activationState ?? .foregroundActive) == .foregroundActive
       && !sequence(first: self as UIView, next: { $0.superview }).contains { $0.isHidden }
-    input.setActive(active, running: window != nil && !suspended)
+    gamepads.input?.setActive(active, running: window != nil && !suspended)
+    devices.motion.listen(active ? generation : 0) { [weak self] time in
+      guard let handle = self?.handle else { return }
+      _ = exact_world_shake(handle, generation, time)
+    }
   }
 }

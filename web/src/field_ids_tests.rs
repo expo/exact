@@ -66,6 +66,15 @@ fn publish(source: &str, manifest: Option<&str>) -> (Vec<String>, String) {
 const FIELD: &str = "aria-label=\"Field\" value=value input=set";
 
 #[test]
+fn harmless_form_ids_skip_the_guard_scan() {
+    let view = format!("      input id=(on ? \"email\" : \"phone\") {FIELD} submit=flip");
+    let compiled = contract::compile(&source(&view)).unwrap();
+    let plan = super::Plan::new(&compiled);
+    assert!(super::find(&plan).is_empty());
+    assert!(plan.facts.view.constant_guards.get().is_none());
+}
+
+#[test]
 fn a_submitting_field_keeps_every_id_that_its_form_does_not_use() {
     let view = format!("      input id=\"name\" {FIELD} submit=flip\n      input id=\"children\" {FIELD}\n      Field(id=\"title\", value=value, set=set, save=flip)\n      Field(id=\"email\", value=value, set=set, save=flip)\n      input id=`field-${{name}}` {FIELD} submit=flip");
     let (ids, page) = published(&view, None);
@@ -129,7 +138,7 @@ fn an_id_that_hides_a_property_of_the_form_takes_a_suffix() {
     let (ids, page) = published(&constant, None);
     assert_eq!(ids, ["children@field"]);
     assert!(page.contains(r#"aria-controls="children@field""#));
-    assert!(page.contains("node.id?.replace(/^(ex\\d+-)?(children)@field$/,'$1$2')"));
+    assert!(page.contains("node.id?.replace(/^(children)@field$/,'$1')"));
 
     let asked = format!("      input id=\"disabled\" {FIELD} submit=flip");
     assert_eq!(published(&asked, None).0, ["disabled@field"]);

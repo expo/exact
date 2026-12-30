@@ -45,7 +45,9 @@ impl Renderer {
         #[cfg(not(exact_baked_shaders))]
         {
             let slot = self.slots.iter().find(|slot| slot.shader.text == source)?;
-            let prelude = source.strip_suffix(&slot.registered.shader)?;
+            // Half precision changes the text and keeps every line in its place.
+            let portable = slot.registered.portable();
+            let prelude = portable.text.strip_suffix(&slot.registered.shader)?;
             Some((slot.shader.name, prelude.matches('\n').count()))
         }
         #[cfg(exact_baked_shaders)]
@@ -136,6 +138,18 @@ impl Renderer {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", exact_baked_shaders)))]
+impl crate::producer::Registered {
+    /// The whole shader at full precision.
+    pub(crate) fn portable(&self) -> crate::Shader {
+        let mut shader = crate::Shader::assemble(self.name, &self.shader);
+        if let Some(time) = self.time {
+            (time.shader)(&mut shader.text);
+        }
+        shader
+    }
+}
+
 /// The refusal of keys for a registration made with no selection recorded.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unrecorded(name: &str) -> String {
@@ -194,6 +208,13 @@ pub(crate) fn key_of(
                 let half = selection.half();
                 if keys.0.contains_key(&half) {
                     return keys.key(&half, text).map_err(named);
+                }
+                // The bake keeps only the portable form of a shader that declares
+                // the alias and never uses it.
+                #[cfg(not(exact_baked_shaders))]
+                if keys.0.contains_key(&selection) {
+                    let portable = registered.portable().text;
+                    return keys.key(&selection, &portable).map_err(named);
                 }
             }
             keys.key(&selection, text).map_err(named)

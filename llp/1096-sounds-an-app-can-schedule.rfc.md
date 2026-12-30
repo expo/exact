@@ -14,7 +14,7 @@ rate and channel count. A host decodes each declared file once. Use
 
 ## D2. Scheduling
 
-`playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])` starts one voice.
+`playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])` starts one voice.
 `playSounds(hits)` plays records in list order. Each record has `src`,
 `at`, `gain` and `group` in that order, optionally followed by
 `playbackRate` and then `pan`. Times are milliseconds on the
@@ -129,8 +129,24 @@ the output back from the app that has it: hits that fall due are
 dropped until the interruption ends, the app returns or it plays a new
 sound.
 
-On iOS the first voice activates the category chosen by `audio_session`
-in `app.json`. An `audio` element applies that choice on audible Play,
+On iOS a voice uses the category chosen by `audio_session` in `app.json`
+unless its `playSound` names the literal `session="ambient"`. This voice
+mixes with other apps and follows the silent switch. Other hosts ignore
+the option.
+
+Check an ambient voice when it is due, even if its file is still loading.
+Skip it while another sound, audio or video holds playback. An instrument
+wins a tie. End a chime when the instrument starts, keeping later chimes.
+Preparing the instrument up to 500 ms early must leave an earlier chime
+time to play.
+
+Only the players that selected playback can return it to ambient. A
+change of route or category clears that ownership. To leave exclusive
+playback, stop the idle engine and deactivate the session with
+`notifyOthersOnDeactivation` before activating ambient. A mixing session
+can keep its engine running.
+
+An `audio` element applies the app's choice on audible Play,
 including Play from the system controls. Without the key it leaves the
 session alone. With `playback` it selects the
 [long-form audio route](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app)
@@ -172,7 +188,15 @@ later one. A hit for now is never late.
 The files are read and the library is loaded with the first hit. The
 stream closes 5 s after the last voice.
 
-A changed output device, a lost or refused audio focus, a stream that
+Request exclusive low-latency output for declared sounds. Accept a shared
+stream or retry in shared mode if opening fails. Ask for two bursts before
+starting. Every 250 ms the sound thread checks the underrun count. If it
+increased, ask for one burst more than the current size. Android may
+limit the size. On disconnect the same thread closes the old stream and
+tries once to replace it, keeping the mixer and resetting the speaker
+clock and buffer for the new device.
+
+A failed replacement, a lost or refused audio focus, a stream that
 does not start and the background all have one effect: the stream closes,
 and every voice ends, playing, waiting or looping. The engine hears of it before
 the commands of its next turn. Only a new hit opens the stream again,
@@ -192,6 +216,18 @@ An app whose own `audio` plays in the background asks for the focus
 that lets other sound continue at a lower volume, because its `audio`
 holds the focus too. Android itself lowers the volume when another app
 allows that.
+
+## D10. Tests
+
+`expect sound has|missing "src"` reads a record of the sounds since launch or the last `reload`,
+which a test session keeps without a player. The record takes the operations that a player would
+take, from the same voice table and at the end of each turn, so limits, groups and glides need no
+second rule and a timer's sound gets the time of its timer.
+
+The end of a sound is known when it is scheduled, and a later command moves it. The step refuses
+a path that the app does not declare, because `missing` would always hold for it. A sound beyond
+the limits is dropped as a player drops it. Beside a `sequence` it fails the turn, since the
+sequence would then lose a beat unnoticed.
 
 ## D11. Commit
 
@@ -225,9 +261,11 @@ request with an error status.
 device. It finds three starts within 0.5 ms at rates of 1, 2 and 0.5, and
 measures the pitch and pan of a change, silence after a stop, the drop
 of a late hit, a change of output and the idle stop. Its Mac Catalyst
-build runs the iOS half, with the category of the session, an
-interruption and the background. The iOS simulator stops a short sound
-and a chapter in turn just before each writes the category. Both orders
+build runs the iOS half with exclusive and mixed playback. It checks
+chimes before and during an instrument, during audio and video, across
+players and after a route change, plus interruption and background stops.
+The iOS simulator stops a short sound and a chapter in turn just before
+each writes the category. Both orders
 must leave the long-form route in place. The voice note app plays its
 first take while recording the second and checks the recording category
 and speaker option.

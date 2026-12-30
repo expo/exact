@@ -26,6 +26,8 @@ pub(crate) struct Deferred {
     /// later one asked was recorded at once, and stays.
     pub(crate) known: Option<u64>,
     pub(crate) edits: Edits,
+    /// The environment that the leaves answer in, if a driver tells it.
+    env: Option<EnvRevision>,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
     /// The boxes that the fast path declined in the first layout of a root that has not settled,
@@ -102,7 +104,10 @@ struct Unwritten {
 
 impl Unwritten {
     fn new(resize: &Resize) -> Self {
-        let [mut last, mut about] = [Vec::new(), Vec::new()];
+        let waiting = resize.records().filter(|rec| !rec.is_written());
+        let boxes = waiting.map(|rec| rec.parent.index.max(rec.child.index) as usize + 1);
+        let boxes = boxes.max().unwrap_or(0);
+        let [mut last, mut about] = [alloc::vec![0; boxes], alloc::vec![0; boxes]];
         let mut before = Vec::with_capacity(resize.below.len() + resize.records.len());
         let mut left = 0;
         for list in [&resize.below, &resize.records] {
@@ -112,11 +117,6 @@ impl Unwritten {
                     continue;
                 }
                 let [asker, child] = [rec.parent, rec.child].map(|node| node.index as usize);
-                let boxes = asker.max(child) + 1;
-                if last.len() < boxes {
-                    last.resize(boxes, 0);
-                    about.resize(boxes, 0);
-                }
                 before.push(last[asker]);
                 last[asker] = before.len() as u32;
                 about[child] += 1;
@@ -167,28 +167,56 @@ impl Resize {
     }
 }
 
-/// A set of runs, most of them of one pass, which numbered its own from after `base` on.
-struct Runs {
-    base: u64,
+/// A set of runs, most of them of the pass that numbered `runs`.
+pub(crate) struct Runs {
+    runs: Range<u64>,
+    /// Those in `runs`, one flag each, from the first insertion on: an edit seldom has any.
     new: Vec<bool>,
     /// A box laid out again in the space of its last layout keeps that run's number.
     old: HashSet<u64>,
 }
 
 impl Runs {
-    fn insert(&mut self, run: u64) {
-        if run > self.base {
-            self.new[(run - self.base - 1) as usize] = true;
+    pub(crate) fn of(runs: Range<u64>) -> Self {
+        Self {
+            runs,
+            new: Vec::new(),
+            old: HashSet::new(),
+        }
+    }
+
+    /// The place of the flag of a run in `runs`, and past the end that of any other.
+    fn at(&self, run: u64) -> usize {
+        usize::try_from(run.wrapping_sub(self.runs.start + 1)).unwrap_or(usize::MAX)
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, run: u64) {
+        let at = self.at(run);
+        match self.new.get_mut(at) {
+            Some(new) => *new = true,
+            None => self.insert_apart(run),
+        }
+    }
+
+    /// Inserts the first run of the pass, or one of another.
+    #[inline(never)]
+    fn insert_apart(&mut self, run: u64) {
+        if self.runs.start < run && run <= self.runs.end {
+            // Zeroed memory costs more to ask for than to fill, short as the list is.
+            let runs = self.runs.end - self.runs.start;
+            self.new.resize(runs as usize, false);
+            let at = self.at(run);
+            self.new[at] = true;
         } else {
             self.old.insert(run);
         }
     }
 
-    fn contains(&self, run: u64) -> bool {
-        if run > self.base {
-            self.new[(run - self.base - 1) as usize]
-        } else {
-            self.old.contains(&run)
+    pub(crate) fn contains(&self, run: u64) -> bool {
+        match self.new.get(self.at(run)) {
+            Some(&new) => new,
+            None => self.old.contains(&run),
         }
     }
 }
@@ -300,10 +328,10 @@ impl JobState {
     }
 
     /// Whether the pass that settled `root` laid out each declined box in it, but those that the
-    /// turn hid after its first layout.
+    /// turn hid after its first layout. A box's own text has no record; the box itself has one.
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
         self.deferred.framed.iter().all(|(&node, &declined)| {
-            let mut at = Some(node).filter(|_| node == declined);
+            let mut at = Some(node).filter(|_| node == declined && !node.is_anonymous_text());
             while let Some(shown) = at.filter(|&at| at != root) {
                 at = tree.parent(shown);
                 if tree.style(shown).display == Display::None {
@@ -500,14 +528,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) {
         let state = &mut *self.state;
         state.arena.retain(layout);
-        // Zeroed memory costs more to ask for than to fill, short as the list is.
-        let mut new = Vec::new();
-        new.resize((state.pass_serial - base) as usize, false);
-        let mut runs = Runs {
-            base,
-            new,
-            old: HashSet::new(),
-        };
+        let mut runs = Runs::of(base..state.pass_serial);
         runs.insert(serial);
         let mut last = (0, false);
         // A box's answer is recorded after what it asked.
@@ -603,14 +624,20 @@ impl<T: LayoutTree> Asking<'_, T> {
     /// before the boxes around it: where both asked the same box, the outer one's record holds.
     /// A rollback of the open turn keeps these records, which are of an earlier one.
     pub(crate) fn write_asked_by(&mut self, askers: impl Iterator<Item = NodeKey>) {
+        let unwritten = self.state.deferred.unwritten.as_mut().unwrap();
+        let mut taken = Vec::new();
+        askers.for_each(|asker| unwritten.take(asker, &mut taken));
+        if !taken.is_empty() {
+            self.write_taken(taken);
+        }
+    }
+
+    /// Records the waiting records `taken`, by their places.
+    #[inline(never)]
+    fn write_taken(&mut self, taken: Vec<u32>) {
         let state = &mut *self.state;
         let resize = state.deferred.waiting.last_mut().unwrap();
         let unwritten = state.deferred.unwritten.as_mut().unwrap();
-        let mut taken = Vec::new();
-        askers.for_each(|asker| unwritten.take(asker, &mut taken));
-        if taken.is_empty() {
-            return;
-        }
         unwritten.left -= taken.len();
         let all_written = unwritten.left == 0;
         let earlier = resize.below.len();
@@ -630,9 +657,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         let active = core::mem::replace(&mut state.txn.active, false);
         let before = core::mem::replace(&mut state.txn.run_before, start);
         state.deferred.known = Some(start);
-        self.apply_records(&below, Shared(0, &[], &Default::default()), None);
+        self.apply_records(&below, Shared(0, &[], None), None);
         self.state.deferred.known = Some(end);
-        self.apply_records(&records, Shared(start, &[], &Default::default()), None);
+        self.apply_records(&records, Shared(start, &[], None), None);
         let state = &mut *self.state;
         state.deferred.known = None;
         (state.txn.active, state.txn.run_before) = (active, before);
@@ -672,18 +699,20 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let (runs, base) = (resize.runs.clone(), resize.runs.start);
             self.state.deferred.known = Some(base);
-            self.apply_records(&resize.below, Shared(0, &[], &Default::default()), None);
+            self.apply_records(&resize.below, Shared(0, &[], None), None);
             if core::mem::take(&mut self.state.stands_anew) {
                 self.forget_standing(&resize);
             }
             // Where a box was measured before it was laid out, an edit in it stops only at a box
             // whose record holds what both asked.
             let measured = resize.measured.as_deref();
-            let shared = measured.map(|by| self.shared_runs(&resize.records, runs, None, by));
-            let (shared, joined) = shared.unwrap_or_default();
+            let shared = measured.map(|by| self.shared_runs(&resize.records, runs, None, by, true));
+            let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
+                Shared(base, runs, Some(joined))
+            });
             let before = core::mem::replace(&mut self.state.txn.run_before, base);
             self.state.deferred.known = Some(resize.runs.end);
-            self.apply_records(&resize.records, Shared(base, &shared, &joined), None);
+            self.apply_records(&resize.records, shared, None);
             self.state.deferred.known = None;
             self.state.txn.run_before = before;
             #[cfg(debug_assertions)]
@@ -709,6 +738,12 @@ impl LayoutJob {
             self.state.drop_answers(key.anonymous_text());
             below.extend_from_slice(self.tree.children(key));
         }
+    }
+
+    /// The leaves answer in this environment from now on. A first layout of an earlier one does not
+    /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
+    pub fn set_environment(&mut self, env: EnvRevision) {
+        self.state.deferred.env = Some(env);
     }
 
     /// Lays out again, recording, each root whose accepted layout recorded nothing
@@ -747,7 +782,12 @@ impl LayoutJob {
                 continue;
             }
             self.drop_answers_below(node);
-            let kind = QuestionKind::Layout(self.state.arena.space(space_id));
+            let space = self.state.arena.space(space_id);
+            if self.state.deferred.env.is_some_and(|now| now != space.env) {
+                self.state.deferred.roots.push(node);
+                continue;
+            }
+            let kind = QuestionKind::Layout(space);
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
             self.state.deferred.settling = Some(node);

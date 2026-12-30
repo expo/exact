@@ -1,5 +1,18 @@
 import UIKit
 
+private final class BarSheet: UISheetPresentationController {
+  let window = UIWindow(frame: .zero)
+  let material = UIView()
+  override var presentedView: UIView? { material }
+}
+
+final class BarPageView: UIView {
+  var writes = 0
+  override var overrideUserInterfaceStyle: UIUserInterfaceStyle {
+    didSet { writes += 1 }
+  }
+}
+
 @MainActor var shownInSheet = true
 @MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
   ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0, modal_group: shownInSheet ? 1 : 0)
@@ -328,6 +341,33 @@ extension ChromeBarItemsMain {
       "Back must show the scheme of the page below")
 
     let stack = nav as! BarNavigation
+    let parent = stack.view.superview
+    if #available(iOS 26, *) {
+      let presenter = UIViewController()
+      _ = style([20: .dark])
+      let sheet = BarSheet(presentedViewController: nav, presenting: presenter)
+      sheet.window.overrideUserInterfaceStyle = .light
+      sheet.window.addSubview(sheet.material)
+      sheet.material.addSubview(stack.view)
+      stack.sheet = sheet
+      let content = page.view as! BarPageView
+      let writes = content.writes
+      check(refreshBarScheme(session, entries[1]), "a late sheet missed its repaint")
+      check(
+        sheet.material.overrideUserInterfaceStyle == .dark
+          && sheet.material.traitCollection.userInterfaceStyle == .dark,
+        "a sheet missed the page scheme")
+      check(
+        barTraits(session, 10, nav.navigationBar).userInterfaceStyle == .light,
+        "the plain page below took the sheet scheme")
+      check(content.writes == writes, "a late sheet rewrote the page scheme")
+      check(!refreshBarScheme(session, entries[1]), "an unchanged sheet requested a repaint")
+      _ = style([:])
+      check(
+        sheet.material.overrideUserInterfaceStyle == .unspecified,
+        "a plain page kept the sheet scheme")
+    }
+
     let swipe = BackTransition(from: page, to: below, interactive: true)
     stack.swipe = swipe
     let outer = (stack.view.superview ?? session).traitCollection.userInterfaceStyle
@@ -341,6 +381,15 @@ extension ChromeBarItemsMain {
     check(
       nav.view.overrideUserInterfaceStyle == .unspecified, "a cancelled swipe kept the next scheme")
     stack.swipe = nil
+    if let sheet = stack.sheet {
+      check(
+        sheet.presentedView?.overrideUserInterfaceStyle == .unspecified,
+        "a cancelled swipe kept the next sheet scheme")
+      print("CHROME_SHEET")
+      stack.sheet = nil
+      stack.view.removeFromSuperview()
+      parent?.addSubview(stack.view)
+    }
     snap.schemes = [10: .light, 20: .dark]
     followShownPage(session, nav, below)
 
@@ -654,6 +703,161 @@ extension ChromeBarItemsMain {
       "centered title did not return")
   }
 
+  static func checkTitleGroup(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let kids = snap.kids[21]
+    let module = UIView()
+    item.titleView = module
+    let key = UInt64(SceneTable.chrome.rawValue) << 32 | 20
+    let left = item.leftBarButtonItems
+    let right = item.rightBarButtonItems
+    snap.kids[21] = [22, 64, 23, 24]
+    snap.kids[64] = [61, 66, 63]
+    snap.groups.insert(64)
+    for (id, spec): (UInt32, String) in [
+      (61, "0:12:chevron.left8:Previous"), (63, "0:13:chevron.right4:Next"),
+    ] {
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: 0, flags: 1 << 26)
+      snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(id)] = spec
+    }
+    snap.chromes[20]?.title_weight = 0
+    snap.store.texts[key] = "Today"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    guard let view = item.titleView, view.subviews.count == 3,
+      let prev = view.subviews.first as? UIButton, let next = view.subviews.last as? UIButton,
+      let label = view.subviews[1] as? UILabel
+    else { return check(false, "missing title group") }
+    check(
+      item.leftBarButtonItems == left && item.rightBarButtonItems == right, "title buttons escaped")
+    check(
+      prev.currentImage != nil && next.accessibilityLabel == "Next", "lost title symbol or name")
+    let page = session.controllers[2]!
+    let paper = page.view.backgroundColor
+    if #available(iOS 26, *) {
+      let initialInk = label.textColor
+      page.view.backgroundColor = .black
+      session.refreshBarGround(page, 20)
+      let ink = item.standardAppearance?.titleTextAttributes[.foregroundColor] as? UIColor
+      check(ink != nil && label.textColor == ink, "title group missed bar ink")
+      check(prev.tintColor == ink, "title button missed bar ink")
+      page.view.backgroundColor = paper
+      session.refreshBarGround(page, 20)
+      check(label.textColor == initialInk, "default title retained custom ink")
+    }
+    snap.chromes[20]?.title_weight = 700
+    session.applyNavigationChrome(changed: true, coverage: [])
+    session.updateChromeBarItemTestIdentifier(66, "date")
+    check(label.accessibilityIdentifier == "date", "stale heading identifier")
+    let face = UInt64(SceneTable.chromeitem.rawValue) << 32 | 61
+    let symbol = snap.store.texts[face]
+    snap.store.texts[face] = "4:Prev0:0:"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(prev.currentImage == nil && prev.currentTitle == "Prev", "stale title image")
+    snap.store.texts[face] = symbol
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(
+      prev.currentImage != nil && prev.currentTitle == nil && session.symbolPoints == 22,
+      "wrong title symbol size")
+    snap.hidden = 66
+    projectTitleGroup(session, page, 64, snap)
+    check(!view.subviews.contains(label), "hidden heading projected")
+    snap.hidden = nil
+    projectTitleGroup(session, page, 64, snap)
+    session.entryByNode[20] = snap.entries[1]
+    session.updateChromeBarItemTestIdentifier(61, "yesterday")
+    check(prev.accessibilityIdentifier == "yesterday", "stale title button identifier")
+    check(
+      label.font == item.standardAppearance?.titleTextAttributes[.font] as? UIFont,
+      "title group lost heading weight")
+    if #available(iOS 17, *) {
+      session.traitOverrides.preferredContentSizeCategory = .extraExtraLarge
+      session.updateTraitsIfNeeded()
+      session.refreshChromeTitles(nil)
+      check(
+        label.font == item.standardAppearance?.titleTextAttributes[.font] as? UIFont,
+        "title group missed text size")
+      session.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      session.updateTraitsIfNeeded()
+      session.refreshChromeTitles(nil)
+    }
+    let nav = session.navigation[1]!
+    nav.pushViewController(UIViewController(), animated: false)
+    nav.popViewController(animated: false)
+    check(item.titleView === view && item.title == "Today", "lost title after Back")
+    // A navigation item without a window has no bar to constrain its title.
+    let slot = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 44))
+    slot.addSubview(view)
+    NSLayoutConstraint.activate([
+      view.widthAnchor.constraint(lessThanOrEqualTo: slot.widthAnchor),
+      view.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+      view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+    ])
+    slot.layoutIfNeeded()
+    let width = view.bounds.width
+    snap.store.texts[key] = "Wednesday, May 12"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    slot.layoutIfNeeded()
+    check(view === item.titleView && view.bounds.width > width, "stale title width")
+    for room: CGFloat in [130, 360] {
+      slot.frame.size.width = room
+      slot.layoutIfNeeded()
+      check(
+        prev.bounds.width == 44 && next.bounds.width == 44 && view.bounds.width <= room
+          && view.bounds.height <= 44 && prev.frame.maxX <= label.frame.minX
+          && label.frame.maxX <= next.frame.minX && next.frame.maxX <= room,
+        "overlapping title buttons")
+      if room == 360 {
+        check(label.bounds.width >= label.intrinsicContentSize.width, "date clipped")
+      }
+    }
+    view.removeFromSuperview()
+    session.pressed.removeAll()
+    func tap(_ button: UIButton) {
+      for target in button.allTargets {
+        for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+          _ = (target.base as? NSObject)?.perform(NSSelectorFromString(action), with: button)
+        }
+      }
+    }
+    tap(prev)
+    tap(next)
+    check(session.pressed.map(\.0) == [61, 63], "title press lost")
+    snap.chromeItems[61]?.route = 30
+    tap(prev)
+    check(session.pressed.count == 2, "moved title button fired")
+    snap.chromeItems[61]?.route = 20
+    session.entryByNode[20] = nil
+    tap(prev)
+    check(session.pressed.count == 2, "departed title button fired")
+    session.entryByNode[20] = snap.entries[1]
+    session.pressed.removeAll()
+    session.arrangementOwner = page
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView === module, "title group displaced the arrangement")
+    tap(next)
+    check(session.pressed.isEmpty, "detached title button fired")
+    session.entryByNode[20] = nil
+    session.arrangementOwner = nil
+    let bar = snap.chromes[20]!.bar
+    snap.chromes[20]?.bar = 2
+    syncTitleGroup(session, page, 20)
+    check(item.titleView === module, "hidden bar acquired a group")
+    snap.chromes[20]?.bar = bar
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView?.subviews.count == 3, "title group did not return")
+    snap.chromes[20]?.title_weight = 0
+    snap.kids[21] = kids
+    snap.kids[64] = nil
+    snap.groups.remove(64)
+    snap.chromeItems[61] = nil
+    snap.chromeItems[63] = nil
+    snap.store.texts[key] = "Detail"
+    session.pressed.removeAll()
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView === module, "removed title group lost previous title")
+    item.titleView = nil
+  }
+
   static func checkTitleSegments(
     _ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem
   ) {
@@ -750,6 +954,9 @@ extension ChromeBarItemsMain {
     snap.kids[21] = (kids ?? []) + [64, 60]
     session.applyNavigationChrome(changed: true, coverage: [])
     check(item.titleView is UISegmentedControl, "wordmark displaced segments")
+    let segments = item.titleView
+    projectTitleGroup(session, session.controllers[2]!, 64, snap)
+    check(item.titleView === segments, "title group displaced segments")
     snap.kids[21] = (kids ?? []) + [64]
     for id: UInt32 in 64...66 {
       snap.hidden = id
@@ -770,6 +977,8 @@ extension ChromeBarItemsMain {
       session.traitOverrides.remove(UITraitDisplayScale.self)
       session.updateTraitsIfNeeded()
     }
+    projectTitleGroup(session, session.controllers[2]!, 64, snap)
+    check(item.titleView === mark, "title group displaced wordmark")
     let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 40)).image { _ in }
     session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
     check(
@@ -1106,5 +1315,70 @@ extension ChromeBarItemsMain {
     checkLeadingTitle(session, snap, item)
     checkRename(session, snap, item)
     checkTitleSegments(session, snap, item)
+    checkTitleGroup(session, snap, item)
+  }
+}
+
+extension Snapshot {
+  typealias Choice = (label: String, line: String?, name: String?, value: String, disabled: Bool)
+  func selectOptions(_ id: UInt32) -> [Choice] {
+    children(id).map { (text($0), nil, nil, text($0), false) }
+  }
+
+  func selectIndex(_ id: UInt32, _ options: [Choice]) -> Int? {
+    options.firstIndex { $0.value == text(id) }
+  }
+}
+
+extension SessionView {
+  func deliverSelectValue(_ id: UInt32, _ value: String, completion: (Bool) -> Void) -> Bool {
+    snapshot?.header.revision += 1
+    snapshot?.subtitles[id] = value
+    applyNavigationChrome(changed: false, coverage: [], touched: [id])
+    publishedMenu = projectedBarItems[id]?.menu
+    completion(true)
+    return true
+  }
+}
+
+extension ChromeBarItemsMain {
+  @MainActor static func checkHeaderSelect(
+    _ session: SessionView, _ snap: Snapshot, _ bar: UINavigationItem
+  ) {
+    snap.kinds[23] = .select
+    snap.generations[23] = 8
+    snap.kids[23] = [71, 72]
+    snap.subtitles[71] = "Light"
+    snap.subtitles[72] = "Dark"
+    snap.subtitles[23] = "Light"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    func choices() -> UIMenu? {
+      bar.trailingItemGroups.first?.barButtonItems.first?.menu?.children[1] as? UIMenu
+    }
+    guard let menu = choices(), let dark = menu.children.last as? UIAction else {
+      fatalError("missing select in compact group")
+    }
+    dark.performWithSender(nil, target: nil)
+    let item = session.projectedBarItems[23]!
+    check(item.title == "Dark", "group did not select Dark")
+    check(item.menu === session.publishedMenu, "pick rebuilt the published menu")
+    check(choices()?.title == "Dark", "stale choice in compact group")
+    snap.blockedTargets.insert(23)
+    snap.header.revision += 1
+    session.applyNavigationChrome(changed: false, coverage: [], gates: [23])
+    check(!item.isEnabled && choices() == nil, "inert choice still enabled")
+    snap.blockedTargets.remove(23)
+    for ids: [UInt32] in [[], [71, 72]] {
+      snap.kids[23] = ids
+      snap.header.revision += 1
+      session.applyNavigationChrome(changed: false, coverage: [], ancestors: [23])
+      check(
+        item.isEnabled == !ids.isEmpty && (choices() == nil) == ids.isEmpty, "wrong empty state")
+    }
+    snap.kinds[23] = nil
+    snap.generations[23] = nil
+    snap.kids[23] = nil
+    snap.subtitles = [:]
+    session.applyNavigationChrome(changed: true, coverage: [])
   }
 }

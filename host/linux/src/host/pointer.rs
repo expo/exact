@@ -81,7 +81,8 @@ pub(super) struct Contact {
     down: (f32, f32),
     last: (f32, f32),
     /// The control under the finger as it came down.
-    target: Option<u32>,
+    pub(super) target: Option<u32>,
+    pub(super) canceled: bool,
     /// Once the finger has left the slop: the scroller it moves, and where it last was.
     pan: Option<(Option<u32>, f32)>,
 }
@@ -153,7 +154,10 @@ impl<
             return Ok(());
         }
         #[cfg(feature = "toggles")]
-        if self.kind(node) == Some(exact_scene::Kind::Select) {
+        if matches!(
+            self.kind(node),
+            Some(exact_scene::Kind::Select | exact_scene::Kind::File)
+        ) {
             self.opened = Some(node);
             return Ok(());
         }
@@ -161,7 +165,7 @@ impl<
             let Some(mut binding) = self.menu_binding(node) else {
                 return Ok(());
             };
-            if meta.is_some_and(|m| m.has_press) {
+            if meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
                 self.prevented = false;
                 self.post_press(event)?;
                 // The action can rename the button. It can also replace the button or the menu.
@@ -182,25 +186,19 @@ impl<
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
-        if let Some(path) = meta
-            .filter(|m| !m.has_press)
-            .and_then(|m| m.href.as_deref())
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        {
-            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
-            if self.engine.open(path).is_ok() {
-                self.finish_link(fragment)?;
+        if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
+            if self.engine.bubbles_presses() {
+                self.prevented = false;
+                self.post_press(event)?;
+                if self.prevented || !self.enabled(node) || self.inert(node) {
+                    return Ok(());
+                }
             }
-            return Ok(());
-        }
-        #[cfg(feature = "web-links")]
-        if let Some(address) = meta.filter(|m| !m.has_press).and_then(|m| m.href.clone()) {
-            self.browse(&address);
-            return Ok(());
+            return self.follow_link(node);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
-        if command.is_none() || meta.is_some_and(|m| m.has_press) {
+        if command.is_none() || meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
@@ -221,6 +219,22 @@ impl<
                 "close" | "request-close" => self.close_dialog(&id, action == "request-close")?,
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+        let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
+            return Ok(());
+        };
+        if path.starts_with('/') && !path.starts_with("//") {
+            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
+            if self.engine.open(path).is_ok() {
+                self.finish_link(fragment)?;
+            }
+        } else {
+            #[cfg(feature = "web-links")]
+            self.browse(path);
         }
         Ok(())
     }
@@ -268,6 +282,17 @@ impl<
 
     /// Use the modifiers sampled with the release, before returning to the display loop.
     pub fn pointer_up_with(&mut self, x: f32, y: f32, held: Held) -> Result<(), String> {
+        self.pointer_release((x, y), (x, y), Some(held))
+    }
+
+    /// A scaled display can hit a rounded layout cell while reporting a finer press position.
+    pub fn pointer_release(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Option<Held>,
+    ) -> Result<(), String> {
+        let held = held.unwrap_or_else(|| Held::of(self.modifiers));
         #[cfg(feature = "pointing")]
         if self.release_bar() {
             self.settle()?;
@@ -278,13 +303,13 @@ impl<
             #[cfg(not(feature = "pointer-events"))]
             return self.release_slider(x);
             #[cfg(feature = "pointer-events")]
-            return self.pointer_lift(x, y, held);
+            return self.pointer_lift((x, y), at, held);
         }
         #[cfg(feature = "pointer-events")]
-        self.release_hold(x, y, held)?;
+        self.release_hold(at, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
-                self.activate(node, x, y, held)
+                self.activate(node, (x, y), at, held)
             }
             Some(_) => {
                 if let Some(clicks) = &mut self.clicks {
@@ -366,6 +391,7 @@ impl<
             down: (x, y),
             last: (x, y),
             target,
+            canceled: false,
             pan: None,
         });
     }
@@ -386,6 +412,7 @@ impl<
                     return Ok(());
                 }
                 let target = self.scroll_target(contact.down, -dy).map(|(node, _)| node);
+                contact.target = None;
                 contact.pan = Some((target, y));
             }
             Some((scroller, last)) => {
@@ -406,14 +433,20 @@ impl<
             return Ok(());
         };
         self.contact = None;
-        if contact.pan.is_some() {
+        // A finger may drift within the slop. Check where it came down
+        // in case the page moved under it before the lift.
+        if contact.pan.is_some()
+            || contact.canceled
+            || contact.target.is_some()
+                && self.hit(contact.down.0, contact.down.1) != contact.target
+        {
             return Ok(());
         }
         self.aim(contact.target);
         match contact.target {
             Some(node) => {
                 let (x, y) = contact.last;
-                self.activate(node, x, y, Held::of(self.modifiers))
+                self.activate(node, (x, y), (x, y), Held::of(self.modifiers))
             }
             None => self.settle(),
         }
@@ -439,7 +472,7 @@ impl<
         let frame = self.presented()?;
         let mut controls = frame.controls.iter().enumerate();
         let hit = controls
-            .rfind(|(at, c)| c.covers(x, y) && frame.shows(Target::Control(*at), x, y))
+            .rfind(|(at, _)| frame.control_covers(*at, x, y))
             .map(|(at, c)| (at, c.node));
         #[cfg(feature = "toggles")]
         let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
@@ -450,9 +483,11 @@ impl<
                     label == node || self.inside(label, node) || self.inside(node, label)
                 })
             };
-            let mut labels = frame.labels.iter();
-            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
-            let labelled = label.and_then(|label| {
+            let mut labels = frame.labels.iter().enumerate();
+            let label = labels.rfind(|(at, c)| {
+                c.covers(x, y) && frame.shows(Target::Label(*at), x, y) && near(c.node)
+            });
+            let labelled = label.and_then(|(_, label)| {
                 let mut controls = frame.controls.iter();
                 let at = controls.position(|c| {
                     !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
@@ -464,8 +499,12 @@ impl<
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
             // An element that takes the pointer and lies over the control.
-            let mut over = frame.pointers.iter().filter(|(_, before)| *before > at);
-            !over.any(|(p, _)| p.covers(x, y) && !self.inside(p.node, node))
+            !frame.pointers.iter().enumerate().any(|(i, (p, before))| {
+                *before > at
+                    && p.covers(x, y)
+                    && frame.shows(Target::Pointer(i), x, y)
+                    && !self.inside(p.node, node)
+            })
         });
         hit.map(|(at, _)| frame.controls[at].node)
     }
@@ -521,12 +560,20 @@ impl<
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
-    fn activate(&mut self, node: u32, x: f32, y: f32, held: Held) -> Result<(), String> {
+    fn activate(
+        &mut self,
+        node: u32,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Held,
+    ) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
-        } else if self.enabled(node) && self.pressable(node) {
+        } else if self.enabled(node)
+            && (self.pressable(node) || (self.engine.bubbles_presses() && self.button(node)))
+        {
             let Some(clicks) = &self.clicks else {
                 return self.press(node);
             };
@@ -536,17 +583,16 @@ impl<
                     let parts = frame.controls.iter().enumerate();
                     let mut parts = parts.filter(|(_, c)| c.node == node);
                     let first = parts.next()?;
-                    let covers =
-                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    let covers = |at| frame.control_covers(at, x.floor() as i32, y.floor() as i32);
                     let mut shown = first;
-                    if cfg!(feature = "text-links") && !covers(first.1) {
+                    if cfg!(feature = "text-links") && !covers(first.0) {
                         // A tap can drift just outside the link without becoming a pan.
-                        shown = parts.find(|(_, c)| covers(c)).unwrap_or(first);
+                        shown = parts.find(|(at, _)| covers(*at)).unwrap_or(first);
                     }
                     Some(frame.corner(Target::Control(shown.0), shown.1.rect))
                 })
-                .map(|corner| corner.offset(x, y));
-            let mut release = held.release([x, y], border, clicks.count.max(1));
+                .map(|corner| corner.offset(at.0, at.1));
+            let mut release = held.release([at.0, at.1], border, clicks.count.max(1));
             release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }

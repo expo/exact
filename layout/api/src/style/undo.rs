@@ -5,11 +5,12 @@ use crate::leaf::Unread;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::{
-    fills_column, is_full_height, keeps_item_full, may_read_basis, own_reads_block_basis,
-    reads_block_basis_beside_height,
+    fills_column, in_flow, is_full_height, keeps_item_full, may_read_basis, own_reads_block_basis,
+    readers_of_height, reads_block_basis_beside_height,
 };
 use admission::BitmapEdit;
 use alloc::rc::Rc;
+use row_users::is_row_picture;
 
 /// Why a column as tall as its content was laid out without an item's reading of its height.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -38,9 +39,8 @@ struct HeightReaders {
     counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
-    /// A relative box whose offset is a percentage of that height. Another box's insets are
-    /// among its lengths too, though nothing is moved by them.
-    offset: bool,
+    in_column: bool,
+    sticks: bool,
 }
 
 pub(crate) enum TextFieldUndo {
@@ -107,7 +107,7 @@ impl BoxStyle {
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
-            && self.inset_credit == other.inset_credit
+            && self.positioned_flags == other.positioned_flags
             && self.resolved_deps == other.resolved_deps
     }
 
@@ -168,8 +168,7 @@ fn self_only_style_change(
     prev_size: Option<LayoutSize>,
     calc: &CalcTable,
 ) -> bool {
-    if old_s.leaf_sizing == crate::LeafSizing::Button
-        || old_s.aspect_ratio.is_some()
+    if old_s.aspect_ratio.is_some()
         // A fieldset reads the legend's alignment when placing it.
         || (old_s.part == Some(BoxPart::RenderedLegend)
             && old_s.grid_container.legacy_text_align != new_s.grid_container.legacy_text_align)
@@ -334,7 +333,7 @@ impl SimpleTree {
                 Display::Block | Display::Flex | Display::Grid | Display::GridLanes
             )
             && match old_s.position {
-                Position::Relative => true,
+                Position::Relative | Position::Sticky => true,
                 Position::Absolute => {
                     ps.position != Position::Static
                         && old_s.aspect_ratio.is_none()
@@ -368,7 +367,7 @@ impl SimpleTree {
         new: SubtreeDeps,
         old_h: SubtreeHints,
         new_h: SubtreeHints,
-        on_crossed: &mut impl FnMut(NodeKey),
+        on_crossed: &mut dyn FnMut(NodeKey),
     ) {
         let mask = |d: &SubtreeDeps, h: &SubtreeHints| -> u16 {
             u16::from(d.percentage[0] != 0)
@@ -481,10 +480,8 @@ impl SimpleTree {
             inside,
             counted: inside && !s.size[1].is_nonneg_finite_px() && s.display != Display::Grid,
             grows: column.is_some() && s.flex_grow > 0.,
-            offset: s.position == Position::Relative
-                && [s.inset[0], s.inset[2]]
-                    .iter()
-                    .any(|v| v.reads_basis(&self.calc)),
+            in_column: column.is_some(),
+            sticks: s.position == Position::Sticky,
         }
     }
 
@@ -520,21 +517,29 @@ impl SimpleTree {
 
     /// Tells the boxes above `k`, up to the first with a given height, that a length in its
     /// flow, or in that of a box beside it, began to read their heights. One may have kept a
-    /// layout at its content height, which the length now changes. The counts of
+    /// layout at its content height, which the length now changes. `was` is the style until now, if
+    /// the box had one there. The counts of
     /// [`Self::adjust_crossed_with`] miss this where a hidden box already counts, where a flex
     /// basis stops giving a height, and where a length was excused.
     fn notify_block_reader(
         &self,
         k: NodeKey,
-        before: HeightReaders,
+        (before, was): (HeightReaders, Option<&BoxStyle>),
         crossed: Option<&mut impl FnMut(NodeKey)>,
     ) {
         let Some(on_crossed) = crossed else { return };
+        self.tell_row_users(k, on_crossed);
         let now = self.height_readers(k);
+        // A box in the flow that counted `before` can begin to read by another cause.
+        let has_new_cause = || {
+            let causes = |s| readers_of_height(s, now.in_column, &self.calc);
+            let new = causes(self.style(k));
+            new != 0 && new & !was.filter(|s| in_flow(s)).map_or(0, causes) != 0
+        };
         let began = now.own
             && (!before.own || before.excuse != Excuse::None && now.excuse != before.excuse)
             || now.inside && !before.counted
-            || now.offset && !before.offset
+            || (now.own || now.sticks) && has_new_cause()
             || now.grows && !before.grows && self.may_be_beside_excused(k);
         if !began {
             return;
@@ -583,10 +588,17 @@ impl SimpleTree {
         }
     }
 
-    pub(super) fn detach_parent(&mut self, k: NodeKey, crossed: Option<&mut impl FnMut(NodeKey)>) {
+    pub(super) fn detach_parent(
+        &mut self,
+        k: NodeKey,
+        mut crossed: Option<&mut (dyn FnMut(NodeKey) + '_)>,
+    ) {
         let Some(p) = self.parent(k) else {
             return;
         };
+        if let Some(on_crossed) = crossed.as_deref_mut() {
+            self.tell_row_users(k, on_crossed);
+        }
         let local = crossed.is_some();
         self.detach_at(p, k, None);
         self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
@@ -597,7 +609,7 @@ impl SimpleTree {
             SubtreeDeps::default(),
             self.node(k).hints,
             SubtreeHints::default(),
-            crossed,
+            crossed.map(|crossed| move |above| crossed(above)).as_mut(),
         );
         self.touch_mode(p, local);
         self.set_parent(k, None);
@@ -652,6 +664,7 @@ impl SimpleTree {
         mut crossed: Option<&mut impl FnMut(NodeKey)>,
     ) -> NodeKey {
         let style = computed(style);
+        self.holds_row_pictures |= is_row_picture(&style);
         if let Some(p) = parent {
             self.node(p);
         }
@@ -677,6 +690,7 @@ impl SimpleTree {
             deps,
             hints,
             has_leaf: false,
+            has_old_baselines: Default::default(),
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -710,7 +724,7 @@ impl SimpleTree {
                 hints,
                 crossed.as_deref_mut(),
             );
-            self.notify_block_reader(key, HeightReaders::default(), crossed);
+            self.notify_block_reader(key, Default::default(), crossed);
             self.touch_mode(p, local);
         }
         self.bump_natural_gen();
@@ -776,6 +790,10 @@ impl SimpleTree {
         } else {
             Default::default()
         };
+        if let Some(on_crossed) = crossed.as_deref_mut() {
+            self.tell_row_users(k, on_crossed);
+        }
+        self.holds_row_pictures |= is_row_picture(&style);
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let left = excuses(&style);
@@ -820,7 +838,7 @@ impl SimpleTree {
         };
         node.apply_refusal(refusal);
         node.anonymous = core::cell::OnceCell::new();
-        node.style = style;
+        let was = core::mem::replace(&mut node.style, style);
         node.style_epoch = turn;
         let new_visible = self.unsupported_boxes(k);
         let new_keywords = self.node(k).keyword_uses();
@@ -833,9 +851,9 @@ impl SimpleTree {
         }
         self.adjust_maybe_crossed(Some(k), old, new, old_h, new_h, crossed.as_deref_mut());
         let before = if kept || turned || basis_height && !self.has_basis_height(k) {
-            HeightReaders::default()
+            Default::default()
         } else {
-            readers
+            (readers, Some(&*was))
         };
         self.notify_block_reader(k, before, crossed.as_deref_mut());
         if reads_otherwise {
@@ -982,7 +1000,7 @@ impl SimpleTree {
             return;
         }
         let given_heights = self.given_heights(k);
-        self.detach_parent(k, crossed.as_deref_mut());
+        self.detach_parent(k, crossed.as_deref_mut().map(|crossed| crossed as _));
         self.set_parent(k, Some(p));
         self.insert_at(p, index, k, None);
         self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
@@ -995,7 +1013,7 @@ impl SimpleTree {
             self.node(k).hints,
             crossed.as_deref_mut(),
         );
-        self.notify_block_reader(k, HeightReaders::default(), crossed.as_deref_mut());
+        self.notify_block_reader(k, Default::default(), crossed.as_deref_mut());
         self.asked_otherwise(given_heights, crossed);
         self.touch_mode(p, local);
         self.bump_natural_gen();
@@ -1185,7 +1203,7 @@ impl SimpleTree {
         text_style: &TextStyle,
         calc: &CalcTable,
         box_deps: &SubtreeDeps,
-    ) -> u8 {
+    ) -> u32 {
         let own_inline_bases = box_deps.percentage[0] + box_deps.calc[0];
         let summarized = matches!(s.display, Display::Block | Display::Flex | Display::Grid)
             && s.position != Position::Sticky
@@ -1219,14 +1237,18 @@ impl SimpleTree {
             && !s.uses_stretch(1)
             && box_deps.percentage[1] == 0
             && box_deps.calc[1] == 0;
-        (u8::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
-            | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
-            | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
-            | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
-            | (u8::from(matches!(s.display, Display::Flex | Display::InlineFlex))
+        let flags = (u32::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
+            | (u32::from(fixed_px_inline) * SubtreeHints::NODE_PX_INLINE)
+            | (u32::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
+            | (u32::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
+            | (u32::from(matches!(s.display, Display::Flex | Display::InlineFlex))
                 * SubtreeHints::NODE_NO_OWN_BLOCK_OFFER)
-            | (u8::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
-            | s.cold_flex_flags()
+            | (u32::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
+            | s.cold_flex_flags();
+        if s.max_size[0].is_nonneg_finite_px() {
+            return flags | s.held_width(calc, flags).map_or(0, SubtreeHints::hold);
+        }
+        flags
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.

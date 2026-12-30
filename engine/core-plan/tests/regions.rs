@@ -4,6 +4,8 @@ use exact_plan::{ActionsId, Plan};
 const EACH: &str = include_str!("fixtures/each.contract");
 const WHEN: &str = include_str!("fixtures/when.contract");
 
+#[path = "regions/computed_heights.rs"]
+mod computed_heights;
 #[path = "regions/keyed_width.rs"]
 mod keyed_width;
 
@@ -157,9 +159,10 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
       for i in range(3) key=i:
         view height=24:
           view height=12
+          view height=12
 "#,
     );
-    // Move the inner view in the wire plan. The compiler rejects both source forms.
+    // Move children in the wire plan. The compiler rejects both source forms.
     let port = window.regions.iter().next().unwrap().parent;
     window.nodes.to_mut().last_mut().unwrap().parent = None;
     assert!(admit(&window)
@@ -173,6 +176,13 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
         .unwrap()
         .missing
         .contains_key("list.window-content"));
+    // The sibling still decides the error if two roots precede it.
+    let nodes = window.nodes.to_mut();
+    let second = nodes.len() - 2;
+    nodes[second].parent = None;
+    let missing = admit(&window).unwrap().missing;
+    assert!(missing.contains_key("list.window-content"));
+    assert!(!missing.contains_key("list.row-root"));
 }
 
 #[test]
@@ -286,6 +296,68 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
+fn each_host_windows_the_strips_that_it_presents() {
+    let source = r#"component App:
+  state moved = ""
+  action drop(item: string, before: string?):
+    moved = item
+  view:
+    column:
+      list id="clips" virtualized=true height=72 display="flex" reorderdrop=drop:
+        for clip in ["A", "B"] key=clip:
+          box width=90 height=72 reorderFor="clips" touch-action="none"
+      list virtualized=true height=72 display="flex" estimated-item-width=90:
+        for i in range(2000) key=i:
+          text `${i}` width=90
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (host, column, expected) in [
+        // GTK windows the strip without a drop handler.
+        (Host::Gtk, Column::Web, Some(1)),
+        (Host::Portable, Column::Web, Some(2)),
+    ] {
+        let gaps = exact_core_link::DYNAMIC
+            .in_column(column)
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+        assert!(!gaps.contains_key("list.window-policy"));
+    }
+    for (source, expected) in [
+        (source.to_owned(), None),
+        (
+            source.replace("column:", r#"column direction="rtl":"#),
+            Some(1),
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
+            let gaps = exact_core_link::DYNAMIC
+                .in_column(column)
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+            if expected.is_none() {
+                assert!(!gaps.contains_key("list.window-policy"));
+            }
+        }
+    }
+    let strip = |view: &str| {
+        let source = format!("component App:\n  view:\n    column{view}:\n      list virtualized=true height=72 display=\"flex\" gap=8 estimated-item-width=90:\n        for i in range(2000) key=i:\n          text `${{i}}` width=90\n");
+        let admission = exact_core_link::DYNAMIC.in_column(Column::Web).admit_on(
+            Host::Gtk,
+            &contract::compile(&source).unwrap(),
+            |_, _| {},
+        );
+        admission.unwrap().missing
+    };
+    assert!(!strip("").contains_key("list.window-axis"));
+    assert!(strip(" direction=\"rtl\"").contains_key("list.window-axis"));
+}
+
+#[test]
 fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     use exact_plan::{BindingKind, BindingsRow};
     use exact_schema::PropId;
@@ -309,7 +381,12 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&contract::compile(&horizontal).unwrap())
         .unwrap()
         .missing;
-    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    let refusals = (!places).then_some(1);
+    assert_eq!(gaps.get("list.window-axis").copied(), refusals, "{gaps:?}");
     assert!(!gaps.contains_key("list.window-policy"));
     let refused = |plan: &Plan| {
         let missing = admit(&Plan::decode(&plan.encode()).unwrap())
@@ -318,10 +395,6 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
-    let places = matches!(
-        Host::CURRENT,
-        Host::UIKit | Host::AppKit | Host::AndroidHybrid
-    );
     assert_eq!(exact_core_link::emit(&end).is_ok(), places);
     assert_eq!(
         exact_core_link::emit_module_development(&end, false, false).is_ok(),

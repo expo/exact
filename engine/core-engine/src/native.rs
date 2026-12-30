@@ -18,9 +18,6 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(exact_field_decorations)]
-pub(super) mod decorations;
-
 #[cfg(exact_invokers)]
 mod details;
 mod navigation;
@@ -161,6 +158,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
+        self.view.forget_frames();
         self.view.covered.clear();
     }
 
@@ -191,7 +189,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         popover_default_closedby(props.get(PropId::Popover as u16))
     }
 
-    /// The area of a popover with a `position-anchor`, as [`anchors::area`] writes it.
+    /// The area of a popover with a `position-area` or a `position-anchor`, as [`anchors::area`]
+    /// writes it.
     #[cfg(all(exact_android_canvas, exact_popover_anchor))]
     pub fn popover_area(&self, popover: u32) -> Option<u32> {
         use exact_core_plan::{node_bindings, BindingKey as _};
@@ -199,17 +198,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (core, reader) = (session.core(), session.reader());
         let slot = self.view.numbers.resolve(&reader, popover)?;
         let columns = reader.get(slot)?.properties.carried()?;
-        columns.get(PropId::PositionAnchor as u16)?;
         let (_, site) = self.view.sites.site(core, slot)?;
         let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
         let area = node_bindings(&self.plan, &declaration)
             .find(|b| b.is_style(exact_schema::StyleId::PositionArea));
         let area = area.and_then(|b| b.direct_text(&self.plan));
+        let area = area.filter(|&words| words != "none");
+        if area.is_none() {
+            columns.get(PropId::PositionAnchor as u16)?;
+        }
         let root = core::iter::successors(Some(slot), |&s| core.layout_output(s)?.parent).last()?;
         let rtl = core
             .computed_style(root)
             .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
-        let area = area.filter(|&words| words != "none");
         Some(anchors::area(
             area.unwrap_or("block-end span-inline-end"),
             rtl,
@@ -963,9 +964,10 @@ fn record_gesture(
         spec
     };
     let mut mask = 0u32;
-    if cfg!(exact_mac_swipes) {
-        let (swipe, pan) = exact_core_plan::presentation::drag_clauses(&spec);
-        if !swipe && !pan {
+    if cfg!(exact_host_appkit) {
+        use exact_core_plan::presentation::{appkit_clauses, pinch_threshold};
+        let mouse = cfg!(exact_mac_swipes) && appkit_clauses(&spec) != (false, false, false);
+        if !mouse && !(cfg!(exact_pinch) && pinch_threshold(&spec).is_some()) {
             return;
         }
     }

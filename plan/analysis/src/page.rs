@@ -2,8 +2,9 @@
 pub use exact_plan::page::*;
 use exact_plan::{bytecode::Instruction, Opcode, Plan, StrId};
 
-/// Whether `ops[at]` is a `share`, for a mutation or not, a `showFile` or a sound command that never runs on `host`: an
-/// `if` around it tests an `exactPage()` field that has one value there.
+/// Whether `ops[at]` is a `share`, for a mutation or not, a `requestPermission` for a mutation, a
+/// `showFile` or a sound command that never runs on `host`: an `if` around it tests an
+/// `exactPage()` field that has one value there.
 pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) -> bool {
     skips_with_file_sharing(plan, ops, at, host, host == "web")
 }
@@ -16,19 +17,30 @@ pub fn skips_with_file_sharing(
     host: &str,
     files: bool,
 ) -> bool {
-    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let op = &ops[at];
     let skipped = match op.op {
         Opcode::Command => {
             let name = plan.str(StrId(op.args[0] as u32));
             matches!(name, "share" | "showFile") || exact_plan::SOUND_COMMANDS.contains(&name)
         }
-        Opcode::Send => plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND,
+        Opcode::Send => {
+            let name = plan.str(StrId(op.args[1] as u32));
+            matches!(name, exact_plan::SHARE_SEND | exact_plan::PERMISSION_SEND)
+        }
         _ => false,
     };
-    if !skipped {
-        return false;
-    }
+    skipped && excluded_by_page(plan, ops, at, host, files)
+}
+
+/// Whether a test of a known page field excludes this instruction on the target.
+pub fn excluded_by_page(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    host: &str,
+    files: bool,
+) -> bool {
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let field = |page: &Instruction, field: &Instruction| {
         let row = (page.op == LoadResource && field.op == Field)
             .then(|| &plan.resources[page.args[0] as usize])

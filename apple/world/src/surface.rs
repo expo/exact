@@ -5,7 +5,7 @@ use exact_game_mount::Posted;
 pub use exact_game_os_text::Face;
 use exact_game_surface::HostEvent;
 pub use exact_gpu_surface::Surface;
-use exact_gpu_surface::{Glyphs, Input, Key, Phase, Pointer, Rows};
+use exact_gpu_surface::{Glyphs, Input, Key, Modifiers, Phase, Pointer, Rows};
 
 /// The places of the queue that moves leave free, for the presses and keys that must end.
 const KEPT: usize = 16;
@@ -38,10 +38,7 @@ impl HostEvent for AppleDeviceEvent {
     fn input(&self) -> Option<Input<'_>> {
         match self {
             Self::Surface(pointer) => Some(Input::Pointer(*pointer)),
-            Self::Action { name, down } => Some(Input::Key(Key {
-                code: name,
-                down: *down,
-            })),
+            Self::Action { name, down } => Some(Input::Key(Key::new(name, *down))),
             _ => None,
         }
     }
@@ -68,6 +65,13 @@ fn glyphs(_fonts: &'static [Face]) -> Box<dyn Glyphs> {
 }
 
 impl WorldSession {
+    /// Reads the texture after applying the arguments already posted to this surface.
+    #[cfg(feature = "capture")]
+    pub fn capture(&self, receive: exact_gpu_surface::Capture) {
+        self.link.capture(receive);
+        self.draw.request_draw();
+    }
+
     /// Passes the arguments that the `canvas` has now, as [`exact_gpu_surface::Args::read`]
     /// takes them. The surface hears them once, before its next draw, if one differs.
     pub fn set_args(&self, args: &[u8]) {
@@ -88,6 +92,71 @@ impl WorldSession {
         let room = pointer.phase != Phase::Move || handle.room() > KEPT;
         room && handle.input(Posted::Device { at, event }).is_ok()
     }
+    #[cfg(feature = "editor")]
+    pub(crate) fn edit(&self, edit: exact_gpu_surface::Edit) -> bool {
+        let accepted = self.link.edit(edit);
+        if accepted {
+            self.draw.request_draw();
+        }
+        accepted
+    }
+
+    /// Queue a layout key beside the gestures, reserving room for its release.
+    pub(crate) fn surface_key(
+        &self,
+        code: &str,
+        down: bool,
+        mut modifiers: Modifiers,
+        text: &str,
+        plain: &str,
+    ) -> bool {
+        // Apple encodes function keys as private-use characters.
+        let special = |s: &str| {
+            s.chars()
+                .any(|c| c.is_control() || ('\u{f700}'..='\u{f747}').contains(&c))
+        };
+        let key = match code {
+            "ShiftLeft" | "ShiftRight" => "Shift",
+            "AltLeft" | "AltRight" => "Alt",
+            "ControlLeft" | "ControlRight" => "Control",
+            "MetaLeft" | "MetaRight" => "Meta",
+            "NumpadEnter" => "Enter",
+            "NumLock" => "Clear",
+            "Enter" | "Escape" | "Backspace" | "Tab" | "Delete" | "CapsLock" | "Home" | "End"
+            | "PageUp" | "PageDown" | "Insert" | "ContextMenu" => code,
+            _ if code.starts_with("Arrow")
+                || code.starts_with('F') && code[1..].parse::<u8>().is_ok() =>
+            {
+                code
+            }
+            // Control can turn a letter into a control byte. Command can change layouts.
+            _ if modifiers.control || modifiers.meta => {
+                if plain.is_empty() || special(plain) {
+                    "Unidentified"
+                } else {
+                    plain
+                }
+            }
+            _ if special(text) => "Unidentified",
+            _ if text.is_empty() => "Dead",
+            _ => {
+                if modifiers.alt && !plain.is_empty() && text != plain {
+                    modifiers.alt = false;
+                }
+                text
+            }
+        };
+        let accepted = self.link.key(Key {
+            key,
+            modifiers,
+            ..Key::new(code, down)
+        });
+        if accepted {
+            self.draw.request_draw();
+        }
+        accepted
+    }
+
     /// Adds a hover, a wheel or a pinch step to those that the next frame takes.
     pub fn gesture(&self, step: Input<'_>) {
         self.link.step(step);

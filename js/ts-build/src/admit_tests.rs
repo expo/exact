@@ -163,7 +163,7 @@ fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
         &inputs,
         Default::default(),
         &Default::default(),
-        true,
+        super::Publication::Stateless,
     )
     .unwrap();
     assert_eq!(output, src);
@@ -196,7 +196,14 @@ fn stateless_keeps_app_and_unmapped_refusals() {
             .unwrap()
             .message
         };
-        assert_eq!(check(true), check(false));
+        assert_eq!(
+            check(super::Publication::Stateless),
+            check(super::Publication::Shared)
+        );
+        assert_eq!(
+            check(super::Publication::Actor),
+            check(super::Publication::Shared)
+        );
     }
 }
 
@@ -235,7 +242,7 @@ fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
 }
 
 #[test]
-fn only_stateless_allows_constructor_reads_and_data_properties() {
+fn confined_packages_can_read_constructors_and_define_data_properties() {
     use super::{Bundle, ModuleOrigin::*};
     for src in [
         "obj.constructor",

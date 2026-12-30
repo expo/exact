@@ -5,7 +5,10 @@ edition = "2024"
 license = "MIT"
 
 [features]
+capture = []
+test-files = []
 edits = []
+text-cursor = []
 
 [dependencies]
 exact-gpu-device = { path = "../device" }

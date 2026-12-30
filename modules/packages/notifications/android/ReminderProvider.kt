@@ -52,7 +52,7 @@ internal fun note(context: Context, channel: String, tag: String, title: CharSeq
         .setAutoCancel(true)
 
 /** A tap opens the running app or starts it. A path arrives as a link does. */
-private fun tap(context: Context, tag: String, path: String?): PendingIntent {
+internal fun tap(context: Context, tag: String, path: String?): PendingIntent {
     // The launcher entry can be an alias that a later choice of icon disables.
     val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -64,7 +64,8 @@ private fun tap(context: Context, tag: String, path: String?): PendingIntent {
     return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
-/** The declaration's `NotificationSettings`. */
+internal class NotificationStatus(val available: Boolean, val state: String)
+
 internal class NotificationSettings(val authorizationStatus: String, val alertSetting: String, val badgeSetting: String)
 
 /** What a reminder shows, and where. */
@@ -181,6 +182,7 @@ internal class ReminderProvider(
             val answered = runCatching { context.requestPermission(POST_NOTIFICATIONS) }.isSuccess
             if (answered) asked(checkNotNull(context.androidContext)).edit().putString(ASKED, "yes").apply()
             release(answered)
+            if (!answered) throw ExactPermissionDenied("Request notification permission again from a foreground press")
         }
     }
 
@@ -197,6 +199,22 @@ internal class ReminderProvider(
             alertSetting = if (shows) "enabled" else "disabled",
             badgeSetting = "notSupported",
         )
+    }
+
+    suspend fun notificationStatus(context: ExactModuleContext): NotificationStatus {
+        val state = when (notificationSettings(context).authorizationStatus) {
+            "authorized" -> "granted"
+            "undetermined" -> "prompt"
+            else -> "denied"
+        }
+        return NotificationStatus(true, state)
+    }
+
+    suspend fun requestNotificationPermission(context: ExactModuleContext): NotificationStatus {
+        val before = notificationStatus(context)
+        if (before.state != "prompt") return before
+        permit(context, true)
+        return notificationStatus(context)
     }
 
     private fun asked(context: Context) = context.getSharedPreferences("exact.notifications", Context.MODE_PRIVATE)

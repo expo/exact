@@ -59,6 +59,11 @@ fn main() {
 
     indexed_plans::write(&output);
     clip_choice(&output);
+    every_product(&output, "saved-word");
+    every_product(&output, "saved-display");
+    every_product(&output, "saved-text");
+    every_product(&output, "cleared-style");
+    cleared_level(&output);
     any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
@@ -72,6 +77,7 @@ fn main() {
         ("box-math", "fixtures", "box-math"),
         ("row-math", "fixtures", "row-math"),
         ("live-font", "fixtures", "live-font"),
+        ("translate-math", "fixtures", "translate-math"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
         ("optional-footer", "fixtures", "optional-footer"),
@@ -95,6 +101,12 @@ fn main() {
         let links = match (name, native) {
             ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
+            // AppKit groups link a reader for each paragraph. UIKit groups select labels.
+            ("selection-group" | "selection-transition", _)
+                if env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some() =>
+            {
+                emit_appkit(&plan, false, false, true, false)
+            }
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),
@@ -165,22 +177,38 @@ fn main() {
     }
 }
 
-/// An app that toggles its clips and hidden texts, and the two apps that write each state.
-fn clip_choice(output: &Path) {
-    let path = "fixtures/clip-choice.contract";
+/// Write the plan of a fixture and its links for each kind of product. Return its source.
+fn every_product(output: &Path, fixture: &str) -> String {
+    let path = format!("fixtures/{fixture}.contract");
     println!("cargo:rerun-if-changed={path}");
     let source = fs::read_to_string(path).unwrap();
     let plan = contract::compile(&source).unwrap();
-    fs::write(output.join("clip-choice.plan"), plan.encode()).unwrap();
+    fs::write(output.join(format!("{fixture}.plan")), plan.encode()).unwrap();
     for (name, links) in [
         ("generic", emit(&plan)),
         ("android", exact_core_link::emit_android(&plan)),
         ("ios", emit_uikit(&plan, false, false, true, false)),
         ("mac", emit_appkit(&plan, false, false, true, false)),
     ] {
-        let links = links.unwrap_or_else(|e| panic!("{name}: {e}"));
-        fs::write(output.join(format!("clip-choice.{name}.rs")), links).unwrap();
+        let links = links.unwrap_or_else(|e| panic!("{fixture} {name}: {e}"));
+        fs::write(output.join(format!("{fixture}.{name}.rs")), links).unwrap();
     }
+    source
+}
+
+/// Android and the web have no symbol levels.
+fn cleared_level(output: &Path) {
+    let path = "fixtures/cleared-level.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let plan = contract::compile(&fs::read_to_string(path).unwrap()).unwrap();
+    fs::write(output.join("cleared-level.plan"), plan.encode()).unwrap();
+    let links = emit_uikit(&plan, true, true, true, true).unwrap();
+    fs::write(output.join("cleared-level.ios.rs"), links).unwrap();
+}
+
+/// An app that toggles its clips and hidden texts, and the two apps that write each state.
+fn clip_choice(output: &Path) {
+    let source = every_product(output, "clip-choice");
     for (state, arm) in [("on", 0), ("off", 1)] {
         let fixed = source.lines().map(|line| {
             let Some((before, choice)) = line.rsplit_once(" ? ") else {

@@ -13,9 +13,11 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_materials;
 mod links_menus;
 mod links_optional;
 mod links_router;
+mod links_toolbar;
 mod links_window;
 mod menu_titles;
 mod native_views;
@@ -51,6 +53,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     keep_running: false,
     compact_toolbar: false,
     hidden_title: false,
+    traffic_lights: true,
     background: None,
 };
 
@@ -68,6 +71,8 @@ pub struct WindowConfig {
     pub compact_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
+    #[serde(default = "enabled")]
+    pub traffic_lights: bool,
     /// Opaque sRGB colors for light and dark appearances, in that order.
     #[serde(default)]
     pub background: Option<[u32; 2]>,
@@ -125,6 +130,7 @@ impl WindowConfig {
 pub struct TransportSecurity {
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
 }
 
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
@@ -136,7 +142,7 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
-    /// The manifest's language, and the development region of the bundle.
+    /// The manifest's language, used as the development region when the bundle lists no languages.
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
@@ -153,8 +159,11 @@ pub struct MacosAppConfig {
     pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
+    /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
+    pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
-    #[serde(default = "default_worker_engine")]
+    #[serde(default = "enabled")]
     pub worker_engine: bool,
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
@@ -171,6 +180,9 @@ pub struct MacosAppConfig {
     /// Link every expression for signed updates. The build sets it, not `app.json` alone.
     #[serde(skip)]
     pub any_expression: bool,
+    /// The world of a `canvas` that names none.
+    #[serde(skip)]
+    pub default_world: Option<String>,
     #[serde(default)]
     pub transport_security: TransportSecurity,
     /// Literal keys from `host.macos.infoPlist`.
@@ -207,7 +219,7 @@ fn launches_documents(manifest: &serde_json::Value) -> bool {
     false
 }
 
-fn default_worker_engine() -> bool {
+fn enabled() -> bool {
     true
 }
 
@@ -223,6 +235,10 @@ fn sanitized_name(raw: &str, extra: char, fallback: &str) -> String {
 }
 
 impl MacosAppConfig {
+    fn uses_uniform(value: &serde_json::Value) -> bool {
+        value["renderer"] == "uniform"
+    }
+
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
@@ -230,6 +246,15 @@ impl MacosAppConfig {
     }
 
     fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::load_manifest(app_dir, map)?;
+        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        Ok(config)
+    }
+
+    fn load_manifest(
         app_dir: &Path,
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
@@ -285,7 +310,10 @@ impl MacosAppConfig {
         let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
-        config.uniform = value["renderer"] == "uniform";
+        config.uniform = Self::uses_uniform(value);
+        // The build refuses an invalid `worlds`.
+        let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
+        config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -341,6 +369,7 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/trafficLights", &mut config.window.traffic_lights),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -443,8 +472,10 @@ impl MacosAppConfig {
             store: false,
             mcp_relay: false,
             rust_package: None,
+            app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
+            default_world: None,
             transport_security: TransportSecurity::default(),
             info_keys: BTreeMap::new(),
             launch: Vec::new(),
@@ -452,7 +483,7 @@ impl MacosAppConfig {
             workspace: None,
             documents: Vec::new(),
             viewers: BTreeMap::new(),
-            worker_engine: default_worker_engine(),
+            worker_engine: enabled(),
             uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,
@@ -475,7 +506,7 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
-    fn deployment_target(&self) -> Result<[u32; 3], String> {
+    pub(crate) fn deployment_target(&self) -> Result<[u32; 3], String> {
         let mut version = [0; 3];
         for (i, part) in self.minimum_os.split('.').enumerate() {
             reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");
@@ -539,6 +570,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
+    pub provisioning_profile: Option<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

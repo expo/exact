@@ -1,0 +1,17 @@
+[package]
+name = "exact-library-fixtures"
+description = "One small app library in Rust and in C, for the tests of the carrier (LLP 1279)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+exact-app = { path = "../sdk" }
+
+[build-dependencies]
+cc = "1"

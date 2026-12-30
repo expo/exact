@@ -127,10 +127,16 @@ Run the [check for each installed build](#check-expressions-and-style-values-for
 before you publish an iOS update. It names what the binary lacks. An iOS
 app also refuses an update with a missing kind when it next starts, keeps
 the release that it ran before, and names the kind in its log, for example
-`node.TextInput` for a first `input`. A Mac app writes the same reason to
-standard error, and returns to its last good release after two failed
-launches.
-Neither notices a changed value that the build writes into the app.
+`node.TextInput` for a first `input`.
+
+For a Mac update, run [`exact push macos --check`](#sign-a-mac-update) against
+the shipped app. It names the features and kinds that the app lacks, and says
+if the update needs expression code that the app lacks. The installed app also
+refuses such an update and keeps its current release.
+
+The Mac check can miss a style value that the app does not read. If the app
+cannot open an update that it accepted, it returns to its last good release
+after two failed launches.
 
 The binary grows by the part of the evaluator that the app does not use
 itself. Hello grows most, because its own release cannot even change its
@@ -300,10 +306,23 @@ If the check names a missing feature such as `host.macos.v1.tooltips`,
 remove the change or ship a new executable. A refusal at this step leaves
 the sequence and the published update alone.
 
-The list covers the host selection and the engine's native tables. The
-installed app still checks other engine tables, such as expressions and
-properties, when it opens the plan, and returns to the last good release after
-two failed launches. An app with its own `font-family` lists names the digest
+The list includes the host selection, the engine's native tables and the kinds
+of element, attribute, event, command and declaration that the app uses. It
+also covers expressions:
+
+- An app that [allows new expressions](#let-updates-use-new-expressions) lists
+  every operator and function that it can run. An update built by `exact push`
+  with the same setting lists only those that it uses.
+- Any other app lists a digest of each distinct expression. With more than 128,
+  it lists one digest of the whole set, so an update cannot add, change or
+  remove an expression.
+
+The check and the installed app refuse an update that lists a feature, kind or
+expression that the shipped app's list lacks. The list does not name style
+values. If the installed app cannot open an update that it accepted, it returns
+to the last good release after two failed launches.
+
+An app with its own `font-family` lists names the digest
 of its font table, so it refuses an update with another one. The list also
 names the digests of the [route settings and canvas
 worlds](#values-that-an-update-cannot-change). A Mac app whose build recorded
@@ -522,7 +541,7 @@ On iOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`
 through `exactDelivery()`.
 
-On Android and Linux, `refusedReason` and `refusedSeq` tell the app
+On iOS, macOS, Android and Linux, `refusedReason` and `refusedSeq` tell the app
 [why the device refused an update](../../modules/BUILTINS.md#read-the-apps-release).
 
 Linux also supplies the version and build number. In live mode, a Linux

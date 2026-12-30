@@ -124,6 +124,26 @@ fn notes_terminal_compiles_decodes_and_navigates_in_vt100() {
 }
 
 #[test]
+fn another_page_gives_its_first_field_the_focus() {
+    let compiled = contract::compile_path_terminal(&notes_dir().join("terminal.contract"))
+        .unwrap_or_else(|errs| panic!("compile terminal.contract failed: {errs:?}"));
+    let plan = Plan::decode_terminal(&compiled.encode()).unwrap();
+    let mut host = Host::boot(plan, "/", (), notes_fixtures(), Mode::Fullscreen, 80, 24).unwrap();
+    let mut vt = Vt::new(&host);
+    vt.render(&mut host);
+    let row = host.focused();
+    assert_eq!(row, host.find_by_test_id("row-1"));
+    for key in [Key::Named("Enter"), Key::Char('!')] {
+        host.handle_key(key).unwrap();
+        vt.render(&mut host);
+    }
+    assert!(vt.text(false).contains("Groceries!"), "{}", vt.text(false));
+    host.handle_key(Key::Named("Escape")).unwrap();
+    vt.render(&mut host);
+    assert_eq!(host.focused(), row);
+}
+
+#[test]
 fn a_note_that_fails_to_load_does_not_offer_the_last_notes_title() {
     let compiled = contract::compile_path_terminal(&notes_dir().join("terminal.contract"))
         .unwrap_or_else(|errs| panic!("compile terminal.contract failed: {errs:?}"));

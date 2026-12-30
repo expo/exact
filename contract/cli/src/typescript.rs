@@ -780,3 +780,28 @@ pub(crate) fn key(name: &str) -> String {
         serde_json::to_string(name).expect("a string is JSON")
     }
 }
+
+impl crate::Manifest {
+    /// A source used for a send or a page must always return one result.
+    pub fn declare_actor_reads(&self, plan: &Plan, text: &mut String) {
+        let keys: Vec<_> = self
+            .data_actor()
+            .into_iter()
+            .filter(|name| {
+                !plan
+                    .resources
+                    .iter()
+                    .any(|row| !row.each.is_empty() && plan.str(row.source) == name)
+                    && !plan
+                        .resource_pages
+                        .iter()
+                        .any(|page| plan.str(plan.resource(page.resource).source) == name)
+            })
+            .map(|name| serde_json::json!(name).to_string())
+            .collect();
+        if !keys.is_empty() {
+            let names = keys.join(" | ");
+            writeln!(text, "\nexport interface __ActorReads extends Record<Exclude<ResourceSource & ({names}), MutationSource>, true> {{}}").unwrap();
+        }
+    }
+}

@@ -417,6 +417,8 @@ pub const FRAME_SIZING: &str = "frame-sizing";
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
 /// The boundary for cutting a replacement to its UTF-16 budget.
 pub const MAXLENGTH_BOUNDARY: &str = "-exact-maxlength-boundary";
+/// Opt into native Find in a text area.
+pub const EDITOR_FIND: &str = "-exact-find";
 /// Opt into the web Markdown editor's block menu.
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
@@ -448,6 +450,7 @@ fn pan_switch(a: &Attr) -> Option<Attr> {
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
+    (EDITOR_FIND, "exact-find", EDITOR_FIND),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
     (
         MAXLENGTH_BOUNDARY,
@@ -535,7 +538,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
-        BLOCK_HANDLES => value == "true",
+        BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
         PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
@@ -602,7 +605,12 @@ pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
         || matches!(
             name,
-            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | MAXLENGTH_BOUNDARY | PAN_START
+            "scrollbar-color"
+                | FRAME_SIZING
+                | BLOCK_HANDLES
+                | EDITOR_FIND
+                | MAXLENGTH_BOUNDARY
+                | PAN_START
         )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
@@ -747,6 +755,28 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                 } else {
+                    words.push(a);
+                }
+                continue;
+            }
+            if a.name == EDITOR_FIND {
+                if self.profile == crate::Profile::Terminal
+                    || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message:
+                            "Remove `-exact-find` or target iOS or macOS for Find in a text area."
+                                .into(),
+                        span: a.span,
+                    });
+                } else if tag != "textarea" || !matches!(a.value, Expr::Bool(..)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "Use `-exact-find=true` or `false` on a `textarea`.".into(),
+                        span: a.span,
+                    });
+                } else if matches!(a.value, Expr::Bool(true, _)) {
                     words.push(a);
                 }
                 continue;

@@ -36,28 +36,14 @@ pub(crate) enum Expr {
 
 impl Expr {
     fn visit(&self, visit: &mut impl FnMut(&Self)) {
-        visit(self);
-        match self {
-            Self::Op(_, args)
-            | Self::Function(_, args)
-            | Self::ArithmeticFn(_, args)
-            | Self::All(args)
-            | Self::Fits(args)
-            | Self::CheckedConcat(args)
-            | Self::List(args) => {
-                args.iter().for_each(|arg| arg.visit(visit));
-            }
-            Self::Choose(test, yes, no) => {
-                test.visit(visit);
-                yes.visit(visit);
-                no.visit(visit);
-            }
-            Self::Option(Some(value)) => value.visit(visit),
-            _ => {}
-        }
+        self.try_visit(&mut |expr| {
+            visit(expr);
+            Some(())
+        });
     }
 
-    /// The value of the other arm where the outcome of `test` decides it.
+    /// A short circuit returns the tested operand in the other arm. Walking
+    /// it there too would double the work at each step of a chain.
     fn settled(test: &Rc<Self>, no: &Rc<Self>) -> Option<bool> {
         if Rc::ptr_eq(test, no) {
             return Some(false);
@@ -67,7 +53,14 @@ impl Expr {
 
     /// Take the expressions that [`js`](Self::js) prints from `left`, or `None` once it is empty.
     fn take(&self, left: &mut usize) -> Option<()> {
-        *left = left.checked_sub(1)?;
+        self.try_visit(&mut |_| {
+            *left = left.checked_sub(1)?;
+            Some(())
+        })
+    }
+
+    fn try_visit(&self, visit: &mut impl FnMut(&Self) -> Option<()>) -> Option<()> {
+        visit(self)?;
         match self {
             Self::Op(_, args)
             | Self::Function(_, args)
@@ -75,16 +68,16 @@ impl Expr {
             | Self::All(args)
             | Self::Fits(args)
             | Self::CheckedConcat(args)
-            | Self::List(args) => args.iter().try_for_each(|arg| arg.take(left)),
+            | Self::List(args) => args.iter().try_for_each(|arg| arg.try_visit(visit)),
             Self::Choose(test, yes, no) => {
-                test.take(left)?;
-                yes.take(left)?;
+                test.try_visit(visit)?;
+                yes.try_visit(visit)?;
                 match Self::settled(test, no) {
                     Some(_) => Some(()),
-                    None => no.take(left),
+                    None => no.try_visit(visit),
                 }
             }
-            Self::Option(Some(value)) => value.take(left),
+            Self::Option(Some(value)) => value.try_visit(visit),
             _ => Some(()),
         }
     }
@@ -182,10 +175,17 @@ impl Expr {
                 }
                 all(checks)
             }
-            Self::Choose(test, yes, no) => all(check(test)
-                .into_iter()
-                .chain(branch_check(test, check(yes), check(no)))
-                .collect()),
+            Self::Choose(test, yes, no) => {
+                let other = if Self::settled(test, no).is_some() {
+                    None
+                } else {
+                    check(no)
+                };
+                all(check(test)
+                    .into_iter()
+                    .chain(branch_check(test, check(yes), other))
+                    .collect())
+            }
             Self::Option(Some(value)) => check(value),
             _ => None,
         }
@@ -302,8 +302,6 @@ impl Expr {
                 expr::print(form, &args.iter().map(js).collect::<Vec<_>>())
             }
             Self::Choose(test, yes, no) => {
-                // Contract's short-circuit operators keep the first operand
-                // in the other arm. Its outcome is already known there.
                 let other = match Self::settled(test, no) {
                     Some(value) => value.to_string(),
                     None => js(no),
@@ -335,7 +333,6 @@ fn branch_check(test: &Rc<Expr>, yes: Option<Rc<Expr>>, no: Option<Rc<Expr>>) ->
 // Materialize a value that can refuse or has effects once, at its bytecode
 // instruction, in a turn-scoped temporary. Fold only pure, total, single-use
 // values into consumers. Each arm assigns the same temporary for a merged local.
-#[derive(Clone)]
 pub(crate) enum Stage {
     Value(usize, Expr),
     Write(usize),
@@ -432,8 +429,9 @@ impl Body {
 #[derive(Default)]
 struct Lowering {
     used: BTreeMap<usize, usize>,
-    // Include depth so reuse cannot bypass the expansion limit.
-    pure: HashMap<(u32, usize), Expr>,
+    // Cache pure values and refusals. A refusal stops the enclosing body,
+    // so there are no stages to replay. Depth keeps the expansion limit.
+    memo: HashMap<(u32, usize), Checked<Expr>>,
     live: bool,
 }
 
@@ -441,8 +439,8 @@ pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
     lower_at(plan, code, None, 0, &mut Lowering::default())
 }
 
-/// The witness lowers all derives without arguments. Share pure expressions at
-/// the same depth, but give each body its own temporary names.
+/// The witness lowers all derives without arguments. Reuse pure values and
+/// refusals at the same depth. Give each body its own temporary names.
 pub(crate) fn derive_bodies<'a>(
     plan: &'a Plan,
 ) -> impl Iterator<Item = (&'a exact_plan::DerivesRow, Checked<Body>)> + 'a {
@@ -543,6 +541,7 @@ pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
 
 fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {
     match i.op {
+        Opcode::CallActionProp if plan.direct_call(i).is_some() => None,
         Opcode::Number if !i.number.is_finite() => Some("nonfinite literal".into()),
         Opcode::LoadSlot | Opcode::StoreSlot if !scalar_slot(plan, i.args[0] as u32) => {
             Some("non-scalar or persisted active state".into())
@@ -588,7 +587,7 @@ pub(crate) fn refusals(plan: &Plan, code: Code, first: String) -> String {
     reasons.into_iter().collect::<Vec<_>>().join("; ")
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Frame {
     stack: Args,
     locals: Args,
@@ -617,21 +616,16 @@ impl Frame {
     fn merge(
         &mut self,
         test: &Rc<Expr>,
-        mut yes: Frame,
+        yes: Frame,
         prefix: (usize, usize),
         pc: usize,
         used: &mut BTreeMap<usize, usize>,
     ) -> Checked<()> {
         let no_checks = all(self.checks.split_off(prefix.0));
-        self.checks.extend(branch_check(
-            test,
-            all(yes.checks.split_off(prefix.0)),
-            no_checks,
-        ));
-        let (mut yes_stages, mut no_stages) = (
-            yes.staging.split_off(prefix.1),
-            self.staging.split_off(prefix.1),
-        );
+        self.checks
+            .extend(branch_check(test, all(yes.checks), no_checks));
+        let mut yes_stages = yes.staging;
+        let mut no_stages = self.staging.split_off(prefix.1);
         let staged = !yes_stages.is_empty() || !no_stages.is_empty();
         for (no_arm, yes_arm) in [(&mut self.stack, yes.stack), (&mut self.locals, yes.locals)] {
             if no_arm.len() != yes_arm.len() {
@@ -734,12 +728,17 @@ fn lower_at(
     let mut choices = Vec::<Choice>::new();
     let mut joins = Vec::<(usize, Rc<Expr>, Frame, (usize, usize))>::new();
     let mut writes = Vec::new();
-    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code)).peekable();
+    let mut shares = false;
     let routed = plan.router.is_some();
     let checked = args.is_some() && !routed;
+    // Arguments that were constants in an expanded call become known here.
+    let specialize = args.is_some() && depth > 0 && plan.is_action_body(code);
     let mut skip_to = 0;
-    let mut skip_none = Vec::new();
-    for (index, i) in ops.iter().enumerate() {
+    let mut skip_other = Vec::new();
+    while let Some(step) = ops.next() {
+        let i = &step.map_err(|e| format!("{e:?}"))?;
+        shares |= matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
         if i.pc < skip_to {
             continue;
         }
@@ -747,11 +746,16 @@ fn lower_at(
             let (_, test, yes, prefix) = joins.pop().unwrap();
             frame.merge(&test, yes, prefix, i.pc, &mut ctx.used)?;
         }
+        let next = ops
+            .peek()
+            .map(Result::as_ref)
+            .transpose()
+            .map_err(|e| format!("{e:?}"))?;
         // The scalar writer can consume a singleton list directly through length.
         let list_length = checked
             && i.op == Opcode::List
             && i.args[0] == 1
-            && ops.get(index + 1).is_some_and(|next| {
+            && next.is_some_and(|next| {
                 next.op == Opcode::Call && next.args[0] == Stdlib::Length as u64
             });
         if !list_length {
@@ -777,15 +781,21 @@ fn lower_at(
                 .cloned()
                 .ok_or("unbound action parameter")?,
             Opcode::LoadDerive => {
-                if let Some(value) = ctx.pure.get(&(id, depth)) {
-                    frame.stack.push(Rc::new(value.clone()));
+                if let Some(value) = ctx.memo.get(&(id, depth)) {
+                    frame.stack.push(Rc::new(value.clone()?));
                     continue;
                 }
+                if plan.component_prop(id).is_some() {
+                    return Err("component prop derive is dynamic".into());
+                }
                 let derive = &plan.derives[id as usize];
-                let body = lower_at(plan, derive.body, args, depth + 1, ctx)?;
+                let body =
+                    lower_at(plan, derive.body, args, depth + 1, ctx).inspect_err(|why| {
+                        ctx.memo.insert((id, depth), Err(why.clone()));
+                    })?;
                 reject_if(!body.writes.is_empty(), "derive writes state")?;
                 if body.checks.is_empty() && body.staging.is_empty() {
-                    ctx.pure.insert((id, depth), body.value.clone());
+                    ctx.memo.insert((id, depth), Ok(body.value.clone()));
                 }
                 frame.checks.extend(body.checks);
                 frame.staging.extend(body.staging);
@@ -812,7 +822,7 @@ fn lower_at(
             // A fixed option selects one arm at publication, even in a changing label.
             Opcode::JumpIfNone => {
                 match frame.stack.last().map(Rc::as_ref) {
-                    Some(Expr::Option(Some(_))) => skip_none.push(id as usize),
+                    Some(Expr::Option(Some(_))) => skip_other.push(id as usize),
                     Some(Expr::Option(None)) => skip_to = id as usize,
                     _ => return Err("changing option needs the script with turns".into()),
                 }
@@ -832,26 +842,41 @@ fn lower_at(
             }
             Opcode::JumpIfFalse => {
                 let test = pop(&mut frame.stack)?;
+                if specialize {
+                    if let Expr::Bool(take) = test.as_ref() {
+                        if *take {
+                            skip_other.push(id as usize);
+                        } else {
+                            skip_to = id as usize;
+                        }
+                        continue;
+                    }
+                }
                 choices.push(Choice {
                     test,
                     other: id as usize,
-                    start: frame.clone(),
+                    // Only the stack and locals are inputs to both arms. Keep
+                    // earlier checks and stages once, before the false arm.
+                    start: Frame {
+                        stack: frame.stack.clone(),
+                        locals: frame.locals.clone(),
+                        checks: std::mem::take(&mut frame.checks),
+                        staging: std::mem::take(&mut frame.staging),
+                    },
                 });
                 continue;
             }
             Opcode::Jump => {
-                if skip_none
+                if skip_other
                     .last()
-                    .is_some_and(|pc| ops.get(index + 1).is_some_and(|i| i.pc == *pc))
+                    .is_some_and(|pc| next.is_some_and(|i| i.pc == *pc))
                 {
-                    skip_none.pop();
+                    skip_other.pop();
                     skip_to = id as usize;
                     continue;
                 }
                 let choice = choices.pop().ok_or("Jump lowering (no conditional)")?;
-                if ops.get(index + 1).map(|next| next.pc) != Some(choice.other)
-                    || id as usize <= choice.other
-                {
+                if next.map(|next| next.pc) != Some(choice.other) || id as usize <= choice.other {
                     return Err("Jump lowering (conditional arms must join forward)".into());
                 }
                 let yes = std::mem::replace(&mut frame, choice.start);
@@ -879,6 +904,30 @@ fn lower_at(
                 }
             }
             Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),
+            // Keep straight-line scalar handlers on the small writer. Each body
+            // numbers its staged writes from zero, in the caller's name space.
+            Opcode::CallActionProp => {
+                reject_if(
+                    !choices.is_empty() || !joins.is_empty(),
+                    "conditional action call",
+                )?;
+                let params = operands(&mut frame.stack, i.args[1] as usize)?
+                    .into_iter()
+                    .map(|v| (*v).clone())
+                    .collect::<Vec<_>>();
+                let target = plan.action(exact_plan::ActionsId(id));
+                let mut body = lower_at(plan, target.body, Some(&params), depth + 1, ctx)?;
+                for stage in &mut body.staging {
+                    if let Stage::Write(index) = stage {
+                        *index += writes.len();
+                    }
+                }
+                writes.extend(body.writes);
+                frame.checks.extend(body.checks);
+                frame.staging.extend(body.staging);
+                shares = true;
+                continue;
+            }
             Opcode::StoreSlot => {
                 if !choices.is_empty() || !joins.is_empty() {
                     return Err("StoreSlot lowering (write inside a conditional arm)".into());
@@ -889,7 +938,7 @@ fn lower_at(
                 writes.push((id, (*pop(&mut frame.stack)?).clone()));
                 continue;
             }
-            Opcode::Return if index + 1 == ops.len() => break,
+            Opcode::Return if next.is_none() => break,
             Opcode::CountScalars => {
                 let arg = pop(&mut frame.stack)?;
                 match arg.text() {
@@ -900,6 +949,23 @@ fn lower_at(
             op => {
                 let arity = expr::primitive_arity(op).ok_or_else(|| format!("{op:?} lowering"))?;
                 let args = operands(&mut frame.stack, arity)?;
+                if specialize {
+                    let values = args
+                        .iter()
+                        .map(|a| a.known_value())
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(value) = values
+                        .and_then(|v| {
+                            expr::fold_values(plan, &v, |asm| {
+                                asm.simple(op);
+                            })
+                        })
+                        .and_then(Expr::from_value)
+                    {
+                        frame.stack.push(Rc::new(value));
+                        continue;
+                    }
+                }
                 let unbounded = op == Opcode::Concat
                     && args[0]
                         .text_bound(None)
@@ -926,10 +992,10 @@ fn lower_at(
         }
         frame.stack.push(Rc::new(value));
     }
-    reject_if(!skip_none.is_empty(), "unclosed fixed option")?;
+    reject_if(!skip_other.is_empty(), "unclosed fixed branch")?;
     let value = match (&frame.stack[..], &choices[..], &joins[..]) {
         ([v], [], []) => (**v).clone(),
-        ([], [], []) if !writes.is_empty() => Expr::Unit,
+        ([], [], []) if specialize || !writes.is_empty() => Expr::Unit,
         _ => return Err("one expression result required".into()),
     };
     let body = Body {
@@ -939,8 +1005,7 @@ fn lower_at(
         staging: frame.staging,
         temporaries: !ctx.used.is_empty(),
     };
-    let shares = |i: &Instruction| matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
-    reject_if(ops.iter().any(shares) && body.repeats(), REPEATS)?;
+    reject_if(shares && body.repeats(), REPEATS)?;
     Ok(body)
 }
 

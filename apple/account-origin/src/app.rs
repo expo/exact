@@ -11,18 +11,39 @@ use exact_js_ibex::IbexAppCarrier;
 use exact_plan::Plan;
 use std::sync::{mpsc, Arc, Weak};
 
+#[cfg(feature = "account-actor")]
+mod actor;
+
 type Scope = (u64, u64);
 
 pub(crate) struct App {
     plan: Arc<Plan>,
     script: Arc<Vec<u8>>,
     live: Option<Worker>,
+    #[cfg(feature = "account-actor")]
+    sources: Vec<String>,
+    #[cfg(feature = "account-actor")]
+    epoch: u64,
 }
 
 struct Worker {
     scope: Scope,
     inbox: Arc<Inbox>,
-    sender: mpsc::Sender<Job>,
+    #[cfg(not(feature = "account-actor"))]
+    sender: mpsc::Sender<Work>,
+    #[cfg(feature = "account-actor")]
+    sender: Arc<mpsc::Sender<Work>>,
+}
+
+enum Work {
+    Call(Job),
+    #[cfg(feature = "account-actor")]
+    Reset,
+    #[cfg(feature = "account-actor")]
+    Fetched(
+        exact_js_ibex::actor::http::FetchReply,
+        exact_js_ibex::actor::ActorTicket,
+    ),
 }
 
 struct Job {
@@ -30,6 +51,17 @@ struct Job {
     call: Option<Call<DoorCapability>>,
     #[cfg(feature = "account-files")]
     files: Option<crate::files::Partition>,
+}
+
+impl Job {
+    fn finish(mut self, reply: Reply) {
+        if let Some(queue) = self.reply.upgrade() {
+            queue.push(Completion::Called(
+                self.call.take().unwrap().capability,
+                reply,
+            ));
+        }
+    }
 }
 
 impl Drop for Job {
@@ -51,12 +83,30 @@ pub(super) fn failure(why: &str) -> Reply {
 }
 
 impl App {
-    pub fn new(envelope: &[u8], script: Vec<u8>) -> Result<Self, String> {
+    pub fn new(
+        envelope: &[u8],
+        script: Vec<u8>,
+        #[cfg(feature = "account-actor")] sources: Vec<String>,
+    ) -> Result<Self, String> {
         Ok(Self {
             plan: Arc::new(AccountEngine::running_plan(envelope)?),
             script: Arc::new(script),
             live: None,
+            #[cfg(feature = "account-actor")]
+            sources,
+            #[cfg(feature = "account-actor")]
+            epoch: 0,
         })
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn reset(&mut self, epoch: u64) {
+        if self.epoch != epoch && !self.sources.is_empty() {
+            if let Some(worker) = &self.live {
+                let _ = worker.sender.send(Work::Reset);
+            }
+            self.epoch = epoch;
+        }
     }
 
     pub fn follow(&mut self, scope: Scope) {
@@ -83,10 +133,27 @@ impl App {
         if scope != (call.capability.generation(), call.capability.login()) {
             return;
         }
+        #[cfg(feature = "account-actor")]
+        let call = {
+            let mut call = call;
+            if self.sources.contains(&call.source) {
+                call.capability.bind_actor(&call.source);
+                if let Some(retired) = call.capability.retired_actor(self.epoch) {
+                    host.owe();
+                    host.push(Completion::Called(call.capability, retired));
+                    return;
+                }
+            }
+            call
+        };
         let worker = self.live.get_or_insert_with(|| {
             let host = Arc::clone(host);
             let inbox = Inbox::new(Arc::new(move || host.wake()));
-            let (sender, receiver) = mpsc::channel::<Job>();
+            let (sender, receiver) = mpsc::channel::<Work>();
+            #[cfg(feature = "account-actor")]
+            let sender = Arc::new(sender);
+            #[cfg(feature = "account-actor")]
+            let worker = Arc::downgrade(&sender);
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
@@ -96,26 +163,43 @@ impl App {
                 );
                 #[cfg(any(exact_app_secrets, test))]
                 let carrier = carrier.and_then(kept_secrets::install);
+                #[cfg(feature = "account-actor")]
+                let carrier = carrier.and_then(actor::install);
                 let mut carrier = carrier;
-                for mut job in receiver {
+                #[cfg(feature = "account-actor")]
+                let mut actor = actor::Actor::default();
+                for work in receiver {
+                    let job = match work {
+                        Work::Call(job) => job,
+                        #[cfg(feature = "account-actor")]
+                        Work::Reset => {
+                            actor.reset(None);
+                            continue;
+                        }
+                        #[cfg(feature = "account-actor")]
+                        Work::Fetched(reply, ticket) => {
+                            actor.resume(reply, ticket, &worker);
+                            continue;
+                        }
+                    };
                     if job.reply.strong_count() == 0 {
                         break;
                     }
                     let call = job.call.as_ref().unwrap();
                     let kind = AccountEngine::info(call.capability.engine()).kind();
                     let reply = match &mut carrier {
+                        #[cfg(feature = "account-actor")]
+                        Ok(runtime) if call.capability.is_actor() => {
+                            actor.start(runtime, job, &worker);
+                            continue;
+                        }
                         #[cfg(feature = "account-files")]
                         Ok(runtime) => crate::files::call(runtime, call, kind, job.files.as_ref()),
                         #[cfg(not(feature = "account-files"))]
                         Ok(runtime) => runtime.answer(call, kind),
                         Err(why) => failure(why),
                     };
-                    if let Some(queue) = job.reply.upgrade() {
-                        queue.push(Completion::Called(
-                            job.call.take().unwrap().capability,
-                            reply,
-                        ));
-                    }
+                    job.finish(reply);
                 }
             });
             Worker {
@@ -125,11 +209,11 @@ impl App {
             }
         });
         worker.inbox.owe();
-        let _ = worker.sender.send(Job {
+        let _ = worker.sender.send(Work::Call(Job {
             reply: Arc::downgrade(&worker.inbox),
             call: Some(call),
             #[cfg(feature = "account-files")]
             files,
-        });
+        }));
     }
 }

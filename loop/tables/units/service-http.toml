@@ -1,0 +1,10 @@
+check = "cargo test -p exact-service-http"
+measured_ms = 296
+budget_ms = 600
+readings_ms = [296, 256, 199, 218, 214]
+
+gate = true
+
+package = "exact-service-http"
+
+reason = "Engine-free HTTP carrier: origin grants, redirect and credential rules, resolved-address checks, header and byte limits, in-flight cancellation, and app-file uploads and replies (LLP 1279.000 D4, LLP 1133.036 D5)."

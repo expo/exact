@@ -200,7 +200,16 @@ private class Screen(private val app: App) {
         listener.onSurfaceTextureAvailable(texture, preview.width, preview.height)
     }
 
-    fun picture() = listener.onSurfaceTextureUpdated(texture)
+    fun picture() {
+        check(app.camera.targets.any { it.texture === texture }) { "No repeating preview request" }
+        listener.onSurfaceTextureUpdated(texture)
+    }
+
+    fun stop() {
+        val reply = app.call("stopVideoRecording")
+        picture()
+        reply()!!.getOrThrow()
+    }
     fun turn() = finder.setProps(mapOf("facingMode" to "user"))
 
     fun close() {
@@ -233,7 +242,7 @@ private fun openingPreview() {
     screen.picture()
     start()!!.getOrThrow()
     check(app.camera === camera && camera.targets.size == 2 && Handler.timers.isEmpty())
-    app.stop().getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -254,7 +263,7 @@ private fun promptSwitch() {
     }
     app.start("environment")()!!.getOrThrow()
     check(rear.closed && app.camera.id == "1" && app.camera.targets.size == 2) { "Recorded a stale lens" }
-    app.stop().getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -283,7 +292,7 @@ private fun delayedSwitch() {
     screen.close()
 }
 
-private fun delayedRestore() {
+private fun delayedRestore(restart: Boolean) {
     val app = App()
     app.activity.granted.add(CAMERA)
     val screen = Screen(app)
@@ -292,17 +301,58 @@ private fun delayedRestore() {
     app.start()()!!.getOrThrow()
     val posted = ArrayDeque<Runnable>()
     app.activity.mainExecutor = Executor { posted.addLast(it) }
-    app.stop().getOrThrow()
+    val stop = app.call("stopVideoRecording")
+    check(stop() == null) { "Stop answered before preview configuration" }
     posted.removeFirst().run()
+    // A queued texture update from the recording cannot satisfy the stop.
+    screen.listener.onSurfaceTextureUpdated(screen.texture)
+    check(stop() == null)
+    val second = if (restart) app.start() else null
+    check(second?.invoke() == null) { "Borrowed before preview restoration finished" }
+    posted.removeFirst().run()
+    check(stop() == null) { "Stop answered before the first preview picture" }
     screen.picture()
-    val second = app.start()
-    check(second() == null) { "Borrowed before preview restoration finished" }
-    while (posted.isNotEmpty()) posted.removeFirst().run()
+    stop()!!.getOrThrow()
     app.activity.mainExecutor = Executor { it.run() }
+    if (second == null) {
+        app.call("takePhoto")()!!.getOrThrow()
+    } else {
+        second()!!.getOrThrow()
+        check(app.camera.targets.size == 2)
+        screen.stop()
+    }
+    screen.close()
+}
+
+private fun missingPicture() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    screen.open()
     screen.picture()
-    second()!!.getOrThrow()
-    check(app.camera.targets.size == 2)
-    app.stop().getOrThrow()
+    app.start()()!!.getOrThrow()
+    val stop = app.call("stopVideoRecording")
+    check(stop() == null)
+    Handler.timers.keys.single().run()
+    check((stop()?.exceptionOrNull() as ExactCallFailure).code == "CameraUnavailable")
+    screen.picture()
+    screen.close()
+}
+
+private fun refusedPair() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    screen.open()
+    screen.picture()
+    val camera = app.camera
+    camera.refusePair = true
+    check(app.start()()?.isFailure == true)
+    check(app.camera === camera && !camera.closed)
+    screen.picture()
+    camera.refusePair = false
+    app.start()()!!.getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -334,9 +384,10 @@ private fun behindPreview() {
     camera.onConfigure = { restored = app.recorder.state }
     app.recorder.inform(MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)
     check(!camera.closed && camera.targets.single() === screen)
+    preview.picture()
     check(app.stop().getOrThrow().bytes == 4096L)
     record()
-    app.stop().getOrThrow()
+    preview.stop()
     check(!camera.closed && camera.targets.single() === screen)
     record()
     val pending = mutableListOf<Runnable>()
@@ -356,7 +407,7 @@ private fun behindPreview() {
     app.context.close()
 }
 
-fun main() {
+suspend fun main() {
     choices()
     val app = App()
     check(app.calls.presentation(ID, "startVideoRecording") == setOf(CAMERA, SOUND)) { "the call cannot ask for its permissions" }
@@ -421,7 +472,11 @@ fun main() {
     delayedSwitch()
     openingPreview()
     promptSwitch()
-    delayedRestore()
+    delayedRestore(restart = false)
+    delayedRestore(restart = true)
+    refusedPair()
+    analyzeTake()
+    missingPicture()
 
     val before = app.files
     MediaRecorder.pictures = 0
@@ -442,4 +497,82 @@ fun main() {
     app.start()()!!.getOrThrow()
     app.calls.close()
     check(app.recorder.state == "released" && app.camera.closed && app.files == 0) { "the session left a recording or a file" }
+}
+
+private suspend fun analyzeTake() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val starts = MediaRecorder.starts
+    val subscription = attachVideoAnalyzer(app.context) {}
+    val missing = app.start()()?.exceptionOrNull()
+    check((missing as ExactCallFailure).code == "CameraUnavailable")
+    subscription.close()
+    val screen = Screen(app)
+    screen.open()
+    screen.picture()
+    val camera = app.camera
+    exact.local.counter.countFrames(app.context)
+    val duplicate = runCatching { attachVideoAnalyzer(app.context) {} }.exceptionOrNull()
+    check((duplicate as ExactCallFailure).code == "AnalyzerBusy")
+    camera.maxAnalysisWidth = 0
+    fun refused(width: Double, height: Double, preparations: Int) {
+        val before = MediaRecorder.preparations
+        val error = app.start(width = width, height = height)()?.exceptionOrNull()
+        check((error as? ExactCallFailure)?.code == "UnsupportedVideoAnalysis") { "Unexpected refusal: $error" }
+        same(MediaRecorder.preparations - before, preparations, "recorders prepared")
+        check(MediaRecorder.starts == starts && app.files == 0 && app.recorder.state == "released")
+        screen.picture()
+    }
+    refused(1280.0, 720.0, 2)
+    refused(640.0, 480.0, 1)
+    MediaCodecList.minimumWidth = 1280
+    refused(1280.0, 720.0, 1)
+    MediaCodecList.minimumWidth = 0
+    camera.maxAnalysisWidth = 320
+    app.start(width = 1280.0, height = 720.0, lasts = 5000.0)()!!.getOrThrow()
+    val targets = camera.targets
+    check(targets.size == 3 && app.recorder.surface in targets)
+    val surface = targets.single { it.reader != null }
+    val pending = mutableListOf<Runnable>()
+    val images = checkNotNull(surface.reader)
+    Handler.pending = pending
+    surface.capture()
+    repeat(3) { surface.capture() }
+    check(images.acquired == 4 && images.closed == 3)
+    Handler.pending = null
+    pending.single().run()
+    check(images.closed == 4)
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    repeat(3) { surface.capture() }
+    check(images.acquired == 7 && images.closed == 7)
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    check(camera.targets === targets && app.recorder.state == "recording")
+    screen.stop()
+    exact.local.counter.countFrames(app.context)
+    camera.maxMovieWidth = 640
+    app.start(width = 1280.0, height = 720.0)()!!.getOrThrow()
+    check(app.recorder.size == 640 to 480)
+    screen.stop()
+    exact.local.counter.endCount(app.context)
+    camera.maxMovieWidth = Int.MAX_VALUE
+    camera.maxAnalysisWidth = Int.MAX_VALUE
+    camera.onConfigure = {
+        camera.onConfigure = {}
+        throw IllegalArgumentException("Unsupported surfaces")
+    }
+    var callbacks = 0
+    attachVideoAnalyzer(app.context) {
+        callbacks++
+        error("Analyzer failed")
+    }
+    app.start()()!!.getOrThrow()
+    val retry = camera.targets.single { it.reader != null }
+    check(retry.readerWidth == 320)
+    repeat(2) { retry.capture() }
+    check(callbacks == 1 && retry.reader?.closed == 2)
+    screen.stop()
+    app.start()()!!.getOrThrow()
+    check(camera.targets.size == 2)
+    screen.stop()
+    screen.close()
 }

@@ -36,6 +36,9 @@ pub const ANDROID_ALARMS_MANIFEST: &str = include_str!("../android/alarms/Androi
 pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
 /// What Firebase may declare in an app's manifest.
 pub const ANDROID_PUSH_MANIFEST: &str = include_str!("../android/push/AndroidManifest.xml");
+/// What the build adds for `notification_actions`: the buttons of a message, and the receiver that they wake.
+pub const ANDROID_ANSWERS_SOURCE: &str = include_str!("../android/PushAnswer.kt");
+pub const ANDROID_ANSWERS_MANIFEST: &str = include_str!("../android/answers/AndroidManifest.xml");
 /// The native library in Firebase's archives that the build links, by Maven coordinate and entry.
 pub const ANDROID_PUSH_NATIVE: (&str, &str) = (
     "androidx.datastore:datastore-core-android:1.1.7",
@@ -464,6 +467,27 @@ fn notification_call(
     }
 }
 
+fn permission_slice(name: &str, asks: bool) -> SliceDecl {
+    SliceDecl {
+        name: name.into(),
+        link_unit: format!("exact_pkg_notifications_{name}"),
+        shared_rust_core: None,
+        host_services: vec![],
+        grants: vec![GrantSpec::Capability {
+            name: "notifications.deliver".into(),
+        }],
+        contributions: if asks {
+            vec![BundleContribution::AndroidPermission {
+                name: "android.permission.POST_NOTIFICATIONS".into(),
+            }]
+        } else {
+            vec![]
+        },
+        required_config_keys: vec![],
+        doc: "Notification permission independently of delivery.".into(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     let limited = |target, binding: &str, allowed_values| TargetSupport {
         target,
@@ -499,6 +523,22 @@ pub fn schema() -> ModuleSchema {
             policy: CoordinatorPolicy::Share,
         }],
         shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationStatus".into(),
+            fields: vec![
+                FieldDecl { name: "available".into(), ty: TypeRef::Bool, optional: false, doc: "The host offers notifications.".into() },
+                FieldDecl { name: "state".into(), ty: TypeRef::String { max_bytes: Some(7) }, optional: false, doc: "granted, denied or prompt.".into() },
+            ],
+            doc: "Permission to show notifications.".into(),
+        }, ShapeDecl {
+            name: "NotificationEvent".into(),
+            fields: ["id", "title", "body", "action", "reply", "data"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "A local reminder shown or activated. Only a button supplies an action.".into(),
+        }, ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
                 name: name.into(),
@@ -510,6 +550,8 @@ pub fn schema() -> ModuleSchema {
         }],
         enums: vec![],
         slices: vec![
+            permission_slice("status", false),
+            permission_slice("permission", true),
             SliceDecl {
                 name: "local".into(),
                 link_unit: "exact_pkg_notifications_local".into(),
@@ -609,6 +651,18 @@ pub fn schema() -> ModuleSchema {
                 required_config_keys: vec![],
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
+            SliceDecl {
+                name: "show".into(),
+                link_unit: "exact_pkg_notifications_show".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Reminders of this page that appear while it is visible.".into(),
+            },
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
@@ -617,22 +671,22 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into(), "show".into()],
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into(), "settings".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "push".into(), "events".into(), "settings".into()],
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
-                    vec!["local".into(), "push".into(), "events".into(), "badge".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "push".into(), "events".into(), "badge".into(), "show".into()],
                 ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "badge".into(), "settings".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "badge".into(), "settings".into(), "show".into()],
                 ),
                 limited(
                     Target::Linux,
@@ -678,7 +732,7 @@ pub fn schema() -> ModuleSchema {
                         name: "tapUrl".into(),
                         ty: TypeRef::String { max_bytes: Some(2048) },
                         optional: true,
-                        doc: "Local application path that a tap opens on iOS, macOS, Android and Linux.".into(),
+                        doc: "Local application path that a tap opens.".into(),
                     },
                     FieldDecl {
                         name: "channelId".into(),
@@ -765,6 +819,21 @@ pub fn schema() -> ModuleSchema {
                 requires_foreground: false,
                 doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
+            OperationDecl {
+                read_only: true,
+                ..notification_call("status", local::STATUS, vec![], TypeRef::Named { name: "NotificationStatus".into() }, "Read permission without asking.")
+            },
+            OperationDecl {
+                requires_user_activation: true,
+                requires_foreground: true,
+                ..notification_call("permission", local::REQUEST_PERMISSION, vec![], TypeRef::Named { name: "NotificationStatus".into() }, "Ask for permission without posting.")
+            },
+            OperationDecl {
+                read_only: true,
+                grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
+                resources: vec![ResourceKey::new(PACKAGE_ID, "push-registration")],
+                ..notification_call("push", local::PUSH_SUBSCRIPTION, vec![], TypeRef::Option { inner: Box::new(TypeRef::Named { name: "PushSubscription".into() }) }, "Read the current subscription without asking or signing up.")
+            },
             notification_call(
                 "settings",
                 "notificationSettings",
@@ -844,6 +913,15 @@ pub fn schema() -> ModuleSchema {
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
             StreamDecl {
+                name: local::NOTIFICATION_SHOW.into(),
+                slice: "show".into(),
+                args: vec![],
+                item: TypeRef::Named { name: "NotificationEvent".into() },
+                contract: StreamContract::Event { hold: 16 },
+                grants: vec![GrantSpec::Capability { name: "notifications.deliver".into() }],
+                doc: "A reminder that this page posted appeared while the page was visible.".into(),
+            },
+            StreamDecl {
                 name: "actions".into(),
                 slice: "local".into(),
                 args: vec![],
@@ -905,6 +983,28 @@ impl L1Reducer for NotificationsReducer {
                 request_id,
                 operation,
                 ..
+            } if matches!(
+                operation.as_str(),
+                local::STATUS | local::REQUEST_PERMISSION
+            ) =>
+            {
+                let status = match state.durable["settings"]["authorizationStatus"].as_str() {
+                    Some("authorized" | "provisional" | "ephemeral") => "granted",
+                    Some("undetermined") => "prompt",
+                    _ => "denied",
+                };
+                (
+                    next,
+                    vec![ReducerEffect::Reply {
+                        request_id: *request_id,
+                        result: Ok(json!({"available": true, "state": status})),
+                    }],
+                )
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
             } if operation == "notificationSettings" => (
                 next,
                 vec![ReducerEffect::Reply {
@@ -951,16 +1051,20 @@ impl L1Reducer for NotificationsReducer {
                 request_id,
                 operation,
                 ..
-            } if operation == "subscribePush" => {
-                next.session["subscribed"] = json!(true);
+            } if operation == "subscribePush" || operation == local::PUSH_SUBSCRIPTION => {
+                if operation == "subscribePush" {
+                    next.session["subscribed"] = json!(true);
+                }
+                let value = if next.session["subscribed"] == true {
+                    json!({"token": "double-push-token", "apnsEnvironment": "sandbox", "provider": "apns"})
+                } else {
+                    Json::Null
+                };
                 (
                     next,
                     vec![ReducerEffect::Reply {
                         request_id: *request_id,
-                        result: Ok(json!({
-                            "token": "double-push-token",
-                            "apnsEnvironment": "sandbox",
-                        })),
+                        result: Ok(value),
                     }],
                 )
             }

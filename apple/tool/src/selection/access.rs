@@ -21,8 +21,10 @@ pub(crate) fn accessibility_focus(plan: &Plan) -> bool {
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
     hrefs(plan)
+        || exact_core_link::plan_uses_native_slots(plan)
         || accessibility_focus(plan)
         || accessibility_rows(plan, None)
+        || super::accessibility_hidden(plan)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
         || exact_core_plan::list_rotors(plan)
@@ -42,8 +44,12 @@ pub fn spoken_ranges(plan: &Plan) -> bool {
 /// The Swift files for the actions and the details that elements offer and for the ranges that
 /// VoiceOver reads in their own way.
 pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
-    let parts: [(fn(&Plan) -> bool, &[&str]); 4] = [
+    let parts: [(fn(&Plan) -> bool, &[&str]); 5] = [
         (exact_core_plan::list_rotors, &["accessibility/ListRotors"]),
+        (
+            exact_core_plan::window_rotors,
+            &["accessibility/RotorWindow", "accessibility/WindowRotors"],
+        ),
         (
             exact_core_plan::access_actions,
             &["accessibility/AccessActions"],
@@ -135,9 +141,13 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
 
 /// Whether an element can be a toolbar or a grid that the arrow keys move in.
 pub fn key_groups(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_prop(PropId::AccessibilityRole) && may_name_role(plan, &b, &["toolbar", "grid"])
-    })
+    may_have_role(plan, &["toolbar", "grid"])
+}
+
+pub(crate) fn may_have_role(plan: &Plan, roles: &[&str]) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::AccessibilityRole) && may_name_role(plan, &b, roles))
 }
 
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.

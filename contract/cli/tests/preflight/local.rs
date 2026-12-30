@@ -129,6 +129,156 @@ component App:
 }
 
 #[test]
+fn imported_list_limits_survive_aliases_records_and_options() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"type Item = { id: string }
+type Cart = { items: Item[4], batches: option<Id<Item>[4][2]> }
+type Order = { cart: Cart }
+module:
+  stream order: Order latest-value
+"#,
+    );
+    let source = r#"use order, Order, Item as Product from "local/one"
+component App:
+  resource current = order() as shape Order else empty()
+  state kept: Product[4] = []
+  state saved: option<Id<Product>[4][2]> = none
+  action keep:
+    kept = current.cart.items
+    saved = current.cart.batches
+  view:
+    button "Keep" press=keep
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    let plan = compile(source).unwrap();
+    let items = plan
+        .fields
+        .iter()
+        .find(|f| plan.str(f.name) == "items")
+        .unwrap();
+    assert_eq!(plan.list_maximum(items.ty).unwrap().get(), 4);
+    for (from, to) in [
+        ("Product[4]", "Product[3]"),
+        ("[4][2]", "[3][2]"),
+        ("[4][2]", "[4][1]"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, "type-assign", "{err}");
+    }
+}
+
+#[test]
+fn module_answers_fit_only_lists_that_can_hold_them() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  stream picks: string[4] latest-value\n",
+    );
+    let path = app.0.join("app.contract");
+    let compile = |limit: &str| {
+        contract::compile_path_source(
+            &path,
+            &format!(
+                r#"use picks from "local/one"
+component App:
+  resource cards = picks() as shape string[{limit}] else empty()
+  view:
+    text cards.length.toString()
+"#
+            ),
+        )
+    };
+    for limit in ["4", "5", ""] {
+        compile(limit).unwrap();
+    }
+    assert_eq!(compile("3").unwrap_err().id, "contract-module-answers");
+}
+
+#[test]
+fn a_view_prop_alone_can_require_a_list_length_proof() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: number[4]\n",
+    );
+    let path = app.0.join("app.contract");
+    let source = r#"use card-panel from "local/one"
+component App:
+  state open: number[] = []
+  derive shown = range(4)
+  view:
+    card-panel cards=shown height=60
+"#;
+    let compile =
+        |expr: &str| contract::compile_path_source(&path, &source.replace("range(4)", expr));
+    for expr in ["[1, 2]", "range(4)", "open.slice(0, 4)"] {
+        compile(expr).unwrap();
+    }
+    for expr in ["open", "range(5)", "open.slice(0, 5)"] {
+        assert_eq!(
+            compile(expr).unwrap_err().id,
+            "contract-view-prop",
+            "{expr}"
+        );
+    }
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: option<number[4][]>\n",
+    );
+    compile("some([range(4)])").unwrap();
+    assert_eq!(
+        compile("some([range(5)])").unwrap_err().id,
+        "contract-view-prop"
+    );
+}
+
+#[test]
+fn a_view_checks_list_limits_in_each_direction() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"enum Side = "left" | "right"
+module:
+  view card-panel:
+    prop cards: string[4][2]
+    prop sides: Side[2]
+    event picked(ids: string[4])
+"#,
+    );
+    let source = r#"use card-panel from "local/one"
+component App:
+  state shown: string[3][2] = []
+  state count = 0
+  action pick(ids: string[5]):
+    count = ids.length
+  view:
+    card-panel cards=shown sides=["left", "right"] picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let literals = r#"use card-panel from "local/one"
+component App:
+  view:
+    card-panel cards=[] sides=["left", "right"] height=60
+"#;
+    compile(literals).unwrap();
+    let extra = literals.replace("\"right\"", "\"right\", \"left\"");
+    assert_eq!(compile(&extra).err().unwrap().id, "contract-view-prop");
+    for (from, to, id) in [
+        ("[3]", "[5]", "contract-view-prop"),
+        ("[3]", "[]", "contract-view-prop"),
+        ("[5]", "[3]", "lower-handler-type"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, id, "{err}");
+    }
+}
+
+#[test]
 fn local_id_answers_match_the_entity_and_carrier_inside_containers() {
     let app = meters();
     app.write(
@@ -477,10 +627,16 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 #[test]
 fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
     let app = App::new();
-    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    for host in ["apple", "android"] {
+        std::fs::create_dir_all(app.0.join("modules/reader").join(host)).unwrap();
+    }
     app.write(
         "modules/reader/apple/Reader.swift",
         "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/android/Reader.kt",
+        "package exact.local.reader",
     );
     app.write(
         "modules/reader/module.contract",
@@ -495,10 +651,21 @@ fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
             "app":{"id":"example.reader","name":"Reader"},
             "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
         }));
-        for target in [None, Some("ios"), Some("macos")] {
+        for target in [None, Some("ios"), Some("macos"), Some("android")] {
+            // Android also takes the bare name.
+            let allowed = allowed || target == Some("android");
             let checked = contract::preflight(&app.0, target);
             assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
         }
+    }
+    app.manifest(&json!({
+        "app":{"id":"example.reader","name":"Reader"},
+        "packages":["local/reader"], "grants":[], "host":{"ios":{},"android":{}}
+    }));
+    for target in [None, Some("ios"), Some("android")] {
+        let missing = contract::preflight(&app.0, target).unwrap_err();
+        let named = |e: &contract::PreflightDiagnostic| e.remedy.contains("`fs.read app:/tmp`");
+        assert!(missing.iter().any(named), "{target:?} {missing:?}");
     }
 }
 
@@ -783,7 +950,8 @@ component Card:
         "component App:\n  view:\n    main ",
         "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
     );
-    for source in [&one_route, &routed, &rows, &shared] {
+    let split = one_route.replace("\" Home:", "\" split Home default=global:");
+    for source in [&one_route, &routed, &rows, &shared, &split] {
         app.write("app.contract", source);
         app.run(BUILD, 0);
     }
@@ -1093,4 +1261,120 @@ fn restoration_selects_one_local_visit_read() {
         let errors = app.run(BUILD, 1);
         assert!(format!("{errors:?}").contains("restore="), "{errors:?}");
     }
+}
+
+#[test]
+fn only_the_view_that_declares_a_slot_can_place_children() {
+    let app = meters();
+    let module = "modules/one/module.contract";
+    let source = TWO.replace(
+        "height=60\n      right",
+        "height=60:\n        text \"Child\"\n      right",
+    );
+    app.write("app.contract", &source);
+    let compile = || contract::compile_path(&app.0.join("app.contract"));
+    let refusal = compile().unwrap_err();
+    assert_eq!(refusal.id, "lower-leaf-children");
+    assert!(refusal.message.contains("`slot`") && refusal.message.contains("module.contract"));
+    let schema = std::fs::read_to_string(app.0.join(module)).unwrap();
+    for (line, fix) in [
+        ("slot footer", "without a name"),
+        ("slot\n    slot", "duplicate slot"),
+    ] {
+        app.write(module, &format!("{schema}    {line}\n"));
+        let error = compile().unwrap_err();
+        assert!(error.message.contains(fix), "{error:?}");
+    }
+    app.write(module, &format!("{schema}    slot\n"));
+    compile().unwrap();
+    for slug in ["one", "two"] {
+        for (platform, file) in [("android", "Meter.kt"), ("ios", "Meter.swift")] {
+            let dir = app.0.join(format!("modules/{slug}/{platform}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+    }
+    contract::preflight(&app.0, Some("android")).unwrap();
+    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("left-meter")
+            && e.source_span().is_some_and(|span| span.line == 12)
+            && e.remedy.contains("`slot`")
+            && e.remedy.contains("column")
+            && e.remedy.contains("Android")),
+        "{errors:?}"
+    );
+    app.write("app.contract", TWO);
+    for target in ["web", "android"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},
+        "packages":["local/one","local/two"], "host":{"ios":{}, "web":{}}}));
+    let guarded = TWO.replace(
+        "component App:",
+        "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page",
+    ).replace(
+        "      right-meter",
+        "      if page.platform == \"ios\":\n        left-meter label=\"Card\" height=60:\n          text \"Child\"\n      right-meter",
+    );
+    app.write("app.contract", &guarded);
+    contract::preflight(&app.0, None).unwrap();
+    app.write(
+        "app.contract",
+        &guarded.replace(
+            "      right-meter",
+            "      left-meter label=\"Shared\" height=60:\n        text \"Child\"\n      right-meter",
+        ),
+    );
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.remedy.contains("`slot`"))
+            .map(|e| e.source_span().unwrap().line)
+            .collect::<Vec<_>>(),
+        [18],
+        "{errors:?}"
+    );
+    app.write(
+        "app.contract",
+        &source.replace(
+            "height=60\n      button",
+            "height=60:\n        text \"Other\"\n      button",
+        ),
+    );
+    assert_eq!(compile().unwrap_err().id, "lower-leaf-children");
+}
+
+#[test]
+fn split_default_does_not_import_data_of_the_same_name() {
+    let app = App::new();
+    app.write(
+        "decks.contract",
+        r#"data all: string = "All decks"
+component Decks:
+  view:
+    text all
+"#,
+    );
+    app.write(
+        "app.contract",
+        r#"use Decks from "./decks.contract"
+routes nav:
+  library "/" split Library default=all:
+    all "/all" Decks
+  notfound Missing
+component App:
+  view:
+    main position="relative":
+      outlet
+component Library:
+  view:
+    link "All" href="/all"
+component Missing:
+  view:
+    text "Missing"
+"#,
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
 }

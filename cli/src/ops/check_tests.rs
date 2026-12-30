@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "check_app_code_tests.rs"]
+mod app_code;
+
 #[test]
 fn seeked_names_the_unsupported_target_and_its_repair() {
     let app = tempfile::tempdir().unwrap();
@@ -333,6 +336,20 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    let file = app.path().join("app.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    write(
+        "app.json",
+        &original.replace(
+            r#""component": "Workout""#,
+            r#""component": "Workout", "bundleIdSuffix": "watch""#,
+        ),
+    );
+    let refusal = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    assert!(refusal.findings.iter().any(|f| f
+        .message
+        .contains("`org.example.gym.watch` needs its own provisioning profile")));
+    write("app.json", &original);
     write(
         "watch.contract",
         "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
@@ -488,15 +505,20 @@ component Gym:
     std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
-    let findings = run("check ios --strict");
-    assert!(findings.is_empty(), "{findings:?}");
+    write("delivery.json", "{}");
+    refused("macos", "Remove delivery.json or the Mac widgets");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    for cmd in ["check ios --strict", "check macos --strict"] {
+        let findings = run(cmd);
+        assert!(findings.is_empty(), "{cmd}: {findings:?}");
+    }
     for (cmd, said) in [
         (
             "check web",
-            "no effect on web. An iPhone app and an Android app have them",
+            "no effect on web. Build widgets with `exact build ios`, `exact build macos`",
         ),
         (
-            "build ios --sdk device --sign-identity me --provisioning-profile gym",
+            "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
             "widgets needs a standalone iOS development build",
         ),
     ] {
@@ -589,7 +611,16 @@ component Gym:
             "preview": {"set": "Set 1"}}]}"#;
     let widgets_json = std::fs::read_to_string(app.path().join("app.json")).unwrap();
     write("app.json", activity);
-    write("app.contract", &(text + REST));
+    let gym = r#"type NextProps = { set: string }
+type Started = { id: string }
+component Gym:
+  mutation started as shape Started
+  action start:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    button "Start" press=start
+"#;
+    write("app.contract", &format!("{gym}{REST}"));
     let findings = run("check ios --strict");
     assert!(findings.is_empty(), "{findings:?}");
     assert!(warned(true, false).contains("live activity rest: an iPhone app with a collection"));
@@ -613,12 +644,27 @@ component Gym:
         }
     }
     write("app.json", activity);
-    let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    let findings = run(
+        "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
+    );
     let said = "live_activities needs a standalone iOS development build";
     assert!(
-        findings.iter().any(|f| f.message.contains(said)),
+        findings
+            .iter()
+            .any(|f| f.message.contains(said) && f.message.contains("--sign-identity")),
         "{findings:?}"
     );
+    #[cfg(target_os = "macos")]
+    {
+        let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("org.example.gym.widgets")
+                    && f.message.contains("one --provisioning-profile per bundle")),
+            "{findings:?}"
+        );
+    }
     write("app.json", &widgets_json);
     source(next, "video \"set.mp4\"");
     let findings = run("check ios");
@@ -752,7 +798,7 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
-fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+fn every_host_can_forget_a_kept_value() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
@@ -761,21 +807,12 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
     .unwrap();
     let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
     std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
-    let refused = |host: &str| {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let argv = ["check", host].map(String::from);
         let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-        let findings = (op.handler)(&request).findings;
-        let said = findings
-            .iter()
-            .find(|d| format!("{d:?}").contains("can remove a kept value."));
-        said.map(|d| d.range.as_ref().map(|at| at.line))
-    };
-    for host in ["ios", "macos", "android"] {
-        assert_eq!(refused(host), Some(Some(4)), "{host}");
-    }
-    assert!(refused("windows").is_some());
-    for host in ["web", "linux"] {
-        assert_eq!(refused(host), None, "{host}");
+        let mut findings = (op.handler)(&request).findings;
+        findings.retain(|d| d.severity == exact_diag::Severity::Error);
+        assert!(findings.is_empty(), "{host}: {findings:?}");
     }
 }
 
@@ -792,13 +829,13 @@ fn an_icon_that_ios_does_not_take_is_named() {
 }
 
 #[test]
-fn icons_without_a_png_for_android_or_macos_are_named() {
+fn icons_without_a_png_for_a_local_build_are_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
     let warns_for =
         |host: &str, icons: Value| warns(host, "icons", Some(json!({"app": app, "icons": icons})));
     let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
     let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         assert!(!warns(host, "icons", Some(json!({"app": app}))), "{host}");
         assert!(warns_for(host, json!([svg, png("monochrome")])), "{host}");
         assert!(!warns_for(host, json!([svg, png("any")])), "{host}");
@@ -815,7 +852,7 @@ fn svg_app(command: &str) -> exact_op::Envelope {
 
 #[test]
 fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         for command in [format!("check {host}"), format!("build {host} --plan")] {
             for (flags, exit) in [("", 0), (" --strict", 1)] {
                 let command = format!("{command}{flags}");
@@ -1125,4 +1162,271 @@ type NextProps = { set: string }
         "{:?}",
         result.findings
     );
+}
+
+#[test]
+fn native_hosts_accept_fixed_and_computed_touch_callout() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+}
+
+#[test]
+fn restart_session_needs_a_presenter_that_can_replace_the_session() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in crate::operation("check").unwrap().hosts {
+        let out = crate::run(&["check".into(), host.to_string()], app.path());
+        if matches!(*host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(
+            issue.message.contains("restartSession"),
+            "{host}: {issue:?}"
+        );
+        assert!(
+            issue.message.contains("close and reopen"),
+            "{host}: {issue:?}"
+        );
+        assert!(!issue.message.contains("other hosts"), "{host}: {issue:?}");
+    }
+}
+
+#[test]
+fn web_jobs_reaches_each_admission_and_retry() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let mut source = String::from(
+        r#"font "Book":
+  400 = "assets/Regular.ttf"
+  500 = "assets/Medium.ttf"
+  700 = "assets/Bold.ttf"
+routes nav:
+  home "/" render=build
+"#,
+    );
+    for n in 0..20 {
+        source += &format!("  page{n} \"/p{n}\" render=build\n");
+    }
+    source += r#"  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text "Book" font-family="Book"
+"#;
+    let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    let square = include_bytes!("../../../layout/corpus/data/flow-square.ttf");
+    for name in ["Regular", "Medium", "Bold"] {
+        std::fs::write(root.join(format!("assets/{name}.ttf")), square).unwrap();
+    }
+    let argv = ["check", "web", "app.contract", "--jobs", "2"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, root).unwrap();
+    let check = |source: &str, expected: &[(&str, usize)]| {
+        std::fs::write(&entry, source).unwrap();
+        let counts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let jobs = exact_static_web::CheckJobs {
+            counts: Some(counts.clone()),
+            ..Default::default()
+        };
+        let findings = check_web(&request, &entry, &mut contract::CompileSession::new(), jobs);
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(counts.lock().unwrap().as_slice(), expected);
+    };
+    // The small release retries without splitting and reuses its encoded faces.
+    let encode = ("encode", 2);
+    let project = ("project", 2);
+    check(&source, &[encode, project, project, encode]);
+
+    // With an omitted arm each pass checks the unpruned page too.
+    source += r#"      Notice(shown=false)
+component Notice(shown: bool):
+  view:
+    column:
+      text "N"
+      if shown:
+        text "Shown"
+"#;
+    check(&source, &[encode; 4]);
+}
+
+#[test]
+fn apple_bakes_shader_canvases_in_standalone_apps() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component Fog:
+  view:
+    canvas surface=shader(src="assets/fog.wgsl",renderScale=0.5) width=200 height=100 aria-hidden=true
+"#,
+    );
+    let fixture = "struct U { resolution: vec2f }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fog(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(p.xy/u.resolution,0,1); }";
+    let run = |args: &str| {
+        crate::run(
+            &args
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            app.path(),
+        )
+    };
+    write("assets/fog.wgsl", fixture);
+    let plan = run("build ios --plan --sdk simulator");
+    assert_eq!(
+        plan.result["build_mode"], "local-xcode",
+        "{:?}",
+        plan.findings
+    );
+    let refuses = |cmd: &str, reason: &str| {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 1, "{cmd}: {:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    let pack = "host packs need a single Core archive";
+    refuses("build macos --plan --host-pack pack", pack);
+    if cfg!(target_os = "macos") {
+        refuses("build macos --host-pack pack", pack);
+    }
+    for host in ["ios", "macos"] {
+        let check = |file: &str| {
+            write("assets/fog.wgsl", file);
+            run(&format!("check {host}")).findings
+        };
+        let good = check(fixture);
+        assert!(good.is_empty(), "{host}: {good:?}");
+        let moving = check(&fixture.replace("resolution: ", "time: f32, resolution: "));
+        assert!(moving.is_empty(), "{host}: {moving:?}");
+        let missing = check(&fixture.replace("resolution: ", "level: f32, resolution: "));
+        assert!(
+            missing.iter().any(|f| f.message.contains("level")),
+            "{host}: {missing:?}"
+        );
+    }
+    write("assets/fog.wgsl", fixture);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"],"grants":["fs.read app:/data"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component App:
+  action show:
+    showFile("app:/data/plan.pdf")
+  view:
+    column:
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+      button "Show" press=show
+"#,
+    );
+    for host in ["macos", "ios"] {
+        refuses(&format!("check {host}"), "`showFile`");
+        refuses(&format!("build {host} --plan"), "`showFile`");
+    }
+    if cfg!(target_os = "macos") {
+        refuses("build macos", "`showFile`");
+        refuses("build ios --sdk simulator", "`showFile`");
+    }
+}
+
+#[test]
+fn windows_checks_and_builds_refuse_the_same_resources() {
+    let run = |command: &str, version: &str, icon: &str| {
+        run_with_manifest(
+            command,
+            Some(json!({
+                "app": {"id": "org.example.meter", "name": "Meter", "version": version},
+                "icons": [{"src": icon}]
+            })),
+        )
+    };
+    for command in [
+        "check windows",
+        "build windows --plan",
+        "build windows --release --plan",
+    ] {
+        let out = run(command, "65535.2.3", "icon.png");
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let out = run(command, "65536.2.3", "missing.png");
+        assert_eq!(out.exit_code, 1, "{command}");
+        for field in ["app.version", "missing.png"] {
+            let named = out.findings.iter().any(|f| f.message.contains(field));
+            assert!(named, "{command}: {field}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn windows_warns_when_no_icon_is_square() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"icons":[{"src":"wide.png"}]}"#,
+    );
+    let picture = std::fs::File::create(app.path().join("wide.png")).unwrap();
+    let mut picture = png::Encoder::new(picture, 2, 1).write_header().unwrap();
+    picture.write_image_data(&[0, 0]).unwrap();
+    picture.finish().unwrap();
+    for command in ["check windows", "build windows --release --plan"] {
+        let argv: Vec<_> = command.split_whitespace().map(String::from).collect();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let [warning] = &out.findings[..] else {
+            panic!("{command}: {:?}", out.findings);
+        };
+        assert!(warning.message.contains("square PNG"), "{warning:?}");
+    }
 }

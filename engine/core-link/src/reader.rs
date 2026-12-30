@@ -1,6 +1,7 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
+pub use exact_core_plan::frame_partition as kept;
 use exact_core_plan::vocab::{NodeType, PropId, StyleId};
-use exact_core_plan::FRAME_EVENTS;
+use exact_core_plan::{frame_veto, FRAME_EVENTS};
 use exact_plan::EventKind::{Close, Load, Message, Navigate, Navigateerror, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
@@ -160,7 +161,7 @@ pub struct Web {
 
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
-/// A host that delivers `message` also runs the scripts of a document.
+/// A document with scripts needs a message or link handler.
 /// Web pages are not in the catalogue.
 pub fn documents(
     plan: &Plan,
@@ -195,14 +196,14 @@ pub fn documents(
         if node.node_type != NodeType::WebView as u8 {
             continue;
         }
-        if host != "macOS" {
+        if !matches!(host, "macOS" | "iOS") {
             refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
-        if let Some(event) =
-            heard.find(|e| moves && page.is_none() && FRAME_EVENTS[1..].contains(e))
-        {
+        if let Some(event) = heard.find(|e| {
+            moves && page.is_none() && FRAME_EVENTS[1..].contains(e) && !events.contains(e)
+        }) {
             return Err(refuse(&format!(
                 "reports `{}=` only of a web page. Give the iframe an https:// address, or remove the handler",
                 event.name()
@@ -223,7 +224,7 @@ pub fn documents(
             &refuse,
         )?;
         if setting(plan, &node, PropId::NativeViewProps).is_some() {
-            if host != "macOS" {
+            if !matches!(host, "macOS" | "iOS") {
                 return Err(refuse(FETCH));
             }
             if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {
@@ -233,7 +234,7 @@ pub fn documents(
             }
         }
         if let Some(web) = page {
-            if navigates && vetoes(plan, node) {
+            if navigates && frame_veto(plan, node) != Some(false) {
                 return Err(refuse(FOLLOWS));
             }
             if exact_core_plan::presentation::fits_document(plan, &node) {
@@ -249,35 +250,28 @@ pub fn documents(
             }
             continue;
         }
-        let passive = navigates
-            .then_some(Navigate)
-            .or(loses.then_some(Navigateerror));
-        if let Some(event) = passive.filter(|_| events.contains(&Message)) {
-            if sandbox != Some("") || messages || closes {
-                let name = event.name();
-                return Err(refuse(&format!(
-                    r#"supports `{name}=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `{name}=` and use sandbox="allow-scripts" with `message=`"#
-                )));
-            }
+        if loses && (sandbox != Some("") || messages || closes) {
+            return Err(refuse(
+                r#"supports `navigateerror=` only on passive documents. Use sandbox="" without `message=` or `close=`, or remove `navigateerror=`"#,
+            ));
+        }
+        if host == "macOS" && closes && !messages {
+            return Err(refuse(
+                r#"needs `message=` with sandbox="allow-scripts" for `close=`. Add the message handler or remove `close=`"#,
+            ));
         }
         match sandbox {
             Some("") if !messages && !closes => {}
-            Some("allow-scripts") if messages => {}
+            Some("allow-scripts") if messages || navigates => {}
             _ if !events.contains(&Message) => {
-                let scripts = sandbox.is_some_and(|s| {
-                    s.split_ascii_whitespace()
-                        .any(|word| word == "allow-scripts")
-                });
-                return Err(refuse(if scripts {
-                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#
-                } else {
-                    r#"needs sandbox="" for a document without scripts"#
-                }));
+                return Err(refuse(
+                    r#"needs sandbox="" for a passive document, or sandbox="allow-scripts" with `navigate=` to report pressed links"#,
+                ));
             }
             _ => {
-                return Err(format!(
-                    r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler for a local interactive document."#
-                ))
+                return Err(refuse(
+                    r#"needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler or `navigate=` for a local interactive document"#,
+                ));
             }
         }
         let Some(src) = src else {
@@ -479,19 +473,23 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     }
     let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
-    if page.navigates && vetoes(plan, node) {
-        return Err(refuse(FOLLOWS));
+    let veto = frame_veto(plan, node).ok_or_else(|| {
+        refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
+    })?;
+    if veto && (page.sandbox != Some("") || partition.is_some() || origins.is_some()) {
+        return Err(refuse(VETO));
     }
-    let mut names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
-    let mut unkept = false;
-    names.any(|b| {
+    let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
+    let unkept = |name: exact_plan::Value| name.as_str().and_then(kept).is_none();
+    if names.into_iter().any(|b| {
+        let mut closed = false;
         binding_closed_values(plan, &b, |name| {
-            unkept |= name.as_str().and_then(kept).is_none();
+            closed |= unkept(name);
             Some(())
         });
-        unkept
-    });
-    if unkept {
+        // The app computes some names. Those written beside them are known here.
+        closed || exact_core_plan::written_results(plan, b.expr).any(unkept)
+    }) {
         return Err(refuse(
             r#"keeps the cookies and storage of a partition across launches. Write its name after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
         ));
@@ -528,14 +526,16 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
                 let src = v.as_str()?;
                 (html_data(src) && !tab
                     // A message names its page on one line.
-                    || !(tab && src.contains('\n'))
+                    || !veto && !(tab && src.contains('\n'))
                         && exact_core_fetch::normalized_request_url(src)
                             .is_some_and(|url| url.starts_with("https://")))
                 .then_some(())
             })
             .is_none()
         {
-            return Err(refuse(if tab {
+            return Err(refuse(if veto {
+                VETO
+            } else if tab {
                 "with a `partition` or `messageOrigins` requires a checked `src`. Use an HTTPS address on one line"
             } else {
                 "requires a checked `src`. Use an HTTPS address or a data:text/html page"
@@ -543,16 +543,6 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
         }
     }
     Ok(())
-}
-
-/// The name of a partition that outlives the app. AndroidX WebKit writes every profile to storage.
-pub fn kept(partition: &str) -> Option<&str> {
-    partition.strip_prefix("persist:").filter(|name| {
-        matches!(name.len(), 1..=64)
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    })
 }
 
 /// Whether the text is an origin that no other host on the network can speak for.
@@ -572,22 +562,10 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
+const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="". Use that source and sandbox or remove `preventDefault()`"#;
+
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";
-
-fn vetoes(plan: &Plan, node: exact_plan::NodesRow) -> bool {
-    node.handlers
-        .iter()
-        .map(|id| plan.handler(id))
-        .filter(|h| h.event == Navigate)
-        .flat_map(|h| {
-            exact_plan::bytecode::instructions_of(plan.code_at(plan.action(h.action).body))
-        })
-        .flatten()
-        .any(|op| {
-            op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == "preventDefault"
-        })
-}
 
 // Lowering appends a third argument to iframe posts and emits None for
 // an omitted ignoreCache. Canvas posts have only the text and surface name.

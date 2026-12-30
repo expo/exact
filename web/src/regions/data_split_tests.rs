@@ -385,6 +385,7 @@ fn routed_data_apps_share_authenticated_modules() {
                 std::fs::read_to_string(path).unwrap()
             };
             let shared = script(&regions["continuation"]);
+            assert!(!shared.contains("Couldn’t load the notes list. Retry"));
             assert!(
                 shared.contains("exact:kept:v1:"),
                 "share the saved reply key"
@@ -698,6 +699,38 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 }
 
 #[test]
+fn a_table_moves_after_the_constants_it_names() {
+    let start = "export default function(r){const read=v=>v;const rows=[{decode:read,at:[read]}];return rows}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(
+        library.contains("const read=v=>v;const rows=[{decode:read,at:[read]}];return{rows}"),
+        "{library}"
+    );
+    assert!(routes["home"].ends_with("return $.rows}"));
+
+    // The table stays where what it names can have another value or stays itself, where it runs
+    // something, and where it is only a second name.
+    for stays in [
+        "let read=v=>v;read=r;const rows=[{decode:read}];",
+        "const read=[r];const rows=[{decode:read}];",
+        "const read=v=>v;const rows=[{decode:read()}];",
+        "const read=v=>v;const rows=[-read];",
+        "const read=v=>v;const rows=read;",
+    ] {
+        let start =
+            format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
+        let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
+        let (library, _) = super::super::data_library::share(&modules, &[])
+            .unwrap()
+            .unwrap();
+        assert!(!library.contains("rows="), "{stays} {library}");
+    }
+}
+
+#[test]
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
@@ -963,6 +996,10 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
                 route_body = route_body.replacen(added, "", 1);
             }
+            // The boot of such a document holds the presses until the planned start.
+            let added = "if(r._boot?.start)return r._boot.start(activate);";
+            assert!(route_body.matches(added).count() <= 1, "{app} {file}");
+            route_body = route_body.replacen(added, "", 1);
             let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
@@ -1154,11 +1191,12 @@ component App
     let gates = |source: &str| {
         let compiled = contract::compile(source).unwrap();
         let plan = crate::plan::Plan::new(&compiled);
+        plan.facts.joined.set(true).unwrap();
         (0..plan.regions.len())
             .filter_map(|i| {
                 let id = exact_plan::RegionsId(i as u32);
                 let scope = crate::expr::Scope::at_arm(&plan, plan.region(id).arm?);
-                super::tab_panel_active_expr(&plan, id, &scope, true)
+                super::tab_panel_active_expr(&plan, id, &scope)
             })
             .collect::<Vec<_>>()
     };
@@ -1166,6 +1204,10 @@ component App
     assert_eq!(panel.len(), 1);
     // The panel binds an item between the visit and its tab. The condition binds none.
     assert!(panel[0].contains("nav[0]===items[1][0]||items[1][1].some("));
+    let indexed = source
+        .replace("for panel in", "for panel, i in")
+        .replace("text visit.name", "text `${visit.name} ${i}`");
+    assert!(gates(&indexed)[0].contains("nav[0]===items[2][0]||items[2][1].some("));
     let visible = source.replace(" role=\"tabpanel\"", "");
     assert!(
         gates(&visible).is_empty(),

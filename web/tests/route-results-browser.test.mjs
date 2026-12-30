@@ -180,7 +180,7 @@ published('a picker that a reply opens returns its value', 'sending', sending, '
 
 // Each page of a hand-written stack stays mounted, so a covered editor still acts on its reply.
 const stacked = replace(sending, '    main navigationKey=`${top(nav).id}` width="100%" height="100%":\n      outlet',
-  '    column width="100%" height="100%":\n      for e in stack(nav) key=e.id:\n        main navigationKey=`${e.id}` width="100%" height="100%":\n          outlet e');
+  '    column width="100%" height="100%":\n      for e in stack(nav) key=e.id:\n        main navigationKey=`${e.id}` width="100%" height="100%":\n          if e.name == "edit":\n            Editor(visitId=`${e.id}`)\n          else:\n            Picker(visitId=`${e.id}`)');
 published('a covered editor cannot open a picker over another editor', 'stacked', stacked, '/', async page => {
   let reply;
   const held = new Promise(resolve => reply = resolve);

@@ -11,7 +11,7 @@ use exact_layout::*;
 /// The item's layout in `child_space` from its container's previous layout or the cache.
 /// Without one, its layout in that previous layout.
 #[inline(never)]
-fn earlier_layout(
+pub(super) fn earlier_layout(
     it: &mut SimpleItem,
     info: &NodeInfo<'_>,
     idx: usize,
@@ -37,6 +37,23 @@ fn earlier_layout(
     Ok(found)
 }
 
+/// Whether the item took the whole `room` of its row in the previous layout. After an edit in it, it
+/// most likely shrinks again, and a layout at the width of its content would be for nothing. In a
+/// resize, or after an edit beside it, that layout still stands.
+pub(super) fn filled_its_row(
+    it: &SimpleItem,
+    idx: usize,
+    prev: Option<FragmentId>,
+    room: Option<U>,
+    arena: &FragmentArena,
+) -> bool {
+    let earlier = prev.and_then(|prev| arena.prev_child_at(prev, idx, it.node));
+    earlier.zip(room).is_some_and(|((id, _), room)| {
+        let width = arena.with(id, |f| f.size.width);
+        i64::from(width.raw()) + it.margin_sum(0) >= i64::from(room.raw())
+    })
+}
+
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
 /// `again` is the item's fragment from earlier in this run.
@@ -44,6 +61,7 @@ fn earlier_layout(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
     it: &mut SimpleItem,
+    info: &NodeInfo<'_>,
     idx: usize,
     child_space: &ConstraintSpace,
     prev: Option<FragmentId>,
@@ -55,8 +73,7 @@ pub(super) fn resolve_flex_child_container(
     depth: u8,
 ) -> Option<FragmentId> {
     let ch = it.node;
-    let info = ctx.tree.node_info(ch);
-    if child_space.fixed[1].is_none() && breaks_by_percentage(ctx.tree, &info, calc) {
+    if child_space.fixed[1].is_none() && breaks_by_percentage(ctx.tree, info, calc) {
         return None;
     }
     it.set_obs_reused_prev(false);
@@ -69,7 +86,7 @@ pub(super) fn resolve_flex_child_container(
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {
-        match earlier_layout(it, &info, idx, child_space, prev, ctx, cold) {
+        match earlier_layout(it, info, idx, child_space, prev, ctx, cold) {
             Ok(id) => return Some(id),
             Err(earlier) => child_prev = again.or(earlier),
         }
@@ -89,7 +106,7 @@ pub(super) fn resolve_flex_child_container(
     cold.prev_of_this_run |= again.is_some();
     let taken = cold.answers_taken;
     let id = solve_child_container(
-        (ch, &info),
+        (ch, info),
         it.child_display,
         child_space,
         ctx,
@@ -97,6 +114,7 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
+        Some(it),
     );
     (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
@@ -300,9 +318,18 @@ fn padding_box_edges(pad: [U; 4], border: LayoutSides) -> [U; 2] {
     ]
 }
 
+/// Whether an item stands where the flow puts it.
+fn stands_in_flow(cs: &BoxStyle) -> bool {
+    match cs.position {
+        Position::Static => true,
+        Position::Relative => cs.inset == [LengthValue::Auto; 4],
+        _ => false,
+    }
+}
+
 /// Whether an edited item is a container in the flow of its line that a patch lays out again.
 fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
-    cs.position == Position::Static
+    stands_in_flow(cs)
         && cs.order == 0
         && cs.float == FloatSide::None
         && cs.writing == Writing::default()
@@ -402,6 +429,7 @@ impl<'a> FlexPatch<'a, '_> {
                 Some(old),
                 budget,
                 self.depth,
+                None,
             )?;
             (id, self.serial.map_or(0, |_| cold.last_serial()))
         };
@@ -432,10 +460,11 @@ impl<'a> FlexPatch<'a, '_> {
             let cs = self.ctx.tree.style(ch);
             let parent = (self.m.node, Solver::Flex, serial);
             let obs = ColdObs::layout(parent, (ch, cs.display.child_solver(), item.run), item.id);
-            // A line can have given the item its width and its height.
+            // A line or its content can have given the item its width, and a line its height.
             let ineligible = self.m.a == 0
                 && (!cs.flex_basis.is_auto()
-                    || cs.size[0].is_auto_or_intrinsic()
+                    || cs.size[0].is_auto()
+                    || cs.uses_intrinsic_keyword(0)
                     || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
         }
@@ -711,7 +740,9 @@ impl<'a> FlexPatch<'a, '_> {
         let ch = kids[di];
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A safeguard: nothing below checks what its content does to such a limit.
         if !patchable(cs, &cinfo)
+            || cs.has_intrinsic_bounds(0)
             || !cs.size[1].is_auto()
             || !cs.min_size[1].is_auto()
             || !matches!(
@@ -776,7 +807,7 @@ impl<'a> FlexPatch<'a, '_> {
         let top = |j: usize| {
             let jst = tree.style(kids[j]);
             if jst.needs_general_sizing()
-                || jst.position != Position::Static
+                || !stands_in_flow(jst)
                 || jst.margin.contains(&LengthValue::Auto)
                 || !matches!(
                     jst.align_self,
@@ -789,24 +820,27 @@ impl<'a> FlexPatch<'a, '_> {
             Some(list.get(j)?.offset.y - margin.unwrap_or(ZERO))
         };
         let line_top = top(di)?;
-        // Lines without a height share their top, and the next one starts further left.
-        let follows = |j: usize| {
-            let before = list.get(j - 1)?;
-            let width = ctx.arena.with(before.fragment, |f| f.size.width);
-            Some(before.offset.x + width <= list.get(j)?.offset.x)
-        };
         let (mut line_start, mut line_end) = (di, di + 1);
         while line_start > 0 && top(line_start - 1)? == line_top {
             line_start -= 1;
-            if di - line_start >= 32 || !follows(line_start + 1)? {
+            if di - line_start >= 32 {
                 return None;
             }
         }
         while line_end < kids.len() && top(line_end)? == line_top {
             line_end += 1;
-            if line_end - line_start > 32 || !follows(line_end - 1)? {
+            if line_end - line_start > 32 {
                 return None;
             }
+        }
+
+        // The next line has the same top as one without a height.
+        let first = list.get(line_start)?;
+        let margin = tree.style(kids[line_start]).margin;
+        let margin = resolve_lengths(margin, [m.item_basis[0]; 4], calc).ok()?;
+        let height = ctx.arena.with(first.fragment, |f| f.size.height);
+        if margin[0].unwrap_or(ZERO) + height + margin[2].unwrap_or(ZERO) <= ZERO {
+            return None;
         }
 
         let mut old_line_cross = ZERO;
@@ -991,6 +1025,7 @@ pub(super) fn solve_child_container(
     child_prev: Option<FragmentId>,
     budget: &mut Budget,
     depth: u8,
+    item: Option<&SimpleItem>,
 ) -> Option<FragmentId> {
     let held = cold.hold_general(child_space.fixed[0].is_none());
     let general = cold.asks_generally();
@@ -1012,6 +1047,7 @@ pub(super) fn solve_child_container(
                 cold,
                 budget,
                 depth - 1,
+                item,
             );
             cold.prev = saved;
             if res.is_none() {

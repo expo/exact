@@ -144,3 +144,11 @@ pub(super) fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequ
         },
     }))
 }
+
+pub(super) fn fade_duration(rest: &[Value]) -> f32 {
+    match rest {
+        [] | [Value::Number(0.0)] => 0.0,
+        [Value::Number(ms)] if *ms > 0.0 && (*ms as f32).is_finite() => *ms as f32,
+        _ => f32::NAN,
+    }
+}

@@ -624,6 +624,52 @@ fn dynamic_popover_toggle_invalidates_and_recomputes_paint_order() {
     );
 }
 
+/// UIKit refuses a popover without a name.
+#[cfg(not(exact_native))]
+#[test]
+fn a_box_or_scroller_stands_in_the_page_only_while_its_computed_popover_is_none() {
+    for (tag, kind) in [
+        ("column", exact_scene::Kind::Box),
+        ("scroll", exact_scene::Kind::Scroll),
+    ] {
+        let src = format!(
+            r#"component App
+  state open = true
+  action toggle
+    open = !open
+  view
+    column width=320 height=200
+      button "Toggle" press=toggle testId="toggle" height=32
+      {tag} popover=(open ? some("auto") : none) width=100 height=40 flex-shrink=0 testId="pop"
+        view height=90 flex-shrink=0
+      view height=10 testId="after"
+"#
+        );
+        let plan = contract::compile(&src).unwrap();
+        let mut engine = CoreEngine::new(&plan, 11, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut snap = Snapshot::default();
+        let [toggle, pop, after] =
+            ["toggle", "pop", "after"].map(|name| find_node(&mut engine, name));
+        // Leaving the top layer puts the box back before the element after it.
+        for (turn, y) in [32., 72., 32.].into_iter().enumerate() {
+            if turn > 0 {
+                assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            let revision = engine.take_revision().unwrap().unwrap();
+            snap.apply(&revision).unwrap();
+            ack(&mut engine, &revision);
+            let node = |id| snap.item(id).unwrap().node;
+            assert_eq!(node(after).y, y, "{tag} {turn}");
+            assert_eq!(node(pop).height, 40., "{tag} {turn}");
+            assert_eq!(node(pop).kind, kind as u32, "{tag} {turn}");
+        }
+        let node = |id| snap.item(id).unwrap().node;
+        assert_eq!(node(toggle).y, 0., "{tag}");
+    }
+}
+
 #[cfg(exact_native)]
 #[test]
 fn back_guard_does_not_fire_from_covered_route() {

@@ -93,10 +93,10 @@ fn initial(state: &str, span: Span, c: &Component, action: &Action) -> Result<Ex
     let Some(declared) = c.states.iter().find(|s| s.name == state) else {
         return refuse(
             "syntax-forget-target",
-            format!("`forget` removes a kept value; `{}` declares no state `{state}`. Name a state that says `persist`", c.name),
+            format!("`forget` removes a kept value; `{}` declares no state `{state}`. Name a state that says `persist` or `restore`", c.name),
         );
     };
-    if !c.persists(state) {
+    if !c.persist.iter().any(|entry| entry.name == state) {
         return refuse(
             "syntax-forget-target",
             format!(

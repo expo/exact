@@ -37,6 +37,18 @@ component App:
       if url == path("singleton", source="utility://refused"):
         openWindow(draft)
       nav = go(nav, url)
+  action peek:
+    setWindowAlwaysOnTop(true)
+    setWindowIgnoreMouseEvents(true)
+    setWindowOpacity(0.25, 800)
+  action cancelFade:
+    setWindowAlwaysOnTop(false)
+    setWindowIgnoreMouseEvents(false)
+    setWindowOpacity(1, 0)
+  action restore:
+    setWindowAlwaysOnTop(false)
+    setWindowIgnoreMouseEvents(false)
+    setWindowOpacity(1, 100)
   action putAway:
     exitFullscreen()
     setPageZoom(1)
@@ -98,6 +110,9 @@ component App:
               row height=40:
                 button press=popOut testId=`open-${i}`:
                   text `Message ${i}`
+          button "Peek" press=peek testId="peek"
+          button "Cancel" press=cancelFade testId="cancelFade"
+          button "Restore" press=restore testId="restore"
           button "Orders" press=orders testId="orders"
           button press=again testId="again":
             text `Reuse ${requests}` testId="requests"

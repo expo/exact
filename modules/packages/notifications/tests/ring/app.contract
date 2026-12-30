@@ -1,4 +1,4 @@
-use scheduleLocal, cancelLocal, NotificationSettings, notificationSettings from "@exact/notifications"
+use notificationStatus, NotificationStatus, requestNotificationPermission, scheduleLocal, cancelLocal, NotificationSettings, notificationSettings from "@exact/notifications"
 routes nav:
   home "/" Home:
     alarm "/alarms/:id" Alarm
@@ -7,6 +7,10 @@ component App:
     main width="100%" height="100%":
       outlet
 component Home:
+  resource permission = notificationStatus() as shape NotificationStatus
+  mutation answer as shape NotificationStatus
+  action ask:
+    send answer = requestNotificationPermission()
   mutation settings as shape NotificationSettings
   action ring:
     scheduleLocal(id="alarm", title="Police", body="House 12", tapUrl=path("alarm", "12"), channelId="alarms", requestPermission=true)
@@ -23,6 +27,8 @@ component Home:
     column padding=24 gap=12:
       button "Ring" press=ring testId="ring"
       button "Remind" press=remind testId="remind"
+      button "Allow" press=ask
+      text answer?.state ?? permission.state
       button "Check" press=look testId="look"
       match settings:
         case some(value):

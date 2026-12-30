@@ -2,6 +2,12 @@
 use super::*;
 
 pub(super) enum BuildAction<'a> {
+    Embed {
+        compiled: Option<Box<(exact_plan::Plan, contract::SourceMap)>>,
+        sdk: &'a str,
+        out: &'a Path,
+        swift: &'a mut EmbeddedSwift,
+    },
     Compile,
     Link,
     LinkWithLaunchAudit(&'a Path),
@@ -11,7 +17,16 @@ pub(super) enum BuildAction<'a> {
         core: bool,
         out: Option<&'a Path>,
     },
+    SignPath {
+        out: &'a Path,
+        prepare: &'a actor::Prepare<'a>,
+    },
+    LinkSigned {
+        out: &'a Path,
+        signer: Box<exact_apple_stamp::stamp::SignBundle>,
+    },
     LinkSimulatorApp,
+    PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
     ModuleHost(&'a Path, bool),
     /// Link that product again, with the host's launch mark compiled in.
@@ -34,4 +49,207 @@ pub(super) enum BuildAction<'a> {
         archive: Option<&'a Path>,
     },
     PrepareAndLink(fn(bool) -> Result<PathBuf>),
+}
+
+impl BuildAction<'_> {
+    pub(super) fn uses_app_id(&self) -> bool {
+        matches!(
+            self,
+            Self::LinkPath { .. } | Self::SignPath { .. } | Self::LinkSimulatorApp
+        )
+    }
+}
+
+/// Keep the platform delegate and its presenter helpers when the caller supplies main.
+pub fn embedded_delegate(source: &Path, out: &Path) -> std::result::Result<PathBuf, String> {
+    let app = fs::read_to_string(source).map_err(|e| format!("read {}: {e}", source.display()))?;
+    let (before, after) = app
+        .split_once("\n@main\n")
+        .ok_or_else(|| format!("expected a standalone @main line in {}", source.display()))?;
+    let file = out.join("EmbeddedDelegate.swift");
+    fs::write(&file, format!("{before}\n{after}"))
+        .map_err(|e| format!("write {}: {e}", file.display()))?;
+    Ok(file)
+}
+
+/// Files and Swift compilation conditions for an app that links its own session.
+/// Include EmbeddedBridge.h from the host bridge with the target's output
+/// and apple/include directories on the header search path.
+#[derive(Debug, Default)]
+pub struct EmbeddedSwift {
+    pub sources: Vec<PathBuf>,
+    pub defines: Vec<String>,
+}
+
+impl EmbeddedSwift {
+    /// Both targets hand off Swift sources without provider archives or bundle data.
+    pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
+        let unsupported = [
+            app_code::file(app).map(|_| "app.rs"),
+            app.join("delivery.json")
+                .is_file()
+                .then_some("delivery.json"),
+            exact_apple_stamp::vectors::needed(plan).then_some("svg or template images"),
+            exact_core_plan::clipboard_writer_required(plan).then_some("copyText or copyImage"),
+            exact_module_schema::local::provider_ids(plan).next(),
+        ];
+        if let Some(feature) = unsupported.into_iter().flatten().next() {
+            return Err(format!(
+                "Embedded Swift cannot link {feature}. Remove it or build a standalone app."
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        out: &Path,
+        own: &core_product::Selected,
+        hooks: &swift_hooks::SwiftHooks,
+        flags: &swift_link::SwiftFlags,
+        captured_inputs: Option<CapturedInputs>,
+        mut sources: Vec<PathBuf>,
+    ) -> Result<()> {
+        own.mark(&mut sources);
+        let mut bridge = swift_link::presenter_bridge(own, hooks, &mut sources);
+        for (enabled, flag) in
+            swift_link::bridge_flags(hooks, own.config.geometry_observers, flags.scene_admission)
+        {
+            if enabled {
+                bridge += &format!("#define {} 1\n", &flag[1][2..]);
+            }
+        }
+        bridge += "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n";
+        fs::write(out.join("EmbeddedBridge.h"), bridge)?;
+        self.sources = sources;
+        self.defines = selected(
+            swift_link::host_defines(hooks, flags)
+                .into_iter()
+                .chain(swift_link::captured_defines(captured_inputs))
+                .chain([
+                    (flags.field_change, "FIELD_CHANGE"),
+                    (swift_link::document_head(hooks, own), "DOCUMENT_HEAD"),
+                ]),
+        )
+        .map(str::to_owned)
+        .collect();
+        Ok(())
+    }
+}
+
+/// Select UIKit presenters without an SDK. This skips SDK-specific sources and
+/// version checks. If FoldHost.swift is selected, add [super::fold_sdk_source]
+/// at link time. Prefer [embedded_swift_for_sdk] when the SDK path is known.
+pub fn embedded_swift(
+    app_dir: &Path,
+    compiled: (exact_plan::Plan, contract::SourceMap),
+    out: &Path,
+) -> Result<EmbeddedSwift> {
+    embedded_swift_for_sdk(app_dir, compiled, out, "")
+}
+
+/// Select the UIKit presenters for a checked plan and the SDK used to link it.
+/// The caller owns the session, launch, appLinks, transport and final link.
+pub fn embedded_swift_for_sdk(
+    app_dir: &Path,
+    compiled: (exact_plan::Plan, contract::SourceMap),
+    out: &Path,
+    sdk: &str,
+) -> Result<EmbeddedSwift> {
+    EmbeddedSwift::check_inputs(app_dir, &compiled.0)?;
+    let mut swift = EmbeddedSwift::default();
+    build_at(
+        Options::release(false),
+        ("embedded", &app_dir.join("app.contract")),
+        false,
+        false,
+        None,
+        BuildAction::Embed {
+            compiled: Some(Box::new(compiled)),
+            sdk,
+            out,
+            swift: &mut swift,
+        },
+        None,
+    )?;
+    Ok(swift)
+}
+
+#[test]
+fn embedded_host_selects_presenters_without_a_second_application() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let out = app.path().join("host");
+    fs::write(
+        &entry,
+        r#"routes nav:
+  home "/"
+type Media = { prefersReducedResourceUsage: bool }
+component App:
+  resource m = exactViewport() as shape Media
+  view:
+    column:
+      input aria-label="Title"
+      image "symbol:book" alt=""
+      text `${m.prefersReducedResourceUsage}`
+"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_all(&entry, true).unwrap();
+    fs::create_dir_all(out.join("assets")).unwrap();
+    fs::write(out.join("assets/host.txt"), "host").unwrap();
+    let sdk = tempfile::tempdir().unwrap();
+    fs::write(sdk.path().join("SDKSettings.json"), r#"{"Version":"27.0"}"#).unwrap();
+    let swift = embedded_swift_for_sdk(
+        app.path(),
+        (plan, map.unwrap()),
+        &out,
+        sdk.path().to_str().unwrap(),
+    )
+    .unwrap();
+    assert!(swift
+        .sources
+        .iter()
+        .any(|p| p.ends_with("ResourceUsage.swift")));
+    assert!(out.join("assets/host.txt").is_file());
+    assert!(!out.join("hello.plan").exists());
+    for flag in ["FIELD", "CAPTURED_SESSION", "CAPTURED_SHOWN"] {
+        assert!(swift.defines.iter().any(|name| name == flag), "{flag}");
+    }
+    assert!(fs::read_to_string(out.join("Scene.swift"))
+        .unwrap()
+        .contains("colourscope"));
+    assert!(swift.sources.contains(&out.join("Links.swift")));
+    for file in &swift.sources {
+        assert!(
+            !fs::read_to_string(file).unwrap().contains("@main"),
+            "{}",
+            file.display()
+        );
+    }
+    let links = fs::read_to_string(out.join("Links.swift")).unwrap();
+    assert!(!links.contains("func appLinks("));
+    assert!(links.contains("take_window_intent"));
+    assert!(!links.contains("_in_app"));
+    assert_eq!(
+        links.matches("func exact_images_snapshot_source(").count(),
+        1
+    );
+    assert!(out.join("Links.h").is_file());
+    let bridge = fs::read_to_string(out.join("EmbeddedBridge.h")).unwrap();
+    assert!(bridge.contains("#define IMAGES 1"));
+}
+
+#[test]
+fn embedded_lifecycle_tracks_the_window_without_a_document_head() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    fs::write(
+        &entry,
+        "component App:\n  view:\n    column wakelock=\"screen\":\n      text \"A\"\n",
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_all(&entry, true).unwrap();
+    let swift = embedded_swift(app.path(), (plan, map.unwrap()), &app.path().join("out")).unwrap();
+    assert!(swift.defines.iter().any(|s| s == "DOCUMENT_HEAD"));
 }

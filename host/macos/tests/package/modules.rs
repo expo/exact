@@ -807,3 +807,189 @@ fn goal_gauge_tracks_the_committed_count() {
         false,
     );
 }
+
+#[test]
+#[ignore = "places live Contract rows in an AppKit box"]
+fn native_slot_card() {
+    let ws = workspace_root();
+    let fixture = ws.join("apple/tool/tests/native_views/slots");
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    assert!(Command::new("/bin/cp")
+        .arg("-R")
+        .arg(fixture.join("modules"))
+        .arg(root)
+        .status()
+        .unwrap()
+        .success());
+    // A virtualized list selects the AppKit worker for the queue test.
+    let mut source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    source.push_str(
+        r#"      list virtualized=true height=80 estimated-item-height=40:
+        for i in range(8) key=i:
+          text `row ${i}` height=40
+"#,
+    );
+    fs::write(root.join("app.contract"), source).unwrap();
+    exercise_window(
+        root,
+        &ws.join("target/macos-d2-native-children"),
+        "Slots",
+        include_str!("SlotWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "switches Swift stores in an AppKit window"]
+fn restart_words() {
+    let ws = workspace_root();
+    let app = ws.join("apple/tool/tests/native_views/restart");
+    let steps = fs::read_to_string(app.join("steps.swift")).unwrap();
+    exercise_window(
+        &app,
+        &ws.join("target/macos-restart"),
+        "RestartWords",
+        &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "opens Finder selections in AppKit windows"]
+fn finder_book_windows() {
+    let ws = workspace_root();
+    let home = exercise_window(
+        &ws.join("host/macos/tests/package/books"),
+        &ws.join("target/macos-books"),
+        "Books",
+        include_str!("books/Windows.swift"),
+        true,
+    );
+    for selection in ["--link", "--note", "--missing"] {
+        run_window(&home, "Books", [selection]);
+    }
+}
+
+#[test]
+#[ignore = "opens files in a status app without a Swift reader or protocol handlers"]
+fn finder_status_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("books/app.json")).unwrap();
+    let settings = manifest.as_object_mut().unwrap();
+    settings.insert("packages".into(), serde_json::json!(["local/import-bar"]));
+    settings.remove("protocol_handlers");
+    manifest["host"]["macos"]["activationPolicy"] = "automatic".into();
+    let module = app.path().join("modules/import-bar");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    let schema = include_str!("../forms/modules/import-bar/module.contract")
+        .replace("module:", "module:\n  requires fs.read");
+    fs::write(module.join("module.contract"), schema).unwrap();
+    fs::write(
+        module.join("macos/ImportBar.swift"),
+        include_str!("../forms/modules/import-bar/macos/ImportBar.swift"),
+    )
+    .unwrap();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"use import-bar from "local/import-bar"
+
+routes nav:
+  home "/"
+  read "/read"
+
+component App:
+  action show:
+    focus()
+  view:
+    column:
+      button "Books" -exact-menu="status" press=show
+      import-bar(label=top(nav).name, known=true, fraction=1, width=100, height=32)
+"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-status-books"),
+        "TrayBooks",
+        include_str!("books/Status.swift"),
+        WindowMode::Visible,
+    );
+    run_window(&home, "TrayBooks", []);
+    run_window(&home, "TrayBooks", ["--pair"]);
+}
+
+#[test]
+#[ignore = "checks hit testing in an AppKit window"]
+fn a_reading_label_leaves_the_click_to_its_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in exact_module_schema::local::install::files("reading-text").unwrap() {
+        let file = app.join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use { reading-text, ReadingRun } from "local/reading-text"
+component App:
+  derive runs = [ReadingRun(id="station", base="東京", reading=some("とうきょう"), spans=[])]
+  state visits = 0
+  action visit:
+    visits = visits + 1
+  view:
+    column:
+      button testId="station" press=visit aria-label="東京" appearance="none" width=150 height=60:
+        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      reading-text runs=runs revealed=["station"] width=150 height=40 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="face" width=150 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="fallback" width=150 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text `Visits: ${visits}` testId="visits"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-reading"),
+        "Reading",
+        include_str!("ReadingWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "resizes an action row in an AppKit window"]
+fn fit_actions_keeps_focus_and_changes_the_whole_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in exact_module_schema::local::install::files("fit-actions").unwrap() {
+        let file = app.join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"],"host":{"macos":{"keyboardNavigation":true}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-fit-actions"),
+        "Actions",
+        include_str!("ActionsWindow.swift"),
+        false,
+    );
+}

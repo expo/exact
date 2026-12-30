@@ -186,6 +186,15 @@ component App:
     };
     let pkg = ios(&plan, app).unwrap();
     assert!(pkg.launches() && !pkg.push_notifications());
+    use crate::build::resident::{links_whole_apps, InteractiveHost, Resident};
+    if links_whole_apps() {
+        let preview = Resident::preflight_interactive("calls", app).unwrap();
+        assert!(
+            matches!(preview.host, InteractiveHost::Standalone(_)),
+            "{preview:?}"
+        );
+    }
+    assert!(!pkg.can_register());
     for (sdk, value) in [
         (exact_apple_stamp::SdkTarget::Device, "production"),
         (exact_apple_stamp::SdkTarget::Simulator, "development"),
@@ -227,7 +236,8 @@ component App:
 #[test]
 fn ios_calls_push_before_a_view_and_after_shutdown() {
     let folder = root().join("modules/packages/calls");
-    let fixture = fs::read_to_string(folder.join("tests/Receiver.swift")).unwrap();
+    let fixture = fs::read_to_string(folder.join("tests/Doubles.swift")).unwrap()
+        + &fs::read_to_string(folder.join("tests/Receiver.swift")).unwrap();
     let source = fs::read_to_string(folder.join("swift/Calls.swift")).unwrap();
     let provider = source
         .lines()
@@ -235,4 +245,69 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
+    let fault = provider.replace("guard open?() != false", "guard open?() != false || live");
+    let (_dir, mut seeded) = build_provider(&fixture, &fault);
+    let output = seeded.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("without a session"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "launches a standalone app in the iOS Simulator"]
+fn ios_answer_before_scene() -> crate::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::time::{Duration, Instant};
+    let entry = root().join("modules/packages/calls/tests/ios/app.contract");
+    let product = crate::build::build_simulator_app("calls", &entry)?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
+    let mut device = crate::simulator::Simulator::fresh_named("f3-answer-call-without-window")?;
+    let result = (|| -> crate::Result<()> {
+        device.install(&product)?;
+        device.start(&product, &[&server.local_addr()?.port().to_string()])?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for (kind, suffix, scenes) in [
+            ("incoming", 29, 0),
+            ("answer", 29, 0),
+            ("incoming", 30, 0),
+            ("decline", 30, 0),
+            ("end", 29, 1),
+        ] {
+            let mut socket = loop {
+                match server.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(50))
+                    }
+                    Err(e) => return Err(format!("waiting for {kind}: {e}").into()),
+                }
+            };
+            socket.set_nonblocking(false)?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut lines = BufReader::new(&socket).lines();
+            let request = lines.next().ok_or("missing HTTP request")??;
+            eprintln!("{request}");
+            if request
+                != format!(
+                    "GET /{kind}/04D6934D-E146-488F-B671-5BB609BFDF{suffix}/{scenes} HTTP/1.1"
+                )
+            {
+                return Err(request.into());
+            }
+            for line in lines {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")?;
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
 }

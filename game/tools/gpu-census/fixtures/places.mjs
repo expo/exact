@@ -35,6 +35,7 @@ export const places = {
   // Grey box: lit solids that glow, under the lit post.
   'fixtures/greybox cdylib': { greybox: 'greybox' },
   'fixtures/greybox bin:exact-game-greybox': { 'native-greybox': 'greybox' },
+  'fixtures/greybox example:platform_window': { 'native-greybox-platform': 'greybox' },
   'fixtures/greybox example:virtual_controls': { 'greybox-virtual-controls': 'greybox' },
   'guide lib': { guide: 'guide', 'native-guide': 'guide' },
   'native example:appkit_overlay_tracking': { 'native-overlay-tracking': '' },
@@ -47,6 +48,7 @@ export const places = {
   'native example:wharf-metal': { 'native-wharf-metal': 'bridge' },
   'native example:wharf-vulkan': { 'native-wharf-vulkan': 'bridge' },
   'native/sound example:sounding': { 'native-sounding': 'web-sounding' },
+  'script/stage cdylib': { stage: 'stage' },
   // The starter registers the one producer the bridge's case registers, on its page and in its window.
   'starter/2d cdylib': { 'starter-2d': 'bridge' },
   'starter/2d bin:exact-game-starter-2d': { 'native-starter-2d': 'bridge' },
@@ -86,7 +88,8 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/greybox example:held_drive', 'fixtures/greybox example:motion_hash',
   'fixtures/greybox example:platform_loop', 'fixtures/greybox example:playtest',
   'fixtures/greybox example:schema', 'fixtures/greybox example:sounds',
-  'native example:rejected-shader', 'starter/2d example:drive', 'starter/2d example:schema',
+  'native example:rejected-shader', 'script/stage example:schema', 'script/stage example:stock',
+  'starter/2d example:drive', 'starter/2d example:schema',
   'starter/3d example:drive', 'starter/3d example:schema',
   'web cdylib', 'web example:canvas2d_schema', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
   'web/fixture example:schema', 'web/sounding example:kept', 'web/sounding example:rollback',
@@ -99,7 +102,7 @@ export const unreachable = ['fixtures/greybox example:baths', 'fixtures/greybox 
 // Chronobounce and Vector Swarm bake their own bundles with their `bake_shaders` examples,
 // so they are here with the pages and the Linux host that run them.
 export const engine = ['../android/shell', '../apple/world', '../apps/surface-meter', '../apps/surface-terminal', 'fixtures/chronobounce', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
-  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
+  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'glb', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
   'mesh', 'mesh-gen', 'mount', 'music', 'native/pictures', 'os-text', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
   'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sky', 'sound', 'spatial',
   'steer', 'store', 'surface', 'surface/linux', 'terrain', 'tiles', 'tools/gpu-census', 'trials/linux', 'web/pictures', 'web/sound', 'web/store'];

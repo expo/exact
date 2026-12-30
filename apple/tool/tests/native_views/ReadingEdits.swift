@@ -4,7 +4,14 @@ import LocalReadingEditor
 import UIKit
 
 @main struct ReadingEdits {
-  struct Change: Decodable { let args: [ReadingDocument] }
+  struct Change: Decodable {
+    enum CodingKeys: String, CodingKey {
+      case event = "exact:event"
+      case args
+    }
+    let event: String
+    let args: [ReadingDocument]
+  }
 
   @MainActor static func main() throws {
     let window = UIWindow(frame: UIScreen.main.bounds)
@@ -12,19 +19,28 @@ import UIKit
     window.rootViewController = root
     window.makeKeyAndVisible()
     var edits = [ReadingDocument]()
+    var submissions = [ReadingDocument]()
+    var sizes = [CGSize]()
     let events = ExactNativeEvents(
       emit: { _, value in
         let change = try! JSONDecoder().decode(Change.self, from: Data(value.utf8))
-        edits.append(change.args[0])
-      }, onIntrinsicSize: { _ in })
+        switch change.event {
+        case "changed": edits.append(change.args[0])
+        case "submitted": submissions.append(change.args[0])
+        default: preconditionFailure(change.event)
+        }
+      }, onIntrinsicSize: { sizes.append($0) })
     let initial = ReadingDocument(
       text: "🌱生の声を生かす",
       readings: [
         Reading(start: 2, end: 3, reading: "なま"),
         Reading(start: 6, end: 7, reading: "い"),
       ], revision: 0)
-    func props(_ document: ReadingDocument) throws -> [String: String] {
-      ["document": String(decoding: try JSONEncoder().encode(document), as: UTF8.self)]
+    func props(_ document: ReadingDocument, key: String = "newline") throws -> [String: String] {
+      [
+        "document": String(decoding: try JSONEncoder().encode(document), as: UTF8.self),
+        "returnKey": key,
+      ]
     }
     let provider = LocalReadingEditorProvider()
     let widget = try provider.views["reading-editor"]!.create(
@@ -187,6 +203,185 @@ import UIKit
       history.undo()
       precondition(field.text == inserted.text && annotated(3) && annotated(7))
     }
+
+    // A correction and the preceding insertion each occupy one undo step.
+    let revision = edits.last!.revision
+    let caret = field.selectedRange
+    func correct(_ revision: Double, _ reading: String, start: Double = 7) throws {
+      try widget.command(
+        "correctReading",
+        args: ["revision": revision, "start": start, "end": 8, "reading": reading])
+    }
+    func check(_ offset: Double, _ expected: ReadingDocument, ruby: String) {
+      precondition(edits.last!.revision == revision + offset)
+      precondition(edits.last!.text == expected.text && edits.last!.readings == expected.readings)
+      let position = Int(expected.readings[1].start)
+      let annotation = field.textStorage.attribute(key, at: position, effectiveRange: nil)
+      precondition(
+        CTRubyAnnotationGetTextForPosition(annotation as! CTRubyAnnotation, .before) as String?
+          == ruby)
+    }
+    let corrected = ReadingDocument(
+      text: inserted.text, readings: [first, Reading(start: 7, end: 8, reading: "せい")],
+      revision: revision + 1)
+    let before = edits.count
+    try correct(revision - 1, "古い")
+    try correct(revision, "い")
+    try correct(revision, "")
+    try correct(revision, "せい", start: 6)
+    try correct(revision, "せい")
+    precondition(edits.count == before + 1 && field.selectedRange == caret)
+    check(1, corrected, ruby: "せい")
+    try widget.setProps(props(corrected))
+    history.undo()
+    check(2, inserted, ruby: "い")
+    try correct(revision, "古い")
+    history.undo()
+    check(3, initial, ruby: "い")
+    history.redo()
+    check(4, inserted, ruby: "い")
+    history.redo()
+    check(5, corrected, ruby: "せい")
+    precondition(edits.count == before + 5 && !history.canRedo)
+
+    field.selectedRange = NSRange(3..<4)
+    field.setMarkedText("声", selectedRange: NSRange(1..<1))
+    try correct(revision + 5, "古い")
+    precondition(field.markedTextRange != nil && edits.count == before + 5)
+    field.unmarkText()
+    try correct(revision + 5, "古い")
+    precondition(edits.count == before + 6 && edits.last!.readings.last == corrected.readings.last)
+    let expression = ReadingDocument(
+      text: inserted.text, readings: inserted.readings, revision: revision + 7)
+    try widget.setProps(props(expression))
+    precondition(!history.canUndo && !history.canRedo)
+
+    // A form assigns only the width. Apply each reported height as the parent would.
+    field.frame.size.height = 44
+    field.layoutIfNeeded()
+    field.contentOffset.y = 24
+    precondition(field.contentOffset.y > 0)
+    try widget.setProps(props(expression, key: "next"))
+    precondition(field.contentOffset == .zero)
+    field.traitOverrides.preferredContentSizeCategory = .large
+    field.updateTraitsIfNeeded()
+    func fit(_ width: CGFloat) -> CGFloat {
+      field.frame.size.width = width
+      field.layoutIfNeeded()
+      let size = sizes.last ?? .zero
+      precondition(size.width == width && size.height > 0, "missing size at \(width): \(sizes)")
+      let reports = sizes.count
+      field.frame.size = size
+      field.layoutIfNeeded()
+      precondition(sizes.count == reports && field.contentSize.height <= size.height + 1)
+      return size.height
+    }
+    let wide = fit(320)
+    let narrow = fit(112)
+    field.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+    field.updateTraitsIfNeeded()
+    let large = fit(112)
+    precondition(wide < narrow && narrow < large && annotated(3) && annotated(7))
+    precondition(!field.isScrollEnabled && field.returnKeyType == .next)
+    field.selectedRange = NSRange(0..<7)
+    field.deleteBackward()
+    let short = fit(112)
+    precondition(short < large && annotated(0))
+    history.undo()
+    precondition(fit(112) == large)
+
+    let prior = edits.count
+    field.selectedRange = NSRange(7..<7)
+    field.setMarkedText("へんかんちゅう", selectedRange: NSRange(7..<7))
+    precondition(fit(112) > large && edits.count == prior)
+    field.setMarkedText("", selectedRange: NSRange(0..<0))
+    field.unmarkText()
+    precondition(fit(112) == large && edits.count == prior)
+
+    field.selectedRange = NSRange(7..<8)
+    field.setMarkedText("かつ", selectedRange: NSRange(2..<2))
+    field.setMarkedText("活", selectedRange: NSRange(1..<1))
+    precondition(field.markedTextRange != nil && edits.count == prior)
+    field.insertText("\n")
+    let committed = ReadingDocument(
+      text: "🌱今生の声を活かす", readings: [first], revision: expression.revision + 3)
+    precondition(field.isFirstResponder && field.markedTextRange == nil && submissions.isEmpty)
+    precondition(edits.count == prior + 1 && edits.last == committed)
+    field.insertText("\n")
+    precondition(submissions == [committed] && field.text == committed.text)
+    precondition(edits.count == prior + 1)
+
+    // A keyboard can also propose Return through the text view delegate.
+    func propose(_ text: String, in range: NSRange) -> Bool {
+      field.delegate!.textView!(field, shouldChangeTextIn: range, replacementText: text)
+    }
+    field.selectedRange = NSRange(7..<8)
+    field.setMarkedText("せい", selectedRange: NSRange(2..<2))
+    precondition(propose("\r", in: field.selectedRange))
+    precondition(field.isFirstResponder && field.markedTextRange != nil)
+    precondition(submissions == [committed] && edits.count == prior + 1)
+    field.setMarkedText("生", selectedRange: NSRange(1..<1))
+    field.unmarkText()
+    precondition(submissions == [committed] && edits.count == prior + 2)
+    let restored = edits.last!
+    precondition(restored.text == inserted.text && restored.readings == [first])
+    try widget.setProps(props(restored, key: "next"))
+    field.returnKeyType = .default
+    precondition(!propose("\r", in: field.selectedRange))
+    precondition(submissions == [committed, restored] && edits.count == prior + 2)
+
+    try widget.setProps(props(restored, key: "next"))
+    precondition(field.returnKeyType == .next)
+
+    func pasteText(_ text: String) {
+      _ = field.pasteDelegate?.textPasteConfigurationSupporting?(
+        field, performPasteOf: NSAttributedString(string: text), to: field.selectedTextRange!)
+    }
+    field.selectedRange = NSRange(0..<0)
+    pasteText("\n")
+    pasteText("朝\r\n\u{2028}夜\u{2029}")
+    precondition(edits.count == prior + 3 && edits.last!.text == "朝夜" + inserted.text)
+    field.selectedRange = NSRange(0..<2)
+    pasteText("\n")
+    precondition(edits.count == prior + 4 && edits.last!.text == restored.text)
+    precondition(edits.last!.readings == restored.readings)
+
+    field.selectedRange = NSRange(4..<6)
+    field.insertText("昼\n\u{2029}夜", alternatives: ["夜"], style: .lowConfidence)
+    precondition(edits.count == prior + 5 && edits.last!.text == "🌱今生昼夜を生かす")
+
+    // A replacement can target text away from the caret.
+    field.selectedRange = NSRange(0..<0)
+    for (text, expected) in [("朝\n夜", "🌱今生朝夜を生かす"), ("\r\n", "🌱今生を生かす")] {
+      let count = edits.count
+      precondition(!propose(text, in: NSRange(4..<6)))
+      precondition(edits.count == count + 1 && edits.last!.text == expected)
+      precondition(edits.last!.readings == [first] && annotated(3))
+    }
+
+    // A break over a selection replaces that selection with the empty string.
+    for text in ["\n", "\r"] {
+      for useDelegate in [true, false] {
+        let count = edits.count
+        field.selectedRange = NSRange(3..<4)
+        if useDelegate {
+          precondition(!propose(text, in: field.selectedRange))
+        } else {
+          field.insertText(text)
+        }
+        precondition(edits.count == count + 1 && edits.last!.text == "🌱今を生かす")
+        precondition(edits.last!.readings.isEmpty && submissions.count == 2)
+        history.undo()
+        precondition(annotated(3))
+      }
+    }
+    precondition(submissions.count == 2)
+    try widget.setProps(props(edits.last!))
+    field.layoutIfNeeded()
+    precondition(sizes.last == .zero)
+    precondition(field.isScrollEnabled && field.returnKeyType == .default)
+    field.insertText("\n")
+    precondition(edits.last!.text.contains("\n") && submissions.count == 2)
     print("passed")
   }
 }

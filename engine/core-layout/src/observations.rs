@@ -1,11 +1,13 @@
 //! Local safe-area lengths settle against the same frames the host receives (LLP 1245.000 S3).
 use super::*;
+use crate::convert::{contains_fixed, POSITION};
 use exact_core::layout_seam::{driver::PaddingPath, OwnerBlock};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct PaneQuery {
     pub size: [Option<i32>; 2],
     pub minimum_margins: Option<[i32; 3]>,
+    pub grouped_margin: u8,
     pub bar: [i32; 2],
     /// What the readable guide of the list takes from the left and right of its rows.
     pub readable: [i32; 2],
@@ -25,12 +27,17 @@ pub(super) enum Margins {
 #[derive(Clone, Default)]
 pub(super) struct Depths {
     pub insets: [i32; 5],
+    /// What the insets and margins of the box read: for an absolute box, the overlap of its
+    /// containing block, because its own overlap changes as it moves.
+    pub place: [i32; 5],
     pub regions: Option<Rc<[[i32; 4]; 5]>>,
     pub margins: Margins,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Observations {
+    #[cfg(exact_native_slots)]
+    pub(super) slot_heights: BTreeMap<SlotId, LayoutUnit>,
     expansions: BTreeMap<SlotId, Expansion>,
     // The horizontal distance each list has already cleared, capped at the usable margin.
     card_ports: BTreeMap<SlotId, [i32; 2]>,
@@ -86,7 +93,7 @@ impl CoreLayoutDriver {
             let id = node.parent.filter(|_| !node.kind.is_top_layer())?;
             node = self.nodes.find(&slot_key(id))?;
             let sideways = node.style.overflow[1] == 1;
-            if node.kind == LayoutKind::Scroll && !sideways {
+            if node.kind.is_scroll() && !sideways {
                 return Some(id);
             }
         }
@@ -226,7 +233,7 @@ impl CoreLayoutDriver {
                         if first && declared.is_none() {
                             first = self.first_content_child(node);
                         }
-                        if node.kind == LayoutKind::Scroll {
+                        if node.kind.is_scroll() {
                             // Repeated sections share a style. Only the first one in layout
                             // can take the opening gap, even after a keyed insertion.
                             opening = None;
@@ -266,9 +273,7 @@ impl CoreLayoutDriver {
             }
             // The list contributes to the opening only when the first card
             // takes compact padding. An authored margin replaces both parts.
-            if let Some(list) =
-                node.filter(|n| n.kind == LayoutKind::Scroll && Self::compact_padding(n))
-            {
+            if let Some(list) = node.filter(|n| n.kind.is_scroll() && Self::compact_padding(n)) {
                 let tree = self.job.tree();
                 let key = list.key.ok_or(CoreFault::StaleSlot)?;
                 for &child in tree.children(key) {
@@ -304,6 +309,11 @@ impl CoreLayoutDriver {
                 let taken = state.readable_lists.get(&list).copied().unwrap_or_default();
                 lists.insert(list, taken);
                 query.readable = taken;
+            }
+            if query.minimum_margins.is_none()
+                && node.is_some_and(|n| n.style.reads_controller_margins())
+            {
+                query.grouped_margin = self.env.as_ref().map_or(0, |env| env.grouped_margin);
             }
             if query != old {
                 changed.push((slot, query));
@@ -452,6 +462,8 @@ impl CoreLayoutDriver {
         // Each box since the last horizontal scroll view: its width, and the
         // gaps from its left and right sides to the reading box.
         let mut path = Vec::new();
+        #[cfg(exact_mac_margins)]
+        let mut pane = None;
         let regions = loop {
             let Some(meta) = self.nodes.find(&slot_key(id)) else {
                 return Margins::Absent;
@@ -471,6 +483,16 @@ impl CoreLayoutDriver {
                 .parent
                 .filter(|_| owner.is_none() && !meta.kind.is_top_layer());
             let outer = parent.and_then(|parent| self.nodes.find(&slot_key(parent)));
+            // AppKit places split pages directly in the outlet. Keep the gaps
+            // inside the nearest page as well as the gaps to the window.
+            #[cfg(exact_mac_margins)]
+            if pane.is_none()
+                && owner.is_none()
+                && state.containers.contains_key(&id)
+                && !outer.is_some_and(|parent| parent.kind == LayoutKind::NativeView)
+            {
+                pane = gaps;
+            }
             let whole = match (owner, outer) {
                 (Some(owner), _) => owner.size.width,
                 (None, Some(outer)) => outer.size.width.raw(),
@@ -479,6 +501,27 @@ impl CoreLayoutDriver {
             let x = i64::from(self.placed_box_offset(id, meta).x.raw());
             let rest = i64::from(whole) - x - width;
             gaps = gaps.map(|[left, right]| [left + x, right + rest]);
+            #[cfg(exact_mac_margins)]
+            if parent.is_none() {
+                if let Some([left, right]) = self.env.as_ref().and_then(|env| env.mac_margins) {
+                    let [_, r, _, l] = owner.map_or(self.safe_area, |o| o.band);
+                    let Some([x, end]) = gaps else {
+                        return Margins::Sides([0; 2]);
+                    };
+                    let [local, trailing] = pane.unwrap_or([x, end]);
+                    // The guide starts inside the pane's safe area. Only the
+                    // part of the window's band that reaches the pane counts.
+                    let remaining = |margin: i32, safe: i32, total: i64, inner: i64| {
+                        let covered = (i64::from(safe) - (total - inner).max(0)).max(0);
+                        (covered + i64::from(margin) - inner.max(0)).clamp(0, i64::from(i32::MAX))
+                            as i32
+                    };
+                    return Margins::Sides([
+                        remaining(right, r, end, trailing),
+                        remaining(left, l, x, local),
+                    ]);
+                }
+            }
             match (parent, owner) {
                 (Some(parent), _) => id = parent,
                 (None, Some(owner)) => break owner.regions,
@@ -496,6 +539,10 @@ impl CoreLayoutDriver {
         let Some(state) = self.observations.as_mut() else {
             return;
         };
+        #[cfg(exact_native_slots)]
+        if state.slot_heights.contains_key(&slot) {
+            Rc::make_mut(state).slot_heights.remove(&slot);
+        }
         if !(state.affects(slot)
             || state.containers.contains_key(&slot)
             || state.owners.contains_key(&slot)
@@ -530,29 +577,42 @@ impl CoreLayoutDriver {
         }
         let w = i64::from(node.size.width.raw());
         let h = i64::from(node.size.height.raw());
-        let mut local = [0; 5];
         let mut regions = [[0; 4]; 5];
-        if let Some((owner, x, y)) = alloc {
-            if old.regions.is_some() {
-                regions = owner
-                    .regions
-                    .unwrap_or([owner.band; 5])
-                    .map(|band| owner.overlap_with(band, x, y, w, h));
+        if let Some((owner, x, y)) = alloc.filter(|_| old.regions.is_some()) {
+            regions = owner
+                .regions
+                .unwrap_or([owner.band; 5])
+                .map(|band| owner.overlap_with(band, x, y, w, h));
+        }
+        let keyboard = self
+            .env
+            .as_ref()
+            .map_or(0., |env| (env.keyboard_height - env.keyboard_gap).max(0.));
+        let depths = |[left, top, w, h]: [i64; 4]| {
+            let mut depths = [0; 5];
+            if let Some((owner, _, y)) = alloc {
+                let gap = (i64::from(owner.size.height) - y - top - h).max(0);
+                let units = owner
+                    .keyboard
+                    .unwrap_or_else(|| (f64::from(keyboard) * 64. + 0.5) as i32);
+                depths[4] = (i64::from(units) - gap).max(0) as i32;
             }
-
-            let gap = (i64::from(owner.size.height) - y - h).max(0);
-            let keyboard = self
-                .env
-                .as_ref()
-                .map_or(0., |env| (env.keyboard_height - env.keyboard_gap).max(0.));
-            let units = owner
-                .keyboard
-                .unwrap_or_else(|| (f64::from(keyboard) * 64. + 0.5) as i32);
-            local[4] = (i64::from(units) - gap).max(0) as i32;
-        }
-        if let Some((owner, x, y)) = local_box {
-            local[..4].copy_from_slice(&owner.overlap(x, y, w, h));
-        }
+            if let Some((owner, x, y)) = local_box {
+                depths[..4].copy_from_slice(&owner.overlap(x + left, y + top, w, h));
+            }
+            depths
+        };
+        let local = depths([0, 0, w, h]);
+        let absolute = POSITION[usize::from(node.style.position)] == Position::Absolute;
+        let (parent, at) = self.placement_past_tables(node);
+        let around = parent
+            .filter(|_| absolute && !state.owners.contains_key(&slot))
+            .and_then(|key| self.nodes.find(&slot_key(*self.key_to_slot.find(&key)?)));
+        let place = around.map_or(local, |around| {
+            let size = [around.size.width, around.size.height];
+            let [left, top, w, h] = [at.x, at.y, size[0], size[1]].map(|v| i64::from(v.raw()));
+            depths([-left, -top, w, h])
+        });
         // A scroll view consumes its owner's overlap. Its children still have
         // their own UIKit margins, already in each child's coordinate space.
         if let Some(view) = state.views.get(&slot).filter(|v| v.edges != 0) {
@@ -575,9 +635,11 @@ impl CoreLayoutDriver {
             kept if last_pass || kept == Margins::Unread => kept,
             _ => self.container_margins(state, slot),
         };
-        (changed || old.insets != local || old.margins != margins).then(|| Depths {
+        let moved = old.insets != local || old.place != place;
+        (changed || moved || old.margins != margins).then(|| Depths {
             margins,
             insets: local,
+            place,
             regions: if changed {
                 Some(Rc::new(regions))
             } else {
@@ -595,14 +657,29 @@ impl CoreLayoutDriver {
         {
             pos.y = pos.y + LayoutUnit::from_raw(e.shift());
         }
-        // A host scrolls from the left edge of the content. Where the content continues to the left
-        // of its start, its children move into reach.
-        let port = meta.parent.filter(|_| meta.viewport().is_none());
-        let port = port.and_then(|p| self.nodes.find(&slot_key(p)));
-        if let Some(travel) = port.and_then(|port| port.travel_left()) {
-            pos.x = pos.x + LayoutUnit::from_raw(travel);
-        }
+        pos.x = pos.x + LayoutUnit::from_raw(self.moved_right(meta));
         pos
+    }
+
+    /// How far to the right of its place in the layout a box is published, in 1/64 px. A host
+    /// scrolls from the left edge of the content. Where the content continues to the left of its
+    /// start, its children move into reach.
+    fn moved_right(&self, meta: &NodeMeta) -> i32 {
+        let above = |meta: &NodeMeta| {
+            let parent = meta.parent.filter(|_| meta.viewport().is_none());
+            parent.and_then(|parent| self.nodes.find(&slot_key(parent)))
+        };
+        let mut from = 0;
+        let mut around = above(meta);
+        if POSITION[usize::from(meta.style.position)] == Position::Fixed {
+            // Only the box that contains a fixed one scrolls it. The host adds up the offsets of
+            // the boxes between them, so this one takes back what those have moved.
+            while let Some(up) = around.filter(|up| !contains_fixed(up.kind, &up.style)) {
+                from += self.moved_right(up);
+                around = above(up);
+            }
+        }
+        around.and_then(|up| up.travel_left()).unwrap_or(0) - from
     }
 
     async fn allocation<'a>(

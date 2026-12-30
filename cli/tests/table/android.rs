@@ -2,6 +2,8 @@ use super::{finding, finding_sites, run};
 
 #[path = "android/heard.rs"]
 mod heard;
+#[path = "android/keys.rs"]
+mod keys;
 
 #[test]
 fn android_check_locates_rotation_outside_the_canvas_presenter() {
@@ -39,21 +41,23 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
     for key in ["style.rotate", "style.rotate_axis"] {
         assert!(finding(&out, key).is_none(), "{:?}", out.findings);
     }
-    for key in ["value.style.rotate", "value.style.rotate_axis"] {
-        assert_eq!(
-            finding_sites(&out, key),
-            [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
-        );
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.contains("z axis")
-                && hint.contains("text field")
-                && hint.contains("styled parts")
-                && hint.contains("choose")
-                && hint.contains("degrees"),
-            "{hint}"
-        );
-    }
+    assert_eq!(
+        finding_sites(&out, "value.style.rotate"),
+        [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
+    );
+    let hint = finding(&out, "value.style.rotate")
+        .unwrap()
+        .expected
+        .as_deref()
+        .unwrap();
+    assert!(
+        hint.contains("z axis")
+            && hint.contains("text field")
+            && hint.contains("styled parts")
+            && hint.contains("choose")
+            && hint.contains("degrees"),
+        "{hint}"
+    );
 }
 
 /// The canvas keeps the pivot still with a translation, which a turn, a slide or a gesture also needs.
@@ -552,6 +556,24 @@ fn an_easing_that_android_lacks_is_named_for_scale() {
 }
 
 #[test]
+fn a_visibility_in_a_transition_is_named() {
+    let source = r#"component App:
+  state on = false
+  view:
+    column:
+      view transition="visibility 0s 600ms"
+      view translate=(on ? "9px" : "0px") transition=(on ? "translate 1s" : "translate 1s, visibility 0s 1s")
+"#;
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let sites = finding_sites(&out, "host.android.transition.visibility");
+    assert_eq!(sites.iter().map(|s| s.1).collect::<Vec<_>>(), [5, 6]);
+}
+
+#[test]
 fn immediate_changes_and_played_timings_pass() {
     let source = br##"component App:
   state on = false
@@ -618,41 +640,15 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
-fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
+fn native_hosts_read_and_move_a_scroller() {
+    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
     let read =
         r#"top = (match scrollMetrics("feed") { case some(m) => m.scrollTop, case none => 0 })"#;
-    for (call, name, instead) in [
-        (
-            "scrollBy(\"feed\", 0, 200)",
-            "`scrollBy`",
-            "`scrollIntoView(id)`",
-        ),
-        ("scrollBy(0, 200)", "`scrollBy`", "`scrollIntoView(id)`"),
-        (read, "scrollMetrics", "`reachend`"),
-    ] {
+    for (first, second) in [(page, element), (element, page)] {
         let source = format!(
-            "component App:\n  state top = 0\n  action go:\n    {call}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
+            "component App:\n  state top = 0\n  action go:\n    {first}\n    {second}\n    {read}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
         );
-        let out = run_app("exact check windows", &source);
-        let said = format!("{:?}", out.findings);
-        assert!(said.contains(name) && said.contains(instead), "{said}");
-    }
-}
-
-#[test]
-fn ios_points_a_scroll_refusal_at_its_own_call() {
-    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
-    for (first, second, line) in [(page, element, 3), (element, page, 4)] {
-        let source = format!(
-            "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
-        );
-        let out = run_app("exact check ios", &source);
-        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-        let key = "command.scrollBy.page";
-        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
-        let said = &finding(&out, key).unwrap().message;
-        assert!(said.contains("`scrollBy(id, x, y)`"), "{said}");
-        for host in ["android", "linux"] {
+        for host in ["ios", "macos", "android", "linux", "windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
@@ -927,11 +923,16 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let error = finding(&out, "command.requestPictureInPicture").unwrap();
     assert!(error.message.contains("needs a `video`"), "{error:?}");
     let (out, _) = run("exact check linux", &[app]);
-    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-    let error = finding(&out, "node.video").unwrap();
-    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-    assert!(error.message.contains("requestPictureInPicture"));
-    assert!(!error.message.contains('{'));
+    let own = finding(&out, "node.video").unwrap();
+    assert!(own.range.is_some() && own.message.contains("assets/clip.mp4"));
+    for key in [
+        "command.requestPictureInPicture",
+        "handlers.event.enterpictureinpicture",
+    ] {
+        let floats = finding(&out, key).unwrap();
+        let repair = "Remove the picture-in-picture commands and listeners.";
+        assert!(floats.range.is_some() && floats.message.contains(repair));
+    }
 }
 
 #[test]
@@ -1061,11 +1062,11 @@ fn a_line_colour_is_admitted_or_refused_by_host() {
     ] {
         let source =
             format!("component App:\n  state on = false\n  view:\n    text \"Sale\" {line}\n");
-        for host in ["web", "android", "linux"] {
+        for host in ["web", "android", "linux", "ios", "macos"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-        for host in ["ios", "macos", "windows"] {
+        for host in ["windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_ne!(out.exit_code, 0, "{host}");
             let repair = "the line in the text's own colour";
@@ -1079,12 +1080,12 @@ fn a_line_colour_is_admitted_or_refused_by_host() {
 }
 
 #[test]
-fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
+fn a_line_colour_token_follows_a_mode_or_a_dial_unless_it_names_a_role() {
     let check = |host: &str, token: &str| {
         let source = format!(
             "component App:\n  view:\n    text \"Sale\" color=\"plain\" text-decoration=\"underline {token}\"\n"
         );
-        let design = "forma lines\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  plain = light-dark(#245c46, #7fd1ae)\n  moded = light-dark(#245c46, #7fd1ae)\n    when dark-style=dim: light-dark(#245c46, #40a0ff)\n  dialled = light-dark(oklch(0.5 0.1 hue), #7fd1ae)\n";
+        let design = "forma lines\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\naxes\n  dark-style = black | dim  under scheme=dark\n  tone = calm | loud\n\ntheme\n  plain = light-dark(#245c46, #7fd1ae)\n  moded = light-dark(#245c46, #7fd1ae)\n    when dark-style=dim: light-dark(#245c46, #40a0ff)\n  dialled = light-dark(oklch(0.5 0.1 hue), #7fd1ae)\n  system = light-dark(#245c46, #7fd1ae)\n    when tone=loud: -exact-label\n";
         run(
             &format!("exact check {host}"),
             &[
@@ -1098,18 +1099,85 @@ fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
         )
         .0
     };
-    for host in ["android", "linux", "web"] {
-        let fixed = check(host, "plain");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-        for token in ["moded", "dialled"] {
+    for host in ["android", "linux", "web", "ios", "macos"] {
+        for token in ["plain", "moded", "dialled"] {
             let out = check(host, token);
-            if host == "web" {
-                assert_eq!(out.exit_code, 0, "{token}: {:?}", out.findings);
-                continue;
-            }
-            let sites = finding_sites(&out, "value.style.text_decoration_color");
-            assert_eq!(sites, [("app.contract", 3)], "{host} {token}");
+            assert_eq!(out.exit_code, 0, "{host} {token}: {:?}", out.findings);
         }
+        if host != "web" {
+            let out = check(host, "system");
+            let sites = finding_sites(&out, "value.style.text_decoration_color");
+            assert_eq!(sites, [("app.contract", 3)], "{host}");
+        }
+    }
+}
+
+#[test]
+fn an_underline_distance_is_admitted_or_refused_by_host() {
+    for offset in ["4", "\"0.2em\"", "\"-10%\"", "(on ? \"4px\" : \"auto\")"] {
+        let source = format!(
+            "component App:\n  state on = false\n  view:\n    text \"Sale\" text-decoration=\"underline\" text-underline-offset={offset}\n"
+        );
+        for host in ["web", "android"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host} {offset}: {:?}", out.findings);
+        }
+        for host in ["ios", "macos", "linux", "windows"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_ne!(out.exit_code, 0, "{host}");
+            let repair = "where the font puts it";
+            assert!(
+                (out.findings.iter()).any(|f| format!("{f:?}").contains(repair)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn an_underline_distance_that_android_cannot_measure_is_refused() {
+    let check = |offset: &str| {
+        let source = format!(
+            r#"component App:
+  state on = false
+  state far = "1vw"
+  state n = 2
+  view:
+    column:
+      text "Sale" text-decoration="underline" text-underline-offset={offset}
+      Line(at="0")
+
+component Line(at: string):
+  view:
+    text "Sale" text-decoration="underline" text-underline-offset=at
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    for offset in [
+        "\"0\"",
+        "\"1vw\"",
+        "\"min(4px, 10%)\"",
+        "\"max(0.2rem, 1vh)\"",
+        "\"clamp(1px, 1cqw, 9px)\"",
+        "\"calc(10% - 0.3px)\"",
+        "(on ? \"1vw\" : \"auto\")",
+        "far",
+    ] {
+        let out = check(offset);
+        assert_eq!(out.exit_code, 0, "{offset}: {:?}", out.findings);
+    }
+    for offset in [
+        "\"env(safe-area-inset-top)\"",
+        "\"max(4px, env(safe-area-inset-top))\"",
+        "\"min(4px, 0.2em)\"",
+        "`calc(${n}px + 1vw)`",
+        "`${n}vw`",
+        "(on ? \"env(safe-area-inset-top)\" : \"auto\")",
+    ] {
+        let out = check(offset);
+        assert_ne!(out.exit_code, 0, "{offset}");
     }
 }
 
@@ -1204,40 +1272,6 @@ component App:
 }
 
 #[test]
-fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
-    let source = r#"component App:
-  state last = ""
-  action pressed(key: string):
-    last = key
-  action done:
-    last = ""
-  view:
-    main keycapture=pressed:
-      input keydown=pressed keyup=pressed submit=done aria-label="Guess"
-      button "Hold" press=done keyup=pressed
-      column role="spinbutton" tabindex=0 keydown=pressed aria-label="Boxes" aria-valuenow="1"
-      view tabindex=0 keyup=pressed role="group" aria-label="Hint"
-      input type="checkbox" keydown=pressed aria-label="Loud"
-      text last
-"#;
-    let warned = |command| {
-        let out = run_app(command, source);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        let read = |f: &exact_diag::Diagnostic| {
-            assert_eq!(f.id, "check.warning", "{f:?}");
-            let event = f.message.split('`').nth(1).unwrap().to_owned();
-            (f.range.as_ref().unwrap().line, event)
-        };
-        out.findings.iter().map(read).collect::<Vec<_>>()
-    };
-    // A field takes keys, so the `keycapture` around it runs.
-    let expected = [(10, "keyup"), (13, "keydown")];
-    let expected = expected.map(|(line, event)| (line, event.to_owned()));
-    assert_eq!(warned("exact check android"), expected);
-    assert!(warned("exact check macos").is_empty());
-}
-
-#[test]
 fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
     let source = r#"component App:
   view:
@@ -1269,64 +1303,6 @@ fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
     assert_eq!(warned("macos"), named(&[readonly]));
     assert_eq!(warned("android"), named(&[readonly]));
     assert_eq!(warned("linux"), named(&numbers));
-}
-
-#[test]
-fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
-    let warned = |tab: &str, action: &str| {
-        let source = format!(
-            r#"component App:
-  state last = ""
-  action pressed(key: string{action}
-  action outer(key: string):
-    last = key
-  view:
-    main keydown=outer keycapture=outer:
-      canvas{tab} keydown=pressed aria-label="Terminal" height=60
-      view{tab} keydown=pressed height=60:
-        text last
-"#
-        );
-        let out = run_app("exact check android", &source);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        let event = |f: &exact_diag::Diagnostic| f.message.split('`').nth(1).unwrap().to_owned();
-        out.findings.iter().map(event).collect::<Vec<_>>()
-    };
-    let record = ", e: KeyboardEvent):\n    last = key";
-    assert!(warned(" tabindex=0", record).is_empty());
-    let stops = "):\n    stopPropagation()";
-    assert!(warned(" tabindex=0", stops).is_empty());
-    // An action that takes only the name keeps the key from `main`.
-    assert_eq!(warned(" tabindex=0", "):\n    last = key"), ["keydown"]);
-    // Nothing here can take the focus. The check names an event once.
-    assert_eq!(warned("", record), ["keydown", "keycapture"]);
-}
-
-#[test]
-fn android_check_names_a_keyboard_event_once_with_its_places() {
-    let source = r#"component App:
-  state code = ""
-  action type(v: string):
-    code = v
-  action named(k: string):
-    code = k
-  view:
-    column keyup=named:
-      Field(name="One", value=code, type=type, named=named)
-      Field(name="Two", value=code, type=type, named=named)
-      button "Place" press=type("") keydown=named
-component Field(name: string, value: string, type: action(string), named: action(string)):
-  view:
-    button name press=type(value) keydown=named
-"#;
-    let out = run_app("exact check android", source);
-    let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {
-        let places = f.range.iter().chain(f.related.iter().map(|loc| &loc.range));
-        places.map(|range| range.line).collect()
-    };
-    let found: Vec<_> = out.findings.iter().map(lines).collect();
-    // A component used twice is written in one place.
-    assert_eq!(found, [vec![8], vec![11, 14]], "{:?}", out.findings);
 }
 
 #[test]

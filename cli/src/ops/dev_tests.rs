@@ -695,3 +695,449 @@ fn only_inexpensive_mac_scans_use_the_terminal_tick() {
     );
     assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
 }
+
+#[test]
+fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    let run = |args: &[&str]| {
+        let argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        crate::run(&argv, root)
+    };
+    let messages = |env: &exact_op::Envelope| {
+        env.findings
+            .iter()
+            .map(exact_diag::render)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let base_manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:9"]}"#;
+    let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    let rust = "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n  async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n";
+    write("app.json", base_manifest);
+    write("app.contract", contract);
+    write("app.rs", rust);
+
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+        &["build", "ios", "--sdk", "device", "--unsigned", "--plan"][..],
+        &[
+            "build",
+            "ios",
+            "--sdk",
+            "device",
+            "--unsigned",
+            "--release",
+            "--plan",
+        ][..],
+    ] {
+        let env = run(args);
+        assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
+    }
+
+    // A device build needs a signing choice.
+    let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
+    for (args, expected) in [
+        (
+            &["check", "ios", "--host-pack", "pack"][..],
+            "--sign-identity",
+        ),
+        (
+            &["build", "ios", "--host-pack", "pack", "--plan"][..],
+            ios_standalone.as_str(),
+        ),
+        (
+            &[
+                "build",
+                "ios",
+                "--profile",
+                "app-store",
+                "--release",
+                "--plan",
+            ][..],
+            ios_standalone.as_str(),
+        ),
+        (
+            &["build", "ios", "--sdk", "device", "--plan"][..],
+            "exact build ios --sdk device --unsigned",
+        ),
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(expected),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+
+    // Refused: delivery.json.
+    write("delivery.json", "{}");
+    let no_delivery = exact_apple_tool::build::app_code::no_delivery("app.rs");
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(&no_delivery),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+    fs::remove_file(root.join("delivery.json")).unwrap();
+
+    // Refused: collections.
+    write(
+        "app.contract",
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
+    );
+    let no_collections = exact_apple_tool::build::app_code::no_collections("app.rs");
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(&no_collections),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+    write("app.contract", contract);
+
+    // Refused: rust.module.package, dataActor, background_tasks.
+    write("app.ts", "export function greeting() { return 'ts'; }\n");
+    let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
+    let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
+    let no_background_tasks = exact_apple_tool::build::app_code::no_background_tasks("app.rs");
+    for (manifest, expected) in [
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
+            no_queries.as_str(),
+        ),
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+            no_data_actor.as_str(),
+        ),
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
+            no_background_tasks.as_str(),
+        ),
+    ] {
+        write("app.json", manifest);
+        for args in [
+            &["check", "ios"][..],
+            &["build", "ios", "--sdk", "simulator", "--plan"][..],
+        ] {
+            let env = run(args);
+            assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+            assert!(
+                messages(&env).contains(expected),
+                "{args:?}: {}",
+                messages(&env)
+            );
+        }
+    }
+    fs::remove_file(root.join("app.ts")).unwrap();
+    write("app.json", base_manifest);
+
+    // Refused: missing source not covered by app.rs or app.ts.
+    write(
+        "app.contract",
+        "component App:\n  resource greeting = greeting() as shape string\n  resource other = other() as shape string\n  view:\n    column:\n      text greeting\n      text other\n",
+    );
+    let missing = run(&["check", "ios"]);
+    assert_ne!(missing.verdict, Verdict::Pass);
+    assert!(
+        messages(&missing).contains("other"),
+        "{}",
+        messages(&missing)
+    );
+
+    // Mixed app.rs + app.ts passes check when TypeScript tools are available.
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        write("app.ts", "export function other() { return 'ts'; }\n");
+        let mixed = run(&["check", "ios"]);
+        assert_eq!(mixed.verdict, Verdict::Pass, "{}", messages(&mixed));
+    }
+}
+
+#[test]
+fn data_dir_refuses_a_file_and_a_launch_that_cannot_use_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), "broken").unwrap();
+    let refused = |args: &[&str], expected: &str| {
+        let argv = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.findings[0].id, "dev.refused");
+        let why = &out.findings[0].message;
+        assert!(
+            why.contains("--data-dir") && why.contains(expected),
+            "{why}"
+        );
+    };
+    for path in ["app.contract", "missing", ""] {
+        refused(
+            &["dev", "macos", "--data-dir", path],
+            if path.is_empty() { "folder" } else { path },
+        );
+    }
+    refused(&["dev", "macos", "--once", "--data-dir", "."], "--once");
+    for host in ["web", "linux", "windows"] {
+        refused(&["dev", host, "--data-dir", "."], "macos");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = app.path().join("read only");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        // A privileged process can still write to this directory.
+        if tempfile::tempfile_in(&folder).is_err() {
+            refused(&["dev", "macos", "--data-dir", "read only"], "read only");
+        }
+    }
+}
+
+#[test]
+fn data_dir_writes_do_not_rebuild_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let folder = root.join("data copy");
+    fs::create_dir(&folder).unwrap();
+    let folder = checked_directory(&folder).unwrap();
+    let db = folder.join("words.sqlite");
+    fs::write(&db, "original").unwrap();
+    let mut inputs = InputWatch::excluding(root, Some(&folder));
+    checked_directory(&folder).unwrap();
+    inputs.rebuild(false, |_| panic!("directory probe triggered a build"));
+    fs::write(&db, "migrated copy").unwrap();
+    fs::write(folder.join("words.sqlite-wal"), "row").unwrap();
+    inputs.rebuild(false, |watch| panic!("data change {:?}", watch.changed()));
+    fs::write(root.join("app.contract"), SAMPLE_APP).unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens two generations of a Mac app with its own provider"]
+fn data_dir_reopens_the_copy_after_relaunch() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    fs::create_dir_all(root.join("modules/meter/macos")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use read from "local/meter"
+component App:
+  resource value = read() as shape string
+  view:
+    text value
+"#,
+    );
+    write(
+        "modules/meter/module.contract",
+        "module:\n  read read() -> string\n",
+    );
+    write(
+        "modules/meter/macos/Meter.swift",
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class MeterModule: ExactModule {
+  func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+    let folder = self.context.developmentDataDirectory ?? URL(fileURLWithPath: "INSTALLED")
+    let file = folder.appendingPathComponent("version")
+    let previous = try String(contentsOf: file, encoding: .utf8)
+    try (previous + "+").write(to: file, atomically: true, encoding: .utf8)
+    return previous
+  }
+}
+"#
+        .replace("INSTALLED", root.to_str().unwrap())
+        .as_str(),
+    );
+    write("version", "1");
+    fs::create_dir(root.join("data copy")).unwrap();
+    write("data copy/version", "1");
+    let folder = checked_directory(&root.join("data copy")).unwrap();
+    let mut inputs = InputWatch::excluding(root, Some(&folder));
+    for expected in ["1+", "1++"] {
+        let mut mac = MacosRunner::new(root.to_owned());
+        mac.data_dir = Some(folder.clone());
+        mac.launch(&mut inputs).unwrap();
+        let start = Instant::now();
+        while fs::read_to_string(root.join("data copy/version")).unwrap() != expected {
+            assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+            assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
+            assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
+            thread::sleep(Duration::from_millis(50));
+        }
+        if expected == "1++" {
+            fs::rename(&folder, root.join("moved")).unwrap();
+            let source = fs::read_to_string(root.join("app.contract")).unwrap();
+            write(
+                "app.contract",
+                &source.replace("text value", "text \"Updated\""),
+            );
+            let err = mac.reload(&mut inputs).unwrap_err();
+            assert!(err.to_string().contains("--data-dir"), "{err}");
+            assert!(mac.is_running());
+            assert!(!mac.cache_dir.join("app-gen-2").exists());
+            assert!(!mac.cache_dir.join("ExactDevHost.app.gen-2").exists());
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens two AppKit previews and builds the standalone app"]
+fn swift_preview_stores_survive_edits_and_reset_independently() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    fs::create_dir_all(root.join("modules/words/macos")).unwrap();
+    fs::create_dir(root.join("modules/words/previews")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Words","id":"org.example.words"},"packages":["local/words"]}"#,
+    );
+    let source = r#"use read from "local/words"
+component App:
+  view:
+    Words()
+
+component Words:
+  resource value = read() as shape string
+  view:
+    text value
+
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+"#;
+    write("app.contract", source);
+    write(
+        "modules/words/module.contract",
+        "module:\n  read read() -> string\n",
+    );
+    let provider = r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class WordsModule: ExactModule {
+  func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
+    guard let folder = self.context.developmentDataDirectory else { throw CocoaError(.fileNoSuchFile) }
+    let file = folder.appendingPathComponent("words")
+    var words = try String(contentsOf: file, encoding: .utf8).split(separator: ",")
+    let archive = URL(fileURLWithPath: "ARCHIVE")
+    if words.count == 3 && FileManager.default.fileExists(atPath: archive.path) {
+      try FileManager.default.removeItem(at: archive)
+      words.removeFirst()
+      try words.joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
+    }
+    let result = "\(words.count) " + words.joined(separator: ",")
+    try result.write(to: folder.appendingPathComponent("seen"), atomically: true, encoding: .utf8)
+    return result
+  }
+}
+"#;
+    write(
+        "modules/words/macos/Words.swift",
+        &provider.replace("ARCHIVE", root.join("archive").to_str().unwrap()),
+    );
+    write("archive", "");
+    let fixture = r#"import Foundation
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+"#;
+    write("modules/words/previews/threeWords.swift", fixture);
+    write(
+        "modules/words/previews/empty.swift",
+        &fixture
+            .replace("threeWords", "empty")
+            .replace("one,two,three", ""),
+    );
+    let mut inputs = InputWatch::new(root);
+    let mut open = |name: &str| {
+        let mut runner = MacosRunner::new(root.to_owned());
+        runner.preview = Some(name.into());
+        runner.launch(&mut inputs).unwrap();
+        runner
+    };
+    let mut empty = open("Empty");
+    let mut three = open("Three words");
+    let seen = |runner: &mut MacosRunner, expected: &str| {
+        let folder = runner.store.as_ref().unwrap().folder.path().to_owned();
+        let start = Instant::now();
+        while !folder.join("seen").exists() {
+            assert!(runner.is_running() && start.elapsed() < Duration::from_secs(30));
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), expected);
+        folder
+    };
+    let zero = seen(&mut empty, "0 ");
+    let original = seen(&mut three, "2 two,three");
+    fs::remove_file(original.join("seen")).unwrap();
+    write(
+        "app.contract",
+        &source.replace(
+            "text value",
+            "column:\n      text value\n      text \"Updated\"",
+        ),
+    );
+    three.reload(&mut inputs).unwrap();
+    assert_eq!(seen(&mut three, "2 two,three"), original);
+    write(
+        "modules/words/previews/threeWords.swift",
+        r#"import Foundation
+func threeWords(_ folder: URL) throws {
+  throw NSError(domain: "seed failed", code: 1)
+}
+"#,
+    );
+    let pid = three.child.as_ref().unwrap().id();
+    let error = three.rebuild(&mut inputs, true).unwrap_err().to_string();
+    assert!(error.contains("seed failed"), "{error}");
+    assert_eq!(three.generation, 2);
+    assert!(three.is_running());
+    write("modules/words/previews/threeWords.swift", fixture);
+    three.reload(&mut inputs).unwrap();
+    assert_eq!(three.child.as_ref().unwrap().id(), pid);
+    three.rebuild(&mut inputs, true).unwrap();
+    assert_ne!(seen(&mut three, "3 one,two,three"), original);
+    assert_eq!(seen(&mut empty, "0 "), zero);
+    assert!(empty.is_running());
+    write(
+        "modules/words/previews/threeWords.swift",
+        "#error(\"fixture entered standalone app\")",
+    );
+    build::build_app(
+        root,
+        &exact_macos::MacosBuildOptions {
+            out_dir: Some(root.join("out")),
+            release: true,
+            unsigned: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}

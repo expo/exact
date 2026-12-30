@@ -1,4 +1,5 @@
 //! `color(…)` as an argument of a surface (LLP 1009 D3).
+use crate::folder::Folder;
 use contract_lower::SurfaceType;
 use exact_plan::{Plan, SurfacesId};
 use std::path::PathBuf;
@@ -11,14 +12,10 @@ theme
   space.gap = 8px
 ";
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
     fn new(design: &str, source: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = format!("exact-surface-colour-{}-{next}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new();
         std::fs::write(dir.join("app.forma"), design).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
         Self(dir)
@@ -37,12 +34,6 @@ impl App {
         contract::compile_path(&self.entry())
             .unwrap_err()
             .to_string()
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -166,7 +157,7 @@ fn each_host_without_it_refuses_the_colour_by_its_name() {
             contract::check_plan_target(&plan, target, None, &app.entry()),
         ];
         for checked in checks {
-            if matches!(target, "web" | "android") {
+            if matches!(target, "web" | "android" | "ios" | "macos" | "linux") {
                 checked.unwrap();
                 continue;
             }
@@ -195,7 +186,7 @@ theme
         "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     let app = App::new(design, source);
     let (plan, map) = app.compile();
-    for target in ["web", "android"] {
+    for target in ["web", "android", "ios", "macos", "linux"] {
         let checked = contract::check_plan_target(&plan, target, Some(&map), &app.entry());
         let why = format!("{:?}", checked.unwrap_err());
         assert!(why.contains("follows a mode or a dial"), "{why}");
@@ -210,7 +201,8 @@ fn a_refusal_names_the_file_of_the_canvas() {
         "component Board:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     std::fs::write(app.0.join("board.contract"), board).unwrap();
     let (plan, map) = app.compile();
-    let errors = contract::check_plan_target(&plan, "ios", Some(&map), &app.entry()).unwrap_err();
+    let errors =
+        contract::check_plan_target(&plan, "windows", Some(&map), &app.entry()).unwrap_err();
     let error = errors
         .iter()
         .find(|e| e.message.contains("`a=color(…)`"))

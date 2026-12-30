@@ -1,4 +1,5 @@
 use super::*;
+use exact_apple_stamp::classify::STANDALONE_BUILD;
 
 pub(super) fn is_standalone(request: &Request, host: &str) -> bool {
     matches!(host, "ios" | "macos" | "preview")
@@ -17,6 +18,7 @@ pub(super) fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    groups: &mut Value,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
@@ -25,12 +27,25 @@ pub(super) fn check_standalone(
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = is_standalone(request, host);
+    if host == "ios" && linked && !standalone && exact_core_plan::host_facts::reads_frames(plan) {
+        return Err(
+            "`exactFrames()` needs a window counter. Build from source without a host pack.".into(),
+        );
+    }
     let release = flag("release");
     let direct = direct_profile(request);
-    let source_ios = standalone && direct && arg("sign-identity").is_none();
+    let signed = arg("sign-identity").is_some();
+    let source_ios = standalone && direct;
+    let device_build = flag("unsigned") || signed;
     let prebuilt = |name: &str| {
-        format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
+        format!("{name} needs a standalone iOS development build with the direct profile. Omit host packs and build from source. {STANDALONE_BUILD}")
     };
+    if matches!(host, "ios" | "macos")
+        && exact_apple_tool::build::has_shader(plan)
+        && (!standalone || host == "ios" && !source_ios)
+    {
+        return Err(format!("@exact/shader needs a standalone {host} build. Build from a checkout with Xcode and omit host pack options."));
+    }
     if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
         if let Some(key) = map
             .admitted_manifest()
@@ -40,13 +55,73 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if host == "ios" {
+        let mut compiled = Vec::new();
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
+        {
+            if !source_ios {
+                return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
+            }
+            let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
+                .ok_or("Set app.id before using host.ios.extensions.")?;
+            let sdk = if request.verb == "build" {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
+            } else {
+                exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
+                    .map_err(|error| error.message)?
+            };
+            compiled = exact_apple_tool::build::extensions::check(
+                root,
+                manifest,
+                id,
+                sdk == exact_apple_stamp::SdkTarget::Simulator,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        if request.verb == "check" || flag("plan") {
+            if let Some((manifest, _)) = map.admitted_manifest() {
+                let id =
+                    exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+                let bundles =
+                    exact_apple_tool::build::extensions::app_groups(manifest, id, compiled);
+                if !bundles.is_empty() {
+                    *groups = json!(bundles);
+                }
+            }
+        }
+    }
+    use exact_apple_tool::build::app_code;
+    if app_code::file(root).is_some() {
+        if host == "ios" {
+            let lang = app_code::detect_for(root, app_code::Host::Ios)?.unwrap().0;
+            if !source_ios {
+                return Err(app_code::ios_standalone(lang.file_name()));
+            }
+            if request.verb == "build" && !cfg!(windows) {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
+            }
+        }
+        if host == "macos" {
+            let lang = app_code::detect_for(root, app_code::Host::Macos)?
+                .unwrap()
+                .0;
+            if !standalone {
+                return Err(app_code::standalone(lang.file_name()));
+            }
+        }
+    }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map
             .admitted_manifest()
             .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
         {
             if host == "ios" && !source_ios {
-                return Err(exact_apple_tool::build::queries::IOS_STANDALONE.into());
+                return Err(format!(
+                    "{} {STANDALONE_BUILD}",
+                    exact_apple_tool::build::queries::IOS_STANDALONE
+                ));
             }
             if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
                 return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());
@@ -99,7 +174,7 @@ pub(super) fn check_standalone(
         && host != "preview"
         && (host != "ios" || !source_ios || release)
     {
-        return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+        return Err(format!("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile. {STANDALONE_BUILD}"));
     }
     if host == "ios" && !release && !source_ios {
         // The prebuilt hosts link none of these features.
@@ -146,18 +221,21 @@ pub(super) fn check_standalone(
         if !standalone || !direct {
             return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
         }
+        manifest.admit_watch_sync(map.collection_source().is_some())?;
         if arg("sign-identity").is_some() {
             let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
-            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+            let watch = manifest.watch_bundle_id(id);
+            return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
-        manifest.admit_watch_sync(map.collection_source().is_some())?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
-    manifest.admit_frame_health_host(host == "ios" && source_ios)?;
+    manifest
+        .admit_frame_health_host(host == "ios" && source_ios)
+        .map_err(|why| format!("{why} {STANDALONE_BUILD}"))?;
     if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
         if !windows_build && !release {
-            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
         }
         let actor = !release && !manifest.data_actor().is_empty();
         // Collection checks skip `app_module`. Check their compiled grants here too.

@@ -27,6 +27,7 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     FRAMES,
     crate::COMMIT_TEXT_RANGE,
     crate::SHARE_SEND,
+    crate::PERMISSION_SEND,
 ];
 
 /// The `document` of a source that answers an `Image`, which has no GraphQL operation: the reply is

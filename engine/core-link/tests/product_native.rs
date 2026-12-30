@@ -40,6 +40,24 @@ fn a_border_links_on_apple_hosts_with_or_without_a_colour() {
 }
 
 #[test]
+fn computed_headings_link_both_title_weights_on_apple_hosts() {
+    let plan = contract::compile(
+        r#"component App:
+  state active = true
+  view:
+    column:
+      text "Title" role=(active ? "heading" : "none")
+      if active:
+        text "Section" role=(active ? "heading" : "none") aria-level=3
+"#,
+    )
+    .unwrap();
+    for emit in [exact_core_link::emit_appkit, exact_core_link::emit_uikit] {
+        emit(&plan, false, false, true, false).unwrap();
+    }
+}
+
+#[test]
 fn rem_font_sizes_admit_on_ios() {
     let ios_links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
     let rem_font = "component App:\n  view:\n    text \"Small\" font-size=\"0.66rem\"\n";
@@ -1132,23 +1150,24 @@ fn fractional_border_choices_preserve_paint_and_match_literal_layout() {
     }
 }
 
+/// The compiler and the core agree on the widest border.
 #[test]
-fn fractional_border_admission_still_checks_the_coordinate_limit() {
-    for (width, reason) in [
-        ("33554432", "layout.border-width-grid"),
-        ("(wide ? 33554432 : 0.333)", "style-binding.computed"),
-    ] {
-        let source = format!(
-            r##"component App:
+fn the_widest_border_the_compiler_takes_is_admitted() {
+    for width in ["33554430", "(wide ? 33554430 : 0.333)"] {
+        let source = |width: &str| {
+            format!(
+                r##"component App:
   state wide = false
   view:
     column border-top-style="solid" border-top-color="#000000" border-top-width={width}
 "##
-        );
-        let plan = contract::compile(&source).unwrap();
+            )
+        };
+        let plan = contract::compile(&source(width)).unwrap();
         let links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
         let missing = links.admit(&plan).unwrap().missing;
-        assert_eq!(missing.get(reason), Some(&1), "{width}: {missing:?}");
+        assert!(missing.is_empty(), "{width}: {missing:?}");
+        contract::compile(&source(&width.replace("30", "31"))).unwrap_err();
     }
 }
 

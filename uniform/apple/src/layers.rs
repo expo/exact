@@ -1,9 +1,12 @@
 //! Shows tiles in Core Animation's layers.
-use crate::display::{self, Display};
+use crate::{
+    display::{self, Display},
+    encoded::Lease,
+};
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
-use exact_uniform::{Layer, LayerKey, Memory, Plan, Shape, Shows, Tile, Tiles};
-use objc2::rc::Retained;
+use exact_uniform::{Layer, LayerKey, Memory, Plan, Renderer, Shape, Shows, Tile, Tiles};
+use objc2::{class, msg_send, rc::Retained, runtime::NSObject};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{
@@ -14,13 +17,209 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Textures of the renderer have the handles below, and tiles those from here on.
-const FIRST: u32 = 1 << 20;
+/// The handles of what every renderer draws with, those of the first renderer, how far apart those of
+/// two are, and those of what converts colours and of the tiles.
+const KIT: u32 = 1;
+const FIRST: u32 = 16;
+const RANGE: u32 = 1 << 20;
+const DISPLAY: u32 = TILES - RANGE;
+const TILES: u32 = 1 << 30;
 /// How many textures wait to be drawn into again.
 const IDLE: usize = 3;
 /// How long the window system can read a texture after the last layer showed it. It says for up to
 /// two seconds more that it uses one, as it keeps those that it has read.
 const READS: Duration = Duration::from_millis(250);
+
+/// The GPU, with what every part of a view draws with and into.
+pub struct Gpu {
+    pub device: MetalDevice,
+    submissions: Submissions,
+    display: Display,
+    textures: Textures,
+    /// The memory of pictures, by the texture that is in it, and that of textures that ended, with
+    /// the number of the last work that can read each.
+    pub lent: HashMap<u32, Lease>,
+    returning: Vec<(u64, Lease)>,
+    /// What the parts have for the GPU, and the textures in lent memory that end with it.
+    frame: Frame,
+    ended: Vec<u32>,
+    /// Whether it has submitted anything since the last call of [`Self::tidy`].
+    drew: bool,
+    /// The shaders of a page and of [`DISPLAY_WGSL`](display::DISPLAY_WGSL).
+    shaders: [ShaderKey; 2],
+    asked: Capabilities,
+    renderers: u32,
+}
+
+impl Gpu {
+    /// `shaders` are those of a page and of [`DISPLAY_WGSL`](display::DISPLAY_WGSL), which the device has.
+    /// `asked` is what the renderers use of what it was opened with.
+    pub fn open(mut device: MetalDevice, shaders: [ShaderKey; 2], asked: Capabilities) -> Self {
+        let mut submissions = Submissions::default();
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT, true);
+        submissions.submit(&mut device, &frame);
+        Self {
+            device,
+            submissions,
+            display: Display::new(DISPLAY),
+            textures: Textures {
+                held: HashMap::new(),
+                idle: vec![],
+                next: TILES,
+                leaving: vec![],
+                keeps: keeps(),
+            },
+            lent: HashMap::new(),
+            returning: vec![],
+            frame: Frame {
+                commands: vec![],
+                bytes: vec![],
+            },
+            ended: vec![],
+            drew: false,
+            shaders,
+            asked,
+            renderers: 0,
+        }
+    }
+
+    /// Makes what the first tile that is drawn in the colours of a display takes (D11).
+    pub fn prepare_display(&mut self) {
+        self.display.create(&mut self.frame, self.shaders[1]);
+        self.flush();
+    }
+
+    /// The tiles of one more page.
+    pub fn tiles(&mut self) -> Tiles {
+        let first = FIRST + self.renderers * RANGE;
+        self.renderers += 1;
+        let renderer = Renderer::new(self.shaders[0], Format::Bgra8Unorm, first);
+        Tiles::new(renderer.with(KIT).on(self.asked).packed())
+    }
+
+    /// Hears what the GPU has done. Gives the number of the last work that is.
+    pub fn poll(&mut self) -> u64 {
+        for reply in self.device.poll() {
+            match reply.body {
+                ReplyBody::Committed | ReplyBody::PassTime { .. } | ReplyBody::PipelineReady(_) => {
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        let done = self.device.completion_serial().1;
+        self.returning.retain(|(last, _)| *last > done);
+        done
+    }
+
+    /// Gives the GPU what the parts have for it since the last call, as one piece of work. The driver
+    /// takes memory for each, and the device waits for the first of a few.
+    pub fn flush(&mut self) {
+        if !self.frame.commands.is_empty() {
+            self.submissions.submit(&mut self.device, &self.frame);
+            self.drew = true;
+            self.frame.commands.clear();
+            self.frame.bytes.clear();
+        }
+        let last = self.device.completion_serial().0;
+        for texture in self.ended.drain(..) {
+            let lease = self.lent.remove(&texture);
+            self.returning.extend(lease.map(|lease| (last, lease)));
+        }
+    }
+
+    /// Gives the memory of a picture to the texture that the next frame makes with this handle.
+    pub fn lend(&mut self, texture: u32, lease: Lease) {
+        self.device
+            .draw_into(Handle::new(texture, 1), lease.memory());
+        self.lent.insert(texture, lease);
+    }
+
+    /// Takes back the memory of textures that ended, once the GPU has done the next piece of work.
+    pub fn take_back(&mut self, textures: Vec<u32>) {
+        self.ended.extend(textures);
+    }
+
+    /// Adds commands that draw nothing to the next piece of work.
+    pub fn submit(&mut self, commands: Vec<Command>) {
+        self.frame.commands.extend(commands);
+    }
+
+    /// Draws tiles in the colours of the window from now on, which its display shows as they are. Whether
+    /// that changes something: each part then calls [`Layers::relabel`].
+    pub fn show_on(&mut self, display: &CGColorSpace) -> bool {
+        let (before, bare) = self.display.space();
+        let Some(ended) = self.display.set(display, self.shaders[1]) else {
+            return false;
+        };
+        for held in self.textures.held.values_mut() {
+            if std::mem::take(&mut held.current) && bare {
+                held.memory.label(&before).unwrap();
+            }
+        }
+        self.submit(ended);
+        true
+    }
+
+    /// Ends the textures that have waited longest, past the few that a scroll takes up again.
+    fn trim(&mut self) {
+        let over = self.textures.idle.len().saturating_sub(IDLE);
+        let commands = self.textures.idle.drain(..over).flat_map(|at| {
+            self.textures.held.remove(&at);
+            display::end(at)
+        });
+        let commands = commands.collect();
+        self.submit(commands);
+    }
+
+    /// Ends the textures of a page that is gone.
+    pub fn end(&mut self, views: &[Handle<TextureView>]) {
+        let commands = views.iter().flat_map(|view| {
+            self.textures.held.remove(&view.index);
+            display::end(view.index)
+        });
+        let commands = commands.collect();
+        self.submit(commands);
+    }
+
+    /// Whether there is memory left that [`Self::tidy`] can let the system have.
+    pub fn waits(&self) -> bool {
+        let pictures = !self.lent.is_empty() || !self.returning.is_empty();
+        pictures || !self.textures.leaving.is_empty() || self.display.waits() || self.drew
+    }
+
+    /// Lets the system have the memory that nothing on the screen needs. Whether to call it again a
+    /// little later.
+    pub fn tidy(&mut self, is_drawing: bool) -> bool {
+        let drew = std::mem::take(&mut self.drew);
+        if !is_drawing {
+            let ended = self.display.rest();
+            self.submit(ended);
+        }
+        self.flush();
+        self.frame.bytes = vec![];
+        // The GPU has nothing to do for a frame that only ends textures.
+        self.poll();
+        let returns = !self.returning.is_empty();
+        self.textures.let_go() || returns || self.display.waits() || drew
+    }
+
+    /// Lets the system have the memory of what every part has shown, once each is hidden.
+    pub fn hide(&mut self) {
+        self.flush();
+        self.frame.bytes = vec![];
+        self.device.trim();
+        // The window system reads none of them either.
+        for (at, _) in self.textures.leaving.drain(..) {
+            if let Some(held) = self.textures.held.get_mut(&at) {
+                held.lent = held.memory.let_go();
+            }
+        }
+    }
+}
 
 /// The memory that tiles are drawn into, by the number of the texture.
 struct Textures {
@@ -30,6 +229,18 @@ struct Textures {
     /// Those whose memory the system may take once the window system no longer reads them, and when
     /// no layer showed them any more.
     leaving: Vec<(u32, Instant)>,
+    /// How many pixels of them are kept.
+    keeps: i64,
+}
+
+/// A thirty-second of the machine's memory. The system takes it before it takes any that is in use.
+fn keeps() -> i64 {
+    // SAFETY: Both are public in Foundation, which every app links, and have these types.
+    let memory: u64 = unsafe {
+        let info: Retained<NSObject> = msg_send![class!(NSProcessInfo), processInfo];
+        msg_send![&info, physicalMemory]
+    };
+    (memory / 32 / 4) as i64
 }
 
 struct Held {
@@ -78,6 +289,10 @@ struct Planning<'a> {
 }
 
 impl Memory for Planning<'_> {
+    fn keeps(&self) -> i64 {
+        self.textures.keeps
+    }
+
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
         let textures = &mut *self.textures;
         let ready = |at: &u32| {
@@ -138,6 +353,9 @@ struct Panel {
     round: Retained<CALayer>,
     body: Retained<CALayer>,
     beside: Option<Beside>,
+    /// What the layers were last told.
+    z: Option<f64>,
+    masks: Option<bool>,
     at: Option<([i32; 2], [i32; 4], Option<Shape>)>,
     tiles: HashMap<[i32; 2], (Retained<CALayer>, Tile)>,
 }
@@ -169,21 +387,16 @@ fn is_over(layer: &CALayer, under: &CALayer) -> bool {
 /// Below every layer of the host's.
 const BELOW: f64 = -((1 << 20) as f64);
 
-/// Shows a page's tiles in layers.
-pub struct Host {
-    pub device: MetalDevice,
+/// Shows the tiles of a page in layers.
+pub struct Layers {
     /// Whether the platform turns or scales the root, so that its pixels are not the screen's.
     pub moves: bool,
-    submissions: Submissions,
-    display: Display,
     root: Retained<CALayer>,
     size: Size,
     scale: f64,
     panels: HashMap<LayerKey, Panel>,
-    textures: Textures,
-    /// The plans whose frames the GPU has not done, the oldest first.
-    flying: VecDeque<u64>,
-    waits: bool,
+    /// The plans whose frames the GPU has not done, the oldest first, each with the number of its work.
+    flying: VecDeque<(u64, u64)>,
 }
 
 fn layer() -> Retained<CALayer> {
@@ -207,15 +420,12 @@ fn smooth(tile: &CALayer) {
     tile.setEdgeAntialiasingMask(CAEdgeAntialiasingMask::empty());
 }
 
-impl Host {
+impl Layers {
     /// Shows a page in `root`, whose sublayers nothing else changes. Its y axis runs down.
-    pub fn new(device: MetalDevice, root: Retained<CALayer>) -> Self {
+    pub fn new(root: Retained<CALayer>) -> Self {
         root.setMasksToBounds(true);
         Self {
-            device,
             moves: false,
-            submissions: Submissions::default(),
-            display: Display::new(FIRST),
             root,
             size: Size {
                 width: 0,
@@ -223,14 +433,7 @@ impl Host {
             },
             scale: 1.,
             panels: HashMap::new(),
-            textures: Textures {
-                held: HashMap::new(),
-                idle: vec![],
-                next: FIRST,
-                leaving: vec![],
-            },
             flying: VecDeque::new(),
-            waits: false,
         }
     }
 
@@ -239,41 +442,24 @@ impl Host {
         self.size = size;
         if self.scale != scale {
             self.scale = scale;
-            for (_, panel) in self.panels.drain() {
-                panel.clip.removeFromSuperlayer();
-            }
+            self.clear();
         }
     }
 
-    /// Draws tiles in the colours of the window from now on, which its display shows as they are.
-    /// `shader` names [`DISPLAY_WGSL`](display::DISPLAY_WGSL) baked for the device.
-    pub fn show_on(&mut self, display: &CGColorSpace, shader: ShaderKey) {
-        let (before, bare) = self.display.space();
-        let Some(ended) = self.display.set(display, shader) else {
-            return;
-        };
-        for held in self.textures.held.values_mut() {
-            if std::mem::take(&mut held.current) && bare {
-                held.memory.label(&before).unwrap();
-            }
-        }
-        // A layer reads the label with its contents.
+    /// Shows each tile again, as a layer reads the label of its colours with its contents.
+    pub fn relabel(&self, gpu: &Gpu) {
         let tiles = self.panels.values().flat_map(|panel| panel.tiles.values());
         for (layer, tile) in tiles {
-            if let Shows::Drawn(view) = tile.shows {
-                // SAFETY: A layer may have no contents.
-                unsafe { layer.setContents(None) };
-                self.textures.held[&view.index].memory.show_in(layer);
+            match tile.shows {
+                Shows::Drawn(view) => {
+                    // SAFETY: A layer may have no contents.
+                    unsafe { layer.setContents(None) };
+                    gpu.textures.held[&view.index].memory.show_in(layer);
+                }
+                Shows::Colour(colour) => {
+                    layer.setBackgroundColor(Some(&gpu.display.colour(colour)));
+                }
             }
-        }
-        self.submit(ended);
-    }
-
-    fn submit(&mut self, commands: Vec<Command>) {
-        if !commands.is_empty() {
-            let bytes = vec![];
-            let frame = Frame { commands, bytes };
-            self.submissions.submit(&mut self.device, &frame);
         }
     }
 
@@ -281,9 +467,16 @@ impl Host {
         self.root.clone()
     }
 
-    /// Whether the GPU has not done all that it was given.
+    /// Whether the GPU has not done all that it was given for this page.
     pub fn is_drawing(&self) -> bool {
         !self.flying.is_empty()
+    }
+
+    /// Hears from [`Gpu::poll`] what is done.
+    pub fn hear(&mut self, tiles: &mut Tiles, done: u64) {
+        while let Some((number, _)) = self.flying.pop_front_if(|(_, work)| *work <= done) {
+            tiles.done(number);
+        }
     }
 
     fn place(&self, layer: &CALayer, edges: [i32; 4]) {
@@ -295,99 +488,80 @@ impl Host {
         ));
     }
 
-    /// Plans a refresh over `ground`, draws what it asks for and shows what is drawn.
+    /// Plans a refresh over `ground` and shows what is drawn. [`Gpu::flush`] draws what it asks for.
     /// Gives the plan, whose layers are those shown. `carrier` gives the layer that a scroller's view
     /// moves and clips its content with, if any, and where that content begins in the root, in points.
     /// `parts` has the root of each of [`Page::apart`](exact_uniform::Page) that is shown.
     pub fn refresh(
         &mut self,
+        gpu: &mut Gpu,
         tiles: &mut Tiles,
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
         carrier: impl Fn(u32) -> Option<(Retained<CALayer>, [f64; 2])>,
         parts: &[Option<Retained<CALayer>>],
     ) -> Plan {
-        for reply in self.device.poll() {
-            match reply.body {
-                ReplyBody::Committed | ReplyBody::PassTime { .. } | ReplyBody::PipelineReady(_) => {
-                }
-                other => panic!("{other:?}"),
-            }
-        }
-        while self.flying.len() > self.device.commands_in_flight() {
-            tiles.done(self.flying.pop_front().unwrap());
-        }
+        self.hear(tiles, gpu.poll());
         while let Some(frame) = tiles.feed() {
-            self.submissions.submit(&mut self.device, &frame);
+            gpu.flush();
+            gpu.submissions.submit(&mut gpu.device, &frame);
+            gpu.drew = true;
             tiles.reuse(frame);
         }
         let mut memory = Planning {
-            textures: &mut self.textures,
-            device: &mut self.device,
-            label: match self.display.space() {
+            textures: &mut gpu.textures,
+            device: &mut gpu.device,
+            label: match gpu.display.space() {
                 (_, true) => None,
                 (space, false) => Some(space),
             },
             made: vec![],
         };
-        let mut plan = tiles.plan(self.size, ground, scrolled, &mut memory);
+        let frame = &mut gpu.frame;
+        let before = frame.commands.len();
+        let (plan, number) = tiles.plan_in(frame, self.size, ground, scrolled, &mut memory);
         let made = memory.made;
-        if let Some((number, mut frame)) = plan.frame.take() {
-            let draws = frame.commands.contains(&Command::EndRenderPass);
-            let Textures { held, next, .. } = &mut self.textures;
+        if let Some(number) = number {
+            let draws = frame.commands[before..].contains(&Command::EndRenderPass);
+            let Textures { held, next, .. } = &mut gpu.textures;
             let size = |at| held.get(&at).map(|held: &Held| held.size);
-            self.display.convert(&mut frame, size, || {
+            gpu.display.convert(frame, before, size, || {
                 *next += 1;
                 *next - 1
             });
-            frame.commands.splice(0..0, made);
-            self.submissions.submit(&mut self.device, &frame);
+            frame.commands.splice(before..before, made);
             if draws {
-                self.flying.push_back(number);
+                let next = gpu.device.completion_serial().0 + 1;
+                self.flying.push_back((number, next));
             }
-            tiles.reuse(frame);
         }
-        self.show(&plan.layers, ground, carrier, parts);
+        gpu.take_back(tiles.returned());
+        self.show(gpu, &plan.layers, ground, carrier, parts);
         for view in &plan.free {
-            self.textures.idle.push(view.index);
-            self.textures.leaving.push((view.index, Instant::now()));
+            gpu.textures.idle.push(view.index);
+            gpu.textures.leaving.push((view.index, Instant::now()));
         }
-        self.trim();
-        self.waits = self.textures.let_go() || self.display.waits();
+        gpu.trim();
+        gpu.textures.let_go();
         plan
     }
 
-    /// Lets the system have the memory that nothing on the screen needs. Whether to call it again
-    /// a little later.
-    pub fn tidy(&mut self) -> bool {
-        if self.flying.is_empty() {
-            let ended = self.display.rest();
-            self.submit(ended);
-        }
-        self.waits = self.textures.let_go() || self.display.waits();
-        self.waits
-    }
-
     /// Lets the system have the memory of every tile, while none is on a screen. Uses no GPU.
-    pub fn hide(&mut self, tiles: &mut Tiles) {
+    pub fn hide(&mut self, gpu: &mut Gpu, tiles: &mut Tiles) {
         tiles.hide(&mut Planning {
-            textures: &mut self.textures,
-            device: &mut self.device,
+            textures: &mut gpu.textures,
+            device: &mut gpu.device,
             label: None,
             made: vec![],
         });
-        // The window system reads none of them either.
-        for (at, _) in self.textures.leaving.drain(..) {
-            if let Some(held) = self.textures.held.get_mut(&at) {
-                held.lent = held.memory.let_go();
-            }
-        }
-        self.waits = self.display.waits();
+        tiles.trim();
     }
 
-    /// Whether there is memory left that [`Self::tidy`] can let the system have.
-    pub fn waits(&self) -> bool {
-        self.waits
+    /// Shows nothing until the next refresh.
+    pub fn clear(&mut self) {
+        for (_, panel) in self.panels.drain() {
+            panel.clip.removeFromSuperlayer();
+        }
     }
 
     /// The view beside the root that a layer of the host's is in.
@@ -425,6 +599,7 @@ impl Host {
 
     fn show(
         &mut self,
+        gpu: &Gpu,
         layers: &[Layer],
         ground: Option<[u8; 3]>,
         carrier: impl Fn(u32) -> Option<(Retained<CALayer>, [f64; 2])>,
@@ -452,6 +627,8 @@ impl Host {
                     round,
                     body,
                     beside: None,
+                    z: None,
+                    masks: None,
                     at: None,
                     tiles: HashMap::new(),
                 }
@@ -472,33 +649,37 @@ impl Host {
             if carrier.is_none() && last.is_some() {
                 last = Some(panel.clip.clone());
             }
-            panel.clip.setZPosition(z);
-            // The view clips what it moves.
-            let mut page = page.clone();
-            if (order, page.over) == (0, 0) {
-                // Only the ground is behind these, and it shows the same.
-                let ground = ground.map(Shows::Colour);
-                page.tiles.retain(|tile| Some(tile.shows) != ground);
+            if panel.z != Some(z) {
+                panel.clip.setZPosition(z);
+                panel.z = Some(z);
             }
-            if let Some((layer, begins)) = carrier {
-                last = self.sibling(layer).or(last);
-                page.offset = [0, 0];
-                let [x, y] = begins.map(|edge| -(edge * self.scale).round() as i32);
-                (page.clip, page.round) = ([x, y, x, y], None);
+            // Only the ground is behind the lowest tiles, and it shows the same.
+            let same = ground
+                .filter(|_| (order, page.over) == (0, 0))
+                .map(Shows::Colour);
+            let shown = |tile: &&Tile| Some(tile.shows) != same;
+            let (offset, clip, round) = match carrier {
+                Some((layer, begins)) => {
+                    last = self.sibling(layer).or(last);
+                    let [x, y] = begins.map(|edge| -(edge * self.scale).round() as i32);
+                    ([0, 0], [x, y, x, y], None)
+                }
+                None => (page.offset, page.clip, page.round),
+            };
+            let masks = clip[0] < clip[2];
+            if panel.masks != Some(masks) {
+                panel.clip.setMasksToBounds(masks);
+                panel.masks = Some(masks);
             }
-            panel.clip.setMasksToBounds(page.clip[0] < page.clip[2]);
-            let at = Some((page.offset, page.clip, page.round));
+            let at = Some((offset, clip, round));
             if panel.at != at {
-                let clip = page.clip;
-                let round = page
-                    .round
-                    .map_or(clip, |it| it.edges.map(|edge| edge as i32));
+                let edges = round.map_or(clip, |it| it.edges.map(|edge| edge as i32));
                 self.place(&panel.clip, clip);
                 self.place(
                     &panel.round,
-                    std::array::from_fn(|i| round[i] - clip[i % 2]),
+                    std::array::from_fn(|i| edges[i] - clip[i % 2]),
                 );
-                let corners = page.round.unwrap_or_default().corners.x;
+                let corners = round.unwrap_or_default().corners.x;
                 let radius = corners.into_iter().fold(0., f32::max);
                 let masks = [
                     CACornerMask::LayerMinXMinYCorner,
@@ -513,61 +694,64 @@ impl Host {
                     .round
                     .setMaskedCorners(round_ones.map(|(corner, _)| corner).collect());
                 // A carried body has its place in `clip` already.
-                let from = if clip[0] < clip[2] { round } else { [0; 4] };
-                let by = [0, 1].map(|i| f64::from(page.offset[i] - from[i]) / self.scale);
+                let from = if clip[0] < clip[2] { edges } else { [0; 4] };
+                let by = [0, 1].map(|i| f64::from(offset[i] - from[i]) / self.scale);
                 panel.body.setPosition(CGPoint::new(by[0], by[1]));
                 panel.at = at;
             }
+            // The layers of the tiles that leave show the ones that come.
+            let mut spare = vec![];
             panel.tiles.retain(|at, (layer, _)| {
-                let stays = page.tiles.iter().any(|tile| tile.at == *at);
+                let stays = page.tiles.iter().filter(shown).any(|tile| tile.at == *at);
                 if !stays {
-                    layer.removeFromSuperlayer();
+                    spare.push(layer.clone());
                 }
                 stays
             });
-            for tile in &page.tiles {
+            for tile in page.tiles.iter().filter(shown) {
                 let held = panel.tiles.get(&tile.at);
                 if held.is_some_and(|(_, held)| held == tile) {
                     continue;
                 }
-                let layer = held.map_or_else(
-                    || {
-                        let layer = layer();
-                        if self.moves {
-                            smooth(&layer);
+                let (layer, before) = match panel.tiles.remove(&tile.at) {
+                    Some((layer, before)) => (layer, Some(before)),
+                    None => (spare.pop().unwrap_or_else(|| self.tile(&panel.body)), None),
+                };
+                let before = before.as_ref();
+                if before.is_none_or(|before| before.edges != tile.edges) {
+                    self.place(&layer, tile.edges);
+                }
+                if before.is_none_or(|before| before.opaque != tile.opaque) {
+                    layer.setOpaque(tile.opaque);
+                }
+                if before.is_none_or(|before| before.shows != tile.shows) {
+                    match tile.shows {
+                        Shows::Drawn(view) => {
+                            layer.setBackgroundColor(None);
+                            gpu.textures.held[&view.index].memory.show_in(&layer);
                         }
-                        panel.body.addSublayer(&layer);
-                        layer
-                    },
-                    |(layer, _)| layer.clone(),
-                );
-                self.place(&layer, tile.edges);
-                layer.setOpaque(tile.opaque);
-                match tile.shows {
-                    Shows::Drawn(view) => {
-                        self.textures.held[&view.index].memory.show_in(&layer);
-                    }
-                    Shows::Colour(colour) => {
-                        layer.setBackgroundColor(Some(&self.display.colour(colour)));
-                        // SAFETY: A layer may have no contents.
-                        unsafe { layer.setContents(None) };
+                        Shows::Colour(colour) => {
+                            layer.setBackgroundColor(Some(&gpu.display.colour(colour)));
+                            // SAFETY: A layer may have no contents.
+                            unsafe { layer.setContents(None) };
+                        }
                     }
                 }
                 panel.tiles.insert(tile.at, (layer, tile.clone()));
             }
+            spare.iter().for_each(|layer| layer.removeFromSuperlayer());
             self.panels.insert(page.key, panel);
         }
         CATransaction::commit();
     }
 
-    /// Ends the textures that have waited longest, past the few that a scroll takes up again.
-    fn trim(&mut self) {
-        let over = self.textures.idle.len().saturating_sub(IDLE);
-        let commands = self.textures.idle.drain(..over).flat_map(|at| {
-            self.textures.held.remove(&at);
-            display::end(at)
-        });
-        let commands = commands.collect();
-        self.submit(commands);
+    /// A layer for a tile in `body`.
+    fn tile(&self, body: &CALayer) -> Retained<CALayer> {
+        let layer = layer();
+        if self.moves {
+            smooth(&layer);
+        }
+        body.addSublayer(&layer);
+        layer
     }
 }

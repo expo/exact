@@ -1175,16 +1175,20 @@ extension SessionView {
   var viewportCover: Bool {
     session.map(exact_session_viewport_cover) ?? false
   }
+  var samplesBeforeOpen: Bool {
+    viewportCover || readsGlassAvailability(self)
+  }
+
   func fitViewport(cover: Bool) {
     let chain = sequence(first: self as UIResponder, next: \.next)
     (chain.first { $0 is ScreenController } as? ScreenController)?.fitViewport(self, cover: cover)
   }
 
-  func prepareOpeningViewport() -> String? {
+  func prepareOpeningViewport(size: CGSize? = nil) -> String? {
     fitViewport(cover: viewportCover)
     prepareFoldHost(self)
     layoutIfNeeded()
-    return reportViewport(publish: false)
+    return reportViewport(publish: false, openingSize: size)
   }
 
   func scheduleViewportUpdate() {
@@ -1235,14 +1239,16 @@ extension SessionView {
     if sampleViewGeometry(self) { take() }
   }
 
-  private func reportViewport(publish: Bool) -> String? {
+  private func reportViewport(publish: Bool, openingSize: CGSize? = nil) -> String? {
     guard let session, window != nil else {
       return publish ? nil : "attach the session view to a window before opening"
     }
     // Flushing layout before reading view-local insets lets two rotations restore the held pair.
-    let (size, insets) = (contentRect.size, safeAreaInsets)
-    let font = Float(
-      UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
+    let (size, insets) = (openingSize ?? contentRect.size, safeAreaInsets)
+    let font =
+      previewFont(self)
+      ?? Float(
+        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
     guard size.width > 0, size.height > 0 else {
       return publish ? nil : "lay out a positive viewport before opening"
     }
@@ -1253,7 +1259,13 @@ extension SessionView {
     #if DEVELOPMENT
       if changed { operationWork["viewport-updates", default: 0] += 1 }
     #endif
-    let response = sendViewportSample(self, session, size, font, sample, changed)
+    let display = reportDisplayCorner(self, session)
+    guard display >= 0 else { return sessionError() }
+    let corners = reportWindowCorners(self, session)
+    guard corners >= 0 else { return sessionError() }
+    let corner = max(display, corners)
+    var response = sendViewportSample(self, session, size, font, sample, changed)
+    if corner > 0 && (response ?? 0) == 0 { response = corner }
     guard let result = response else { return nil }
     guard result >= 0 else { return sessionError() }
     let previous = viewport
@@ -1275,7 +1287,11 @@ extension SessionView {
 
 // Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
+@inline(__always) private func previewFont(_: some UIView) -> Float? { nil }
+private func reportWindowCorners(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
+private func reportDisplayCorner(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func prepareFoldHost(_: some UIView) {}
+private func readsGlassAvailability(_: some UIView) -> Bool { false }
 private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 

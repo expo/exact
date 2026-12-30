@@ -245,7 +245,7 @@ fn a_refused_joined_read_is_answered_before_any_visit() {
     assert!(matches!(reply, Err(Refusal::HostFailure(_))), "{reply:?}");
     assert_eq!(value_reads(&h).0, [2048]);
     for seed in [Seed::None, Seed::RetriesRefused] {
-        let (_root, mut h, path) = forty_eight(seed);
+        let (_root, h, path) = forty_eight(seed);
         refuse_next_read(&h, path.clone());
         h.record_reads();
         let mut visits = 0;
@@ -261,7 +261,7 @@ fn a_refused_joined_read_is_answered_before_any_visit() {
             // The seed reads the window's values alone and visits them before answering.
             assert!(visits > 0, "{seed:?}");
         }
-        let (_root, mut h, path) = forty_eight(seed);
+        let (_root, h, path) = forty_eight(seed);
         refuse_next_read(&h, path);
         let keys: Vec<[u8; 1]> = (0..48).map(|k| [k]).collect();
         let keys: Vec<&[u8]> = keys.iter().map(|k| k.as_slice()).collect();
@@ -282,7 +282,7 @@ fn a_refused_joined_read_is_answered_before_any_visit() {
 fn a_short_joined_read_reads_its_values_alone() {
     for seed in [Seed::None, Seed::TrustsShort] {
         // The value file ends inside the second value.
-        let (_root, mut h, path) = forty_eight(seed);
+        let (_root, h, path) = forty_eight(seed);
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(UNIT as u64 + 1536).unwrap();
         h.record_reads();
@@ -301,7 +301,7 @@ fn a_short_joined_read_reads_its_values_alone() {
         } else {
             assert!(!refused, "{seed:?}: {reply:?}");
         }
-        let (_root, mut h, path) = forty_eight(seed);
+        let (_root, h, path) = forty_eight(seed);
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(UNIT as u64 + 1536).unwrap();
         let asked: Vec<[u8; 1]> = (0..48).map(|k| [k]).collect();

@@ -22,7 +22,7 @@ use crate::cx::LowerCx;
 use crate::module_sources::authored;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr};
-use contract_types::native_view::{cases, check_handler, fits, Mismatch};
+use contract_types::native_view::{cases, check_handler, fits, list, Mismatch};
 use contract_types::{Scope, Ty};
 use exact_plan::{ActionsId, Code, EventKind};
 use serde_json::{json, Value as Json};
@@ -33,6 +33,8 @@ pub use exact_plan::EVENT_MARKER;
 /// One package view's declaration, as the bake reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeclaredView {
+    /// Whether each placement can supply Contract nodes.
+    pub slot: bool,
     /// The interface whose implementation serves the view.
     pub extension: String,
     /// The full id of that interface.
@@ -68,11 +70,40 @@ pub(crate) fn used_views(
         .collect()
 }
 
+// A local provider needs identifiers for Swift and Kotlin fields. Keep the
+// CSS spelling at the call site when it declares the corresponding font prop.
+pub(crate) fn local_font_prop<'a>(view: &DeclaredView, name: &'a str) -> &'a str {
+    let field = match name {
+        "font-family" => "fontFamily",
+        "font-size" => "fontSize",
+        _ => return name,
+    };
+    if view.extension.starts_with("local/") && view.props.contains_key(field) {
+        field
+    } else {
+        name
+    }
+}
+
+pub(crate) fn authored_prop<'a>(view: &DeclaredView, field: &'a str) -> &'a str {
+    crate::tags::renamed(field)
+        .filter(|name| local_font_prop(view, name) == field)
+        .unwrap_or(field)
+}
+
 /// Whether the package view `tag` declares a prop named `name`.
-pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
-    cx.declared_views.get(tag).is_some_and(|v| {
+pub(crate) fn declares_prop(views: &BTreeMap<String, DeclaredView>, tag: &str, name: &str) -> bool {
+    views.get(tag).is_some_and(|v| {
+        if matches!(name, "class" | "gesture")
+            || crate::dataset::word(name).is_some()
+            || !crate::native::is_module_tag(tag)
+        {
+            return false;
+        }
         if v.extension.starts_with("local/") {
-            v.props.contains_key(name) || v.events.contains_key(name)
+            v.events.contains_key(name)
+                || (authored_prop(v, name) == name
+                    && v.props.contains_key(local_font_prop(v, name)))
         } else {
             v.props.contains_key(name) && crate::tags::renamed(name).is_none()
         }
@@ -91,8 +122,7 @@ pub(crate) fn names_case(decl: &str, value: &str) -> bool {
         .is_some_and(|cases| cases.split('|').any(|c| c.trim() == value))
 }
 
-/// Inference can widen a choice of literals to string. Check its branches against the
-/// package's vocabulary with the same contextual check used by component props.
+/// A literal can prove a list length or an enum case that inference left open.
 pub(crate) fn accepts_prop(
     decl: &str,
     value: &Expr,
@@ -106,47 +136,87 @@ pub(crate) fn accepts_prop(
     if let Expr::Str(word, _) = value {
         return names_case(decl, word);
     }
-    let span = value.span();
-    let Some(want) = enum_prop(decl.trim(), ty, span) else {
+    let Some(want) = contextual_prop(decl.trim(), ty) else {
         return false;
     };
-    contract_types::ascribe(ty, value, &want, shapes, span, scope).is_ok()
+    contract_types::fits(&want, ty, value, scope, shapes).is_some()
 }
 
-fn enum_prop(
-    decl: &str,
-    ty: &Ty,
-    span: contract_syntax::Span,
-) -> Option<contract_syntax::TypeExpr> {
-    use contract_syntax::TypeExpr;
+/// Whether the declared views in `c` accept their props in a body that every call shares.
+/// Expansion can turn a string prop into a case of an enum, and a build reads the files
+/// that a list or a record names, so those stay with the call.
+pub(crate) fn views_fit(
+    c: &contract_syntax::Component,
+    ct: &contract_types::ComponentTypes,
+    types: &contract_types::Types,
+    views: &BTreeMap<String, DeclaredView>,
+) -> bool {
+    let scalar = |ty: &Ty| {
+        let ty = match ty {
+            Ty::Option(inner) => inner,
+            ty => ty,
+        };
+        matches!(
+            ty,
+            Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool
+        )
+    };
+    let scope = types.component_scope(c, ct).for_probe();
+    let mut fit = true;
+    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+        let contract_syntax::Node::Element { tag, attrs, .. } = node else {
+            return;
+        };
+        let Some(view) = views.get(tag) else {
+            return;
+        };
+        for a in attrs {
+            // Only a literal id is an address for commands. The body cannot tell if a prop holds one.
+            if a.name == "id" && view.extension.starts_with("local/") {
+                fit &= matches!(a.value, Expr::Str(..));
+            }
+            let Some(decl) = view.props.get(local_font_prop(view, &a.name)) else {
+                continue;
+            };
+            if a.value.walk().any(|e| matches!(e, Expr::Ident(..))) {
+                let ty = scope.probe(&a.value, &types.shapes);
+                fit &= ty.is_ok_and(|ty| {
+                    scalar(&ty) && accepts_prop(decl, &a.value, &ty, scope, &types.shapes)
+                });
+            }
+        }
+    });
+    fit
+}
+
+fn contextual_prop(decl: &str, ty: &Ty) -> Option<Ty> {
+    // An empty list has no item to check, even when the item is itself a list.
+    if *ty == Ty::Unknown {
+        return Some(Ty::Unknown);
+    }
     if let Some(inner) = decl
         .strip_prefix("option<")
         .and_then(|s| s.strip_suffix('>'))
     {
         return match ty {
-            Ty::Option(t) => Some(TypeExpr::Option(
-                Box::new(enum_prop(inner.trim(), t, span)?),
-                span,
-            )),
-            _ => enum_prop(inner.trim(), ty, span),
+            Ty::Option(t) => Some(Ty::Option(Box::new(contextual_prop(inner.trim(), t)?))),
+            _ => contextual_prop(inner.trim(), ty),
         };
     }
-    if let Some(inner) = decl
-        .strip_suffix("[]")
-        .or_else(|| decl.strip_prefix("list<")?.strip_suffix('>'))
-    {
+    if let Some((inner, maximum)) = list(decl) {
         let (Ty::List(t) | Ty::BoundedList(t, _)) = ty else {
             return None;
         };
-        return Some(TypeExpr::List(
-            Box::new(enum_prop(inner.trim(), t, span)?),
-            span,
-        ));
+        let item = Box::new(contextual_prop(inner.trim(), t)?);
+        return Some(match maximum {
+            Some(n) => Ty::BoundedList(item, n.get()),
+            None => Ty::List(item),
+        });
     }
-    Some(TypeExpr::Enum(
-        cases(decl)?.into_iter().map(str::to_owned).collect(),
-        span,
-    ))
+    if let Some(values) = cases(decl) {
+        return Some(Ty::Enum(values.into_iter().map(str::to_owned).collect()));
+    }
+    fits(decl, ty).then(|| ty.clone())
 }
 
 impl Lowerer<'_> {

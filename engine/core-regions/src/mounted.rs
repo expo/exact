@@ -15,12 +15,6 @@ const BODY_CACHE_LIMIT: usize = 256;
 const BODY_CACHE_STEP_LIMIT: usize = 4096;
 type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 
-pub(crate) fn body_hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
 type Span = (u32, u32);
 
 #[derive(Default)]
@@ -52,7 +46,7 @@ impl Bodies {
             return Ok(steps.clone());
         }
         let bytes = plan.code_at(code);
-        let hash = body_hash(&bytes);
+        let hash = bytes.digest();
         let shared = cache
             .by_hash
             .get(&hash)
@@ -221,27 +215,13 @@ impl Sites {
             }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host values when the action takes another argument.
+        // The compiler requires a parameter for each value that an action must take. An event also
+        // offers values that the action can leave out.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
             .map_or(0, |a| a.params.len);
-        if !matches!(
-            kind,
-            EventKind::Navigate
-                | EventKind::Toggle
-                | EventKind::Keyboardgeometrychange
-                | EventKind::Dragenter
-                | EventKind::Dragover
-                | EventKind::Dragleave
-                | EventKind::Dragend
-                | EventKind::Drop
-                | EventKind::Paste
-                | EventKind::Playing
-                | EventKind::Ratechange
-                | EventKind::Load
-        ) || params.len() < takes as usize
-        {
+        if params.len() < takes as usize {
             params.extend(payload);
         }
         Ok((handler.action, params))

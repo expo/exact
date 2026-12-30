@@ -135,6 +135,7 @@ fn seeded_straight_line_deferred_stores_keep_evaluation_and_write_order() {
 component App
   state count = 0
   state seen = 0
+  state tags: string[] = []
   action step
     let next = count + 1
     count = next
@@ -151,6 +152,9 @@ component App
     count = next
     if was == 0
       count = 2
+      tags = ["a", "b"]
+      tags = ["was", `${was}`]
+      seen = was
     nav = push(nav, path("item", `${next}`))
   view
     main
@@ -176,11 +180,15 @@ component App
         branch.contains("const $stores=[];"),
         "a branching action with deferred stores must keep the $stores list: {branch}"
     );
+    assert!(
+        !branch.contains("=2;") && !branch.contains(r#"=["a","b"];"#),
+        "{branch}"
+    );
     let probe = format!(
         r#"
 let s0 = 0, s1 = 0, nav = null;
 const log = [];
-const finite = v => v;
+const finite = v => v, $checkedList = v => v;
 const write = (slot, v) => {{ log.push(['w', slot, v]); if (slot === 0) s0 = v; if (slot === 1) s1 = v; }};
 const routeMove = (op, _live, url) => (log.push(['nav', op, url]), url);
 {straight}
@@ -198,7 +206,11 @@ if (JSON.stringify(log) !== JSON.stringify(expectedSame))
   throw Error('wrong same-slot write sequence: ' + JSON.stringify(log));
 s0 = 0; s1 = 0; nav = null; log.length = 0;
 {branch}
-if (s0 !== 2 || nav !== '/items/1')
+const expectedBranch = [
+  ['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 0, 2],
+  ['w', 2, ['a','b']], ['w', 2, ['was','0']], ['w', 1, 0]
+];
+if (s0 !== 2 || nav !== '/items/1' || JSON.stringify(log) !== JSON.stringify(expectedBranch))
   throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
 "#
     );
@@ -519,10 +531,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // "Open" button and root container) while the repeated detail row does reference `items`.
     let routes_src = include_str!("../tests/workloads/routes.contract");
     let routes_page = crate::expr_tests::build(routes_src).unwrap();
-    // The button's function holds its literal caption and takes no environment.
+    // The literal caption does not require an environment lookup.
     let button = |caption: &str| {
         format!(
-            "(_,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
+            "(items,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
              'data-testid':\"open\",class:'e0'}},children:[{{tag:'div',key:'n4'+k,attrs:{{}},\
              text:\"{caption}\"}}],press:"
         )
@@ -540,30 +552,33 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that never references `indices` should omit it"
     );
     assert!(
-        routes_page.contains("const items=env.at("),
-        "joined view function that references `items` must still bind it"
+        routes_page.contains("(items,k){return ") && !routes_page.contains("const items=env.at("),
+        "joined view functions should receive the row on a miss"
     );
     assert!(
         routes_page.contains(&button("Open")),
         "a button whose press only names `/items/` in an address should omit `const items=env.at(`"
     );
 
-    // 2. When `indices` IS referenced in a joined view function, `const indices=env.at(` is
-    // present there and absent from sibling view functions that do not reference `indices`.
+    // 2. A joined row and its index travel in the same frame.
     let indexed_src = routes_src.replace(
         "for i in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i}`",
-        "for i, idx in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i} (${idx})`",
+        "for i, idx in range(32) key=i\n            if idx == count\n              text `Item ${top(nav).params.id}, row ${i} (${idx})`",
     );
     assert_ne!(indexed_src, routes_src);
     let label = indexed_src.replace("text \"Open\"", "text \"Show items and indices\"");
     let indexed_page = crate::expr_tests::build(&label).unwrap();
     assert!(
-        indexed_page.contains("const indices=env.at("),
-        "joined view function that references `indices` must emit it"
+        indexed_page.contains("String(items[1])") && !indexed_page.contains("const indices="),
+        "the index follows the item in the captured frame"
     );
     assert!(
         !indexed_page.contains("[undefined,...items]"),
         "a condition binds no item and can reuse the enclosing row"
+    );
+    assert!(
+        indexed_page.contains("(items[1]===s0)?[kept("),
+        "a short conditional can read the row without calling an arm function"
     );
     assert!(
         indexed_page.contains(&button("Show items and indices")),
@@ -686,4 +701,144 @@ fn shortcut_labels_match_the_page_cases() {
             );
         }
     }
+}
+
+#[test]
+fn branch_temporaries_keep_both_selected_values() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state second = false
+  state label = "Ink"
+  state result = ""
+  action pair:
+    result = (first ? label + "a" : label + "b") + (second ? label + "c" : label + "d")
+  view:
+    button press=pair:
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let names: std::collections::BTreeSet<_> = body
+        .split("var ")
+        .skip(1)
+        .map(|s| s.split_once('=').unwrap().0)
+        .collect();
+    assert_eq!(names.len(), 2, "{body}");
+    crate::tests::run_js(&format!(
+        r#"const s2="Ink", $concat=(a,b)=>a+b;
+for (const s0 of [false,true]) for (const s1 of [false,true]) {{
+    const results=[], write=(_,v)=>results.push(v);
+    {body}
+    const expected = (s0?"Inka":"Inkb")+(s1?"Inkc":"Inkd");
+    if (results.length!==1 || results[0]!==expected) throw Error(results);
+}}"#
+    ));
+}
+
+#[test]
+fn deferred_writes_keep_their_names_distinct_from_block_locals() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Counter()
+component Counter:
+  state n = 0
+  state seen = 0
+  action step:
+    let next = n + 1
+    n = next
+    seen = next + 1
+  action reset:
+    let saved = 999
+    n = 42
+    seen = saved
+  view:
+    column:
+      button press=step:
+        text `${n}:${seen}`
+      button "Reset" press=reset
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    scope.instances = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let reset = crate::expr::lower(&plan, plan.actions[1].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"const k = "row", routeLocal = () => ({{value: 4}}), finite = n => n;
+const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,value]);
+{body}
+{reset}
+if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6],[0,"row",42],[1,"row",999]]') throw Error(writes);"#
+    ));
+}
+
+#[test]
+fn counted_actions_share_one_list_loop_and_keep_their_own_budgets() {
+    let source = r#"component App:
+  state items: number[] = [1, 2, 3, 4]
+  state csv = "a,b,c"
+  state total = 0
+  state kept = 0
+  action run(n: number):
+    let mapped = items.concat([5]).map(x => x * 2)
+    let filtered = mapped.filter(x => x > 3)
+    let parts = csv.split(",")
+    total = filtered.length + parts.length
+    if n > 0:
+      let over = range(n).map(i => i + 1)
+      kept = over.length
+  action double:
+    items = items.concat(items).map(x => x + 1)
+  view:
+    column:
+      button "Run" press=run(2)
+      button "Double" press=double
+      text `${total}:${kept}:${items.length}`
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    assert_eq!(page.matches("function $ae(").count(), 1);
+    assert_eq!(page.matches("$ae($step,").count(), 2);
+
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let [run, double] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const finite = v => v;
+let s0 = [1, 2, 3, 4], s1 = 'a,b,c', s2 = 0, s3 = 0, log = [];
+const write = (slot, v) => log.push([slot, v]);
+const run = p0 => {{ {run} }}, double = () => {{ {double} }};
+const expect = (action, error, writes) => {{
+  log = [];
+  let message = '';
+  try {{ action(); }} catch (e) {{ message = e.message; }}
+  const seen = JSON.stringify([message, log]);
+  if (seen !== JSON.stringify([error, writes])) throw Error(seen);
+}};
+expect(() => run(2), '', [[2, 7], [3, 2]]);
+// A refusal in the last loop drops the write before it, and the next action has a full budget.
+expect(() => run(65537), 'IterationLimit', []);
+expect(() => run(5), '', [[2, 7], [3, 5]]);
+expect(double, '', [[0, [2, 3, 4, 5, 2, 3, 4, 5]]]);
+// Two joined lists take one step for each item, and the loop takes as many again.
+s0 = Array(16384).fill(1);
+expect(double, '', [[0, Array(32768).fill(2)]]);
+s0.push(1);
+expect(double, 'IterationLimit', []);"#
+    ));
 }

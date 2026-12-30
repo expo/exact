@@ -8,7 +8,7 @@ use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,6 +143,8 @@ impl Backdrop {
 /// Where every row the map describes came from, in plan order.
 #[derive(Default, Debug, Clone)]
 pub struct Sites {
+    /// The compiler's checked design for source links, shared by copies of the map.
+    pub design: Option<std::sync::Arc<SiteDesign>>,
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
@@ -186,6 +188,7 @@ pub struct Sites {
     pub resources: Vec<Declared>,
     /// The plan's actions, a child's lifted `name#N` included.
     pub actions: Vec<Declared>,
+    /// Only root tasks have spans here. Component timers follow them in the plan.
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
@@ -199,16 +202,14 @@ pub struct Sites {
     /// For the web, which writes a repeated function once.
     pub expansions: Expansions,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
-    pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
-    reads_saved_focus: bool,
+    pub(crate) event_stores: BTreeMap<&'static str, BTreeSet<exact_plan::ActionsId>>,
+    saved_fields: BTreeSet<&'static str>,
     /// Suppression checkboxes, once per declaration.
     pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
-    /// First list whose menu takes its keys.
-    pub list_menu: Option<Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
@@ -230,6 +231,9 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The path of each showFile call, with its value when literal.
+    pub shown_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
@@ -302,6 +306,8 @@ pub struct Sites {
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
     pub escape_action: Option<Span>,
+    /// First button that turns a page for continuous reading.
+    pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
     /// First button with other spoken names.
@@ -340,9 +346,11 @@ pub struct Sites {
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
-    /// First `transform` list on a box or in a keyframe that no row expresses,
+    /// First `transform` list on a box that no row expresses,
     /// and its first function that has no row, for host admission.
     pub transform: Option<(Span, Option<String>)>,
+    /// The first list in keyframes, for a diagnostic at the animated function.
+    pub animated_transform: Option<(Span, Option<String>)>,
     /// First request for the distances of SwiftUI, for host admission.
     pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
@@ -546,6 +554,55 @@ pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
     visit(event, ty, shapes, &mut BTreeSet::new())
 }
 
+/// Compact the plan's strings. The bytes of a body name its strings by id, so the functions
+/// expanded in it move to the new bytes.
+pub(crate) fn compact_strings(plan: &mut exact_plan::Plan, sites: Option<&mut Sites>) {
+    let mut none = Expansions::new();
+    let expansions = sites.map_or(&mut none, |sites| &mut sites.expansions);
+    let mut held = Vec::new();
+    if !expansions.is_empty() {
+        plan.each_code(&mut |code| {
+            if let Some(functions) = expansions.remove(plan.code(code)) {
+                held.push((code, functions));
+            }
+        });
+    }
+    plan.compact_strings();
+    for (code, functions) in held {
+        expansions.insert(plan.code(code).to_vec(), functions);
+    }
+}
+
+#[test]
+fn compact_strings_keeps_the_functions_expanded_in_a_body() {
+    use exact_plan::{asm, builder::PlanBuilder, TypeKind};
+    let mut b = PlanBuilder::new(1, 0);
+    let ty = b.primitive(TypeKind::String);
+    b.str("dead");
+    let mut body = asm::Asm::new();
+    body.str(b.str("live"));
+    let function = asm::Expansion {
+        start: 0,
+        end: body.position(),
+        locals: 0,
+        params: Vec::new(),
+        result: TypeKind::String,
+    };
+    body.expansions.push(function.clone());
+    let init = b.code(body);
+    b.slot("title", ty, init);
+    let mut sites = Sites {
+        expansions: std::mem::take(&mut b.expansions),
+        ..Sites::default()
+    };
+    let mut plan = b.finish().unwrap();
+    let before = plan.code(init).to_vec();
+    compact_strings(&mut plan, Some(&mut sites));
+    assert_ne!(plan.code(init), before);
+    let expected = Expansions::from([(plan.code(init).to_vec(), vec![function])]);
+    assert_eq!(sites.expansions, expected);
+}
+
 impl Sites {
     pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
         // Comparing an option with none never inspects its payload.
@@ -565,16 +622,18 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("FocusEvent", "within") => {
-                self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
-                    if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
-                "FocusEvent.within"
-            }
+            ("FocusEvent", "within") => "FocusEvent.within",
             _ => match contract_types::optional_field(shape, field) {
                 Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
                 None => return,
             },
         };
+        if matches!(shape, "FocusEvent" | "PointerEvent")
+            && !matches!(source, Some((Expr::Ident(name, _), scope))
+                if matches!(scope.lookup(name), Some((Ref::Param(_), _))))
+        {
+            self.saved_fields.insert(name);
+        }
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,
             actions: Default::default(),
@@ -585,31 +644,31 @@ impl Sites {
         }
     }
 
-    pub(crate) fn connect_saved_focus(&mut self, plan: &exact_plan::Plan) {
-        let Some(read) = self.event_fields.get_mut("FocusEvent.within") else {
-            return;
-        };
-        if self.focus_stores.is_empty() {
-            return;
-        }
-        // A parameter can also receive a saved event through an authored
-        // argument or a component callback. A direct listener alone cannot.
-        if self.reads_saved_focus
-            || plan.handlers.iter().any(|h| {
-                read.actions.contains(&h.action)
-                    && plan
-                        .action(h.action)
-                        .params
-                        .iter()
-                        .take(h.args.len as usize)
-                        .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == "FocusEvent")
-            })
-            || plan
-                .component_use_actions
-                .iter()
-                .any(|a| read.actions.contains(&a.target))
-        {
-            read.actions.append(&mut self.focus_stores);
+    pub(crate) fn connect_saved_events(&mut self, plan: &exact_plan::Plan) {
+        for (&name, read) in &mut self.event_fields {
+            let (record, _) = name.split_once('.').expect("qualified event field");
+            let Some(stores) = self.event_stores.get(record) else {
+                continue;
+            };
+            // A parameter can also receive a saved event through an authored
+            // argument or a component callback. A direct listener alone cannot.
+            if self.saved_fields.contains(name)
+                || plan.handlers.iter().any(|h| {
+                    read.actions.contains(&h.action)
+                        && plan
+                            .action(h.action)
+                            .params
+                            .iter()
+                            .take(h.args.len as usize)
+                            .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == record)
+                })
+                || plan
+                    .component_use_actions
+                    .iter()
+                    .any(|a| read.actions.contains(&a.target))
+            {
+                read.actions.extend(stores);
+            }
         }
     }
 
@@ -874,3 +933,28 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
 #[cfg(test)]
 #[path = "sites/region_tests.rs"]
 mod region_tests;
+
+/// The app and package design that produced this plan's theme.
+#[derive(Debug)]
+pub struct SiteDesign {
+    /// Values and references from the fold that supplied the plan.
+    pub folded: exact_forma::Folding,
+    pub(crate) app: Option<u32>,
+    pub(crate) packages: Vec<u32>,
+}
+
+impl SiteDesign {
+    /// Translate a merged declaration line back to its design file.
+    pub fn location(&self, line: u32) -> Result<(usize, u32), String> {
+        if let Some(span) = crate::theme::packages::span(&self.packages, line, 1) {
+            return Ok((span.source_id as usize, span.line));
+        }
+        let source = self.app.ok_or("missing design source")?;
+        Ok((source as usize, line))
+    }
+
+    /// Inline entries, component defaults and synthetic expressions have no design line.
+    pub fn authored(&self, line: u32) -> bool {
+        line < crate::params::LINE && (self.app.is_some() || crate::package_line(line).is_some())
+    }
+}

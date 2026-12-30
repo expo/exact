@@ -63,6 +63,8 @@ struct Placed {
     grid: usize,
     /// The anonymous cell around it, if any.
     cell: Option<usize>,
+    /// What the row and row group around it contain ([`BoxStyle::ROW_CONTAINS`]).
+    contained: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -269,6 +271,9 @@ impl CoreLayoutDriver {
     }
 
     pub(crate) fn table_on_mount(&mut self, id: SlotId, parent: Option<SlotId>, kind: LayoutKind) {
+        if !cfg!(exact_grid_solver) {
+            return;
+        }
         let tracked = parent.filter(|&p| self.tracks_table_children(p));
         if !kind.is_table_part() && tracked.is_none() {
             return;
@@ -462,7 +467,7 @@ impl CoreLayoutDriver {
         offset: Option<LayoutPoint>,
     ) -> bool {
         let tables = self.tables.as_deref();
-        let owned = tables.is_some_and(|t| t.anon.contains_key(&key));
+        let owned = cfg!(exact_grid_solver) && tables.is_some_and(|t| t.anon.contains_key(&key));
         if let Some(offset) = offset.filter(|_| owned) {
             self.tables_mut().anon.insert(key, offset);
         }
@@ -480,6 +485,9 @@ impl CoreLayoutDriver {
         meta: &crate::NodeMeta,
     ) -> (Option<NodeKey>, LayoutPoint) {
         let (mut parent, mut at) = (meta.placed_parent, meta.placed_offset);
+        if !cfg!(exact_grid_solver) {
+            return (parent, at);
+        }
         let anon = self.tables.as_deref().map(|t| &t.anon);
         while let Some(offset) = parent.and_then(|key| anon?.get(&key)) {
             at.x = at.x + offset.x;
@@ -501,6 +509,19 @@ impl CoreLayoutDriver {
             .as_deref()
             .and_then(|t| t.dom_children.get(&slot))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// What a row or row group contains, as [`BoxStyle::ROW_CONTAINS`] has it for its cells.
+    fn contains(&self, part: SlotId) -> u8 {
+        let [absolute, fixed] = BoxStyle::ROW_CONTAINS;
+        self.nodes.find(&slot_key(part)).map_or(0, |meta| {
+            match POSITION[usize::from(meta.style.position)] {
+                Position::Absolute | Position::Fixed => 0,
+                _ if contains_fixed(meta.kind, &meta.style) => absolute | fixed,
+                Position::Static => 0,
+                _ => absolute,
+            }
+        })
     }
 
     fn is_shown(&self, slot: SlotId) -> bool {
@@ -568,6 +589,7 @@ impl CoreLayoutDriver {
             columns: 0,
             grid: 0,
             cell: None,
+            contained: 0,
         };
         let mut anon = Vec::<Anonymous>::new();
         let whole_item = |slot, row, n| (slot, place(TableArea::whole_rows(row, n), (1, 1)));
@@ -625,6 +647,7 @@ impl CoreLayoutDriver {
             // Plain boxes next to each other share one anonymous row.
             let plain = |row: &SlotId| *row != table && self.is_plain(*row);
             let rows: Vec<_> = rows.chunk_by(|a, b| plain(a) && plain(b)).collect();
+            let in_group = group.map_or(0, |g| self.contains(g));
             if let Some(g) = group {
                 out.push(whole_item(g, y, rows.len() as u32));
             }
@@ -632,12 +655,16 @@ impl CoreLayoutDriver {
             for boxes in rows {
                 slots.start_row();
                 let row = boxes[0];
+                let mut contained = in_group;
                 let cells = if plain(&row) {
                     boxes
                 } else if row == table {
                     children
                 } else {
-                    out.push(whole_item(row, y, 1));
+                    let mut item = whole_item(row, y, 1);
+                    item.1.contained = contained;
+                    out.push(item);
+                    contained |= self.contains(row);
                     self.dom_children_of(row)
                 };
                 let mut open = None;
@@ -651,6 +678,7 @@ impl CoreLayoutDriver {
                     let item = open.filter(|_| plain).unwrap_or_else(|| {
                         let spans = if plain { (1, 1) } else { self.cell_spans(cell) };
                         let mut item = place(slots.cell(spans.0, spans.1), spans);
+                        item.contained = contained;
                         if plain {
                             anon.push(Anonymous {
                                 cell: true,
@@ -686,12 +714,12 @@ impl CoreLayoutDriver {
 
     /// Rebuild all stale table grids before the next layout pass.
     pub(crate) fn refresh_tables(&mut self) -> Result<(), CoreFault> {
+        if !cfg!(exact_grid_solver) {
+            return Ok(());
+        }
         for _ in 0..4 {
             if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
                 return Ok(());
-            }
-            if !cfg!(exact_grid_solver) {
-                return Err(CoreFault::InvalidPlan);
             }
             let stale = core::mem::take(&mut self.tables_mut().stale);
             // A table before the parts in it, whose rows' boxes it may still hold.
@@ -752,8 +780,10 @@ impl CoreLayoutDriver {
                 anon_style.part = Some(BoxPart::TableCell);
                 anon_style.align_self = AlignSelf::Baseline;
                 first.area.place(first.columns, &mut anon_style);
+                anon_style.positioned_flags |= first.contained;
             } else {
                 set_table_tracks(grid.columns, spacing, &mut anon_style);
+                anon_style.part = formed.nested.then_some(BoxPart::NestedTable);
             }
             let node = if let Some(&existing) = prior_anon.get(i) {
                 self.job.txn_set_shared_style(existing, Rc::new(anon_style));
@@ -902,6 +932,12 @@ impl CoreLayoutDriver {
             Part::Table => return,
         }
         p.area.place(p.columns, out);
+        // `order` applies to flex and grid items only (CSS Display 3 §4).
+        out.order = 0;
+        // The grid places an absolute part as before, not by its row.
+        if !matches!(out.position, Position::Absolute | Position::Fixed) {
+            out.positioned_flags |= p.contained;
+        }
     }
 }
 

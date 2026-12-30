@@ -1,8 +1,9 @@
 use crate::{
-    Gradient, LetterKey, Outline, Pictures, Shadow, Vectors,
-    picture::{Fit, RasterKey},
+    Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow, To,
+    Vectors,
+    picture::{Enlarged, Fit, RasterKey},
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Figure};
+use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -82,21 +83,24 @@ pub struct Outlined {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Image {
     pub key: RasterKey,
-    /// The raster's first pixel is the one that holds the top left corner.
+    /// How the shader enlarges the raster to the shape's pixels. None if it has those.
+    pub enlarged: Option<Enlarged>,
+    /// The first pixel is the one that holds the top left corner.
     pub shape: Shape,
     /// The index of its group in the page.
     pub group: u32,
 }
 
-/// One thing drawn.
+/// One thing drawn. Nearly all of a page's are glyphs, so what is larger than one is in a table
+/// of the [`Page`], and its place there is here.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    Quad(Quad),
+    Quad(u32),
     Glyph(Glyph),
     Outlined(Outlined),
-    Image(Image),
-    Gradient(Gradient),
-    Shadow(Shadow),
+    Image(u32),
+    Gradient(u32),
+    Shadow(u32),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -114,10 +118,28 @@ pub struct Group {
     pub scrolls: bool,
 }
 
+impl Group {
+    /// The page's own content, which is the first group of every page.
+    pub(crate) const PAGE: Self = Self {
+        node: 0,
+        within: 0,
+        clip: UNCLIPPED,
+        corners: Corners {
+            x: [0.; 4],
+            y: [0.; 4],
+        },
+        scrolls: false,
+    };
+}
+
 /// Everything a page draws, in paint order, in device pixels.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub items: Vec<Item>,
+    pub quads: Vec<Quad>,
+    pub images: Vec<Image>,
+    pub gradients: Vec<Gradient>,
+    pub shadows: Vec<Shadow>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -126,6 +148,57 @@ pub struct Page {
     pub apart: Vec<Apart>,
     /// The pictures that are not drawn, as the host did not have them.
     pub lacks: Vec<Lack>,
+    /// What is otherwise while an element is in a state. What changes its colour is in `items` even where
+    /// it is clear at rest, and what changes its opacity is in `fades` even where that is whole.
+    pub changes: Vec<Change>,
+}
+
+/// Puts `it` at the end of `table`, and gives its place there.
+fn keep<T>(table: &mut Vec<T>, it: T) -> u32 {
+    table.push(it);
+    table.len() as u32 - 1
+}
+
+impl Page {
+    pub fn push_quad(&mut self, quad: Quad) {
+        let nth = keep(&mut self.quads, quad);
+        self.items.push(Item::Quad(nth));
+    }
+
+    pub fn push_image(&mut self, image: Image) {
+        let nth = keep(&mut self.images, image);
+        self.items.push(Item::Image(nth));
+    }
+
+    pub fn push_gradient(&mut self, gradient: Gradient) {
+        let nth = keep(&mut self.gradients, gradient);
+        self.items.push(Item::Gradient(nth));
+    }
+
+    pub fn push_shadow(&mut self, shadow: Shadow) {
+        let nth = keep(&mut self.shadows, shadow);
+        self.items.push(Item::Shadow(nth));
+    }
+
+    /// How long `items` and each table are.
+    fn lengths(&self) -> [usize; 5] {
+        [
+            self.items.len(),
+            self.quads.len(),
+            self.images.len(),
+            self.gradients.len(),
+            self.shadows.len(),
+        ]
+    }
+
+    /// Takes out what was added since they were so long.
+    fn shorten(&mut self, [items, quads, images, gradients, shadows]: [usize; 5]) {
+        self.items.truncate(items);
+        self.quads.truncate(quads);
+        self.images.truncate(images);
+        self.gradients.truncate(gradients);
+        self.shadows.truncate(shadows);
+    }
 }
 
 /// Where a picture belongs that the host did not have when the page was lowered.
@@ -315,7 +388,7 @@ impl Shape {
 }
 
 /// The bits of a run's decorations for a line under it and one through it.
-const UNDERLINE: u8 = 1;
+pub(crate) const UNDERLINE: u8 = 1;
 const LINE_THROUGH: u8 = 2;
 
 /// The lines that go under a run's letters and over them, in whole device pixels down. CSS leaves
@@ -327,21 +400,19 @@ fn rules(
     scale: f32,
     group: u32,
     colour: [u8; 4],
-) -> [Vec<Item>; 2] {
+) -> [Vec<Quad>; 2] {
     let [mut under, mut over] = [vec![], vec![]];
     let Some(first) = run.glyphs.first().filter(|_| run.decorations != 0) else {
         return [under, over];
     };
-    let line = |left: f32, top: f32, right: f32, thickness: f32| {
-        Item::Quad(Quad {
-            outer: Shape {
-                edges: [left, top, right, top + thickness],
-                ..Shape::default()
-            },
-            hole: Shape::default(),
-            group,
-            colour,
-        })
+    let line = |left: f32, top: f32, right: f32, thickness: f32| Quad {
+        outer: Shape {
+            edges: [left, top, right, top + thickness],
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group,
+        colour,
     };
     let size = f32::from_bits(run.size_bits);
     let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
@@ -389,7 +460,12 @@ fn rules(
 
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
-/// keep their spacing and share a sharp baseline.
+/// keep their spacing and share a sharp baseline. `inks` gets the items that have `colour`, as their
+/// run has none.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact of the text or of the page"
+)]
 fn glyphs(
     text: &ExglDocument,
     corner: [f32; 2],
@@ -397,7 +473,8 @@ fn glyphs(
     group: u32,
     colour: [u8; 4],
     pictures: &Pictures,
-    out: &mut Vec<Item>,
+    out: &mut Page,
+    mut inks: impl FnMut(Range<usize>),
 ) -> Result<(), String> {
     for run in text.lines.iter().flat_map(|line| &line.runs) {
         let face = Face::of(run.face_index);
@@ -415,7 +492,7 @@ fn glyphs(
             0 => colour,
             own => own.to_be_bytes(),
         };
-        let letters = out.len();
+        let letters = out.items.len();
         for glyph in &run.glyphs {
             if glyph.gid == 0 && face.platform().is_none() {
                 let missing = text.source_text[glyph.source_start as usize..]
@@ -445,19 +522,30 @@ fn glyphs(
                 let letter = pictures
                     .find_letter(&named)
                     .ok_or("text in a font that the host did not give")?;
-                out.extend(letter.item(key, origin, group, colour));
+                match letter.item(key, origin, group, colour) {
+                    Some(crate::letter::Lowered::Outlined(it)) => {
+                        out.items.push(Item::Outlined(it));
+                    }
+                    Some(crate::letter::Lowered::Image(it)) => out.push_image(it),
+                    None => {}
+                }
                 continue;
             }
-            out.push(Item::Glyph(Glyph {
+            out.items.push(Item::Glyph(Glyph {
                 key,
                 origin,
                 group,
                 colour,
             }));
         }
-        let [under, over] = rules(run, &out[letters..], corner, scale, group, colour);
-        out.splice(letters..letters, under);
-        out.extend(over);
+        let [under, over] = rules(run, &out.items[letters..], corner, scale, group, colour);
+        let quads = &mut out.quads;
+        let under = under.into_iter().map(|rule| Item::Quad(keep(quads, rule)));
+        out.items.splice(letters..letters, under);
+        over.into_iter().for_each(|rule| out.push_quad(rule));
+        if run.color_rgba == 0 {
+            inks(letters..out.items.len());
+        }
     }
     Ok(())
 }
@@ -474,24 +562,44 @@ pub fn lower(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Page, String> {
-    let mut groups = vec![Group {
-        node: 0,
-        within: 0,
-        clip: UNCLIPPED,
-        corners: Corners::default(),
-        scrolls: false,
-    }];
+    let manner = Manner {
+        scheme,
+        scale,
+        by: [0.; 2],
+        looks: &[],
+    };
+    let (page, refused) = lower_some(list, clippers, pictures, vectors, manner, false);
+    refused.into_iter().next().map_or(Ok(page), Err)
+}
+
+/// As [`lower`], without the drawings that it refuses, and with why it refused each of them. When
+/// `skip_host` is set, controls, host views and unsupported shadows are left out silently.
+pub(crate) fn lower_some(
+    list: &[Drawing],
+    clippers: &[Clipper],
+    pictures: &Pictures,
+    vectors: &Vectors,
+    manner: Manner,
+    skip_host: bool,
+) -> (Page, Vec<String>) {
+    let Manner {
+        scale, by, looks, ..
+    } = manner;
+    let mut groups = vec![Group::PAGE];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
+        if skip_host && host_drawn(drawing) {
+            return None;
+        }
         let paint = drawing.paint.as_ref()?;
-        let corners = padding_box(drawing.rectangle, paint, scale).corners;
+        let corners = padding_box(shifted(drawing.rectangle, by), paint, scale).corners;
         (corners != Corners::default()).then_some((drawing.node, corners))
     };
-    let corners: std::collections::HashMap<u32, Corners> = match clippers {
+    let corners: QuickMap<u32, Corners> = match clippers {
         [] => Default::default(),
         _ => list.iter().filter_map(corners).collect(),
     };
-    let mut indices = std::collections::HashMap::new();
+    let mut indices = QuickMap::default();
     for clipper in clippers {
         let within = clipper.within.map_or(0, |node| indices[&node]);
         indices.insert(clipper.node, groups.len());
@@ -518,140 +626,221 @@ pub fn lower(
         let runs = lines.flat_map(|line| &line.runs);
         runs.map(|run| run.glyphs.len()).sum::<usize>()
     };
-    let mut out = Vec::with_capacity(list.iter().map(|drawing| 1 + letters(drawing)).sum());
+    let mut out = Page {
+        items: Vec::with_capacity(list.iter().map(|drawing| 1 + letters(drawing)).sum()),
+        ..Page::default()
+    };
     let mut fades: Vec<Fade> = vec![];
-    let (mut apart, mut lacks) = (vec![], vec![]);
+    let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
+    let mut changes: Vec<Change> = vec![];
     // The translucent nodes around what is drawn now, the outermost first, each with its fade.
     let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
-        // Every field is named, so a new fact in the list fails to compile here.
-        let Drawing {
-            node,
-            rectangle,
-            paint,
-            patterns,
-            decor,
-            text,
-            glyphs: lines,
-            font: _,
-            heading: _,
-            colour,
-            figure,
-            drawn_by_role,
-            unread,
-            clip,
-            within,
-            faded,
-        } = drawing;
+        if skip_host && host_drawn(drawing) {
+            continue;
+        }
         let mut around: Vec<_> =
-            std::iter::successors(faded.as_deref(), |faded| faded.around.as_deref()).collect();
+            std::iter::successors(drawing.faded.as_deref(), |faded| faded.around.as_deref())
+                .collect();
         around.reverse();
         let kept = open.iter().zip(&around);
         let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
         let kept = kept.count();
         for (_, fade) in open.drain(kept..) {
-            fades[fade].items.end = out.len();
+            fades[fade].items.end = out.items.len();
         }
         let opacity = |opacity: f32| (opacity.clamp(0., 1.) * 255. + 0.5) as u8;
         for faded in &around[kept..] {
+            for (look, to) in looks_of(looks, faded.node).filter_map(Look::opacity) {
+                changes.push(look.changes(To::Opacity(fades.len(), opacity(to))));
+            }
             open.push((faded.node, fades.len()));
             fades.push(Fade {
-                items: out.len()..out.len(),
+                items: out.items.len()..out.items.len(),
                 opacity: opacity(faded.opacity),
                 group: faded.within.map_or(0, |node| indices[&node]) as u32,
             });
         }
-        if around.iter().any(|faded| opacity(faded.opacity) == 0) {
+        let gone = |faded: &&Faded| {
+            let mut looks = looks_of(looks, faded.node).filter_map(Look::opacity);
+            opacity(faded.opacity) == 0 && looks.all(|(_, to)| opacity(to) == 0)
+        };
+        if around.iter().any(gone) {
             continue;
         }
-        if *unread == Some(APART) {
+        let group = drawing.within.map_or(0, |node| indices[&node]);
+        if drawing.unread == Some(APART) {
             // What fades together is put together in one place.
-            if open.is_empty() {
+            if open.iter().all(|(_, fade)| fades[*fade].opacity == 255) {
                 apart.push(Apart {
-                    node: *node,
-                    over: out.len(),
-                    group: within.map_or(0, |node| indices[&node]),
+                    node: drawing.node,
+                    over: out.items.len(),
+                    group,
                 });
             }
             continue;
         }
-        let refuse = |what: &str| {
-            format!(
-                "node {node}: the uniform renderer does not draw {what} yet; \
-                 fix: draw this page with the platform's renderer"
-            )
-        };
-        if let Some(control) = drawn_by_role {
-            return Err(refuse(&format!("a control ({:?})", control.role)));
+        let before = (out.lengths(), lacks.len(), changes.len());
+        let look = (pictures, vectors, manner, skip_host);
+        let to = (&mut out, &mut lacks, &mut changes);
+        if let Err(what) = draw(drawing, look, group as u32, to) {
+            out.shorten(before.0);
+            lacks.truncate(before.1);
+            changes.truncate(before.2);
+            refused.push(format!(
+                "node {}: the uniform renderer does not draw {what} yet; \
+                 fix: draw this page with the platform's renderer",
+                drawing.node
+            ));
         }
-        if let Some(what) = unread {
-            return Err(refuse(what));
-        }
-        if *clip == Clip::Unspecified {
-            return Err(refuse("inside a clip the scene does not state"));
-        }
-        let group = within.map_or(0, |node| indices[&node]) as u32;
-        if paint.is_some() || decor.is_some() {
-            let paint = &paint.unwrap_or_default();
-            fills(
-                *rectangle,
-                paint,
-                *patterns,
-                decor.as_deref(),
-                scheme,
-                scale,
-                group,
-                &mut out,
-            )
-            .map_err(refuse)?;
-        }
-        if let Some(figure) = figure {
-            let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
-            match &**figure {
-                Figure::Picture(picture) => {
-                    if pictures.find(&picture.source).is_none() {
-                        lacks.push(Lack {
-                            source: picture.source.clone(),
-                            edges: shape.edges,
-                            group: group as usize,
-                        });
-                    }
-                    out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
-                }
-                Figure::Vector(vector) => {
-                    crate::vector::vector(vector, shape, vectors, scheme, scale, group, &mut out)
-                        .map_err(refuse)?;
-                }
-            }
-        }
-        // A paragraph of several runs has lines and no text of its own.
-        let Some(lines) = lines else {
-            if text.as_ref().is_some_and(|text| !text.is_empty()) {
-                return Err(refuse("text that the engine did not lay out"));
-            }
-            continue;
-        };
-        let colour = match (colour, scheme) {
-            (Some(colour), Scheme::Light) => colour.light,
-            (Some(colour), Scheme::Dark) => colour.dark,
-            (None, scheme) => scheme.ink(),
-        };
-        let corner = [rectangle.0, rectangle.1];
-        let colour = colour.to_be_bytes();
-        glyphs(lines, corner, scale, group, colour, pictures, &mut out)
-            .map_err(|what| refuse(&what))?;
     }
     for (_, fade) in open {
-        fades[fade].items.end = out.len();
+        fades[fade].items.end = out.items.len();
+    }
+    if !changes.is_empty() {
+        let mut full = 0;
+        let place = |fade: &Fade| {
+            let place = (!fade.items.is_empty()).then_some(full);
+            full += usize::from(place.is_some());
+            place
+        };
+        let places: Vec<_> = fades.iter().map(place).collect();
+        changes.retain_mut(|change| match &mut change.to {
+            To::Opacity(fade, _) => places[*fade].map(|place| *fade = place).is_some(),
+            To::Colour(..) => true,
+        });
     }
     fades.retain(|fade| !fade.items.is_empty());
-    Ok(Page {
-        items: out,
+    let page = Page {
         groups,
         fades,
         apart,
         lacks,
-    })
+        changes,
+        ..out
+    };
+    (page, refused)
+}
+
+fn shifted((x, y, w, h): exact_painted::Frame, by: [f32; 2]) -> exact_painted::Frame {
+    (x + by[0], y + by[1], w, h)
+}
+
+/// Those of one node.
+fn looks_of(looks: &[Look], node: u32) -> impl Iterator<Item = &Look> + Clone {
+    let first = looks.partition_point(|look| look.node < node);
+    looks[first..]
+        .iter()
+        .take_while(move |look| look.node == node)
+}
+
+fn host_drawn(drawing: &Drawing) -> bool {
+    let own_view = drawing
+        .unread
+        .is_some_and(|what| exact_painted::VIEWS.contains(&what));
+    drawing.drawn_by_role.is_some() || own_view
+}
+
+/// Adds what one node draws in a group, or says what of it this renderer does not draw.
+fn draw(
+    drawing: &Drawing,
+    (pictures, vectors, manner, skip_host): (&Pictures, &Vectors, Manner, bool),
+    group: u32,
+    (out, lacks, changes): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>),
+) -> Result<(), String> {
+    let Manner {
+        scheme, scale, by, ..
+    } = manner;
+    let looks = || looks_of(manner.looks, drawing.node);
+    // Every field is named, so a new fact in the list fails to compile here.
+    let Drawing {
+        node: _,
+        rectangle,
+        paint,
+        patterns,
+        decor,
+        text,
+        glyphs: lines,
+        font: _,
+        heading: _,
+        colour,
+        figure,
+        drawn_by_role,
+        unread,
+        clip,
+        within: _,
+        faded: _,
+    } = drawing;
+    let rectangle = shifted(*rectangle, by);
+    if let Some(control) = drawn_by_role {
+        return Err(format!("a control ({:?})", control.role));
+    }
+    if let Some(what) = unread
+        && !(skip_host && *what == exact_painted::SHADOW)
+    {
+        return Err((*what).into());
+    }
+    if *clip == Clip::Unspecified {
+        return Err("inside a clip the scene does not state".into());
+    }
+    let filled = looks().any(|look| matches!(look.other, Other::Background(_)));
+    if paint.is_some() || decor.is_some() || filled {
+        let paint = &paint.unwrap_or_default();
+        let decor = decor.as_deref();
+        let of = (*patterns, decor, group);
+        fills(rectangle, paint, of, manner, looks(), out, changes)?;
+    }
+    if let Some(figure) = figure {
+        let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
+        match &**figure {
+            Figure::Picture(picture) => {
+                if pictures.find(&picture.source).is_none() {
+                    lacks.push(Lack {
+                        source: picture.source.clone(),
+                        edges: shape.edges,
+                        group: group as usize,
+                    });
+                }
+                if let Some(image) = image(picture, shape, pictures, group, scale)? {
+                    out.push_image(image);
+                }
+            }
+            Figure::Vector(vector) => {
+                crate::vector::vector(
+                    vector,
+                    shape,
+                    vectors,
+                    scheme,
+                    scale,
+                    group,
+                    &mut out.items,
+                )?;
+            }
+        }
+    }
+    // A paragraph of several runs has lines and no text of its own.
+    let Some(lines) = lines else {
+        return match text.as_ref().is_some_and(|text| !text.is_empty()) {
+            true => Err("text that the engine did not lay out".into()),
+            false => Ok(()),
+        };
+    };
+    let colour = match (colour, scheme) {
+        (Some(colour), Scheme::Light) => colour.light,
+        (Some(colour), Scheme::Dark) => colour.dark,
+        (None, scheme) => scheme.ink(),
+    };
+    let corner = [rectangle.0, rectangle.1];
+    let inks = |letters: Range<usize>| {
+        for look in looks() {
+            if let Other::Ink(colours) = look.other {
+                let colour = colours[scheme as usize].to_be_bytes();
+                changes.push(look.changes(To::Colour(letters.clone(), colour)));
+            }
+        }
+    };
+    let colour = colour.to_be_bytes();
+    glyphs(lines, corner, scale, group, colour, pictures, out, inks)
 }
 
 /// The shadow of a box, if it shows: outside its border box, or inside its padding box.
@@ -661,42 +850,46 @@ fn cast(
     scheme: Scheme,
     scale: f32,
     group: u32,
-) -> Option<Item> {
+    out: &mut Page,
+) {
     let colour = shadow.colours[scheme as usize].to_be_bytes();
     let offset = shadow.offset.map(|by| by * scale);
     if colour[3] == 0 || shape.is_empty() {
-        return None;
+        return;
     }
     if shadow.inset {
         // What the light that comes in through the box reaches is without shadow.
-        let quad = |hole| {
-            let outer = shape;
-            Item::Quad(Quad {
-                outer,
-                hole,
-                group,
-                colour,
-            })
-        };
         let caster = crate::shadow::caster(shape, offset, -shadow.spread * scale);
-        return Some(match (caster, shadow.blur * scale) {
-            (Some(caster), blur) if blur > 0. => Item::Shadow(Shadow {
+        match (caster, shadow.blur * scale) {
+            (Some(caster), blur) if blur > 0. => out.push_shadow(Shadow {
                 inset: true,
                 ..Shadow::new(caster, blur, shape, group, colour)
             }),
-            (caster, _) => quad(caster.unwrap_or_default()),
-        });
+            (caster, _) => {
+                out.push_quad(Quad {
+                    outer: shape,
+                    hole: caster.unwrap_or_default(),
+                    group,
+                    colour,
+                });
+            }
+        }
+        return;
     }
-    let caster = crate::shadow::caster(shape, offset, shadow.spread * scale)?;
-    Some(match shadow.blur * scale {
-        blur if blur > 0. => Item::Shadow(Shadow::new(caster, blur, shape, group, colour)),
-        _ => Item::Quad(Quad {
-            outer: caster,
-            hole: shape,
-            group,
-            colour,
-        }),
-    })
+    let Some(caster) = crate::shadow::caster(shape, offset, shadow.spread * scale) else {
+        return;
+    };
+    match shadow.blur * scale {
+        blur if blur > 0. => out.push_shadow(Shadow::new(caster, blur, shape, group, colour)),
+        _ => {
+            out.push_quad(Quad {
+                outer: caster,
+                hole: shape,
+                group,
+                colour,
+            });
+        }
+    }
 }
 
 /// The box inside the borders, where a picture is drawn.
@@ -712,7 +905,7 @@ fn image(
     pictures: &Pictures,
     group: u32,
     scale: f32,
-) -> Result<Option<Item>, &'static str> {
+) -> Result<Option<Image>, &'static str> {
     if picture.kind == SYMBOL {
         return Err("a symbol");
     }
@@ -740,23 +933,27 @@ fn image(
     if key.size.iter().any(|&side| side > WIDEST) {
         return Err("a picture larger than 8192 device pixels");
     }
-    Ok(Some(Item::Image(Image { key, shape, group })))
+    let (key, enlarged) = match key.enlarged(natural) {
+        Some((own, enlarged)) => (own, Some(enlarged)),
+        None => (key, None),
+    };
+    Ok(Some(Image {
+        key,
+        enlarged,
+        shape,
+        group,
+    }))
 }
 
-/// The background of a box and its border.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is one fact of the box or of the page"
-)]
-fn fills(
+/// The background of a box and its border, and what `looks` change of them.
+fn fills<'a>(
     rectangle: exact_painted::Frame,
     paint: &Paint,
-    patterns: u32,
-    decor: Option<&exact_painted::Decor>,
-    scheme: Scheme,
-    scale: f32,
-    group: u32,
-    out: &mut Vec<Item>,
+    (patterns, decor, group): (u32, Option<&exact_painted::Decor>, u32),
+    Manner { scheme, scale, .. }: Manner,
+    looks: impl Iterator<Item = &'a Look> + Clone,
+    out: &mut Page,
+    changes: &mut Vec<Change>,
 ) -> Result<(), &'static str> {
     let outer = Shape::border_box(rectangle, paint, scale);
     if outer.is_empty() {
@@ -782,35 +979,50 @@ fn fills(
             ],
         ),
     };
-    let fill = |hole: Shape, colour: u32| {
-        (colour & 0xff != 0).then(|| {
-            Item::Quad(Quad {
-                outer,
-                hole,
-                group,
-                colour: colour.to_be_bytes(),
-            })
-        })
-    };
+    // `other` is its colours while in the state of a look.
+    let mut fill =
+        |out: &mut Page, hole, colour: u32, other: &dyn Fn(Other) -> Option<[u32; 2]>| {
+            let before = changes.len();
+            for look in looks.clone() {
+                if let Some(colours) = other(look.other) {
+                    let colour = colours[scheme as usize].to_be_bytes();
+                    changes.push(
+                        look.changes(To::Colour(out.items.len()..out.items.len() + 1, colour)),
+                    );
+                }
+            }
+            if colour & 0xff != 0 || changes.len() != before {
+                out.push_quad(Quad {
+                    outer,
+                    hole,
+                    group,
+                    colour: colour.to_be_bytes(),
+                });
+            }
+        };
     // The first shadow is nearest the reader (CSS Backgrounds 3 §7.1).
-    let shadows = |inset: bool, of: Shape| {
-        let all = decor.iter().flat_map(|decor| decor.shadows.iter().rev());
-        all.filter(move |shadow| shadow.inset == inset)
-            .filter_map(move |shadow| cast(shadow, of, scheme, scale, group))
+    let shadows = |out: &mut Page, inset: bool, of: Shape| {
+        for shadow in decor.iter().flat_map(|decor| decor.shadows.iter().rev()) {
+            if shadow.inset == inset {
+                cast(shadow, of, scheme, scale, group, out);
+            }
+        }
     };
     let inner = padding_box(rectangle, paint, scale);
-    out.extend(shadows(false, outer));
-    out.extend(fill(Shape::default(), background));
+    shadows(out, false, outer);
+    fill(out, Shape::default(), background, &|other| match other {
+        Other::Background(colours) => Some(colours),
+        _ => None,
+    });
     if let Some(gradient) = decor.and_then(|decor| decor.gradient.as_ref()) {
         let stops = &gradient.stops[scheme as usize];
         let gradient = Gradient::new(outer, gradient.line, stops, group);
-        out.push(Item::Gradient(gradient));
+        out.push_gradient(gradient);
     }
-    out.extend(shadows(true, inner));
+    shadows(out, true, inner);
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
-    let mut drawn = (0..4)
-        .filter(|&side| widths[side] > 0.)
-        .map(|side| sides[side]);
+    let wide = (0..4).filter(|&side| widths[side] > 0.);
+    let mut drawn = wide.clone().map(|side| sides[side]);
     let Some(colour) = drawn.next() else {
         return Ok(());
     };
@@ -820,6 +1032,11 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    out.extend(fill(inner, colour));
+    // A state that changes only some of the sides leaves them as they are.
+    let all = wide.fold(0, |all, side| all | 1 << side);
+    fill(out, inner, colour, &|other| match other {
+        Other::Border(sides, colours) if sides & all == all => Some(colours),
+        _ => None,
+    });
     Ok(())
 }

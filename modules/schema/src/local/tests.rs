@@ -61,6 +61,28 @@ impl Drop for App {
 }
 
 #[test]
+fn kv_storage_install_loads_on_apple_android_and_web_with_storage_files_grant() {
+    let app = App::new();
+    for (path, content) in install::files("kv-storage").unwrap() {
+        app.file(&format!("modules/kv-storage/{path}"), &content);
+    }
+    app.file(
+        "app.json",
+        r#"{"packages":["local/kv-storage"],"grants":["storage.files"]}"#,
+    );
+    for target in [Target::Ios, Target::Macos, Target::Android, Target::Web] {
+        let schema = load(&app.0, "local/kv-storage", target).unwrap();
+        assert_eq!(schema.package_id, "local/kv-storage");
+        let names: Vec<_> = schema.operations.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["getItem", "setItem", "removeItem", "listKeys"]);
+        release_for(&app.0, target, "kv", &["local/kv-storage"]).unwrap();
+    }
+    app.file("app.json", r#"{"packages":["local/kv-storage"]}"#);
+    let err = release_for(&app.0, Target::Ios, "kv", &["local/kv-storage"]).unwrap_err();
+    assert!(err.contains("storage.files"), "{err}");
+}
+
+#[test]
 fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
     let app = App::new();
     let barcode = load(&app.0, "local/barcode", Target::Web).unwrap();
@@ -568,6 +590,18 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
 }
 
 #[test]
+fn another_source_file_for_a_host_leaves_the_declaration_as_it_is() {
+    let app = App::new();
+    let id = "local/scanner";
+    app.file("modules/scanner/macos/Scanner.swift", "struct Scanner {}");
+    let before = declaration(&app.0, id).unwrap();
+    app.file("modules/scanner/macos/Table.swift", "struct Table {}");
+    assert_eq!(declaration(&app.0, id).unwrap(), before);
+    app.file("modules/scanner/android/Scan.kt", "// Android");
+    assert_ne!(declaration(&app.0, id).unwrap(), before);
+}
+
+#[test]
 fn seeded_a_refused_operation_says_what_would_work() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);
@@ -815,6 +849,7 @@ fn installed_web_providers_follow_their_inputs() {
             "test",
             "./src/local/install/speech-synthesis/range.test.mjs",
             "./src/local/install/audio/transport.test.mjs",
+            "./src/local/install/kv-storage/storage.test.mjs",
             "./src/local/install/midi/input.test.mjs",
             "./src/local/install/microphone/tap.test.mjs",
             "./src/local/install/camera/preview.test.mjs",
@@ -970,4 +1005,41 @@ fn shared_swift_package_tracks_migrations_and_pins_on_both_hosts() {
     app.file("modules/scanner/ios/Scanner.swift", "struct Phone {}");
     assert!(ios.check(&record(Target::Ios)).is_err());
     mac.check(&record(Target::Macos)).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_watch_pulse_follows_one_workout() {
+    use std::process::Command;
+    let app = App::new();
+    let binary = app.0.join("pulse");
+    // Build both delegates against the session doubles in the same Swift file.
+    let mut providers = String::new();
+    for name in [
+        "watch-pulse/Provider.swift",
+        "watch-workout/Provider.swift",
+        "watch-workout/Workout.swift",
+    ] {
+        let source = fs::read_to_string(format!("src/local/install/{name}")).unwrap();
+        for line in source.lines().filter(|line| !line.starts_with("import ")) {
+            providers.push_str(line);
+            providers.push('\n');
+        }
+    }
+    providers.push_str(include_str!("tests/WatchSessions.swift"));
+    app.file("Providers.swift", &providers);
+    assert!(Command::new("swiftc")
+        .arg(app.0.join("Providers.swift"))
+        .args([
+            "src/local/install/watch-pulse/Pulse.swift",
+            "src/local/install/watch-pulse/Subscription.swift",
+            "src/local/install/watch-workout/Feed.swift",
+            "src/local/tests/WatchPulse.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(binary).status().unwrap().success());
 }

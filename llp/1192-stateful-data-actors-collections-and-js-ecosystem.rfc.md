@@ -35,7 +35,7 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 The beta waiver pending owner ratification covers standalone iOS and macOS
 development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming one or more Contract app sources exported by `app.ts`.
+`sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
 The worker selects by source name and runs all of them in one realm, so a
 read sees what a write left in module state. Every other export keeps the
 fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
@@ -44,7 +44,26 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. Standalone apps have no host login. The author must reset navigation
+generation. In a single-window iOS or macOS account development app, the login worker
+owns the realm and its reply queue. A login change drops both. A navigation
+reset retires only the actor. When the door queues a call, the engine’s
+ticket boundary identifies calls from before the last reset. Calls from the
+reset action itself belong to the new epoch. The worker checks the issuing
+epoch before dispatch and the door checks it again at delivery, even after
+waiting for the store lease. A token refresh preserves the login and realm.
+The account worker accepts one result per call. It can await a complete
+`exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
+address checked by the HTTP carrier. The door removes the fragment before
+matching the issuer origin and sending the request. Only the account door
+may add the bearer, while signed in and for the issuer origin. A 401 uses the same
+refresh and single retry as a declared request. If a reply echoes the
+bearer, only a 401 status may pass through. The door checks the login,
+navigation epoch and realm before resuming a shared promise. Each call
+keeps its own engine ticket. Retiring the realm cancels its HTTP requests
+even if the engine still expects a mutation result. This includes retirement
+by Ibex when a call exceeds its time or memory limit. Only a build with
+an HTTP actor links the Swift relay and reads its port from the request.
+In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the
 window. Guarded routes keep their existing shared authentication fence.
@@ -52,12 +71,15 @@ Closing the session or replacing the worker on reload, update or rollback
 ends the instance. Queued calls cannot start in the replacement.
 
 The pump records the epoch of each outgoing actor ticket. It sends every
-completion through `Engine::deliver` with the original capability, replacing
-a retired actor's result with a source-named failure. Ordinary replies pass
-through unchanged. The engine decides whether the caller can still receive
-the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP requests. A reset cancels
+completion through the engine with the original capability. A reset can
+overtake a resource call before the worker knows whether it returns an
+iterator. A resource that still awaits that call asks again on a fresh ticket
+(LLP 1209.001 D1). For a mutation, a page or an `each` member, the pump
+replaces the retired actor's result with a source-named failure. Replies
+from outside the actor pass through unchanged. The engine decides whether
+the caller can still receive the answer. A provider operation belongs to the
+actor instance so that losing one caller does not strand others waiting on
+the same promise. The actor also owns its outstanding HTTP requests. A reset cancels
 their tasks and retires their promises even if a network reply is in transit.
 
 `exact test` runs the actor too, on the one thread of the session's
@@ -66,8 +88,10 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-This slice uses request and reply only. The wider wire protocol below
-remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
+On the web, in standalone iOS and macOS development apps and in `exact test`,
+a resource can read successive answers from an actor's async iterator
+(LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
+LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
 
 #### Design

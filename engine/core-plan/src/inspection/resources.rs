@@ -73,7 +73,15 @@ pub(super) fn inspect<const SELECT: u32>(
             .or(p.type_(r.ty).elem);
         let viewport = viewport.filter(|_| src == "exactViewport");
         let sampled_surface = terminal_surface.is_some() && src == "exactSurface";
-        let project = projector.filter(|_| !sampled_surface && host_facts::is_host_resource(src));
+        let project =
+            projector.filter(|&project| !sampled_surface && host_facts::samples(p, r, project));
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if project.is_none()
+            && links.silent_sequence()
+            && matches!(src, "exactTransport" | "exactMIDI")
+        {
+            missing_resource("resources.host-fact-fields");
+        }
         let geometry = matches!(src, "exactGeometry" | "exactNativeChain");
         if geometry && state::geometry::checked(p, r, links.data.and_then(|d| d.geometry)).is_none()
         {
@@ -86,10 +94,9 @@ pub(super) fn inspect<const SELECT: u32>(
             }
             #[cfg(not(exact_core_product))]
             {
-                use AdmissionHost::{AppKit, Gtk, UIKit};
+                use AdmissionHost::UIKit;
                 // A test turns its own device. A preview's device reports nothing.
                 let preview = links.preview(host) && links.native.is_some_and(|t| !t.unpainted);
-                let silent = preview || matches!(host, AppKit | Gtk | UIKit);
                 if (preview
                     || terminal_surface.is_some()
                     || !matches!(host, UIKit | AdmissionHost::Portable))
@@ -97,7 +104,7 @@ pub(super) fn inspect<const SELECT: u32>(
                 {
                     missing_resource("resources.viewport-resource-usage");
                 }
-                if (silent || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
+                if (preview || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
                     missing_resource("resources.viewport-orientation");
                 }
             }
@@ -110,13 +117,6 @@ pub(super) fn inspect<const SELECT: u32>(
             facts.delivery.production = (host == AdmissionHost::UIKit).then_some(true);
             if project(p, r, &facts).is_none() {
                 missing_resource("resources.host-fact-fields");
-            }
-            // An installed host refuses the unknown fields themselves.
-            #[cfg(not(any(exact_core_product, exact_android_delivery)))]
-            if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-                && host_facts::reads_refusal(p, r)
-            {
-                missing_resource("resources.delivery-refusal");
             }
         }
         if signature.is_some_and(|s| {

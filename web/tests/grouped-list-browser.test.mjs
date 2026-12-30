@@ -34,8 +34,8 @@ beforeAll(async () => {
     },
   });
   origin = new URL(server.url).origin;
-  const run = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'grouped_list',
-    'grouped_list_browser_products', '--', '--ignored'], {
+  const run = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'grouped_list::grouped_list_browser_products', '--', '--ignored'], {
     cwd: root,
     env: { ...process.env, EXACT_GROUPED_OUT: temp, EXACT_GROUPED_SOURCE: `${origin}/rows` },
     stdout: 'inherit',
@@ -77,6 +77,8 @@ async function tab() {
     return result.value;
   };
   await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+  // A capture hides the scrollbar, which moves the centered list from where it was measured.
+  await send('Emulation.setScrollbarsHidden', { hidden: true });
   return { send, evaluate, sessionId };
 }
 
@@ -1418,5 +1420,49 @@ test('the opening inset moves the next slot even when the ordinary height stays 
       return [box(first).height,box(next).top-box(first).top];
     })()`)).toEqual(shown ? [82, 82] : [98, 98]);
     await page.evaluate("document.querySelector('[data-testid=toggle]').click()");
+  }
+});
+
+test('grouped cards take only the title as their name and preserve title styles', async () => {
+  for (const tab of [cold, page]) {
+    await navigate(tab, 'header-controls-false', tab === cold);
+    const { nodes } = await tab.send('Accessibility.getFullAXTree');
+    const names = role => nodes.filter(n => n.role?.value === role).map(n => n.name.value);
+    const fonts = await tab.evaluate(`Array.from(document.querySelectorAll('header'), h => {
+      const font = getComputedStyle(h.querySelector('h3,h2'));
+      return [font.fontSize, font.fontWeight];
+    })`);
+    expect({ cards: names('list'), buttons: names('button'), pickers: names('combobox'), fonts }).toEqual({
+      cards: ['Books', 'Authors'], buttons: ['Clear'], pickers: ['Filter'],
+      fonts: [['16px', '600'], ['21px', '800']],
+    });
+  }
+});
+
+test('repeated grouped titles keep their IDs and follow the authored role', async () => {
+  for (const fixture of ['header-ids', 'header-literal']) {
+    for (const tab of [cold, page]) {
+      await navigate(tab, fixture + '-false', tab === cold);
+      const titles = await tab.evaluate(`Array.from(document.querySelectorAll('section'), section => {
+        const title = section.querySelector('header>div>:first-child');
+        const ref = section.querySelector('[role=list]').getAttribute('aria-labelledby');
+        return [title.id, ref, getComputedStyle(title).fontSize];
+      })`);
+      const ids = titles.map(([id]) => id);
+      if (fixture === 'header-ids') {
+        expect(titles).toEqual([['h-Books', null, '16px'], ['h-Authors', null, '16px']]);
+      } else {
+        expect(new Set(ids).size).toBe(2);
+        expect(titles).toEqual(ids.map(id => [id, id, '16px']));
+      }
+      const headings = async () => (await tab.send('Accessibility.getFullAXTree')).nodes
+        .filter(n => n.role?.value === 'heading').map(n => n.name.value);
+      expect(await headings()).toEqual(['Books', 'Authors']);
+      if (tab === page) {
+        await tab.evaluate("document.querySelector('button').click()");
+        await fixtureReady(page, 'title role', "document.querySelector('header>div>:first-child').role==='none'");
+        expect(await headings()).toEqual([]);
+      }
+    }
   }
 });

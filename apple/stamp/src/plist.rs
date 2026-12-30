@@ -147,6 +147,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "fixtures.json",
     "canvas-drawers.json",
     "ExactModules.json",
+    "ExactPhone.json",
     "app.ibc",
     "delivery.json",
     "delivery-assets.json",
@@ -158,7 +159,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-fn apfs_fold(s: &str) -> String {
+/// Compare bundle paths under canonical decomposition and case folding.
+pub fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
@@ -286,6 +288,7 @@ pub struct PlistOptions {
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
     pub local_network_usage: Option<String>,
     pub high_refresh: bool,
     pub game_mode: bool,
@@ -385,6 +388,9 @@ impl PlistOptions {
             .as_bool()
             .unwrap_or(self.local_network_usage.is_some());
         self.allows_arbitrary_loads = ats["allowsArbitraryLoads"].as_bool().unwrap_or(false);
+        self.allows_arbitrary_loads_in_web_content = ats["allowsArbitraryLoadsInWebContent"]
+            .as_bool()
+            .unwrap_or(false);
         self.with_app_preferences(manifest)
             .with_url_schemes(manifest)
             .with_open_url_schemes(manifest)
@@ -537,17 +543,23 @@ impl XmlPlist {
 }
 
 /// Write the exceptions of `appTransportSecurity`, if the app sets any.
-pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
-    // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
-    let key = match (arbitrary, local) {
-        (true, _) => "NSAllowsArbitraryLoads",
-        (_, true) => "NSAllowsLocalNetworking",
-        _ => return,
-    };
-    let _ = write!(
-        xml,
-        "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
-    );
+pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool, web: bool) {
+    if !(local || arbitrary || web) {
+        return;
+    }
+    xml.push_str("<key>NSAppTransportSecurity</key><dict>");
+    // Apple ignores NSAllowsArbitraryLoads if either narrower key is present.
+    if arbitrary {
+        xml.push_str("<key>NSAllowsArbitraryLoads</key><true/>");
+    } else {
+        if local {
+            xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
+        }
+        if web {
+            xml.push_str("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>");
+        }
+    }
+    xml.push_str("</dict>");
 }
 
 /// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
@@ -712,6 +724,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         &mut w.0,
         opts.allows_local_networking,
         opts.allows_arbitrary_loads,
+        opts.allows_arbitrary_loads_in_web_content,
     );
     let local_network = "NSLocalNetworkUsageDescription";
     // A module's own purpose replaces the one for the app's requests.
@@ -861,11 +874,18 @@ impl Entitlements {
         self.extension(manifest, "widgets", groups.collect())
     }
 
+    pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "widgets", Vec::new())
+        }
+    }
+
     /// The watch app keeps its state in its own container.
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
             keychain_access_groups: Vec::new(),
-            ..self.extension(manifest, "watchkitapp", Vec::new())
+            ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
         }
     }
 
@@ -1051,20 +1071,36 @@ pub fn render_privacy_manifest(
     grants: &[&str],
     host_required_apis: &[RequiredPrivacyApi],
 ) -> String {
+    render_host_privacy_manifest(grants, host_required_apis, false)
+}
+
+pub(crate) fn render_host_privacy_manifest(
+    grants: &[&str],
+    host_required_apis: &[RequiredPrivacyApi],
+    images: bool,
+) -> String {
     let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if grants
-        .iter()
-        .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
+    if images {
+        merged
+            .entry("NSPrivacyAccessedAPICategorySystemBootTime".into())
+            .or_default()
+            .insert("35F9.1".into());
+    }
+    if images
+        || grants
+            .iter()
+            .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
     {
         merged
             .entry("NSPrivacyAccessedAPICategoryFileTimestamp".into())
             .or_default()
             .insert("C617.1".into());
     }
-    if grants
-        .iter()
-        .any(|g| g.starts_with("secret.") || g.starts_with("auth."))
-    {
+    if grants.iter().any(|g| {
+        g.starts_with("secret.")
+            || g.starts_with("auth.")
+            || *g == exact_module_schema::local::ALARMS
+    }) {
         merged
             .entry("NSPrivacyAccessedAPICategoryUserDefaults".into())
             .or_default()
@@ -1140,7 +1176,7 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let category = strings(&manifest.json["categories"]).find_map(apple_category);
+    let category = application_category(manifest);
     let game_mode = ios["gameMode"]
         .as_bool()
         .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
@@ -1165,6 +1201,11 @@ fn parse_ver(s: &str) -> [u32; 3] {
         out[i] = part.parse().unwrap_or(0);
     }
     out
+}
+
+/// The first category that has an Apple application type.
+pub fn application_category(manifest: &contract::Manifest) -> Option<String> {
+    strings(&manifest.json["categories"]).find_map(apple_category)
 }
 
 fn apple_category(raw: &str) -> Option<String> {

@@ -1,3 +1,4 @@
+use crate::folder::Folder;
 use std::path::Path;
 
 const READER: &str = r#"source loadItem(id: string) -> string:
@@ -53,12 +54,12 @@ fn refusals(source: &str, target: &str) -> [Vec<(String, u32, String)>; 2] {
 }
 
 #[test]
-fn hosts_without_the_engine_refuse_visit_visible_by_name() {
+fn a_host_without_page_visibility_refuses_it_by_name() {
     let source = READER.replace(" split Reader empty=Note", " Reader");
-    for target in ["ios", "macos", "android", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
         assert_eq!(refusals(&source, target), [vec![], vec![]], "{target}");
     }
-    let [mapped, saved] = refusals(&source, "web");
+    let [mapped, saved] = refusals(&source, "tvos");
     let [visible, task] = mapped.as_slice() else {
         panic!("{mapped:?}")
     };
@@ -67,7 +68,7 @@ fn hosts_without_the_engine_refuse_visit_visible_by_name() {
         "{visible:?}"
     );
     assert!(
-        task.2.contains("a task in a component on a page") && task.1 == 23,
+        task.2.contains("a task in a component on a route screen") && task.1 == 23,
         "{task:?}"
     );
     assert!(saved.len() == 1 && saved[0].2 == visible.2, "{saved:?}");
@@ -75,17 +76,17 @@ fn hosts_without_the_engine_refuse_visit_visible_by_name() {
     let always = source
         .replace(" when visitVisible()", "")
         .replace(" && visitVisible()", "");
-    let [mapped, _] = refusals(&always, "web");
+    let [mapped, _] = refusals(&always, "tvos");
     assert_eq!(mapped, [task.clone()]);
-    // A task of the root component runs in a browser.
+    // A task of the root component runs there.
     let root = always.replace("      outlet\n", "      outlet\n      Timer()\n");
     let root = root.replace("      text item\n      Timer()\n", "      text item\n");
-    assert_eq!(refusals(&root, "web"), [vec![], vec![]]);
+    assert_eq!(refusals(&root, "tvos"), [vec![], vec![]]);
 }
 
 #[test]
 fn a_host_that_shows_one_screen_of_a_split_refuses_visit_visible() {
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "linux", "windows", "web"] {
         assert_eq!(refusals(READER, target), [vec![], vec![]], "{target}");
     }
     for errors in refusals(READER, "android") {
@@ -144,8 +145,7 @@ fn a_preview_shows_a_visible_page() {
 /// In its own file, the component is the first one, as the root of an app is.
 #[test]
 fn a_preview_in_the_file_of_a_component_shows_a_visible_page() {
-    let dir = std::env::temp_dir().join(format!("exact-visible-preview-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let (app, timer) = READER.split_once("component Timer:").unwrap();
     let (timer, note) = timer.split_once("component Note:").unwrap();
     let app = format!("use Timer from \"./timer.contract\"\n\n{app}component Note:{note}\npreview \"Reader\":\n  Timer()\n");
@@ -158,7 +158,6 @@ fn a_preview_in_the_file_of_a_component_shows_a_visible_page() {
         assert_eq!(report["ok"], true, "{file}: {report}");
         assert_eq!(report["previews"][0]["status"], "ok", "{file}: {report}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -186,41 +185,76 @@ fn a_role_in_a_timed_component_is_named() {
     contract::compile(&around).unwrap();
 }
 
-#[test]
-fn a_task_that_needs_a_state_on_a_page_is_told_so() {
-    let page = "component Reader:\n  state beats = 0\n  action beat:\n    beats = beats + 1\n";
-    let source = format!(
-        r#"routes nav:
+const SCREEN: &str = r#"routes nav:
   reader "/" Reader
 component App:
   view:
-    main navigationKey=`${{top(nav).id}}`:
+    main navigationKey=`${top(nav).id}`:
       outlet
-{page}TASK  view:
-    column:
-      text `${{beats}}`USE
-component Timer(beat: action):
+component Reader:
+  state beats = 0
+  action beat:
+    beats = beats + 1
   task clock when visitVisible():
     every(1000, beat)
   view:
-    text "x"
-"#
+    text `${beats}`
+"#;
+
+#[test]
+fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
+    let reader = SCREEN;
+    let path = Folder::app(&[("app.contract", &reader)]);
+    let (_, map) = contract::compile_path_for_verification(&path).unwrap();
+    assert_eq!(map.caller_record_count(), 0);
+
+    let (screen, timer) = reader.split_once("  task clock").unwrap();
+    let timer = timer.replace("text `${beats}`", "text \"tick\"");
+    let child = format!("{screen}  view:\n    column:\n      Timer(beat=beat)\ncomponent Timer(beat: action):\n  task clock{timer}");
+    let error = contract::compile(&child).unwrap_err();
+    assert_eq!(error.id, "syntax-child-request-place");
+    assert!(
+        error.message.contains("declare a `state` in `Timer`"),
+        "{error}"
     );
-    let refused = |task: &str, timer: &str| {
-        let source = source.replace("TASK", task).replace("USE", timer);
-        contract::compile(&source).unwrap_err()
-    };
-    let small = refused("", "\n      Timer(beat=beat)");
-    let own = refused(
-        "  task clock when visitVisible():\n    every(1000, beat)\n",
-        "",
-    );
-    for (error, name, hint) in [
-        (small, "`Timer`", "declare a `state` in `Timer`"),
-        (own, "`Reader`", "to a component that this screen shows"),
+
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+        assert_eq!(refusals(reader, target), [vec![], vec![]], "{target}");
+    }
+    let always = reader.replace("when visitVisible()", "mount");
+    for errors in refusals(&always, "tvos") {
+        assert!(errors
+            .iter()
+            .any(|e| e.2.contains("a task in a component on a route screen")));
+    }
+}
+
+#[test]
+fn screen_task_remedies_name_the_missing_state_or_option() {
+    let empty = SCREEN
+        .replace("  state beats = 0\n", "")
+        .replace("    beats = beats + 1", "    nav = push(nav, \"/\")")
+        .replace("text `${beats}`", "text \"Reader\"");
+    for (source, remedy) in [
+        (empty, "declare a `state` in `Reader`"),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, wait=idle"),
+            "`wait=`",
+        ),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, tolerance=50"),
+            "`tolerance=`",
+        ),
     ] {
+        let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "syntax-child-request-place");
-        assert!(error.message.starts_with(name), "{error}");
-        assert!(error.message.contains(hint), "{error}");
+        assert!(error.message.contains(remedy), "{error}");
+        // A host that runs no such task gives the same remedy.
+        let host = refusals(&SCREEN.replace("when visitVisible()", "mount"), "tvos");
+        for said in [&error.message, &host[0][0].2] {
+            for step in ["Move the task and the state that it uses to the root component, `provide` them there", "with `inject` (`contract vocab task`)"] {
+                assert!(said.contains(step), "{said}");
+            }
+        }
     }
 }

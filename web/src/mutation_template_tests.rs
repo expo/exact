@@ -60,6 +60,36 @@ component App:
 }
 
 #[test]
+fn host_text_reads_keep_the_route_frame_without_touching_the_cache() {
+    let host = include_str!("host-dev.js")
+        .split_once("function hostProperty")
+        .unwrap()
+        .0;
+    let host = crate::control_emission::select(
+        host,
+        &[
+            ("frame", true),
+            ("shaped", true),
+            ("panes", true),
+            ("lazy", false),
+        ],
+    );
+    crate::tests::run_js(&format!(
+        r#"
+let hostReading=false, hits=0;
+function kept(){{hits++;return 'cached'}}
+{host}
+const row=(items,k)=>{{const [parent]=items;return [{{attrs:{{'data-testid':k}},text:parent}}]}};
+const view=()=>[...kept('n0','title',[1,['outer']],row),...kept('n1','child',[1,['outer']],row,['inner'])];
+const read=id=>hostTexts(hostFind(hostReadRows(),id))[0];
+if(read('title')!=='outer')throw Error('missing enclosing row');
+if(read('child')!=='inner')throw Error('explicit row');
+if(hits||hostReading||kept()!=='cached'||hits!==1)throw Error('cache changed');
+"#
+    ));
+}
+
+#[test]
 fn seeded_omitted_style_hooks_refuse_absent_and_duplicate_anchors() {
     let runtime = include_str!("host-dev.js");
     for anchor in [STYLE_LOOKUP, STYLE_READ] {
@@ -304,8 +334,16 @@ fn the_transaction_selects_owners_failure_handlers_and_newest_sends() {
         assert_eq!(found, expected, "{text}");
     }
     // Every choice of the template is resolved.
-    for runtime in [newest, queued, handled, prepared, owned] {
+    for runtime in [&newest, &queued, &handled, &prepared, &owned] {
         assert!(!runtime.contains("{*/"), "{runtime}");
+    }
+    let continuation = emit(&["scheduled"]);
+    assert!(continuation.contains("turn(m.then)"));
+    assert!(!continuation.contains("m.waiting"));
+    for runtime in [&continuation, &queued, &handled, &prepared, &owned] {
+        let (_, land) = runtime.split_once("function land(){").unwrap();
+        let (body, _) = land.split_once("return verdict=result;").unwrap();
+        assert!(!body.contains('\n'), "uncompacted scheduler: {body}");
     }
 }
 
@@ -515,5 +553,18 @@ component App:
                 );
             }
         }
+    }
+}
+
+#[test]
+fn the_inspector_only_lists_touch_callout_when_bound() {
+    for attr in ["", " -webkit-touch-callout=\"none\""] {
+        let compiled = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Hold\"{attr}\n"
+        ))
+        .unwrap();
+        let mut schema = String::new();
+        push_host_style_schema(&Plan::new(&compiled), &mut schema);
+        assert_eq!(schema.contains("\"touch_callout\":"), !attr.is_empty());
     }
 }

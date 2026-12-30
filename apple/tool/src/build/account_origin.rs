@@ -204,6 +204,8 @@ pub(super) fn select_for(
     plan: &CollectionPlan,
     ios: bool,
 ) -> std::result::Result<Option<Account>, String> {
+    // Both local and account collections use their own window startup.
+    super::wakelock::reject_unlinked_screen_readers(plan.plan())?;
     // On iOS `Origin::select` reports each of these calls at the collection.
     if !ios {
         super::native_views::local::check_unbound_calls(plan.plan())?;

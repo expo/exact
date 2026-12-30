@@ -111,6 +111,85 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "fits a row of actions on an owned iOS simulator"]
+fn fit_actions_tracks_width_and_text_size() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
+
+    let app = tempfile::tempdir()?;
+    for (name, content) in exact_module_schema::local::install::files("fit-actions")? {
+        let file = app.path().join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+    )?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/fit-actions/row.contract"),
+        &entry,
+    )?;
+    let compiled =
+        contract::compile_path_for_build(&entry, Default::default(), Some("ios")).unwrap();
+    let plan = compiled.compiled.0.unwrap().0;
+    let out = app.path();
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    local::ios(&plan, out)?.attach(
+        &local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: sdk.trim(),
+            sdk_name: "iphonesimulator",
+            triple,
+            has_exact_modules: false,
+        },
+        &mut vec![],
+    )?;
+    let probe = app.path().join("layout");
+    let module = app.path().join("modules/fit-actions");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-target",
+        triple,
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend(
+        [
+            out.join("LocalFitActionsBindings.swift"),
+            module.join("apple/Provider.swift"),
+            repo_root().join("apple/tool/tests/native_views/ActionLayout.swift"),
+        ]
+        .map(|path| path.display().to_string()),
+    );
+    args.extend(["-o".into(), probe.display().to_string()]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::named("fit-actions")?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "taps and selects a sentence on an owned iOS simulator"]
 fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{run_swift, simulator::simctl, strings};
@@ -172,6 +251,72 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
     xctest::run_xctest(&device, "testReadings", &source)?;
     assert_eq!(simctl(&["pbpaste", &device.id])?, "東京");
     device.delete()
+}
+
+#[test]
+#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
+fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-bar",
+        "reader/bar.contract",
+        "testBar",
+        include_str!("../reader/Bar.swift"),
+    )
+}
+
+#[test]
+#[ignore = "checks WebKit viewport units and scroll indicators on an owned iOS simulator"]
+fn a_reader_keeps_its_viewport_range_under_a_bar() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("insets");
+    let view = out.path().join("ExactWebView.swift");
+    let source =
+        fs::read_to_string(repo_root().join("modules/packages/webview/swift/ExactWebView.swift"))?;
+    let mut device = Simulator::named("reader-insets")?;
+    // Exercise the scroll view alone on a simulator that also has obscuredContentInsets.
+    let legacy = source.replace("iOS 26.0", "iOS 99.0");
+    assert_ne!(legacy, source);
+    for code in [source, legacy] {
+        fs::write(&view, code)?;
+        run_swift(
+            &strings(&[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-swift-version",
+                "6",
+                "-target",
+                "arm64-apple-ios17.0-simulator",
+                "-D",
+                "DOCUMENT_READER",
+                "-D",
+                "READER_EDGES",
+                view.to_str().unwrap(),
+                "apple/tool/tests/reader/Insets.swift",
+                "-o",
+                probe.to_str().unwrap(),
+            ]),
+            out.path(),
+        )?;
+        let output = device.run_probe(&probe)?;
+        assert!(
+            output.status.success() && output.stdout.starts_with(b"passed"),
+            "{output:?}"
+        );
+    }
+    device.delete()
+}
+
+#[test]
+#[ignore = "taps links in a scripted document on an owned iOS simulator"]
+fn a_reader_reports_only_a_tapped_link() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-taps",
+        "reader/taps.contract",
+        "testLinks",
+        include_str!("../reader/Taps.swift"),
+    )
 }
 
 #[test]
@@ -855,7 +1000,7 @@ fn readings_follow_the_original_replacement_range() -> exact_apple_tool::Result<
             "swiftc",
             "-parse-as-library",
             types.to_str().unwrap(),
-            app.join("modules/reading-editor/ios/ReadingDocument.swift")
+            app.join("modules/reading-editor/apple/ReadingDocument.swift")
                 .to_str()
                 .unwrap(),
             "apple/tool/tests/native_views/DocumentEdits.swift",
@@ -904,14 +1049,16 @@ fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
     ]);
     run_swift_in(out, &args, out)?;
     let mut device = Simulator::named("reading-editor")?;
-    let result = device.run_probe(&probe);
-    device.delete()?;
-    let output = result?;
+    let output = device.run_probe(&probe)?;
     assert!(
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    Ok(())
+    device.install(&product)?;
+    let source =
+        include_str!("ReadingForm.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadingForm", &source)?;
+    device.delete()
 }
 
 #[test]
@@ -954,4 +1101,26 @@ fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
     let cycle = "adding\nappeared\nadded\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
     assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
     Ok(())
+}
+
+#[test]
+#[ignore = "presses Contract buttons in a SwiftUI card on an owned simulator"]
+fn native_slot_card() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d2-native-children",
+        "native_views/slots/app.contract",
+        "testSlotCard",
+        include_str!("SlotCard.swift"),
+    )
+}
+
+#[test]
+#[ignore = "follows a link and swipes back on an iOS simulator"]
+fn hosted_page_takes_back_while_it_has_history() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "hosted-back",
+        "native_views/hosted/app.contract",
+        "testPageBack",
+        include_str!("hosted/Observe.swift"),
+    )
 }

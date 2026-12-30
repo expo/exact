@@ -517,14 +517,15 @@ fn declarations(
             Ok(text)
         })
     } else {
-        // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
-        let advised = contract::compile_path_advised(path, false, contract_lower::Profile::Web);
+        let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
         advice(advised.surfaces.ok(), advised.clocks);
-        let (plan, _) = advised
+        let (plan, map) = advised
             .compiled
             .0
             .map_err(|mut all| all.swap_remove(0).to_string())?;
-        contract::typescript_exporting(&plan, contract::design_exports(path).as_deref(), &[])
+        map.expect("requested source map")
+            .publication_declarations(&plan, true, false)
+            .map(|decl| decl.expect("requested TypeScript declarations").text)
     }
     .map_err(|e| format!("{}: {e}", path.display()))
 }

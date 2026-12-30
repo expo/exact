@@ -77,20 +77,19 @@ impl Sources {
                 return;
             }
         }
-        // Keep the probe's expression helpers out of the publication. The probe has no
-        // templates or symbols in data: choosing its writer would ask for these sources again.
-        let mut probe = plan.unselected();
-        probe.facts.templates = Default::default();
-        probe.facts.data_symbols = false;
-        let mut scope = Scope::at_arm(&probe, arm);
-        scope.finite_items = !self.live;
-        scope.string_choices = !self.live;
-        scope.validate_only = !self.live;
-        let open = expr::finite(&probe, code, &scope, &mut |value| {
-            self.add(plan, value.as_str().unwrap_or_default());
-            Ok(String::new())
-        })
-        .is_err();
+        // Image arguments share the plan scans. The proof has no templates
+        // or symbols in data, so its writer cannot ask for these sources again.
+        let open = plan.with_argument_proof(|probe| {
+            let mut scope = Scope::at_arm(probe, arm);
+            scope.finite_items = !self.live;
+            scope.string_choices = !self.live;
+            scope.validate_only = !self.live;
+            expr::finite(probe, code, &scope, &mut |value| {
+                self.add(plan, value.as_str().unwrap_or_default());
+                Ok(String::new())
+            })
+            .is_err()
+        });
         self.open |= open;
     }
 
@@ -499,12 +498,26 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
 /// choices among literals, still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
     crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
+        // A row can hold a name even when its list has finitely many choices.
+        // Keep this answer separate from the list of sources for a template.
+        let live = || {
+            let key = (node.arm, b.expr);
+            let cache = &plan.facts.live_images;
+            if let Some(&answer) = cache.borrow().get(&key) {
+                return answer;
+            }
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.live_image_proofs);
+            let answer = Sources::in_data(plan, node, b.expr);
+            cache.borrow_mut().insert(key, answer);
+            answer
+        };
         let artwork = !plan.icons.is_empty() || !plan.facts.templates.is_empty();
         (artwork || plan.facts.data_symbols)
             && !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
             && (!plan.icons.is_empty()
                 || templated(plan, node)
-                || plan.facts.data_symbols && Sources::in_data(plan, node, b.expr))
+                || plan.facts.data_symbols && live())
     })
 }
 
@@ -775,6 +788,8 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     // A row that switches back to a path must clear its previous image mask.
     let mask = if masks { "mask:src[2]||'none'," } else { "" };
     let urls = serde_json::to_string(&sources).unwrap();
+    // The helper prefixes a symbol row's key because the keyed writer must replace an HTML
+    // image when its namespace changes. It ships as written, so the reason stays here.
     format!(
         "const $symbols={};{}",
         crate::sanitize::escape_inline_script(&urls),

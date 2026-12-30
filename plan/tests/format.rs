@@ -311,6 +311,11 @@ fn loading_is_a_validation_pass() {
         "encoded dangling reference is refused on load"
     );
 
+    assert_eq!(
+        plan.check_code(Code { offset: 0, len: 0 }),
+        Err(CodeError::Empty)
+    );
+
     // A code body that indexes a missing slot is refused by pc and table.
     let mut bad_code = plan.clone();
     let start = bad_code.code.len() as u32;
@@ -896,6 +901,20 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
         .simple(Opcode::Unit)
         .place(last);
     assert_eq!(with(later.finish()), bad(0, 16));
+    // A jump after the body with the same target cannot hide an earlier escape.
+    let mut escape = Asm::new();
+    let end = escape.label();
+    let past = escape.label();
+    let last = escape.label();
+    escape
+        .each_item(Opcode::Map, end)
+        .jump(past)
+        .place(end)
+        .jump(past)
+        .place(past)
+        .jump(last)
+        .place(last);
+    assert_eq!(with(escape.finish()), bad(5, 15));
 }
 
 #[test]
@@ -930,12 +949,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
 /// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
 /// `graphemes` and `isIdeographic`.
+/// The opcode roster holds `CallActionProp`, which every reader has, before the opcodes of extensions.
 /// The event roster appends `-exact-detent-change` after `pinchrelease`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x8ff1c6b9f6222897,
+        FORMAT_DIGEST, 0xd8e2aae1ad5da887,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
@@ -1181,3 +1201,57 @@ mod fonts;
 
 #[path = "format/static_plans.rs"]
 mod static_plans;
+
+#[test]
+fn a_repeated_list_must_fit_the_new_reply() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let mut list = Value::list(vec![Value::Bool(true); 256]).to_bytes();
+    let Value::List(first) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    let Value::List(next) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(&first, &next));
+
+    *list.last_mut().unwrap() = 0;
+    assert_eq!(decoder.decode(&list), Value::from_bytes(&list));
+    for depth in [63, 64] {
+        let mut nested = vec![5; depth];
+        nested.extend_from_slice(&list);
+        assert_eq!(decoder.decode(&nested), Value::from_bytes(&nested));
+    }
+    decoder.decode(&list).unwrap();
+    list.push(3);
+    assert_eq!(decoder.decode(&list), Err(PlanError::TrailingBytes(1)));
+}
+
+#[test]
+fn an_edit_can_move_the_bytes_of_an_unchanged_group() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let page = |name: &str| {
+        let mut rows = vec![Value::record(vec![Value::Number(1.)]); 257];
+        rows[0] = Value::record(vec![Value::str(name)]);
+        Value::list(rows).to_bytes()
+    };
+    let Value::List(before) = decoder.decode(&page("A")).unwrap() else {
+        panic!()
+    };
+    let bytes = page("New name");
+    let after = decoder.decode(&bytes).unwrap();
+    assert_eq!(after.to_bytes(), bytes);
+    let Value::List(after) = after else { panic!() };
+    let (Value::Record(a), Value::Record(b)) = (&before[256], &after[256]) else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(a, b));
+    drop(after);
+    decoder.release_unused();
+    let Value::List(reloaded) = decoder.decode(&bytes).unwrap() else {
+        panic!()
+    };
+    let Value::Record(c) = &reloaded[256] else {
+        panic!()
+    };
+    assert!(!exact_plan::Items::ptr_eq(a, c));
+}

@@ -3,6 +3,34 @@ import XCTest
 final class Observe: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "BUNDLE")
 
+  func testFilePicker() {
+    continueAfterFailure = false
+    app.launch()
+    let photos = app.buttons["Pictures"].firstMatch
+    XCTAssertTrue(photos.waitForExistence(timeout: 15), app.debugDescription)
+    photos.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    let top = app.navigationBars["Photos"].coordinate(
+      withNormalizedOffset: CGVector(dx: 0.20, dy: 0.1))
+    let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+    top.press(forDuration: 0.05, thenDragTo: bottom)
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(
+      app.staticTexts["Cancelled 1"].waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Album"].tap()
+    let browse = app.tabBars.buttons["Browse"].firstMatch
+    XCTAssertTrue(browse.waitForExistence(timeout: 10), app.debugDescription)
+    if !browse.isSelected { browse.tap() }
+    let container = app.cells["Pickers, Container"].firstMatch
+    if container.exists { container.tap() }
+    XCTAssertTrue(
+      app.cells["story, txt"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Open"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["0 files"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["Cancelled 1"].exists, app.debugDescription)
+  }
+
   func testShowPicker() {
     continueAfterFailure = false
     app.launch()

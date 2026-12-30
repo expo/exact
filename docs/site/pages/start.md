@@ -11,7 +11,7 @@ Build this app with Exact: <describe the app and the platforms it runs on>.
 
 Read https://exact.expo.dev/docs/start.md and follow it to install `exact` and create the app's directory. Ask before installing any missing tools.
 
-Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract. It lists every function, tag and test step. Look up unfamiliar names with `cargo run --locked -p contract -- vocab <name>` in the Exact clone.
+Read https://exact.expo.dev/docs/agents/contract-card.md before writing Contract. In the Exact clone it is `contract/reference/CARD.md`. It lists every function, tag and test step. Look up unfamiliar names with `cargo run --locked -p contract -- vocab <name>` in the Exact clone.
 
 Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.
@@ -56,7 +56,7 @@ setup (aarch64-apple-darwin)
   ios ready (local-xcode)
   macos ready (local-xcode)
   linux unavailable — Linux alpha builds require a Linux x86-64 machine with GTK 4
-  windows unavailable — Running and building need Windows on x64. `exact check windows` works on any computer.
+  windows unavailable — Running and building need Windows. `exact check windows` works on any computer.
   android ready (local-android-sdk)
 ```
 
@@ -73,7 +73,7 @@ For the web, [create an app](#create-an-app) now. For other platforms, follow th
 | [macOS](platforms/macos.md) | A Mac with Apple silicon | Xcode |
 | [Android](platforms/android.md) | A Mac or Linux computer | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
 | [Linux](platforms/linux.md) | Linux x86-64 | GTK 4.14 development files, and the Linux presenters from the clone |
-| [Windows](platforms/windows.md) | Windows x64 | The Visual Studio C++ build tools, and the Windows programs from the clone |
+| [Windows](platforms/windows.md) | Windows x64 or Arm | The Visual Studio C++ build tools, and the Windows programs from the clone |
 | [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` and `exact-tui-stub` from the clone |
 
 From the clone, add the Rust targets for the platforms you plan to use. To add both the iOS Simulator and Android targets, run the following command.
@@ -84,12 +84,14 @@ rustup target add aarch64-apple-ios-sim aarch64-linux-android
 
 ### TypeScript tools
 
-Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
+Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Windows, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
 
 - The web can build ordinary relative imports such as `./text` without these tools, but reports `web.ts-check-skipped`. You need the tools to import app-owned `local/*` modules or bundle [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources) from `app.ts`.
 - Install the tools for `exact test` if `app.ts` imports other files or the app declares public settings.
 
-Run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
+On Windows, follow the [PowerShell setup for x64 and Arm](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table). Stop before the commands that build and run Sheet.
+
+On macOS or Linux, run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
 
 ```sh
 platform=darwin-arm64
@@ -147,6 +149,7 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 | `I` | Pick an iOS Simulator, then open the app in it. |
 | `m` | Build and open the native macOS app. |
 | `r` | Rebuild now. |
+| `a` | Turn agent input on or off for the last opened iOS or macOS app. |
 | `l` | Show or hide the iOS Simulator's logs. |
 | `?` | List the keys. |
 | `q` | Quit. |

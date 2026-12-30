@@ -187,19 +187,7 @@ impl Run {
             add(pango::AttrString::new_family(&family).into());
         }
         if f.weight > 0 {
-            use pango::Weight::*;
-            let weight = match f.weight {
-                1..=149 => Thin,
-                150..=249 => Ultralight,
-                250..=349 => Light,
-                350..=449 => Normal,
-                450..=549 => Medium,
-                550..=649 => Semibold,
-                650..=749 => Bold,
-                750..=849 => Ultrabold,
-                _ => Heavy,
-            };
-            add(pango::AttrInt::new_weight(weight).into());
+            add(pango::AttrInt::new_weight(weight(f.weight)).into());
         }
         if self.italic {
             add(pango::AttrInt::new_style(pango::Style::Italic).into());
@@ -227,6 +215,21 @@ impl Run {
             add(pango::AttrColor::new_foreground(channel(24), channel(16), channel(8)).into());
             add(pango::AttrInt::new_foreground_alpha(channel(0)).into());
         }
+    }
+}
+
+pub(crate) fn weight(css: u16) -> pango::Weight {
+    use pango::Weight::*;
+    match css {
+        ..=149 => Thin,
+        150..=249 => Ultralight,
+        250..=349 => Light,
+        350..=449 => Normal,
+        450..=549 => Medium,
+        550..=649 => Semibold,
+        650..=749 => Bold,
+        750..=849 => Ultrabold,
+        _ => Heavy,
     }
 }
 
@@ -501,16 +504,16 @@ impl Measurer {
             (layout.baseline() as f32 / SCALE + (height - h as f32) / 2.).clamp(0., height);
         // Pango can omit the outer letter spacing from the reported width
         // and still count it when deciding where to break the line.
-        if wrap && spacing > 0. && p.line_clamp == 0 {
+        if wrap && spacing > 0. {
             let limit = match layout.width() {
                 -1 => f32::INFINITY,
                 px => px as f32 / SCALE,
             };
             if w < limit {
-                let lines = layout.line_count();
+                let lines = (layout.line_count(), layout.is_ellipsized());
                 layout.set_wrap(pango::WrapMode::WordChar);
                 layout.set_width(units(w));
-                if layout.line_count() > lines {
+                if (layout.line_count(), layout.is_ellipsized()) > lines {
                     w = (w + spacing).min(limit).ceil();
                 }
             }

@@ -19,8 +19,13 @@ mod pages;
 mod platform_sources;
 #[path = "sources_requests.rs"]
 mod requests;
+pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
 pub(crate) use requests::{carried, graphql, limit, request, REQUEST_HELPERS};
+#[path = "sources_state.rs"]
+mod initial_state;
+#[cfg(test)]
+use initial_state::state;
 #[path = "viewport_topology.rs"]
 mod topology;
 #[cfg(test)]
@@ -28,7 +33,7 @@ pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
     guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
-    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
+    renumber_routes, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -129,7 +134,7 @@ pub(crate) fn decode_app(
 /// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
 /// field with a default must be the record's own. JSON has no other fields: a name that every
 /// object inherits, such as `constructor`, is missing from it.
-pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
+pub(crate) const APP_FIELDS: &str = "function $fields(value,names,app,reads,kinds,scalar){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return names.map((n,i)=>{const decode=reads[i],kind=kinds[i],v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return typeof decode==='string'?scalar(v,decode):decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
 
 /// The test for a resource that app.ts answers. A package operation answers with JSON.
 pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
@@ -242,6 +247,11 @@ fn decode_reply(
                     app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
                 let value = if has_defaults { "v" } else { input };
                 let mut defaults = String::new();
+                // Keep app record metadata in columns. A scalar needs just its type name,
+                // so a list can read each row without making a closure per scalar field.
+                let mut names = Vec::new();
+                let mut kinds = Vec::new();
+                let mut scalar = "";
                 let fields = row
                     .fields
                     .iter()
@@ -259,9 +269,19 @@ fn decode_reply(
                             "v".into()
                         };
                         Ok(if app.is_some() {
-                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
+                            let ty = plan.type_(f.ty);
+                            let optional = ty.kind == TypeKind::Option;
                             let kind = if default.is_some() { 2 } else { optional as u8 };
-                            format!("[{name},{param}=>{decode},{kind}]")
+                            names.push(name);
+                            kinds.push(kind.to_string());
+                            let plain = !page && ty.fields.is_empty() && default.is_none();
+                            match form(ty.kind) {
+                                Form::Scalar(t) if plain => {
+                                    scalar = if strict { ",$scalar" } else { ",scalar" };
+                                    quote(t)
+                                }
+                                _ => format!("{param}=>{decode}"),
+                            }
                         } else if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
                             format!("[{name},{param}=>{decode},{optional}]")
@@ -274,7 +294,10 @@ fn decode_reply(
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
                 let record = if let Some(app) = app {
-                    let record = format!("$fields({value},[{fields}],{app})");
+                    let names = names.join(",");
+                    let kinds = kinds.join(",");
+                    let record =
+                        format!("$fields({value},[{names}],{app},[{fields}],[{kinds}]{scalar})");
                     if page {
                         format!("(charge({}),{record})", row.fields.len)
                     } else {
@@ -651,6 +674,14 @@ pub(crate) fn wire(
             let answer = "rows[0].value;";
             replace_section(&mut gates, answer, "\n    });", answer)?;
         }
+        // Bindings can compare a retained list by identity. Still update status in
+        // familyRows on every turn, even when all answers match in order.
+        if plan.facts.binding_graph.get() && plan.resources.iter().any(|r| !r.each.is_empty()) {
+            gates.before(
+                "f.value=f.each?",
+                "if(!f.each||rows.length!==f.value.length||rows.some((r,i)=>!Object.is(r.value,f.value[i])))",
+            )?;
+        }
         let app_families = plan
             .resources
             .iter()
@@ -1022,120 +1053,6 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
 #[cfg(test)]
 #[path = "sources_tests.rs"]
 mod tests;
-
-pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
-    use exact_plan::Opcode::*;
-    exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
-        i.is_ok_and(|i| {
-            crate::derive::literal_op(i.op)
-                || matches!(i.op, Unit | BindLocal | LoadLocal | DropLocal | Field)
-        })
-    })
-}
-pub(crate) fn delayed(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
-    (slot.owner.is_some() || slot.late) && !constant(plan, slot)
-}
-fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
-    use exact_plan::Opcode::*;
-    #[cfg(test)]
-    crate::census::record_visit(&plan.facts.publication_work.initializer_visits);
-    let slot = plan
-        .slots
-        .get(index as usize)
-        .ok_or("initializer slot is absent")?;
-    if slot.persist && slot.owner.is_some() {
-        return Err(crate::list_maximum::without_carrier(
-            plan,
-            slot.ty,
-            plan.str(slot.name),
-            "source persisted state needs a session persistence carrier; remove persist",
-        ));
-    }
-    for instruction in exact_plan::bytecode::instructions(plan.code(slot.init)) {
-        let i = instruction.map_err(|e| format!("source state initializer instruction: {e:?}"))?;
-        let allowed = match i.op {
-            LoadSlot => {
-                ((slot.late || slot.owner.is_some())
-                    && plan.slots[i.args[0] as usize].owner.is_none()
-                    && !plan.slots[i.args[0] as usize].late)
-                    || i.args[0] < index as u64
-                    || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
-            }
-            LoadResource => {
-                slot.owner.is_some()
-                    || slot.late
-                    || plan.str(plan.resources[i.args[0] as usize].name)
-                        == exact_plan::page::KEYBOARD
-            }
-            LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
-            // A validated arithmetic body can read only the arguments checked here.
-            CallFn => true,
-            Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-                matches!(
-                    crate::expr::function(f),
-                    crate::expr::Disposition::Lowered(_) | crate::expr::Disposition::Elsewhere(_)
-                )
-            }),
-            op => matches!(
-                crate::expr::opcode(op),
-                crate::expr::Disposition::Lowered(_)
-            ),
-        };
-        if !allowed {
-            let read = match i.op {
-                LoadSlot => format!(
-                    "reads state `{}`",
-                    plan.str(plan.slots[i.args[0] as usize].name)
-                ),
-                LoadResource => format!(
-                    "reads source `{}`",
-                    plan.str(plan.resources[i.args[0] as usize].source)
-                ),
-                op => format!("uses {op:?}"),
-            };
-            return Err(format!("source state initializer `{}` {read} before its input is available; read earlier state, route inputs, or a resource in an activated component", plan.str(slot.name)));
-        }
-    }
-    Ok(slot)
-}
-pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) -> String {
-    let site = format!("slot:{id}");
-    match state(plan, id) {
-        Err(why) => {
-            census.refuse(site, why);
-            "null".into()
-        }
-        Ok(slot) if delayed(plan, slot) => "null".into(),
-        Ok(slot) => crate::list_maximum::admit(
-            plan,
-            slot.ty,
-            census.expression(plan, slot.init, &crate::expr::Scope::initializer(), &site),
-            plan.str(slot.name),
-        ),
-    }
-}
-pub(crate) fn root_initializers(plan: &Plan, census: &mut crate::census::Census) -> Option<String> {
-    let body = crate::resource::slots(plan)
-        .iter()
-        .enumerate()
-        .filter_map(|(i, id)| {
-            let slot = &plan.slots[*id as usize];
-            (slot.owner.is_none() && delayed(plan, slot)).then(|| {
-                let value = census.expression(
-                    plan,
-                    slot.init,
-                    &crate::expr::Scope::default(),
-                    &format!("slot:{id}"),
-                );
-                let value = crate::list_maximum::admit(plan, slot.ty, value, plan.str(slot.name));
-                format!("s{i}={value};")
-            })
-        })
-        .collect::<String>();
-    (!body.is_empty()).then(|| {
-        format!("let initialized=false;function initialize(){{if(!initialized){{{body}initialized=true;}}}}")
-    })
-}
 
 #[cfg(test)]
 mod request_tests {

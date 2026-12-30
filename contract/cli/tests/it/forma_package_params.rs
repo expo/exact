@@ -8,6 +8,7 @@
 #![cfg(unix)]
 
 use super::forma_serve::{app, digest, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
 
 pub(crate) const CARD: &str = "component Card\n  params\n    inset: length = \"reading.gap\"\n  view\n    column padding=\"param.inset\" testId=\"card\"\n      text \"c\"\n";
@@ -30,8 +31,8 @@ pub(crate) fn package(dir: &std::path::Path, ns: &str, contract: &str, design: &
 
 /// The app at `tag`: `@acme/reading`'s `Card` used once, its design
 /// declaring `component Map` with a param defaulting to a package token.
-pub(crate) fn reading(tag: &str) -> std::path::PathBuf {
-    let dir = app(tag, "forma t\n\ntheme\n  ink = #111111\n");
+pub(crate) fn reading() -> Folder {
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
     package(
         &dir,
         "reading",
@@ -57,7 +58,7 @@ fn params(described: &Value) -> Vec<Value> {
 
 #[test]
 fn describe_lists_a_packages_params_under_its_identity() {
-    let dir = reading("pkg-params-describe");
+    let dir = reading();
     let mut s = Serve::start(&dir, &[]);
     let (described, _) = s.ask(json!({"method": "describe"}));
     let ids: Vec<&str> = described["ok"]["ir"]["components"]
@@ -87,12 +88,11 @@ fn describe_lists_a_packages_params_under_its_identity() {
     assert_eq!(all[1]["short"], "Map.pin");
     // Their defaults name the package's tokens, folded.
     assert_eq!(all[1]["default"], "reading.pin", "{}", all[1]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn set_and_unset_param_write_the_apps_line_alone() {
-    let dir = reading("pkg-params-set");
+    let dir = reading();
     let file = dir.join("app.forma");
     let package_files: Vec<(std::path::PathBuf, String)> = ["index.contract", "reading.forma"]
         .iter()
@@ -164,14 +164,13 @@ fn set_and_unset_param_write_the_apps_line_alone() {
     }
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(!text.contains("params"), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A package's design declares its components' params; their values are
 /// the app's to set: a `params` line in a package's design is refused.
 #[test]
 fn a_package_design_setting_a_param_is_refused() {
-    let dir = reading("pkg-params-value");
+    let dir = reading();
     let design = dir.join("node_modules/@acme/reading/reading.forma");
     let text = std::fs::read_to_string(&design).unwrap();
     std::fs::write(&design, format!("{text}\nparams\n  Map.pin = #000000\n")).unwrap();
@@ -188,14 +187,13 @@ fn a_package_design_setting_a_param_is_refused() {
     assert_eq!(e.id, "forma-param-unknown", "{e}");
     let shown = format!("{e}");
     assert!(shown.contains("reading.forma:9:"), "{shown}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two packages declaring a component of one name: each its own identity,
 /// no token collision; a short name is ambiguous, a full one is not.
 #[test]
 fn two_packages_components_of_one_name_stay_apart() {
-    let dir = reading("pkg-params-two");
+    let dir = reading();
     package(
         &dir,
         "maps",
@@ -238,14 +236,13 @@ fn two_packages_components_of_one_name_stay_apart() {
     }
     let (full, _) = s.ask(op("@acme/maps/maps.forma#Map.pin"));
     assert!(full.get("ok").is_some(), "{full}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// an app's own design component and a package's of one name: neither is advertised by its
 /// short name.
 #[test]
 fn an_apps_component_and_a_packages_of_one_name_have_no_short_name() {
-    let dir = reading("pkg-params-app-map");
+    let dir = reading();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n\ncomponent Map\n  params\n    pin: color = ink\n",
@@ -259,7 +256,6 @@ fn an_apps_component_and_a_packages_of_one_name_have_no_short_name() {
         .collect();
     assert_eq!(maps.len(), 2, "{described}");
     assert!(maps.iter().all(|p| p["short"].is_null()), "{maps:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a param a package's design comes to declare after the server read the app is a root of
@@ -267,7 +263,7 @@ fn an_apps_component_and_a_packages_of_one_name_have_no_short_name() {
 /// `live`.
 #[test]
 fn a_package_param_added_after_priming_is_retained() {
-    let dir = reading("pkg-params-prime");
+    let dir = reading();
     let file = dir.join("app.forma");
     std::fs::write(
         &file,
@@ -296,7 +292,6 @@ fn a_package_param_added_after_priming_is_retained() {
         "{after} {expected}"
     );
     assert_eq!(expected["ok"]["class"], "rebuild", "{expected}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package param's default names its package's own tokens, roles, base names and its
@@ -304,7 +299,7 @@ fn a_package_param_added_after_priming_is_retained() {
 /// at the default, in the package's file. A value the app sets names the app's tokens freely.
 #[test]
 fn a_package_params_default_names_its_packages_own() {
-    let dir = reading("pkg-params-refs");
+    let dir = reading();
     package(
         &dir,
         "maps",
@@ -353,14 +348,13 @@ fn a_package_params_default_names_its_packages_own() {
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// what a package param's default reads moves with the package's design, whole: the server's
 /// cached retention follows it, as a fresh server's does.
 #[test]
 fn a_package_tokens_edit_moves_what_its_params_keep() {
-    let dir = reading("pkg-params-chain");
+    let dir = reading();
     let file = dir.join("app.forma");
     std::fs::write(
         &file,
@@ -398,7 +392,6 @@ fn a_package_tokens_edit_moves_what_its_params_keep() {
             primed[i]
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a default written as a whole alias is judged as written: the app's profile colour (folded
@@ -406,7 +399,7 @@ fn a_package_tokens_edit_moves_what_its_params_keep() {
 /// package's file; a literal icon is the package's own.
 #[test]
 fn a_package_params_written_alias_is_judged_as_written() {
-    let dir = reading("pkg-params-written");
+    let dir = reading();
     std::fs::write(
         dir.join("app.contract"),
         "color-profile --brand src=\"assets/brand.icc\"\n\nuse Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      Card()\n",
@@ -441,7 +434,6 @@ fn a_package_params_written_alias_is_judged_as_written() {
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the app's `params` line sets a package's param only by a name only it answers; an
@@ -449,7 +441,7 @@ fn a_package_params_written_alias_is_judged_as_written() {
 /// `forma-param-ambiguous`.
 #[test]
 fn an_ambiguous_short_name_sets_no_package_param() {
-    let dir = reading("pkg-params-ambiguous");
+    let dir = reading();
     package(
         &dir,
         "maps",
@@ -478,7 +470,6 @@ fn an_ambiguous_short_name_sets_no_package_param() {
     };
     let ids: Vec<String> = errors.iter().map(|e| e.id.to_string()).collect();
     assert!(ids.iter().any(|i| i == "forma-unknown-token"), "{ids:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package design's icon param reads its SVG as the build does: one there is a source (a
@@ -487,7 +478,7 @@ fn an_ambiguous_short_name_sets_no_package_param() {
 /// PACKAGE's `assets/`, never the app's same-named file.
 #[test]
 fn a_package_icon_params_svg_is_a_source() {
-    let dir = reading("pkg-params-svg");
+    let dir = reading();
     let _ = std::fs::remove_file(dir.join("app.forma"));
     let package = dir.join("node_modules/@acme/reading");
     let design = package.join("reading.forma");
@@ -551,7 +542,6 @@ fn a_package_icon_params_svg_is_a_source() {
         .find(|i| plan.str(i.name).ends_with(".Map.glyph"))
         .unwrap();
     assert_eq!(icon_path(&plan, glyph), "M0 0h9");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the app's design whole keys what the server keeps of retention. An app override of a
@@ -561,7 +551,7 @@ fn a_package_icon_params_svg_is_a_source() {
 /// param to a token of its own, that token is kept.
 #[test]
 fn the_apps_design_whole_keys_what_its_params_keep() {
-    let dir = reading("pkg-params-value-root");
+    let dir = reading();
     let file = dir.join("app.forma");
     let design = dir.join("node_modules/@acme/reading/reading.forma");
     std::fs::write(&design, "forma reading\n\ntheme\n  reading.gap: length = space.md\n  reading.old = #111111\n  reading.new = #222222\n  reading.pin = reading.old\n\ncomponent Map\n  params\n    pin: color = reading.pin\n").unwrap();
@@ -613,7 +603,6 @@ fn the_apps_design_whole_keys_what_its_params_keep() {
     // `Map.pin` now reads `ink2`: `reading.new` is no longer kept either.
     assert_eq!(expected[1]["ok"]["class"], "live", "{}", expected[1]);
     assert_eq!(expected[2]["ok"]["class"], "rebuild", "{}", expected[2]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the server's cached retention is keyed by what can move it, parsed. A value edit that
@@ -622,7 +611,7 @@ fn the_apps_design_whole_keys_what_its_params_keep() {
 /// (`EXACT_FORMA_RETENTION_LOG`, a line a build), not timed.
 #[test]
 fn a_value_edit_naming_nothing_keeps_the_cached_retention() {
-    let dir = reading("pkg-params-cache-hit");
+    let dir = reading();
     let file = dir.join("app.forma");
     let log = dir.join("retention.log");
     let builds = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
@@ -669,7 +658,6 @@ fn a_value_edit_naming_nothing_keeps_the_cached_retention() {
     );
     assert_eq!(builds(), 4, "a colour turned into a length");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The retention key's re-check: names compared as the checker resolves them. A param set to
@@ -678,7 +666,7 @@ fn a_value_edit_naming_nothing_keeps_the_cached_retention() {
 /// server's does, and the server builds it again.
 #[test]
 fn a_role_alias_moved_by_its_case_is_followed() {
-    let dir = reading("pkg-params-role-case");
+    let dir = reading();
     let file = dir.join("app.forma");
     let log = dir.join("retention.log");
     let builds = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
@@ -709,14 +697,13 @@ fn a_role_alias_moved_by_its_case_is_followed() {
         }
         assert_eq!(p, e, "{name}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The re-check: each key row says its section, so a name moved from `icons` to `theme`
 /// builds again; and a token's `pair=` naming another token keys too.
 #[test]
 fn a_name_moved_between_sections_or_a_pair_moved_builds_again() {
-    let dir = reading("pkg-params-sections");
+    let dir = reading();
     let file = dir.join("app.forma");
     let log = dir.join("retention.log");
     let builds = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
@@ -737,7 +724,6 @@ fn a_name_moved_between_sections_or_a_pair_moved_builds_again() {
     propose(&mut s);
     assert_eq!(builds(), 3, "icon.brand moved from icons to theme");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The key's second re-check: a reference is found folded but keyed as written, so two tokens
@@ -746,7 +732,7 @@ fn a_name_moved_between_sections_or_a_pair_moved_builds_again() {
 /// it.
 #[test]
 fn two_tokens_of_one_name_in_two_cases_stay_two() {
-    let dir = reading("pkg-params-two-cases");
+    let dir = reading();
     let file = dir.join("app.forma");
     let log = dir.join("retention.log");
     let builds = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
@@ -775,7 +761,6 @@ fn two_tokens_of_one_name_in_two_cases_stay_two() {
         let (e, _) = fresh.ask(vary(name));
         assert_eq!(p["ok"]["class"], e["ok"]["class"], "{name}: {p} vs {e}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// LLP 1139 D8: a library component's param is named in full in the app's
@@ -784,10 +769,7 @@ fn two_tokens_of_one_name_in_two_cases_stay_two() {
 /// `propose` answers the same diff the write makes.
 #[test]
 fn a_short_name_writes_a_library_params_line_in_full() {
-    let dir = app(
-        "pkg-params-library-short",
-        "forma t\n\ntheme\n  ink = #111111\n",
-    );
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
     let at = dir.join("node_modules/@acme/lib");
     std::fs::create_dir_all(&at).unwrap();
     std::fs::write(
@@ -886,7 +868,6 @@ fn a_short_name_writes_a_library_params_line_in_full() {
         text.ends_with("\nparams\n  @acme/lib/index.contract#Card.inset = 20px\n"),
         "{text}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A kept icon's path, read through `exact_plan_kernel_helpers::bridge::icon_of` (stage 14 C2:
@@ -897,7 +878,7 @@ fn icon_path<'a>(plan: &'a exact_plan::Plan, row: &exact_plan::IconsRow) -> &'a 
 
 #[test]
 fn quoted_export_names_survive_parameter_resolution() {
-    let dir = app("quoted-export", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
     let entry = "qu\"oted.contract";
     package(
         &dir,
@@ -921,7 +902,6 @@ fn quoted_export_names_survive_parameter_resolution() {
     );
     let (reply, _) = server.ask(json!({"method":"resolve","token":"Card.inset"}));
     drop(server);
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(reply["ok"]["token"], expected, "{reply}");
     assert_eq!(reply["ok"]["tuples"][0]["name"]["light"], expected);
 }
@@ -941,7 +921,7 @@ fn default_refusal(dir: &std::path::Path, param: &str) -> Value {
 
 #[test]
 fn default_refusal_names_the_installed_source() {
-    let dir = reading("installed-default");
+    let dir = reading();
     let source = "node_modules/@acme/reading/index.contract";
     std::fs::write(
         dir.join(source),
@@ -960,7 +940,7 @@ fn default_refusal_names_the_installed_source() {
 
 #[test]
 fn default_refusal_uses_the_proposed_declaration_line() {
-    let dir = app("moved-default", "forma t\n\nparams\n  Tile.gap = 20px\n\ncomponent Tile\n  params\n    gap: length = 99px  in 0..24\n");
+    let dir = app("forma t\n\nparams\n  Tile.gap = 20px\n\ncomponent Tile\n  params\n    gap: length = 99px  in 0..24\n");
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"hi\"\n",

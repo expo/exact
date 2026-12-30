@@ -23,6 +23,8 @@ mod fitting;
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "groups.rs"]
+mod groups;
 #[path = "held.rs"]
 mod held;
 #[path = "hints.rs"]
@@ -752,6 +754,52 @@ fn seeded_data_commands_save_before_close_with_a_paint_pending() {
     );
 }
 
+#[test]
+fn a_field_takes_the_padding_that_the_app_writes() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input aria-label="Plain"
+      input aria-label="Zero" padding=0
+      input aria-label="Wide" padding="4px 24px 8px 30px"
+      textarea aria-label="Plain area"
+      textarea aria-label="Zero area" padding=0
+"#,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (300, 400)).unwrap();
+    host.frame().unwrap();
+    for whole in [false, true] {
+        let (_, controls, _) = project::<false>(
+            &mut Vec::new(),
+            &host.surface(),
+            None,
+            &Visits::default(),
+            false,
+            &HashMap::new(),
+            Pictures {
+                whole,
+                ..Default::default()
+            },
+            #[cfg(feature = "world-trial")]
+            &mut Receipt::default(),
+        )
+        .unwrap();
+        for (name, expected) in [
+            ("Plain", None),
+            ("Zero", Some([0.; 4])),
+            ("Wide", Some([4., 24., 8., 30.])),
+            ("Plain area", None),
+            ("Zero area", Some([0.; 4])),
+        ] {
+            let field = controls.iter().find(|c| c.name == name).unwrap();
+            let text = field.inner.as_ref().map(|inner| inner.text);
+            assert_eq!(text, expected, "{name}, whole: {whole}");
+        }
+    }
+}
+
 fn replies(host: Host<(), impl Http>, actions: impl IntoIterator<Item = Action>) -> Vec<Frame> {
     replies_with::<false>(host, actions, Options::default())
 }
@@ -806,6 +854,7 @@ fn worker_frames(
         streams: String::new(),
         settings: options.settings,
         seen: Default::default(),
+        turns: None,
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

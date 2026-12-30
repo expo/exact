@@ -1,5 +1,6 @@
 //! Build an app-specific Linux presenter from the installed SDK (LLP 1231.000 D29).
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
+pub(super) use crate::ops::providers::uniform;
+use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage, UNIFORM_FLAGS};
 use exact_linux_api as api;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
@@ -17,6 +18,8 @@ struct Sources {
     rich: bool,
     /// The app copies a picture, which takes the sanitizer too.
     image: bool,
+    /// The app pastes a picture, which takes the sanitizer too.
+    paste: bool,
     stage: Stage,
 }
 
@@ -34,10 +37,15 @@ impl Sources {
             _ => None,
         })?;
         for schema in standard {
-            use local::clipboard::{WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+            if schema.package_id == local::app_icon::PACKAGE_ID {
+                out.stage.app_icon(&schema, "exact_linux::providers")?;
+                continue;
+            }
+            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_PNG, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
-            out.image |= calls(WRITE_IMAGE);
-            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || calls(WRITE_IMAGE);
+            out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
+            out.paste |= calls(READ_IMAGE);
+            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
@@ -65,7 +73,7 @@ impl Sources {
             out.stage
                 .add(root, &schema, Target::Linux, (PACKAGE, api))?;
         }
-        if release.implementations.is_empty() && !out.clipboard {
+        if release.implementations.is_empty() && !out.clipboard && !uniform(root)? {
             return Err("no Linux packages selected".into());
         }
         out.stage.files.insert(
@@ -78,7 +86,7 @@ impl Sources {
     fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
         let sources = Self::collect(root, plan)?;
         let input = sources.identity();
-        if !matches!(&app.payload, Some(api::Payload::Providers(data)) if data.input == input) {
+        if api::providers::input(app) != Some(input) {
             return Err("Linux provider inputs changed during the build".into());
         }
         Ok((sources, input))
@@ -105,7 +113,8 @@ impl Sources {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
                 let image = (self.image && file == READER).then_some(IMAGE);
-                let sources = [Some(source), rich, image].into_iter().flatten();
+                let paste = (self.paste && file == READER).then_some(PASTE);
+                let sources = [Some(source), rich, image, paste].into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
@@ -144,6 +153,7 @@ impl Sources {
         let mut views = String::new();
         let reminders = self.stage.files.contains_key(REMINDERS);
         // The release lists its packages by name, and `@exact/` comes before `local/`.
+        self.stage.link_icon(&mut main, &mut packages);
         if self.stage.files.contains_key(READER) {
             packages.push_str(
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
@@ -194,6 +204,7 @@ const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
+const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -209,8 +220,15 @@ pub(super) fn describe(
     plan: &Plan,
     dev: bool,
     release: bool,
+    package: Option<&str>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
+    if let Some(name) = package {
+        if root.join("rust").exists() {
+            return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
+        }
+        exact_engine_carrier::live::resource_queries(root, name, plan, false)?;
+    }
     if root.join("app.ibc").exists() {
         return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
@@ -232,6 +250,7 @@ pub(super) fn describe(
     }
     let linked = api::providers::Linked {
         input: sources.identity(),
+        queries: package.map(|name| api::live::Receipt::new(name, None)),
         collection: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
@@ -283,6 +302,7 @@ pub(super) fn window(
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
+        queries: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
             .transpose()?,
@@ -293,6 +313,11 @@ pub(super) fn window(
         }
     }
     linked.describe(root, plan, dev)
+}
+
+/// What an account's window links beside the sign-in.
+pub(super) fn input(root: &Path, plan: &Plan) -> Result<[u8; 32], String> {
+    Ok(Sources::collect(root, plan)?.identity())
 }
 
 const MANIFEST: &str = r#"
@@ -371,11 +396,12 @@ component App:
   view:
     button "Copy" press=copy
 "#;
-    for (source, reads, rich, image) in [
-        (source("paste"), true, false, false),
-        (source("copy"), true, true, false),
-        (source("image"), true, true, true),
-        (writer.to_owned(), false, false, false),
+    for (source, reads, rich, image, paste) in [
+        (source("paste"), true, false, false, false),
+        (source("paste-picture"), true, false, false, true),
+        (source("copy"), true, true, false, false),
+        (source("image"), true, true, true, false),
+        (writer.to_owned(), false, false, false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -389,8 +415,11 @@ component App:
         .unwrap();
         let (app, plan, _) = super::compile(root, false, None).unwrap();
         let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-        assert_eq!(sources.clipboard, !image);
-        assert_eq!((sources.rich, sources.image), (rich, image));
+        assert_eq!(sources.clipboard, !image && !paste);
+        assert_eq!(
+            (sources.rich, sources.image, sources.paste),
+            (rich, image, paste)
+        );
         assert_eq!(app.images.photos.get("assets/badge.png").is_some(), image);
         assert_eq!(sources.stage.files.contains_key(READER), reads);
         sources.main(b"");
@@ -403,7 +432,7 @@ component App:
                 .join(source)
                 .exists());
             let host = root.join("linux-sdk/host/linux");
-            let parts = [(rich, RICH), (image, IMAGE)];
+            let parts = [(rich, RICH), (image, IMAGE), (paste, PASTE)];
             let parts = parts.map(|(linked, part)| linked.then(|| host.join(part)));
             for part in parts.iter().flatten() {
                 fs::create_dir_all(part.parent().unwrap()).unwrap();
@@ -418,6 +447,28 @@ component App:
             }
         }
     }
+}
+
+#[test]
+fn an_app_that_copies_png_bytes_links_the_picture_writer_and_packs_no_picture() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests/picture");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract", "app.ts"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    fs::create_dir(root.join("assets")).unwrap();
+    let badge = fixture.join("../image/assets/badge.png");
+    fs::copy(badge, root.join("assets/badge.png")).unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    super::tests::open(&app, &plan, root).unwrap();
+    let (sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    assert!(sources.rich && sources.image && !sources.paste);
+    assert!(app.images.photos.get("assets/badge.png").is_none());
 }
 
 #[test]
@@ -438,9 +489,34 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             "{head}component Reader:\n{state}  view:\n    column:\n      button \"Go\" {button}\n"
         );
         write("app.contract", &source);
-        let (app, plan, _) = super::compile(root, false, None)?;
+        let (mut app, plan, _) = super::compile(root, false, None)?;
         super::tests::open(&app, &plan, root).unwrap();
-        Ok::<_, String>(services(&app, &plan, false))
+        let (features, lock) = services(&app, &plan, false);
+        let Some(api::Payload::Providers(data)) = &mut app.payload else {
+            panic!("the app links its providers")
+        };
+        data.queries = Some(api::live::Receipt::new("reader-logic", None));
+        for (grants, needs, prefix) in [
+            ("", "", ""),
+            ("secret.keep token", r#"", "query-secrets"#, "secrets-"),
+            ("fs.read app:/data", r#"", "query-files"#, "files-"),
+            (
+                "secret.keep token\nfs.write app:/data",
+                r#"", "query-secrets", "query-files"#,
+                "files-secrets-",
+            ),
+        ] {
+            api::live::pin(&mut app, None, grants.into());
+            let beside = (
+                format!(r#"{features}", "queries{needs}"#),
+                format!("{prefix}queries-{lock}"),
+            );
+            assert_eq!(services(&app, &plan, false), beside);
+            let packages = super::debian_dependencies(&app, &plan, false);
+            let keeps = grants.contains("secret.keep");
+            assert_eq!(packages.contains("libsecret-1-0"), keeps, "{grants}");
+        }
+        Ok::<_, String>((features, lock))
     };
     let copy = "  state words = \"\"\n  action go:\n    copyText(words)\n";
     let call =
@@ -475,6 +551,12 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             for button in ["pointerdown=go", "press=go aria-keyshortcuts=\"Control+G\""] {
                 assert_eq!(build(&head, &state, button).unwrap(), commands, "{button}");
             }
+            let opens = format!("{state}    openURL(\"https://help.example/\")\n");
+            let links = (
+                format!(r#"{transport}", "commands", "web-links"#),
+                format!("commands-{lock}"),
+            );
+            assert_eq!(build(&head, &opens, "press=go").unwrap(), links);
             for fact in ["exactPage", "exactViewport"] {
                 let state = format!("  resource page = {fact}() as shape Page\n{state}");
                 let page = page.replace(
@@ -579,6 +661,143 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
 }
 
 #[test]
+fn app_ts_beside_the_clipboard_keeps_the_controls_with_commands() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    let manifest =
+        r#"{"app":{"id":"dev.example.form","name":"Form"},"grants":["clipboard.write"]}"#;
+    write("app.json", manifest);
+    write("app.ts", "export const trimmed = (s: string) => s.trim();");
+    let page = "  resource page = exactPage() as shape Page\n";
+    let clear = "  action clear:\n    removeAllRanges()\n";
+    for (facts, control) in [
+        (
+            "",
+            "select bind=words aria-label=\"Tea\":\n        option \"Green\" value=\"green\"",
+        ),
+        (
+            "",
+            "input type=\"checkbox\" checked=on change=flip aria-label=\"Milk\"",
+        ),
+        ("", "button \"Copy\" title=\"Copy the tea\" press=copy"),
+        ("", "text words pointerdown=copy"),
+        (clear, "button \"Clear\" press=clear"),
+        (page, "text (page.hasFocus ? \"In front\" : \"Behind\")"),
+    ] {
+        let source = format!(
+            r#"type Page = {{ hasFocus: bool }}
+component Form:
+{facts}  state words = "green"
+  state on = false
+  resource tidy = trimmed(words) as shape string else empty()
+  action flip(v: bool):
+    on = v
+  action copy:
+    copyText(tidy)
+  view:
+    column:
+      {control}
+      button "Copy the tea" press=copy
+"#
+        );
+        write("app.contract", &source);
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        assert!(api::module_commands(&app, &plan), "{control}");
+        super::tests::open(&app, &plan, root).unwrap();
+        // The script feature compiles the commands.
+        let linked = (
+            r#"desktop", "script"#.to_owned(),
+            "script-Provider.lock".to_owned(),
+        );
+        assert_eq!(services(&app, &plan, true), linked);
+    }
+}
+
+#[test]
+fn an_account_links_the_clipboard_beside_its_sign_in() {
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    let scripts = exact_js_ts_build::Tools::resolve().is_ok();
+    for (script, features, lock) in [
+        (
+            false,
+            r#"reads", "commands", "account"#,
+            "commands-account-Provider.lock",
+        ),
+        (
+            true,
+            r#"reads", "commands", "script", "account"#,
+            "script-account-Provider.lock",
+        ),
+    ] {
+        if script && !scripts {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+        let read = |file| fs::read_to_string(notes.join(file)).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_str(&read("app.json")).unwrap();
+        manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
+        manifest["grants"] = serde_json::json!(["clipboard.read", "clipboard.write"]);
+        write("app.json", &manifest.to_string());
+        let mut actions = "  mutation pasted as shape ClipboardText\n  action copy:\n    copyText(draft)\n    send pasted = readText()\n".to_owned();
+        if script {
+            write("app.ts", "export const trimmed = (s: string) => s.trim();");
+            actions.insert_str(
+                0,
+                "  resource tidy = trimmed(draft) as shape string else empty()\n",
+            );
+        }
+        let source = read("app.contract")
+            .replacen("  action add:", &format!("{actions}  action add:"), 1)
+            .replacen(
+                "button \"Add note\"",
+                "button \"Copy\" press=copy\n          button \"Add note\"",
+                1,
+            );
+        let source = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{source}");
+        let build = |source: &str| {
+            write("app.contract", source);
+            super::compile(root, false, None)
+        };
+        let (app, plan, _) = build(&source).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::Providers);
+        super::tests::open(&app, &plan, root).unwrap();
+        assert_eq!(
+            services(&app, &plan, false),
+            (features.to_owned(), lock.to_owned())
+        );
+        let dependencies = super::debian_dependencies(&app, &plan, false);
+        assert!(dependencies.contains("libsecret-1-0"), "{dependencies}");
+
+        let picture = source
+            .replace("readText", "readImage")
+            .replace("ClipboardText", "ClipboardImage");
+        let reason = build(&picture).err().unwrap();
+        assert_eq!(
+            reason,
+            "To use the clipboard in an app with an account on Linux, omit readImage."
+        );
+
+        fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+        write("modules/meter/linux/lib.rs", "// boundary double");
+        let module = "module:\n  async read(name: string) -> string\n";
+        write("modules/meter/module.contract", module);
+        manifest["packages"] = serde_json::json!(["@exact/clipboard", "local/meter"]);
+        write("app.json", &manifest.to_string());
+        let source = source
+            .replacen("component ", "use read from \"local/meter\"\ncomponent ", 1)
+            .replacen("  action copy:", "  mutation reading as shape string\n  action copy:\n    send reading = read(name=\"a\")", 1);
+        let reason = build(&source).err().unwrap();
+        assert_eq!(reason, "To use the clipboard in an app with an account on Linux, omit other native modules and views.");
+    }
+}
+
+#[test]
 fn seeded_an_app_draws_beside_its_modules() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -601,7 +820,7 @@ component App:
     let contract::PortCompiled::Ordinary(plan, map) = compiled else {
         panic!("the app has no collection");
     };
-    let app = describe(&map, &plan, false, false).unwrap();
+    let app = describe(&map, &plan, false, false, None).unwrap();
     assert!(app.surfaces.unwrap().names.contains("meter"));
 }
 
@@ -667,6 +886,7 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
         Transport::Sends => ("sends", "sends.lock"),
     };
     let mut features = extra.to_owned();
+    let mut lock = lock.to_owned();
     if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
         for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
@@ -676,13 +896,32 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     if script {
         // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
         features.push_str(r#"", "script"#);
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
         return (features, "script-Provider.lock".into());
     }
     if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
-        return (features, format!("commands-{lock}"));
+        lock = format!("commands-{lock}");
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
     }
-    (features, lock.to_owned())
+    if api::live::receipt(app).is_some() {
+        features.push_str(r#"", "queries"#);
+        lock = format!("queries-{lock}");
+        for (name, keeps) in [
+            ("secrets", api::live::keeps_secrets(app)),
+            ("files", api::live::keeps_files(app)),
+        ] {
+            if keeps {
+                features.push_str(&format!(r#"", "query-{name}"#));
+                lock = format!("{name}-{lock}");
+            }
+        }
+    }
+    (features, lock)
 }
 
 pub(super) fn link(
@@ -707,11 +946,12 @@ pub(super) fn link(
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
     sources.bind_standard(&host)?;
-    let mut bound = app.clone();
-    let Some(api::Payload::Providers(data)) = &mut bound.payload else {
-        unreachable!()
+    let (collection, script) = match &app.payload {
+        Some(api::Payload::Providers(data)) => (data.collection.is_some(), data.module.is_some()),
+        // `services` reads whether an account has app.ts.
+        _ => (true, false),
     };
-    let (mut features, mut lock) = services(app, plan, data.module.is_some());
+    let (mut features, mut lock) = services(app, plan, script);
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
     }
@@ -721,10 +961,13 @@ pub(super) fn link(
     if sources.image {
         features.push_str(r#"", "clipboard-image"#);
     }
+    if sources.paste {
+        features.push_str(r#"", "clipboard-paste"#);
+    }
     if sources.stage.files.contains_key(NEARBY) {
         features.push_str(r#"", "nearby"#);
     }
-    let menus = data.collection.is_some() && api::menus(plan);
+    let menus = collection && api::menus(plan);
     if api::context_menus(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
@@ -734,14 +977,20 @@ pub(super) fn link(
     if app.surfaces.is_some() {
         features.push_str(r#"", "surfaces"#);
     }
+    if !app.streams.is_empty() {
+        features.push_str(r#"", "event-streams"#);
+    }
+    let turns = exact_core_plan::plan_reads_orientation(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
         (
             "clipboard",
             sources.clipboard,
-            sources.clipboard || sources.rich,
+            sources.clipboard || sources.rich || sources.paste,
         ),
+        // It links a client of the X server.
+        ("orientation", turns, turns),
     ] {
         if feature {
             features.push_str(&format!(r#"", "{name}"#));
@@ -749,6 +998,11 @@ pub(super) fn link(
         if package {
             lock = format!("{name}-{lock}");
         }
+    }
+    let uniform = uniform(root)?;
+    if uniform {
+        features.push_str(r#"", "uniform"#);
+        lock = format!("uniform-{lock}");
     }
     let manifest = MANIFEST
         .replace("TRANSPORT", &features)
@@ -768,9 +1022,13 @@ pub(super) fn link(
     ] {
         hash.update(Sha256::digest(part));
     }
-    data.input = hash.finalize().into();
+    let mut bound = app.clone();
+    api::providers::bind(&mut bound, hash.finalize().into());
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
+    let shaders = sdk.join("uniform/checks/tests/vulkan.sha256");
+    let shaders = uniform.then(|| fs::read_to_string(shaders)).transpose();
+    let shaders = shaders.map_err(io)?;
     let sdk = Sdk {
         host: "Linux",
         root: &sdk,
@@ -780,11 +1038,31 @@ pub(super) fn link(
         key: version,
     };
     let built = ("exact-linux-provider", &*output.join("app"));
-    sdk.build(&sources.stage, "cargo".as_ref(), release, built, |cargo| {
-        cargo.arg("--locked");
-        if !plan.views.is_empty() {
-            cargo.env("RUSTFLAGS", "--cfg exact_native");
-        }
-    })?;
+    sdk.build(
+        &sources.stage,
+        "cargo".as_ref(),
+        release,
+        built,
+        |cargo, _, _| {
+            cargo.arg("--locked");
+            if let Some(digest) = shaders {
+                cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
+                cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+            } else if !plan.views.is_empty() {
+                cargo.env("RUSTFLAGS", "--cfg exact_native");
+            }
+            Ok(())
+        },
+    )?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))
+}
+
+#[test]
+fn app_icon_uses_the_desktop_provider() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let (app, plan, _) = super::compile(&root, false, None).unwrap();
+    let (mut sources, _) = Sources::verified(&root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("fixed_icon::package("));
 }

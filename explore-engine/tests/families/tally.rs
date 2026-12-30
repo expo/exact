@@ -1,5 +1,5 @@
 use super::records;
-use crate::support::{LastStep, Outcome};
+use super::support::{LastStep, Outcome};
 use exact_model::{Command, fixtures::Fixture};
 use std::collections::{BTreeMap, BTreeSet};
 

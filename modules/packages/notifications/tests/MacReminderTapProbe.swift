@@ -12,11 +12,13 @@ import UserNotifications
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
   app.opened.append(route)
 }
-@MainActor func showMacWindow(_ window: NSWindow) {}
+@MainActor func showMacWindow(_ window: NSWindow) { window.title = "shown" }
 
 @main @MainActor struct Probe {
   static func deliver(_ path: String, action: String, to center: UNUserNotificationCenter) async {
     let content = UNMutableNotificationContent()
+    content.title = "Visitor"
+    content.body = "At the gate"
     content.userInfo["exact.tapUrl"] = path
     let request = UNNotificationRequest(
       identifier: exactAppReminder("tea"), content: content, trigger: nil)

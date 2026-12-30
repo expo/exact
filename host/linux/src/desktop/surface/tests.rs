@@ -1,5 +1,7 @@
-//! Canvases of the app's own types beside a collection.
+//! Canvases of the app's own types.
+use super::super::close_tests::{page_worker, plan_worker};
 use super::super::origin::tests::{device, target, Pages};
+use super::super::{appearance, Background};
 use super::*;
 use crate::desktop::wait_tests::wait;
 
@@ -94,6 +96,14 @@ impl Window<'_> {
         });
         self.input.send(Action::Drawn(event)).unwrap();
     }
+    /// The colours of the boxes of 20 by 10, and the last argument of each canvas.
+    fn colours(&self) -> [Vec<u32>; 2] {
+        let packets = self.page.controls.iter().filter_map(|c| c.drawn.as_ref());
+        [
+            boxes(&self.page),
+            packets.map(|p| colour(&p.args)).collect(),
+        ]
+    }
     fn canvases(&self) -> Vec<(Key, String)> {
         let drawn = self.page.controls.iter().filter_map(|c| {
             let name = c.drawn.as_ref()?.name.clone();
@@ -111,6 +121,26 @@ impl Window<'_> {
         });
         words.collect()
     }
+}
+
+fn boxes(page: &Frame) -> Vec<u32> {
+    let Some(Background::Fills(fills)) = &page.background else {
+        return Vec::new();
+    };
+    let fills = fills.iter().filter(|q| (q.rect.w, q.rect.h) == (20, 10));
+    fills.map(|q| q.rgba).collect()
+}
+
+fn colour(args: &[u8]) -> u32 {
+    u32::from_be_bytes(*args.last_chunk().unwrap())
+}
+
+fn designed(design: &str, source: &str) -> exact_plan::Plan {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("app.forma"), design).unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    contract::compile_path(&entry).unwrap()
 }
 
 #[test]
@@ -230,5 +260,245 @@ fn seeded_a_message_waits_for_a_canvas_that_a_page_in_flight_holds_back() {
         assert_eq!(window.heard(), [""; 0]);
         assert!(window.next().is_none());
         assert_eq!(window.heard(), ["right go"]);
+    });
+}
+
+/// A message waits for its canvas in a window without a collection too.
+#[test]
+fn seeded_a_message_waits_for_its_canvas_in_a_plain_window() {
+    let source = r#"component App:
+  state turns = 0
+  state cued = false
+  state heard = "nothing"
+  action turn:
+    turns = turns + 1
+  action cue:
+    cued = true
+    postMessage("go", "right")
+    close()
+  action hear(text: string):
+    heard = text
+    postMessage(`heard ${text}`, "right")
+  task waiting when turns > 0:
+    after(20, cue)
+  view:
+    column:
+      button "Turn" press=turn
+      text `Turn ${turns}, heard ${heard}`
+      if cued:
+        canvas surface=right width=100 height=40 message=hear error=hear
+"#;
+    page_worker(source, |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Turn 0, heard nothing");
+        window.press("Turn");
+        let flying = loop {
+            let page = window.next().expect("no surface has a message yet");
+            if target(&page, "Turn 1, heard nothing").is_some() {
+                break page;
+            }
+            window.present(page);
+        };
+        // The timer runs before the window has painted the page. Its other command goes out at once.
+        while window.next().is_none_or(|page| !page.closes) {}
+        window.present(flying);
+        window.until(|page| page.controls.iter().any(|c| c.drawn.is_some()));
+        assert_eq!(window.heard(), [""; 0]);
+        assert!(window.next().is_none());
+        assert_eq!(window.heard(), ["right go"]);
+
+        // The actions of the canvas answer its surface.
+        let right = window.canvases().remove(0);
+        for (said, text) in [
+            (Said::Message(Message::new("tick")), "tick"),
+            (Said::Failed("tock".into()), "tock"),
+        ] {
+            window.says(&right, said);
+            window.shows(&format!("Turn 1, heard {text}"));
+            assert!(window.next().is_none());
+            assert_eq!(window.heard(), [format!("right heard {text}")]);
+        }
+    });
+}
+
+/// Each canvas has the colour of the box before it, which names the same token.
+#[test]
+fn seeded_a_canvas_gets_the_colour_of_the_box_beside_it() {
+    let design = "forma t
+
+theme
+  AccentColor = light-dark(#0055cc, #66aaff)
+  board = light-dark(#fafafa, oklch(0.3 0.04 250))
+";
+    let source = r#"component App:
+  action scheme(name: string):
+    setScheme(name)
+  view:
+    column:
+      button "Dark" press=scheme("dark")
+      button "System" press=scheme("system")
+      Pairs()
+      column color-scheme="dark" accent-color="light-dark(#123456, #987654)":
+        Pairs()
+
+component Pairs:
+  view:
+    column:
+      box width=20 height=10 background-color="board"
+      canvas surface=left(tint=color("board")) width=20 height=10
+      box width=20 height=10 background-color="LinkText"
+      canvas surface=left(tint=color("LinkText")) width=20 height=10
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=left(tint=color("AccentColor")) width=20 height=10
+"#;
+    plan_worker(designed(design, source), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Dark");
+        let [first, drawn] = window.colours();
+        assert_eq!(drawn[..5], first[..5]);
+        assert_eq!(
+            [first[0], first[3], first[4]],
+            [0xfafafaff, 0x1e2f41ff, 0x987654ff]
+        );
+        // The nearest `accent-color` comes before the design's own `AccentColor`. A box does not
+        // follow it yet.
+        assert_eq!([drawn[5], first[5]], [0x987654ff, 0x66aaffff]);
+
+        // The canvases of the page hear each new scheme once. Those that are always dark hear nothing.
+        let page: Vec<_> = window.canvases()[..3].iter().map(|(key, _)| *key).collect();
+        let system = |dark| {
+            Action::Appearance(appearance::System {
+                dark,
+                ..Default::default()
+            })
+        };
+        let press = |window: &Window, name| Action::Press(target(&window.page, name).unwrap());
+        for (action, board) in [
+            (press(&window, "Dark"), 0x1e2f41ff),
+            (press(&window, "System"), 0xfafafaff),
+            (system(true), 0x1e2f41ff),
+            (system(false), 0xfafafaff),
+        ] {
+            window.input.send(action).unwrap();
+            window.until(|page| !boxes(page).is_empty());
+            assert!(window.next().is_none());
+            let passed = std::mem::take(&mut window.passed).into_iter();
+            let (keys, drawn): (Vec<_>, Vec<_>) = passed
+                .map(|pass| match pass {
+                    Pass::Args(key, args) => (key, colour(&args)),
+                    _ => panic!("only colours changed"),
+                })
+                .unzip();
+            let shown = boxes(&window.page);
+            assert_eq!(keys, page);
+            assert_eq!(drawn, shown[..3]);
+            assert_eq!(drawn[0], board);
+            assert_eq!(shown[3..], first[3..]);
+        }
+    });
+}
+
+/// `auto` gives up the accent around it: a box and a canvas go back to the design's accent, or
+/// to the desktop's when the design has none. Outside a scope both show the default blue.
+#[test]
+fn seeded_a_canvas_in_an_automatic_accent_matches_its_box() {
+    let source = r##"component App:
+  view:
+    column:
+      text "Ready"
+      Pair()
+      column accent-color="#123456":
+        column accent-color="auto":
+          Pair()
+
+component Pair:
+  view:
+    column:
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=left(tint=color("AccentColor")) width=20 height=10
+"##;
+    let own = "forma t\n\ntheme\n  AccentColor = light-dark(#ffffff, #0055cc)\n";
+    let none = "forma t\n\ntheme\n  board = #fafafa\n";
+    for (design, colours) in [
+        (own, [0x0055ccff, 0x0055ccff]),
+        (none, [0x68a5feff, 0xe95420ff]),
+    ] {
+        plan_worker(designed(design, source), |input, pages| {
+            let mut window = Window {
+                input,
+                pages,
+                page: Frame::default(),
+                passed: Vec::new(),
+            };
+            // A page has its boxes only when one of them changed, so the scheme changes too.
+            let system = appearance::System {
+                dark: true,
+                accent: Some(0xe95420ff),
+                ..Default::default()
+            };
+            input.send(Action::Appearance(system)).unwrap();
+            window.until(|page| page.palette.system_accent.is_some());
+            assert_eq!(window.colours(), [colours, colours].map(Vec::from));
+        });
+    }
+}
+
+/// A state that changes an argument and the scheme around the canvas reaches the surface as one,
+/// before the message of the same action.
+#[test]
+fn seeded_a_canvas_hears_a_state_and_its_scheme_together() {
+    let source = r#"component App:
+  state night = false
+  state turns = 0
+  action hear(text: string):
+    night = true
+    postMessage("dark now", "left")
+  action turn:
+    turns = turns + 1
+  view:
+    column:
+      button "Turn" press=turn
+      text `Turn ${turns}`
+      column color-scheme=(night ? "dark" : "light"):
+        box width=20 height=10 background-color="board"
+        canvas surface=left(night=night, tint=color("board")) width=20 height=10 message=hear
+"#;
+    let design = "forma t\n\ntheme\n  board = light-dark(#fafafa, #1e2f41)\n";
+    plan_worker(designed(design, source), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Turn 0");
+        window.press("Turn");
+        let flying = loop {
+            let page = window.next().expect("no argument has changed yet");
+            if target(&page, "Turn 1").is_some() {
+                break page;
+            }
+            window.present(page);
+        };
+        // The surface speaks before the window has painted the page.
+        let left = window.canvases().remove(0);
+        window.says(&left, Said::Message(Message::new("dusk")));
+        window.present(flying);
+        window.until(|page| boxes(page) == [0x1e2f41ff]);
+        assert!(window.next().is_none());
+        let [Pass::Args(key, args), Pass::Text(..)] = &window.passed[..] else {
+            panic!("the surface heard {:?}", window.heard())
+        };
+        assert_eq!((*key, colour(args)), (left.0, 0x1e2f41ff));
     });
 }

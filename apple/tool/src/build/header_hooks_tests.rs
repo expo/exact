@@ -225,3 +225,30 @@ component App:
         }
     }
 }
+
+#[test]
+fn only_single_choices_without_fixed_groups_need_the_bar_popup() {
+    for (choice, linked) in [
+        ("select:\n  option \"One\" value=\"one\"", true),
+        ("select multiple change=choose:\n  option \"One\" value=\"one\" selected=checked", false),
+        ("select:\n  optgroup label=\"Modes\":\n    option \"One\" value=\"one\"", false),
+        ("select:\n  if checked:\n    optgroup label=\"Modes\":\n      option \"One\" value=\"one\"", true),
+    ] {
+        let choice = choice.replacen("select", "select aria-label=\"Mode\"", 1).replace('\n', "\n        ");
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state checked = true
+  action choose(ids: string[]):
+    checked = ids.includes("one")
+  view:
+    column navigationKey="1":
+      header:
+        h2 "Style"
+        {choice}
+"#)).unwrap();
+        let controls = crate::selection::headers::controls(&plan);
+        assert_eq!(controls.select, linked, "{choice}");
+    }
+}

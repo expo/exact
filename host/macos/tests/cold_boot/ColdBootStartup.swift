@@ -13,6 +13,7 @@ extension ExactMacAppDelegate {
   func watchMacActivation() { fatalError() }
   func updateMacActivation() { fatalError() }
 }
+let macosCanHideButtons = true
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false
@@ -20,6 +21,7 @@ let macosHasMultiWindow = CommandLine.arguments.contains("--fail-app")
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
+let readsOrientation = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false
@@ -126,6 +128,10 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
 ) {}
 @MainActor func installMacWorkspace(_ win: ExactWindow, _ view: SessionView) {}
+func attachMacServices(_ window: ExactWindow, _ view: SessionView) {}
+func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
+func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+func prepareMacUniform() {}
 @MainActor func closeAuxiliarySessions(_ app: ExactMacAppDelegate) {}
 @MainActor func createMacExactApp(_ plan: Data) -> UnsafeMutableRawPointer? { nil }
 @MainActor func destroyMacExactApp(_ app: UnsafeMutableRawPointer) {}

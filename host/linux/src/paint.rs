@@ -191,6 +191,12 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(all(feature = "places", feature = "poses"))]
+    Place(usize),
+    #[cfg(feature = "toggles")]
+    Label(usize),
+    #[cfg(feature = "pointing")]
+    Hover(usize),
     #[cfg(feature = "pointer-events")]
     Pointer(usize),
 }
@@ -267,6 +273,16 @@ struct RowRun {
 }
 
 impl Painted {
+    /// Opposite turns can have the same bounds and different hit areas.
+    #[cfg(feature = "poses")]
+    pub fn same_target_poses(&self, other: &Self) -> bool {
+        self.posed == other.posed
+    }
+
+    pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {
+        self.controls[at].covers(x, y) && self.shows(Target::Control(at), x, y)
+    }
+
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()
@@ -419,13 +435,16 @@ pub struct View<'a> {
     pub size: (u32, u32),
 }
 
-/// The `::backdrop` colour of the dialog `id`, whose own palette is `own`. High contrast has none.
-pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette) -> Option<u32> {
+/// High contrast keeps the host's dimming and skips the filter.
+pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32)) -> Option<u32> {
     if own.contrast().is_some() {
         return None;
     }
     let dataset = view.companion.nodes.get(&id)?.dataset.as_deref()?;
     let backdrop = exact_core_plan::backdrops::backdrop(view.plan, dataset)?;
+    if backdrop.blur > 0. {
+        blur(backdrop.blur);
+    }
     Some(own.pick(backdrop.color?))
 }
 
@@ -436,6 +455,8 @@ struct Inherited {
     palette: Palette,
     surface: Option<Surface>,
     moving: bool,
+    #[cfg(feature = "poses")]
+    posed: bool,
     origin: (f32, f32),
     /// The top of the nearest scroll port, and the bottom of the parent box.
     #[cfg(feature = "pointing")]
@@ -621,18 +642,10 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
-/// The dialog with this `id`. Another element can have the same text as its `testId`.
-pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
-    companion.nodes.iter().find_map(|(&node, m)| {
-        let dialog = m.semantic_tag.as_deref() == Some("dialog");
-        (dialog && m.id.as_deref() == Some(id)).then_some(node)
-    })
-}
-
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
     let open = companion.open_modals.iter();
-    open.filter_map(|id| dialog(companion, id))
+    open.filter_map(|id| companion.dialog(id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -645,6 +658,7 @@ fn node<'scene, const HARDWARE: bool>(
     navigation: &Navigation,
     native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
+    index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
     previous: Option<&Painted>,
 ) {
@@ -652,7 +666,8 @@ fn node<'scene, const HARDWARE: bool>(
     let Some(item) = snapshot.item(id) else {
         return;
     };
-    let meta = view.companion.node(id);
+    let row = index.get().and_then(|rows| rows.get(id));
+    let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
     // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
@@ -661,7 +676,8 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         navigation.hidden.contains(&id)
     };
-    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
+    let absent = row.is_none_or(|r| r.authored) && snapshot.display_none(id);
+    if absent || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
@@ -702,7 +718,12 @@ fn node<'scene, const HARDWARE: bool>(
     let alpha = palette.opacity(from.alpha, &record, meta);
     #[cfg(feature = "frames")]
     let alpha = change.alpha(alpha, from.alpha, &record, meta);
-    let ink = || palette.text_ink(snapshot, id).or(from.ink);
+    let ink = || {
+        if row.is_some_and(|r| !r.ink) && snapshot.rows::<exact_scene::ColourRoles>().is_empty() {
+            return from.ink;
+        }
+        palette.text_ink(snapshot, id).or(from.ink)
+    };
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
@@ -747,15 +768,26 @@ fn node<'scene, const HARDWARE: bool>(
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]
     let source = canvas.as_deref().or(source);
-    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
+    // A delegate that shows the boxes shows the pictures that it takes too.
+    let elsewhere = cfg!(feature = "artwork") && delegated && moving;
+    let drawn = alpha != 0 && !elsewhere;
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| drawn));
     let mut background = 0;
-    if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
+    // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
+    let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
+    let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    if let Some(p) = own {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
+        } else if moving && !(clips && kind.drawn_by_role()) {
+            #[cfg(feature = "drawn-elsewhere")]
+            if alpha == 255 && paint.background_light & 255 == 255 {
+                hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
+            }
         } else {
             boxed::<HARDWARE>(
                 &mut out.frame,
@@ -820,7 +852,7 @@ fn node<'scene, const HARDWARE: bool>(
         );
     }
     #[cfg(feature = "artwork")]
-    if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
+    if drawn && (source.is_some() || kind == Kind::Svg) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let (inside, at) = (rect.inset(widths), (grid, from.clip));
         artwork::draw(
@@ -878,7 +910,7 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {
-        let (clip, _) = snapshot.row::<ClipRect>(id)?;
+        let clip = row.map_or_else(|| snapshot.row::<ClipRect>(id).map(|r| &r.0), |r| r.clip)?;
         let port = Rect::snap(x + clip.x, y + clip.y, clip.width, clip.height);
         let mut clip = from.clip.within(port);
         let padding = inner(rect, radii, widths);
@@ -957,7 +989,11 @@ fn node<'scene, const HARDWARE: bool>(
             .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if hovers && !navigation.inert(snapshot, view.companion, id) {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.
@@ -1163,13 +1199,21 @@ fn node<'scene, const HARDWARE: bool>(
         #[cfg(feature = "pointing")]
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
+        #[cfg(feature = "poses")]
+        let rounded =
+            (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
+                .then(|| posed::Targets::start(out));
         for &child in &children[range] {
             let Some(from) = fixed::inherit(view, navigation, child, below) else {
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, sample, None,
+                view, out, child, from, false, navigation, native, batch, index, sample, None,
             );
+        }
+        #[cfg(feature = "poses")]
+        if let Some(targets) = rounded {
+            targets.rounded(out, below.clip);
         }
         #[cfg(feature = "pointing")]
         if let Some(port) = port {
@@ -1242,7 +1286,7 @@ fn caption<const HARDWARE: bool>(
             if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
                 return;
             }
-            for ch in line.chars() {
+            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
                 if cell.x >= clip.rect.x + clip.rect.w {
                     break;
                 }
@@ -1270,6 +1314,31 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
+}
+
+/// Takes away what is under a box that is drawn elsewhere, below the frame.
+#[cfg(feature = "drawn-elsewhere")]
+fn hide<const HARDWARE: bool>(
+    frame: &mut Frame,
+    (rect, radii): (Rect, Radii),
+    clip: Clip,
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) {
+    let grid = native.grid();
+    let (area, clip) = (grid.rect(rect), grid.clip(clip));
+    let seen = area.intersect(clip.rect).intersect(frame.bounds());
+    if seen.is_empty() {
+        return;
+    }
+    let mut quads = batch.iter().flat_map(|quads| quads.iter());
+    let waits = quads.any(|quad| !quad.rect.intersect(quad.clip).intersect(seen).is_empty());
+    if waits || native.waits(seen) {
+        finish::<HARDWARE>(frame, batch, native);
+    }
+    if frame.drawn.has(seen) {
+        frame.clear(area, grid.radii(radii), clip);
+    }
 }
 
 fn boxed<const HARDWARE: bool>(

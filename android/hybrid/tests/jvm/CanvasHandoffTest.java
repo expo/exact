@@ -821,7 +821,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
             if (!lifted) owner(ACTION_UP, 260);
             scrollFrame(false);
         }
-        expect(list.getScrollY() == -shift && scene.getPlacements$main().shownScrollY(scene, list) == 0,
+        expect(list.getScrollY() == -shift && scene.getPlacements$main().shown(scene, list, list.getScrollY()) == 0,
                 "wrong start after " + shift);
     }
 
@@ -1143,7 +1143,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1, null));
+        box.setMotion$main(VideoCanvasTestKt.playbackMotion(timing));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);

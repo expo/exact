@@ -79,8 +79,14 @@ pub(super) const LINKS: exact_core_plan::Links = {
         .with_wakelock(cfg!(any(exact_wakelock, test)))
         .with_orientationlock(cfg!(test));
     // Hostless tests take the sound operations without a player.
-    if cfg!(not(exact_core_product)) {
-        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    #[cfg(not(exact_core_product))]
+    {
+        use exact_core_plan::native_tables::NativeTables;
+        links.native = Some(if cfg!(all(exact_sounds, exact_page)) {
+            &NativeTables::UIKIT_SEQUENCE_OBSERVER
+        } else {
+            &NativeTables::UIKIT_OBSERVER
+        });
     }
     links
 };
@@ -120,7 +126,7 @@ type AdmissionResult = Result<Admission, String>;
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
 pub(super) struct WindowProduct {
     pub(super) app: std::sync::Arc<exact_core_engine::ExactApp>,
-    admission: std::sync::Mutex<Option<(Option<i32>, AdmissionResult)>>,
+    admission: std::sync::Mutex<Option<(Option<exact_core_plan::UIKitRowInsets>, AdmissionResult)>>,
 }
 
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
@@ -136,7 +142,7 @@ impl WindowProduct {
     // the product, presenter and style column. Only UIKit's inset can vary.
     fn admitted(
         &self,
-        inset: Option<i32>,
+        inset: Option<exact_core_plan::UIKitRowInsets>,
         inspect: impl FnOnce() -> AdmissionResult,
     ) -> AdmissionResult {
         let mut cached = self
@@ -198,17 +204,27 @@ fn product(
             || exact_core_plan::presentation::has_grouped_rows(plan.plan())
         {
             unsafe extern "C" {
-                fn exact_uikit_grouped_insets(row: *mut f32, floor: *mut f32) -> bool;
+                fn exact_uikit_grouped_insets(
+                    row: *mut f32,
+                    margin: *mut f32,
+                    floor: *mut f32,
+                ) -> bool;
             }
-            // The host resolves both immutable metrics before starting a layout worker.
-            let (mut inset, mut floor) = (0., 0.);
-            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut floor) } {
+            // The host resolves the immutable metrics before starting a layout worker.
+            let (mut inset, mut margin, mut floor) = (0., 0., 0.);
+            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut margin, &mut floor) } {
                 card_floor = Some(floor);
             }
-            links.uikit_row_inset = Some(
-                exact_core::layout_seam::point_units(inset)
-                    .map_err(|_| "invalid UIKit grouped row inset")?,
-            );
+            let units = |value| {
+                exact_core::layout_seam::point_units(value)
+                    .ok()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .ok_or("invalid UIKit grouped row inset")
+            };
+            links.uikit_row_inset = Some(exact_core_plan::UIKitRowInsets {
+                inner: units(inset)?,
+                outer: units(margin)?,
+            });
         }
         (links, card_floor)
     };
@@ -229,7 +245,24 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     let reads_version = exact_core_plan::host_facts::reads_bundle_version(plan.plan());
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    let files = can_share_files(
+        plan.plan(),
+        core_foundation::bundle::CFBundle::main_bundle()
+            .bundle_resources_url()
+            .and_then(|url| url.to_path())
+            .is_some_and(|dir| dir.join("ExactShareReads.json").is_file()),
+    );
     let mut engine = Interim::product_with(plan, id, host, links, admit)?;
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    if files {
+        engine.update_host_facts(|facts| {
+            facts
+                .window_page
+                .get_or_insert_with(Default::default)
+                .can_share_files = true;
+        });
+    }
     #[cfg(all(
         target_vendor = "apple",
         not(exact_core_no_std),
@@ -352,6 +385,27 @@ pub unsafe extern "C" fn exact_apple_check_update(
     len
 }
 
+/// # Safety
+/// Both the staged plan and the installed NUL-separated names must be readable.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_save_matches(
+    bytes: *const u8,
+    len: usize,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    let bytes = core::slice::from_raw_parts(bytes, len);
+    crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
+    let names = core::slice::from_raw_parts(binding, count);
+    crate::let_or_return!(Ok(names) = core::str::from_utf8(names) => false);
+    let mut names = names.split('\0');
+    crate::let_or_return!(Some(button) = names.next() => false);
+    crate::let_or_return!(Some(indicator) = names.next() => false);
+    exact_core_plan::workspace_save(input.plan(), button, indicator)
+        .is_some_and(|write| write.into_iter().eq(names))
+}
+
 /// Check the reader installed with this binary before accepting a staged plan.
 /// The workspace test ID and column IDs cannot contain NUL.
 ///
@@ -447,6 +501,19 @@ const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
     } else {
         exact_plan::table_id::ALL_MASK
     }
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn writing_mode_opens_in_the_development_archive() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl"
+"#,
+    )
+    .unwrap();
+    Admission::new(&plan, LINKS.in_column(Column::Ios)).unwrap();
 }
 
 #[cfg(all(test, not(exact_core_product)))]
@@ -565,6 +632,28 @@ pub fn prepare_buttons(engine: &mut Interim) {
         // Only the runtime's choice of text style crosses to the layout worker.
         engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
     }
+}
+
+#[cfg(all(
+    any(exact_share_files, test),
+    target_vendor = "apple",
+    not(exact_core_no_std)
+))]
+fn can_share_files(_plan: &exact_plan::Plan, installed: bool) -> bool {
+    // Quick Look needs the same read table, even when no action shares a file.
+    #[cfg(any(test, exact_core_dynamic))]
+    let installed = installed
+        && exact_core_plan::share_required(_plan)
+        && exact_plan_analysis::arguments::plan_shares_files(
+            _plan,
+            if cfg!(exact_host_appkit) {
+                "macos"
+            } else {
+                "ios"
+            },
+            true,
+        );
+    installed
 }
 
 fn prepare_apple(engine: &mut Interim) {

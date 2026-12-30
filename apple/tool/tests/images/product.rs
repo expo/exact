@@ -154,6 +154,85 @@ fn presented_image_scanlines(path: &std::path::Path) -> Result<usize> {
     })
 }
 
+#[test]
+#[ignore = "checks an extended photo in a rasterized list on a 3x simulator"]
+fn image_product_compares_extended_row_while_replacing_a_photo() -> Result<()> {
+    // Release devices enable row rasterization by default. Opt in for this simulator build alone.
+    if std::env::var("EXACT_APPLE_ROW_RASTER").as_deref() != Ok("1") {
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .env("EXACT_APPLE_ROW_RASTER", "1")
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg(std::thread::current().name().unwrap())
+            .stderr(std::process::Stdio::inherit())
+            .output()?;
+        let result = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && result.contains("test result: ok. 1 passed"),
+            "{result}"
+        );
+        return Ok(());
+    }
+    let server = network::Server::start();
+    let source = tempfile::tempdir()?;
+    let dir = source.path();
+    copy_fixture(dir, "app.json");
+    let app = include_str!("extended.contract").replace("http://127.0.0.1:1", &server.base);
+    fs::write(dir.join("app.contract"), app)?;
+    let product =
+        build::build_app_core_from(simulator(false), "extended-row", &dir.join("app.contract"))?;
+    let mut device = Simulator::named("extended-row")?;
+    device.install(&product)?;
+    fs::create_dir_all(root().join("target/skelios/evidence"))?;
+    let pid = device.start(&product, &[])?;
+    let wait = |request: &str, name: &str, color: [u8; 3], height: usize| -> Result<_> {
+        let until = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < until {
+            if !server.counts.lock().unwrap().contains_key(request) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            let screen = device.screenshot(name)?;
+            let lines = matching_scanlines(&screen, |line| {
+                line.filter(|p| color.iter().zip(*p).all(|(a, b)| a.abs_diff(*b) < 15))
+                    .count()
+                    >= 60
+            })?;
+            if lines == height * 3 {
+                return Ok(screen);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err(format!(
+            "missing {color:?} in {name}: {:?}",
+            server.counts.lock().unwrap()
+        )
+        .into())
+    };
+    let release = |path: &str| {
+        server
+            .counts
+            .lock()
+            .unwrap()
+            .insert(format!("{path}/release"), 1);
+    };
+    wait("/fast", "extended-first.png", [255, 0, 0], 100)?;
+    release("/held");
+    // The marker appears in the revision that asks for the second photo.
+    let path = "/redisplay/control/headers";
+    let pending = wait(path, "extended-pending.png", [255, 0, 255], 10)?;
+    let retained = presented_image_scanlines(&pending)?;
+    release(path);
+    let ready = wait(path, "extended-ready.png", [0, 120, 230], 100)?;
+    device.stop(pid)?;
+    device.delete()?;
+    let counts = server.counts.lock().unwrap();
+    eprintln!("pending red lines={retained}, requests={counts:?}");
+    assert_eq!(retained, 300);
+    assert_eq!(presented_image_scanlines(&ready)?, 0);
+    assert_eq!((counts["/fast"], counts[path]), (1, 1));
+    Ok(())
+}
+
 fn matching_scanlines(
     path: &std::path::Path,
     matches: impl Fn(std::slice::ChunksExact<'_, u8>) -> bool,
@@ -236,6 +315,60 @@ fn image_product_compares_bundled_svg_pixels() -> Result<()> {
     device.delete()?;
     assert_eq!(rows, 84, "presented rows with two paths and a gradient");
     Ok(())
+}
+
+/// The right half of every frame in `clip.mp4`.
+const FILM: [u8; 3] = [239, 149, 7];
+
+#[test]
+#[ignore = "plays a video behind a bundled and a remote poster in a release app"]
+fn image_product_shows_a_video_poster_until_the_film_plays() -> Result<()> {
+    let server = network::Server::start();
+    let source = tempfile::tempdir().unwrap();
+    let dir = source.path();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/cover.png"), network::png(40, 20)).unwrap();
+    fs::write(
+        dir.join("assets/clip.mp4"),
+        include_bytes!("../../../../host/macos/tests/mail/clip.mp4"),
+    )
+    .unwrap();
+    copy_fixture(dir, "app.json");
+    let app = include_str!("poster.contract").replace("http://127.0.0.1:1", &server.base);
+    fs::write(dir.join("app.contract"), app).unwrap();
+    let product =
+        build::build_app_core_from(simulator(false), "video-poster", &dir.join("app.contract"))?;
+    let mut device = Simulator::named(&format!("fu-ios-poster-rest-{}", std::process::id()))?;
+    device.install(&product)?;
+    fs::create_dir_all(root().join("target/skelios/evidence")).unwrap();
+    let pid = device.start(&product, &[])?;
+    let wait = |name: &str, covered: bool| -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(20);
+        let (mut rows, mut film) = (0, 0);
+        while Instant::now() < until {
+            let screen = device.screenshot(name)?;
+            rows = presented_image_scanlines(&screen)?;
+            film = matching_scanlines(&screen, |line| {
+                line.filter(|p| FILM.iter().zip(*p).all(|(a, b)| a.abs_diff(*b) < 24))
+                    .count()
+                    >= 200
+            })?;
+            // Two boxes of 100 points at 3x. The film's rows blend at the edges of a box.
+            if (rows, film) == (600, 0) && covered || rows == 0 && film > 560 && !covered {
+                return Ok(());
+            }
+        }
+        Err(format!("{name}: {rows} rows show a poster and {film} the film").into())
+    };
+    wait("video-poster.png", true)?;
+    server
+        .counts
+        .lock()
+        .unwrap()
+        .insert("/held/release".into(), 1);
+    wait("video-film.png", false)?;
+    device.stop(pid)?;
+    device.delete()
 }
 
 #[test]

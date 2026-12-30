@@ -1,26 +1,47 @@
-// Labels and editors draw each line on the box that CSS gives its fonts. Arial has a line gap.
-struct MacInlineRuns: Hashable {
-  struct Run: Hashable {
-    let text: String
-    let font: NSFont
+// The drawing fixture supplies each run's font and the scene rows read by MacInlineRuns.
+typealias MacAtoms = Void
+typealias MacJoinedText = String
+let macosHasLinks = false
+enum SceneFlag { static let pressable: UInt32 = 1 }
+enum Role { case text, link }
+struct RunRoom: Hashable {}
+struct MacHighlights: Hashable {
+  init() {}
+  init(_: SessionView, _: Snapshot, _: UInt32) {}
+  var isEmpty: Bool { true }
+  func collapse(_: String, to _: String) {}
+  func apply(_: NSMutableAttributedString, _: Bool) {}
+}
+struct MacRunPill: Hashable { static var none: Self { Self() } }
+enum MacPillRun { static let key = NSAttributedString.Key("pill") }
+func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
+func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
+func macMarkdownRuns(_: SessionView, _: Snapshot, _: UInt32, _: String, _: inout MacUpdateFonts)
+  -> [MacMarkdownSpan]
+{ [] }
+func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> ExactSceneTextStyle { row }
+struct MacUpdateFonts {
+  func textFont(
+    _: SessionView, _ scene: Snapshot, _ id: UInt32, _: ExactSceneTextStyle?,
+    _: ExactSceneTextStyle?
+  ) -> NSFont { scene.runs[Int(id) - 1].font }
+}
+extension Snapshot {
+  func children(_ id: UInt32) -> [UInt32] { id == 0 ? runs.indices.map { UInt32($0 + 1) } : [] }
+  func displayNone(_: UInt32) -> Bool { false }
+  func role(_: UInt32) -> Role { .text }
+  func parent(_: UInt32) -> Int64 { 0 }
+  func text(_ id: UInt32) -> String { runs[Int(id) - 1].text }
+  func row(_ id: UInt32, _: SceneTable) -> ExactSceneTextStyle? {
+    ExactSceneTextStyle(decoration: raw?.pointee.node == id ? 3 : 0)
   }
-  var runs: [Run] = []
-  var joined: String? { runs.isEmpty ? nil : runs.map(\.text).joined() }
-  var hasPills: Bool { false }
-  func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
-    -> NSAttributedString?
-  {
-    let text = NSMutableAttributedString()
-    for run in runs {
-      text.append(
-        NSAttributedString(
-          string: run.text,
-          attributes: [.font: run.font, .paragraphStyle: style, .foregroundColor: color]))
-    }
-    return text
-  }
+  func row(_: UInt32, _: SceneTable) -> ExactSceneTextColour? { nil }
+  func textInk(_: UInt32) -> (UInt32, UInt32)? { nil }
 }
 
+// Labels and editors draw each line on the box that CSS gives its fonts. Arial has a line gap.
 private func face(_ family: UInt32, _ size: CGFloat) -> NSFont {
   family == 8 ? NSFont(name: "ArialMT", size: size)! : .systemFont(ofSize: size)
 }
@@ -68,13 +89,16 @@ private func box(_ fonts: [NSFont]) -> (above: CGFloat, below: CGFloat) {
     }
     let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
     view.wantsLayer = true
+    let scene = Snapshot()
+    scene.runs = runs.map { ($0.text, face($0.family, $0.size)) }
+    var fonts = MacUpdateFonts()
     view.configure(
       text: runs[0].text, font: face(runs[0].family, runs[0].size), lightInk: 0, darkInk: 0,
       hasInk: false, alignment: .left, decoration: 0, spacing: 0, lineHeight: lineHeight,
       clamp: 0, ellipsis: false, whitespace: 3,
       runs: runs.count == 1
         ? MacInlineRuns()
-        : MacInlineRuns(runs: runs.map { .init(text: $0.text, font: face($0.family, $0.size)) }))
+        : MacInlineRuns(SessionView(), scene, 0, "", &fonts))
     let label = view.label!
     let origins = view.textLines(label, view.readerText(label)).1
     var (top, expected) = (CGFloat.zero, [CGFloat]())
@@ -142,7 +166,9 @@ class MacGrowingBase: NSTextView {
       area.frame = NSRect(x: 0, y: 0, width: 200, height: 3 * line + 2 * room)
       (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
       (area.isVerticallyResizable, area.drawsBackground) = (false, false)
-      // An emoji hangs below the baseline. The lines around it show that its own is no higher.
+      let middle = box([font, NSFont(name: "AppleColorEmoji", size: size)!])
+      let extra = kind == "growing" ? middle.above + middle.below - line : 0
+      area.frame.size.height += extra
       let text = kind == "reader" ? "H\nH\nH" : "H\n🧩H\nH"
       if kind == "reader" {
         let label = NSAttributedString(
@@ -160,9 +186,11 @@ class MacGrowingBase: NSTextView {
       let layout = area.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
       let edges = inkEdges(area)
-      let expected = (0..<3).map { CGFloat($0) * (line + room) + own.above }
+      var expected = (0..<3).map { CGFloat($0) * (line + room) + own.above }
+      expected[2] += extra
+      if extra > 0 { expected[1] = line + room + middle.above }
       precondition(
-        layout.usageBoundsForTextContainer.height == 3 * line + 2 * room
+        layout.usageBoundsForTextContainer.height == 3 * line + 2 * room + extra
           && edges.count == 3
           && (kind == "reader" ? [0, 1, 2] : [0, 2]).allSatisfy {
             abs(edges[$0] - expected[$0]) <= 0.5
@@ -177,10 +205,26 @@ class MacGrowingBase: NSTextView {
       precondition(
         selected.count == 3
           && zip(selected, 0...).allSatisfy {
-            $0.minY <= CGFloat($1) * (line + room) + own.above - font.capHeight
-              && $0.maxY >= CGFloat($1) * (line + room) + own.above
+            $0.minY <= expected[$1] - font.capHeight
+              && $0.maxY >= expected[$1]
           },
         "\(kind) editor of \(size) selects \(selected)")
+      if kind == "growing" && room == 0 {
+        area.frame.size.width = size * 2.2
+        area.string = "H🧩 HH HH"
+        area.applyGrowingEditor(ExactSceneTextStyle())
+        layout.ensureLayout(for: layout.documentRange)
+        let wrapped = inkEdges(area)
+        precondition(
+          wrapped.count == 3 && abs(wrapped[1] - line - own.above) <= 0.5
+            && abs(wrapped[2] - 2 * line - own.above) <= 0.5,
+          "wrapped editor of \(size) stands on \(wrapped), last expected \(2 * line + own.above)")
+        area.frame.size.width = 500
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == line + extra,
+          "widened editor of \(size) kept its wrapped height")
+      }
     }
   }
 }

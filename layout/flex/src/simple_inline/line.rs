@@ -2,9 +2,10 @@
 //! are measured only where the line needs them.
 use super::grower::holds_zero_basis;
 use super::images::settle_images;
+use super::patch::earlier_layout;
 use super::support::{
-    fill_deferred_minimums, height_sets_width, resolve_line_flex, reveal_held_bases,
-    ContainerMetrics, OptU, SimpleItem, SimpleLine,
+    child_layout_space, fill_deferred_minimums, height_sets_width, resolve_line_flex,
+    reveal_held_bases, ContainerMetrics, OptU, SimpleItem, SimpleLine,
 };
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -27,7 +28,8 @@ pub(super) fn auto_min_for_opt_base(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
-    if m.a == 1 || it.is_container() && height_sets_width(m, ctx, cold, it.node) {
+    debug_assert_eq!(m.a, 0, "a height is `content_height_before`");
+    if it.is_container() && height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
     if grows {
@@ -41,6 +43,28 @@ pub(super) fn auto_min_for_opt_base(
     // After an edit the general solver takes the row: what it records of such a container lets
     // later edits stop inside it.
     (it.is_leaf() || !cold.edits()).then_some(min)
+}
+
+/// The layout of a column's item at its content height, where `prev`, the column's own layout at
+/// its content height, or the cache holds one.
+#[inline(never)]
+pub(super) fn content_height_before(
+    it: &mut SimpleItem,
+    idx: usize,
+    prev: Option<FragmentId>,
+    m: &ContainerMetrics,
+    env: EnvRevision,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+) -> Option<FragmentId> {
+    // A grid that became this column asked the same. It shows an item's own height.
+    if !it.is_container() || it.size[1].is_some() {
+        return None;
+    }
+    let info = ctx.tree.node_info(it.node);
+    let mut space = child_layout_space(env, m, it, false, None);
+    space.percent_basis[1] = None;
+    earlier_layout(it, &info, idx, &space, prev, ctx, cold).ok()
 }
 
 /// The automatic minimum of an item where that is over `enough`, else a size from it to
@@ -126,7 +150,7 @@ fn flex_line(
     if free > 0 && line.grow_total > 0. {
         return grow_line(line, items, capacity, m.a);
     }
-    if free >= 0 || !line.any_shrink {
+    if free >= 0 || line.shrinking == 0 {
         // The minimums took the room of a line that grew without them.
         for it in items.iter_mut().filter(|_| line.unmeasured) {
             it.target = it.hypothetical;

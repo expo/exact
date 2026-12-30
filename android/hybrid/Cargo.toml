@@ -1,5 +1,8 @@
 [package]
 name = "exact-android"
+# Add new suites to tests/all.rs. Keep build_script, exit-77/JVM and self-re-executing suites separate,
+# and those that a scheduled command runs beside the library or another suite.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -27,7 +30,7 @@ material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "dep:exact-uniform-text"]
-ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
+ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 
 [dependencies]
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -35,6 +38,7 @@ exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
@@ -48,8 +52,20 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
 libc = { version = "0.2", default-features = false }
+
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../../app-library/session" }
+
+[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["http"] }
+
+[target.'cfg(exact_app_direct)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
+
+[target.'cfg(exact_app_http)'.dependencies]
+exact-service-http = { path = "../../services/http" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -57,7 +73,7 @@ exact-core-link = { path = "../../engine/core-link" }
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
 exact-vector = { path = "../../vector" }
 
-[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
+[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, exact_file_input, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
@@ -83,11 +99,17 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+exact-service-http = { path = "../../services/http", features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
 serde_json = "1"
+
+[target.'cfg(exact_query_files)'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+
+[target.'cfg(all(exact_app_secrets, exact_rust_sources))'.dependencies]
+exact-engine-carrier = { path = "../../engine/carrier" }
 
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
@@ -96,8 +118,12 @@ exact-grants = { path = "../../grants" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
+exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
 exact-grants = { path = "../../grants" }
+exact-app = { path = "../../app-library/sdk" }
+exact-library-abi = { path = "../../app-library/abi" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -106,6 +132,7 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-service-http = { path = "../../services/http" }
 serde_json = "1"
 tempfile = "3"
 
@@ -144,6 +171,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_clock)',
   'cfg(exact_collection)',
   'cfg(exact_root_settings)',
+  'cfg(exact_restoration_state)',
   'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
@@ -168,9 +196,12 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_file_input)',
   'cfg(exact_show_picker)',
   'cfg(exact_motion_transaction)',
+  'cfg(exact_motion_results)',
+  'cfg(exact_motion_tracks)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
   'cfg(exact_video_part)',
+  'cfg(exact_video_start)',
   'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
   'cfg(exact_dialog_backdrop)',
@@ -191,6 +222,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_option_groups)',
   'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_focus_groups)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
@@ -203,6 +235,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_pull_refresh)',
   'cfg(exact_scroll_zoom)',
   'cfg(exact_image_fade)',
+  'cfg(exact_source_pictures)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
   'cfg(exact_selection_events)',
@@ -214,6 +247,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_vector_loops)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
+  'cfg(exact_box_transforms)',
+  'cfg(exact_list_transitions)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
   'cfg(exact_background_layers)',
@@ -229,7 +264,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_canvas)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
-  'cfg(exact_reveal_results)',
+  'cfg(exact_forget)', 'cfg(exact_reveal_results)',
   'cfg(exact_scroll_metrics)', 'cfg(exact_point_reads)',
   'cfg(exact_page_scroll)',
   'cfg(exact_android_placement)',
@@ -243,9 +278,13 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_swipe_rows)',
   'cfg(exact_swipe_toggles)',
   'cfg(exact_back_fence)',
+  'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
+  'cfg(exact_app_library)',
+  'cfg(exact_app_direct)',
+  'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
@@ -254,6 +293,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_socket_streams)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
+  'cfg(exact_query_files)',
   'cfg(exact_field_length)',
   'cfg(exact_field_decorations)',
   'cfg(exact_markdown_field)',
@@ -274,3 +314,99 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "collection"
+path = "tests/collection.rs"
+
+[[test]]
+name = "dashes"
+path = "tests/dashes.rs"
+
+[[test]]
+name = "defect_assistive_tree"
+path = "tests/defect_assistive_tree.rs"
+
+[[test]]
+name = "defect_control_writer_parity"
+path = "tests/defect_control_writer_parity.rs"
+
+[[test]]
+name = "defect_dropped_back_or_dismissal_focus"
+path = "tests/defect_dropped_back_or_dismissal_focus.rs"
+
+[[test]]
+name = "defect_ime_composition"
+path = "tests/defect_ime_composition.rs"
+
+[[test]]
+name = "defect_inactive_route_paint_through"
+path = "tests/defect_inactive_route_paint_through.rs"
+
+[[test]]
+name = "defect_quiet_scroll_wake"
+path = "tests/defect_quiet_scroll_wake.rs"
+
+[[test]]
+name = "defect_rtl_bidi_composition"
+path = "tests/defect_rtl_bidi_composition.rs"
+
+[[test]]
+name = "defect_spurious_history_entries"
+path = "tests/defect_spurious_history_entries.rs"
+
+[[test]]
+name = "dialogs"
+path = "tests/dialogs.rs"
+
+[[test]]
+name = "dynamic_colours"
+path = "tests/dynamic_colours.rs"
+
+[[test]]
+name = "flight_1247"
+path = "tests/flight_1247.rs"
+
+[[test]]
+name = "jvm_regressions"
+path = "tests/jvm_regressions.rs"
+
+[[test]]
+name = "list_reveals"
+path = "tests/list_reveals.rs"
+
+[[test]]
+name = "material"
+path = "tests/material.rs"
+
+[[test]]
+name = "native_views"
+path = "tests/native_views.rs"
+
+[[test]]
+name = "orientation_requests"
+path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "predictive_back"
+path = "tests/predictive_back/main.rs"
+
+[[test]]
+name = "session"
+path = "tests/session.rs"
+
+[[test]]
+name = "uniform"
+path = "tests/uniform.rs"
+
+[[test]]
+name = "updates"
+path = "tests/updates.rs"
+
+[[test]]
+name = "vectors"
+path = "tests/vectors.rs"

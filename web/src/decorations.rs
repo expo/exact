@@ -1,4 +1,4 @@
-//! Paint the ranges that an app computes for the text of a field (LLP 1114.007).
+//! Paint the ranges that an app computes for the text of a field or label (LLP 1114.007).
 //!
 //! CSS declares each paint as a custom highlight, and the page's script moves the ranges.
 
@@ -6,7 +6,7 @@ use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::{props, styles};
 use crate::routes::select_template;
-use exact_kernel_style::{style, PropId, StyleId, StyleTable, TextDecorationLine};
+use exact_kernel_style::{style, NodeType, PropId, StyleId, StyleTable, TextDecorationLine};
 use exact_plan_kernel_helpers::bridge;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -38,8 +38,9 @@ pub(crate) fn paints(
     table: &str,
 ) -> Result<String, String> {
     let node = plan.node(exact_plan::NodesId(site as u32));
-    if !props::has_prop(plan, site, PropId::Value)
-        || !crate::events::handles(plan, &node, exact_plan::EventKind::Input)
+    if node.node_type != NodeType::Text as u8
+        && (!props::has_prop(plan, site, PropId::Value)
+            || !crate::events::handles(plan, &node, exact_plan::EventKind::Input))
     {
         return Err("Use `decorations` on a field with `value` and an `input` handler.".into());
     }
@@ -55,7 +56,7 @@ pub(crate) fn paints(
     for name in table.names() {
         let style = table.get(name).expect("a listed name");
         if style.text_shadow.shadow().is_some() {
-            return Err(format!("A field cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
+            return Err(format!("A browser cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
         }
         let mut colour = |id| {
             census.sides |= styles::sides(style.get(id));
@@ -119,6 +120,11 @@ pub(crate) fn emit(plan: &Plan, js: &mut String) {
             "fonts",
             plan.facts.replies.fonts,
         );
-        js.push_str(&script.replace("/*layers*/", include_str!("decoration_layers.js")));
+        let labels = plan.view_nodes().any(|(site, node)| {
+            node.node_type == NodeType::Text as u8
+                && props::has_prop(plan, site, PropId::Decorations)
+        });
+        let script = script.replace("/*layers*/", include_str!("decoration_layers.js"));
+        js.push_str(&select_template(&script, "labels", labels));
     }
 }

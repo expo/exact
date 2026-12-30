@@ -39,10 +39,11 @@ impl Session {
                 Some((source, name)) if has => (source, name),
                 _ => (source.as_str(), ""),
             };
-            let partition = has.then(|| exact_core_link::reader::kept(name).unwrap_or("?"));
+            let partition = has.then(|| exact_core_plan::frame_partition(name).unwrap_or("?"));
             let origins = text(PropId::MessageOrigins);
             let scripts = partition.is_some() || text(PropId::Sandbox) == Some("allow-scripts");
-            let tab = partition.is_some() || origins.is_some();
+            let veto = exact_core_plan::frame_veto(plan, node) == Some(true);
+            let extended = partition.is_some() || origins.is_some() || veto;
             buf.extend_from_slice(b"EXWF");
             push_u32(buf, id);
             let fits = exact_core_plan::presentation::fits_document(plan, &node);
@@ -53,13 +54,13 @@ impl Session {
                     flags |= 2 << row;
                 }
             }
-            buf.push(flags | if tab { 64 } else { 0 });
+            buf.push(flags | if extended { 64 } else { 0 });
             push_str(buf, source);
-            if tab {
+            if extended {
                 push_str(buf, partition.unwrap_or_default());
                 push_str(buf, origins.unwrap_or_default());
                 let opens = exact_core_plan::handles(plan, &node, exact_plan::EventKind::Newwindow);
-                buf.push(u8::from(opens));
+                buf.push(u8::from(opens) | u8::from(veto) << 1);
             }
         }
         self.host_commands.retain(|command| {

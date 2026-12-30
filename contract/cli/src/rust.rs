@@ -4,91 +4,13 @@
 //! not a comment's. Two same-typed fields swapped in a hand-written
 //! `Value::record` pass the runner's shape check; a named field cannot swap.
 
+pub(crate) use exact_library_build::rust_naming::{
+    binding_name, check_fields, field_name, reach, rust_type, type_name,
+};
 use exact_plan::{Plan, TypeKind, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
-
-const KEYWORDS: &[&str] = &[
-    "as", "async", "await", "box", "break", "const", "continue", "dyn", "else", "enum", "extern",
-    "false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
-    "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type", "unsafe", "use",
-    "where", "while", "yield", "abstract", "become", "do", "final", "macro", "override", "priv",
-    "typeof", "unsized", "virtual", "union",
-];
-
-/// `camelCase` or `kebab-case` as a snake_case field name, escaped where it
-/// is a Rust keyword.
-pub(crate) fn field_name(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i != 0 && !out.ends_with('_') {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    match out.as_str() {
-        "self" | "super" | "crate" | "Self" => format!("{out}_"),
-        k if KEYWORDS.contains(&k) => format!("r#{out}"),
-        _ if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) || out == "_" => {
-            format!("_{out}_")
-        }
-        _ => out,
-    }
-}
-
-pub(crate) fn type_name(name: &str) -> String {
-    // The loader scopes shapes with `__<file>`; module calls use the same
-    // separator for their options and platform records.
-    if name.contains("__") {
-        let name: String = name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|part| !part.is_empty())
-            .map(|part| part[..1].to_ascii_uppercase() + &part[1..])
-            .collect();
-        return type_name(&name);
-    }
-    let mut out: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) || out == "_" {
-        out = format!("_{out}_");
-    }
-    match out.as_str() {
-        "self" | "Self" | "super" | "crate" => format!("{out}_"),
-        k if KEYWORDS.contains(&k) => format!("r#{out}"),
-        _ => out,
-    }
-}
-
-pub(crate) fn check_fields<'a>(
-    shape: &str,
-    names: impl Iterator<Item = &'a str>,
-) -> Result<(), String> {
-    let mut mapped = BTreeMap::new();
-    for name in names {
-        let rust = field_name(name);
-        if let Some(previous) = mapped.insert(rust.clone(), name) {
-            return Err(format!(
-                "shape `{shape}`: fields `{previous}` and `{name}` both become Rust `{rust}`"
-            ));
-        }
-    }
-    Ok(())
-}
 
 /// Compile the data seam's plan and its generated call-record names. The names
 /// stay beside the plan: its module signatures do not distinguish authored
@@ -211,10 +133,7 @@ pub fn rust_with_options(
     let mut named = BTreeMap::new();
     for (i, row) in plan.types.iter().enumerate() {
         let name = plan.str(row.name);
-        if row.kind == TypeKind::Record
-            && crate::typescript::binding_name(name)
-            && !call_records.contains(name)
-        {
+        if row.kind == TypeKind::Record && binding_name(name) && !call_records.contains(name) {
             reach(plan, TypesId(i as u32), &mut named)?;
         }
     }
@@ -544,62 +463,116 @@ fn emit_sources_trait(
     Ok(())
 }
 
-/// Every record `ty` holds, by its Rust name.
-pub(crate) fn reach(
-    plan: &Plan,
-    ty: TypesId,
-    out: &mut BTreeMap<String, TypesId>,
-) -> Result<(), String> {
-    let row = plan.types.get(ty.0 as usize).ok_or("a type out of range")?;
-    match row.kind {
-        TypeKind::Option | TypeKind::List => {
-            reach(plan, row.elem.ok_or("a type with no element")?, out)
-        }
-        TypeKind::Record => {
-            let name = plan.str(row.name);
-            let rust = type_name(name);
-            if let Some(previous) = out.get(&rust) {
-                let previous = plan.str(plan.types[previous.0 as usize].name);
-                return if previous == name {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "shapes `{previous}` and `{name}` both become Rust `{rust}`"
-                    ))
-                };
-            }
-            out.insert(rust, ty);
-            for f in row.fields.iter().map(|id| &plan.fields[id.0 as usize]) {
-                reach(plan, f.ty, out)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-fn rust_type(plan: &Plan, i: TypesId) -> Result<String, String> {
-    let row = plan
-        .types
-        .get(i.0 as usize)
-        .ok_or_else(|| format!("type {} out of range", i.0))?;
-    let elem = || {
-        row.elem
-            .ok_or_else(|| format!("type {} has no element", i.0))
+/// Compiles the whole Contract and optional host-selected plan needed to generate `exact_types`
+/// for `app.rs` (`LLP 1279.000` D2). When `host_plan` is supplied and the Contract has no
+/// platform-conditioned arms pruned for `target`, reuses `host_plan` directly without recompiling.
+pub fn app_code_plans(
+    app: &Path,
+    host_plan: Option<&Plan>,
+    target: Option<&str>,
+) -> Result<exact_library_build::ContractPlans, String> {
+    let path = app.join("app.contract");
+    let format_errs = |errs: Vec<crate::CompileError>| {
+        errs.into_iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    Ok(match row.kind {
-        TypeKind::Number => "::core::primitive::f64".into(),
-        TypeKind::Bool => "::core::primitive::bool".into(),
-        TypeKind::String => "::std::string::String".into(),
-        TypeKind::Unit => "()".into(),
-        TypeKind::Option => format!("::core::option::Option<{}>", rust_type(plan, elem()?)?),
-        TypeKind::List => format!("::std::vec::Vec<{}>", rust_type(plan, elem()?)?),
-        TypeKind::Record => {
-            let name = plan.str(row.name);
-            if name.is_empty() {
-                return Err(format!("type {} is a record with no shape name", i.0));
+    let src = crate::read_source(&path).map_err(|e| e.to_string())?;
+    let app_root = crate::app_root(&path).map_err(format_errs)?;
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.page_target = target.map(str::to_owned);
+    let (file, mut sources) =
+        crate::sources::load_in(&mut cx, &path, &src, &app_root).map_err(format_errs)?;
+    let contract_files = sources.paths().to_vec();
+    let call_records = file
+        .modules
+        .iter()
+        .flat_map(crate::modules::records)
+        .map(|shape| shape.name)
+        .collect();
+    let string_enums = file
+        .names
+        .vnext()
+        .map(|v| {
+            v.enum_vocabs
+                .iter()
+                .map(|(name, vocab)| exact_library_build::StringEnumDecl {
+                    name: name.clone(),
+                    values: vocab.values.clone(),
+                    default: vocab.default.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tagged_enums = file
+        .enums
+        .iter()
+        .map(|decl| exact_library_build::TaggedEnumDecl {
+            name: decl.name.clone(),
+            variants: decl
+                .variants
+                .iter()
+                .map(|v| exact_library_build::TaggedVariantDecl {
+                    name: v.name.clone(),
+                    fields: v.fields.iter().map(|f| f.name.clone()).collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    let has_selection = sources.selected.is_some();
+    let (whole, host) = if !has_selection {
+        let whole = match host_plan {
+            Some(plan) => plan.clone(),
+            None => {
+                sources.allow_web_options = true;
+                crate::compile_loaded(
+                    &path,
+                    &app_root,
+                    file,
+                    sources,
+                    contract_lower::CaptureSites::None,
+                    false,
+                    contract_lower::Profile::Web,
+                    None,
+                )
+                .map_err(format_errs)?
+                .0
             }
-            type_name(name)
-        }
+        };
+        (whole, None)
+    } else {
+        let mut whole_sources = sources.clone();
+        whole_sources.selected = None;
+        whole_sources.allow_web_options = true;
+        let whole = crate::compile_loaded(
+            &path,
+            &app_root,
+            file.clone(),
+            whole_sources,
+            contract_lower::CaptureSites::None,
+            false,
+            contract_lower::Profile::Web,
+            None,
+        )
+        .map_err(format_errs)?
+        .0;
+        let host = match host_plan {
+            Some(plan) => plan.clone(),
+            None => {
+                sources.allow_web_options = target == Some("web");
+                crate::lowered::compile_loaded_for_target(&path, &app_root, file, sources, target)
+                    .map_err(format_errs)?
+            }
+        };
+        (whole, Some(host))
+    };
+    Ok(exact_library_build::ContractPlans {
+        whole,
+        host,
+        string_enums,
+        tagged_enums,
+        call_records,
+        contract_files,
     })
 }

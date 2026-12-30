@@ -63,7 +63,7 @@ fn seeded_a_mobile_check_locates_a_text_save() {
 }
 
 #[test]
-fn macos_apple_sign_in_plans_require_an_external_profile() {
+fn macos_apple_sign_in_plans_require_a_profile() {
     let files: Files = &[
         ("app.json", br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}"#),
         ("modules/probe/module.contract", b"module:\n  requires signin.apple\n  async read() -> string\n"),
@@ -107,6 +107,22 @@ component App:
             );
         }
     }
+    let (store, _) = run(
+        "exact build macos --release --plan --profile app-store",
+        files,
+    );
+    assert_eq!(store.result["state"], "blocked");
+    let blockers = store.result["blockers"].to_string();
+    assert!(
+        blockers.contains("--installer-identity") && !blockers.contains("--unsigned"),
+        "{blockers}"
+    );
+    let (plan, _) = run("exact build macos --release --plan --sign-identity Example --provisioning-profile Probe.provisionprofile", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    assert!(plan.result["entitlements"]
+        .as_str()
+        .unwrap()
+        .contains("com.apple.developer.applesignin"));
     for flags in [
         "--unsigned",
         "--release --unsigned",
@@ -311,7 +327,7 @@ fn readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
-fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+fn ios_and_macos_keep_a_document_clear_of_a_bar_over_it() {
     let source = r#"component App:
   state bar = 80
   action collapse:
@@ -325,7 +341,7 @@ fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
     let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
     for (host, source, exit) in [
         ("macos --strict", source, 0),
-        ("ios", source, 1),
+        ("ios", source, 0),
         ("android", source, 1),
         ("linux", source, 1),
         ("windows", source, 1),
@@ -435,7 +451,7 @@ fn check_says_what_each_host_leaves_out_of_a_backdrop() {
     ];
     for (host, line) in [
         ("linux", Some(6)),
-        ("windows", Some(6)),
+        ("windows", None),
         ("ios", Some(5)),
         ("macos", Some(5)),
         ("android", None),
@@ -521,33 +537,19 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
         .replace("state open = true", "state last: FocusEvent? = none")
         .replace("!e.within", "last != some(e)")
         .replace("open = false", "last = some(e)");
-    for host in ["web", "android", "linux"] {
+    for host in ["web", "ios", "macos", "android", "linux"] {
         for source in [source, &compare] {
             let out = check_focus(host, source);
             assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
         }
     }
-    for host in ["ios", "macos", "windows"] {
-        let out = check_focus(host, source);
-        let error = finding(&out, "[focus-within-target]").unwrap();
-        let range = error.range.as_ref().unwrap();
-        assert_eq!(&source[range.start..range.end], "within");
-        assert!(error.message.contains("Target web, Android or Linux"));
-        if host != "windows" {
-            let out = check_focus(host, &compare);
-            assert!(finding(&out, "[focus-within-target]").is_some());
-            let presence = check_focus(host, &compare.replace("last != some(e)", "last == none"));
-            assert_eq!(
-                presence.verdict,
-                Verdict::Pass,
-                "{host} {:?}",
-                presence.findings
-            );
-            let ids = source.replace("!e.within", "e.relatedTarget == none");
-            let out = check_focus(host, &ids);
-            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-        }
-    }
+    let out = check_focus("windows", source);
+    let error = finding(&out, "[focus-within-target]").unwrap();
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(&source[range.start..range.end], "within");
+    assert!(error
+        .message
+        .contains("target web, iOS, macOS, Android or Linux"));
 }
 
 #[test]
@@ -572,6 +574,25 @@ fn a_character_range_requires_a_host_that_measures_text() {
         let out = check_focus(host, &plain);
         assert!(finding(&out, "[character-range-target]").is_none());
     }
+}
+
+#[test]
+fn android_refuses_optional_pointer_fields_on_hover() {
+    let source = r#"component App:
+  state seen = ""
+  action over(inside: bool, e: PointerEvent):
+    seen = e.target
+  action down(e: PointerEvent):
+    seen = e.pointerType
+  view:
+    box width=40 height=40 hover=over pointerdown=down
+"#;
+    let out = check_focus("android", source);
+    let error = finding(&out, "[event-field-target]").unwrap();
+    assert_eq!(
+        error.message,
+        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS or Linux."#
+    );
 }
 
 #[test]
@@ -674,32 +695,24 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
 }
 
 #[test]
-fn an_image_load_event_requires_a_host_that_tells_the_size() {
-    let source = r#"component App
-  state width = 0
-  action loaded(e: ImageLoadEvent)
-    width = e.naturalWidth
-  view
-    column
-      image "https://example.com/dot.png" alt="Dot" load=loaded
-      text `${width}`
+fn an_image_load_action_can_read_the_size_on_every_host() {
+    let source = r#"component App:
+  state size = ""
+  action loaded(e: ImageLoadEvent):
+    size = `${e.naturalWidth} × ${e.naturalHeight}`
+  view:
+    column:
+      image "https://example.com/dot.png" alt="Dot" width=100 height=100 load=loaded
+      text size
 "#;
-    for host in ["web", "android", "linux"] {
-        let out = check_focus(host, source);
-        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-    }
     let plain = source
         .replace("(e: ImageLoadEvent)", "")
-        .replace("e.naturalWidth", "1");
-    for host in ["macos", "ios", "windows"] {
-        let out = check_focus(host, source);
-        let error = finding(&out, "[image-load-target]").unwrap();
-        assert!(error.range.is_some(), "{host} {error:?}");
-        assert!(error
-            .message
-            .contains("Omit the `ImageLoadEvent` parameter"));
-        let out = check_focus(host, &plain);
-        assert!(finding(&out, "[image-load-target]").is_none());
+        .replace("`${e.naturalWidth} × ${e.naturalHeight}`", r#""loaded""#);
+    for host in ["web", "android", "linux", "macos", "ios", "windows"] {
+        for app in [source, &plain] {
+            let out = check_focus(host, app);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        }
     }
     let page = source.replace(
         "image \"https://example.com/dot.png\" alt=",
@@ -940,6 +953,7 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         input type="file" role="marquee" aria-label="Conditional upload"
       input type="date" min="2026-12-07" step="7" aria-label="Week starting"
       input type="time" min="08:00" step="900" aria-label="Reminder"
+      input type="date" step="1.5" aria-label="Invalid interval"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);
@@ -949,7 +963,7 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         ("host.macos.unpresented-control.radio", &[11][..]),
         ("host.macos.time-precision", &[12][..]),
         ("host.macos.time-step", &[12][..]),
-        ("host.macos.date-step", &[15][..]),
+        ("host.macos.date-step", &[17][..]),
     ];
     assert_eq!(check.exit_code, 1, "{check:?}");
     for (key, lines) in keys {
@@ -982,7 +996,7 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         .replace("marquee", "group")
         .replace("type=\"radio\"", "type=\"date\"")
         .replace(" min=\"2027\" step=\"90\"", "")
-        .replace(" step=\"7\"", "");
+        .replace(" step=\"1.5\"", "");
     for ty in ["text", "email", "password", "color"] {
         let app = shown.replace("type=\"month\"", &format!("type=\"{ty}\""));
         let (out, _) = run(
@@ -1226,6 +1240,27 @@ fn macos_helper_plans_require_a_signed_direct_release() {
             );
             assert_eq!(check.result["errors"], 1);
         }
+    }
+}
+
+#[test]
+fn selectable_box_needs_a_passive_owner() {
+    let source = r#"component App:
+  view:
+    column padding=24 gap=12 user-select="text":
+      text "The first paragraph."
+      text "The second paragraph."
+"#;
+    let focusable = source.replace("column", "column tabindex=0");
+    for command in ["exact check macos", "exact check ios"] {
+        let check = |app: &str| run(command, &[("app.contract", app.as_bytes())]).0;
+        let refused = check(&focusable);
+        let error = finding(&refused, "value.style.user_select").unwrap();
+        assert_eq!(error.range.as_ref().unwrap().line, 3);
+        let remedy = error.expected.as_deref().unwrap();
+        assert!(remedy.contains("focus") && remedy.contains("handlers") && remedy.contains("href"));
+        let repaired = check(source);
+        assert_eq!(repaired.verdict, Verdict::Pass, "{:?}", repaired.findings);
     }
 }
 

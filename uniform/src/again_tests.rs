@@ -10,18 +10,18 @@ const WHITE: [u8; 4] = [255; 4];
 /// A colour that what is behind shows through.
 const GLASS: [u8; 4] = [255, 255, 255, 200];
 
-fn quad(group: u32, edges: [f32; 4], colour: [u8; 4]) -> Item {
+fn quad(group: u32, edges: [f32; 4], colour: [u8; 4]) -> Quad {
     let corners = Corners::default();
-    Item::Quad(Quad {
+    Quad {
         outer: Shape { edges, corners },
         hole: Shape::default(),
         group,
         colour,
-    })
+    }
 }
 
 /// A ground, a list of rows in a scroller that is `clip`, and what is over them.
-fn list(clip: [f32; 4], corners: Corners, over: &[Item]) -> Page {
+fn list(clip: [f32; 4], corners: Corners, over: &[Quad]) -> Page {
     let group = |node, clip, corners, scrolls| Group {
         node,
         within: 0,
@@ -34,18 +34,17 @@ fn list(clip: [f32; 4], corners: Corners, over: &[Item]) -> Page {
         let top = f32::from(row) * 10.;
         quad(1, [0., top, 100., top + 8.], [row, 0, 0, 255])
     });
-    let mut items = vec![quad(0, screen, WHITE)];
-    items.extend(rows);
-    items.extend_from_slice(over);
+    let mut quads = vec![quad(0, screen, WHITE)];
+    quads.extend(rows);
+    quads.extend_from_slice(over);
     Page {
-        items,
+        items: (0..quads.len() as u32).map(Item::Quad).collect(),
+        quads,
         groups: vec![
             group(0, screen, Corners::default(), false),
             group(SCROLLER, clip, corners, true),
         ],
-        fades: vec![],
-        apart: vec![],
-        lacks: vec![],
+        ..Page::default()
     }
 }
 
@@ -109,7 +108,9 @@ fn only_what_a_clip_shows_in_both_frames_is_copied() {
 fn what_a_scroller_shows_through_must_be_one_colour() {
     let line = quad(0, [0., 100., 100., 101.], WHITE);
     let mut page = list(FULL, Corners::default(), &[]);
-    page.items.insert(1, line);
+    let index = page.quads.len() as u32;
+    page.quads.push(line);
+    page.items.insert(1, Item::Quad(index));
     assert_eq!(copied(&page, 0, 10), Some(([0, -10], [0, 0, 100, 90])));
 }
 
@@ -133,10 +134,11 @@ fn a_picture_that_arrives_is_drawn() {
     let image = pictures::image((0., 100., 100., 40.), 1);
     let vectors = Vectors::default();
     let image = lower(&[image], &[], &pictures, &vectors, Scheme::Light, 1.).unwrap();
-    let [Item::Image(image)] = image.items[..] else {
+    let [Item::Image(index)] = image.items[..] else {
         panic!("not one picture: {:?}", image.items)
     };
-    page.items.push(Item::Image(Image { group: 1, ..image }));
+    let image = image.images[index as usize];
+    page.push_image(Image { group: 1, ..image });
     let mut page = tiles(&page);
     let was = &stand(&page, 0);
     page.renderer.give(image.key, image.key.resample(&photo));

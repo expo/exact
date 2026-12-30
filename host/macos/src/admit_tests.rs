@@ -1,7 +1,7 @@
 use crate::admit::*;
 
 #[test]
-fn appkit_admits_escape_and_refuses_magic_tap() {
+fn appkit_admits_escape_and_refuses_ios_actions() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"component App:
   state on = true
@@ -12,11 +12,13 @@ fn appkit_admits_escape_and_refuses_magic_tap() {
 "#;
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
     check(source).unwrap();
-    let errors = check(&source.replace("escape", "magic-tap")).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("Magic Tap")
-        && e.guidance
-            .as_ref()
-            .is_some_and(|s| s.contains("-exact-accessibility-action"))));
+    for (action, name) in [("magic-tap", "Magic Tap"), ("page-next", "page")] {
+        let errors = check(&source.replace("escape", action)).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains(name)
+                && e.guidance.as_ref().is_some_and(|s| s.contains(action))));
+    }
 }
 
 #[test]
@@ -67,6 +69,26 @@ fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
             .find(|e| e.key.as_deref() == Some("host.macos.dblclick-target"))
             .unwrap_or_else(|| panic!("{element}: {errors:?}"));
         assert!(!error.sites.is_empty() && error.guidance.is_some());
+    }
+}
+
+#[test]
+fn macos_refuses_an_image_role_where_the_native_view_keeps_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    for element in ["scroll height=40", r#"text "★""#] {
+        let source =
+            format!("component App:\n  view:\n    {element} role=\"img\" aria-label=\"Rating\"\n");
+        let errors =
+            admit_plan(&contract::compile(&source).unwrap(), dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| {
+                r.key.as_deref() == Some("host.macos.unpresented-role.image")
+                    && r.guidance
+                        .as_deref()
+                        .is_some_and(|hint| hint.contains("box"))
+            }),
+            "{element}: {errors:?}"
+        );
     }
 }
 
@@ -199,6 +221,30 @@ fn macos_reports_the_end_of_a_reveal_only_in_a_standalone_app() {
     assert!(refused(&then, true));
     assert!(!refused(&then, false));
     assert!(!refused(&source(""), true));
+}
+
+#[test]
+fn a_strip_needs_the_appkit_placement_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state w = 100
+  view:
+    list virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w:
+      for i in range(1000) key=i:
+        text `${i}` width=w
+"#,
+    )
+    .unwrap();
+    let shared = admit_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(
+        shared
+            .iter()
+            .any(|r| r.key.as_deref() == Some("list.window-axis")
+                && r.message.contains("estimated-item-width")),
+        "{shared:?}"
+    );
+    admit_plan(&plan, dir.path(), false).unwrap();
 }
 
 /// A standalone AppKit product links the placement consumer and admits a list that opens at
@@ -439,22 +485,39 @@ fn spotlight_needs_a_standalone_mac_app() {
 }
 
 #[test]
-fn development_refuses_view_timelines() {
-    let plan = contract::compile(
-        r#"keyframes fade:
+fn development_accepts_view_timelines_and_guides_anonymous_scroll() {
+    let source = r#"keyframes fade:
   from opacity=0
   to opacity=1
 component App:
   view:
-    text "Good" animation="fade 1s linear both" animation-timeline="view()"
-"#,
-    )
-    .unwrap();
+    scroll height=100:
+      text "Good" animation="fade 1s linear both" animation-timeline="view()"
+"#;
+    development(&contract::compile(source).unwrap()).unwrap();
+    let plan = contract::compile(&source.replace("view()", "scroll()")).unwrap();
     let errors = development(&plan).unwrap_err();
     assert!(errors.iter().any(|r| {
         r.key.as_deref() == Some("value.style.animation_timeline")
             && r.guidance
                 .as_deref()
-                .is_some_and(|s| s.contains("-exact-drag-timeline"))
+                .is_some_and(|s| s.contains("scroll-timeline"))
     }));
+}
+
+#[test]
+fn companion_url_results_need_a_standalone_mac_app() {
+    let app =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/companion");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    admit_plan(&plan, &app, false).unwrap();
+    let errors = admit_plan(&plan, &app, true).unwrap_err();
+    for key in ["command.canOpenURL", "command.openURL.reply"] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.message.contains("web link")),
+            "{errors:?}"
+        );
+    }
 }

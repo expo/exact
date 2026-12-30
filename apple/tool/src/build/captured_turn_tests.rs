@@ -83,6 +83,8 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             "resize_placed_chain",
             "resize_native",
             "keyboard_settled",
+            "display_corner",
+            "window_corners",
         ] {
             assert!(header.contains(&format!(" {prefix}{entry}(")), "{entry}");
             assert!(

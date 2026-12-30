@@ -309,7 +309,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         // Number a staged copy on fallback walks: a refused publication leaves host numbers intact.
-        let (projection, numbers) = match (change, &self.view.last, stacking) {
+        let mut restack = None;
+        let (mut projection, numbers) = match (change, &self.view.last, stacking) {
             (Some(change), Some(last), mut fresh_stacking) if structural => {
                 let pushed = &entries.pushed;
                 let plan = &sites.plan;
@@ -326,7 +327,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
                                     || built.stage_nav(last, pushed, scene))
-                                && (!sites.dialogs || built.stage_menus(last, scene))
+                                && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
                             let pairs = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
@@ -345,7 +346,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             let published = self.view.scene.publish_projected_delta(
                                 self.view.last.as_mut().expect("the last projection"),
                                 built,
-                                |change| change.native_change(),
+                                |change| change.build_delta_parts(),
                                 |held, rev| {
                                     #[cfg(not(target_os = "android"))]
                                     if let Some((collect, lists)) = pairs {
@@ -367,7 +368,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     let _ = (held, rev);
                                 },
                                 |last_mut, mut built, rows, _| {
-                                    built.retain_native_rows(rows);
+                                    built.retain_rows(rows);
                                     let mut numbers = numbers_cell.borrow_mut();
                                     built.install::<SELECT>(
                                         core,
@@ -395,8 +396,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         if let Some(fresh) = fresh_stacking {
                             sites.update_stacking_inputs(&mut next, &removed_slots, fresh);
                         } else {
-                            let removed = stand.then_some(&*removed_slots);
-                            sites.restack(core, &numbers, &mut next, removed)?;
+                            restack = Some(stand.then_some(removed_slots));
                         }
                         (next, numbers)
                     }
@@ -414,14 +414,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if let Some(changed) = kept {
                     sites.update_stacking_inputs(&mut next, &[], changed);
                 } else {
-                    sites.restack(core, &numbers, &mut next, None)?;
+                    restack = Some(None);
                 }
                 (next, numbers)
             }
             _ => self.view.project::<EDITS>(core)?,
         };
-        #[cfg(any(exact_host_appkit, exact_invokers))]
-        let mut projection = projection;
+        let coverage = (SELECT & exact_core_plan::NATIVE_BAR != 0 && sites.navigation).then(|| {
+            let reader = core.reader();
+            projection
+                .tables
+                .sides
+                .covered
+                .keys()
+                .filter_map(|&node| numbers.resolve(&reader, node as u32))
+                .collect::<alloc::collections::BTreeSet<_>>()
+        });
+        if let Some(removed) = restack {
+            // A coverage change requires a new layout and projection. Validate the staged
+            // rows before changing the session, but rank only the scene we can publish.
+            let discard = coverage
+                .as_ref()
+                .is_some_and(|set| set != &self.view.covered_headers);
+            sites.restack(core, &numbers, &mut projection, removed.as_deref(), discard)?;
+        }
         // A staged delta reads the held invocations. Rebuilding a dialog
         // can change the guard even if its button did not change.
         #[cfg(exact_invokers)]
@@ -444,7 +460,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.publish_history(&mut projection.tables, &numbers);
         }
         let session = self.session.as_mut().expect("a booted session");
-        if SELECT & exact_core_plan::NATIVE_BAR != 0 && self.view.sites.navigation {
+        if let Some(next_covered) = coverage {
+            use exact_core::{CoreFault, CoreVerdict, RefusalCause};
             let reader = session.reader();
             let sides = &projection.tables.sides;
             // The projection has already resolved each scroll selector within its visit.
@@ -454,11 +471,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (transparent, scroll) = scroll_binding(&reader, bar);
                 Some((slot, transparent, scroll))
             });
-            let next_covered: alloc::collections::BTreeSet<exact_core::SlotId> = sides
-                .covered
-                .keys()
-                .filter_map(|&node| numbers.resolve(&reader, node as u32))
-                .collect();
             let prior = &self.view.covered_headers;
             let (leaving, entering) = if *prior == next_covered {
                 (Vec::new(), Vec::new())
@@ -470,7 +482,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             if session
                 .set_navigation_coverage(&leaving, &entering, bars)
-                .map_err(|error| format!("navigation coverage: {error:?}"))?
+                .map_err(|error| match error {
+                    CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+                        session.layout_refusal(key)
+                    }
+                    error => format!("navigation coverage: {error:?}"),
+                })?
             {
                 self.view.covered_headers = next_covered;
                 if retry {
@@ -494,6 +511,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 c.bytes_copied += bytes;
             });
             self.view.scene.restore_acknowledged_tables(restored);
+        }
+        #[cfg(all(exact_native, exact_translate_math))]
+        if let Some(last) = &self.view.last {
+            sites.settle_offsets(
+                &session.style_reader(),
+                &numbers,
+                last,
+                &mut projection.tables.sides,
+            );
         }
         let mut tables = alloc::borrow::Cow::Borrowed(&projection.tables);
         #[cfg(all(test, debug_assertions))]
@@ -550,9 +576,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.note_moving_edits(revision.header.revision);
         }
         let session = self.session.as_mut().expect("a booted session");
+        #[cfg(all(exact_native, exact_translate_math))]
+        self.view.sites.publish_offsets();
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some(last) = &self.view.last {
+                for id in publication::rotors::windows(&self.view.numbers, last) {
+                    session.published_rotor(id);
+                }
+            }
+        }
         if ROUTES || cfg!(exact_native) {
             self.view.covered.forget();
         }
@@ -629,13 +665,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         if let Some((mut built, last, removed_slots, fresh_stacking)) = last {
             #[allow(unused_mut)]
-            let mut change = built.change();
+            let (mut items, rows, removals) = built.build_delta_parts();
             #[cfg(test)]
             if self.tests.seed == Seed::Unordered {
-                change.items.reverse();
+                items.reverse();
             }
             #[allow(unused_mut)]
-            let mut next = self.view.scene.change(&last.tables.roots, change)?;
+            let mut next = self
+                .view
+                .scene
+                .change(&last.tables.roots, items, &rows, removals)?;
+            built.retain_rows(rows);
             #[cfg(not(target_os = "android"))]
             self.attach_row_pairs(next.as_mut(), &self.view.numbers);
             #[cfg(test)]
@@ -673,19 +713,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let rows = core::mem::take(&mut staged.rows);
                 let removals = core::mem::take(&mut staged.removals);
-                let removals_copy = removals.clone();
-                let change = publisher::Change {
-                    items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: rows.clone(),
-                    removals,
-                };
-                let next = self.view.scene.change(&last.tables.roots, change)?;
+                let items = staged.items.iter().map(|(_, item)| item).collect();
+                let next = self
+                    .view
+                    .scene
+                    .change(&last.tables.roots, items, &rows, removals)?;
+                let removed = next
+                    .as_ref()
+                    .map_or(&[][..], |revision| revision.removals.as_slice());
                 #[cfg(test)]
                 let held =
                     (self.tests.check.is_some()).then(|| (last.tables.clone(), before.clone()));
                 let last = self.view.last.as_mut().expect("the last projection");
                 let stacking_updates = core::mem::take(&mut staged.stacking_updates);
-                staged.install(last, rows, &removals_copy);
+                staged.install(last, rows, removed);
                 self.view
                     .sites
                     .update_stacking_inputs(last, &[], stacking_updates);
@@ -755,9 +796,11 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
         numbers: &exact_core::scene_names::NodeNumbers,
         next: &mut publication::Projection,
         removed: Option<&[SlotId]>,
+        discard: bool,
     ) -> Result<(), String> {
         let reader = core.reader();
-        let mut order = stacking::Stacking::with_capacity(next.tables.items.len());
+        let mut order =
+            stacking::Stacking::with_capacity(if discard { 0 } else { next.tables.items.len() });
         let mut fresh = Vec::new();
         if removed.is_none() {
             next.stacking_inputs = None;
@@ -767,16 +810,24 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
             let node = item.node.node;
             let id = numbers.id(node).ok_or("missing stacking node")?;
             if let Some(&inputs) = retained.and_then(|held| held.get(&id)) {
-                order.visit(inputs);
+                if !discard {
+                    order.visit(inputs);
+                }
                 continue;
             }
             let row = reader.get(id).ok_or("missing stacking row")?;
             let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
+            if discard {
+                continue;
+            }
             let inputs = self.stacking_inputs(core, &row, kind, site);
             if stacking::can_change(&self.plan, site) {
                 fresh.push((id, inputs));
             }
             order.visit(inputs);
+        }
+        if discard {
+            return Ok(());
         }
         let compared = order
             .publish::<{ exact_core::style_ir::ITEM_ORDER }, { crate::stacking::FIXED }>(

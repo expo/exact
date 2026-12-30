@@ -6,6 +6,7 @@ typealias SceneScrollBase = SnapScroll
 func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
 func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
 struct ExactSceneScrollExtent {
+  var report_axis: UInt32 = 0
   var height: Float = 0
   var scroll_events: UInt32 = 0
 }
@@ -23,9 +24,16 @@ func exact_session_placed(
   _: UInt32, _: UInt32, _: Double, _: Double, _: Bool
 ) -> Bool { true }
 @MainActor func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double) {
-  (scroll.contentOffset.y, scroll.contentSize.height - scroll.bounds.height)
+  if listAcross(scroll) {
+    return (scroll.contentOffset.x, scroll.contentSize.width - scroll.bounds.width)
+  }
+  return (scroll.contentOffset.y, scroll.contentSize.height - scroll.bounds.height)
+}
+@MainActor func listAcross(_ scroll: UIScrollView) -> Bool {
+  (scroll as? CoastingList)?.across == true
 }
 final class CoastingList: SnapScroll {
+  var across = false
   var touching = false
   override var isTracking: Bool { touching }
   var coasting = false
@@ -118,6 +126,7 @@ struct ExactSceneNode {
   var frame: CGRect
   var x: Float { Float(frame.minX) }
   var y: Float { Float(frame.minY) }
+  var width: Float { Float(frame.width) }
   var height: Float { Float(frame.height) }
 }
 enum SceneRole { case none, list }
@@ -148,7 +157,8 @@ final class Snapshot {
     switch table {
     case .paintorder: return id == 12 ? ExactScenePaintOrder(node: 12, rank: 1) as? T : nil
     case .snapport: return port as? T
-    case .scrollextent: return ExactSceneScrollExtent(scroll_events: id == 1 ? 2 : 0) as? T
+    case .scrollextent:
+      return ExactSceneScrollExtent(report_axis: port.axes, scroll_events: id == 1 ? 2 : 0) as? T
     case .scrollplacement: return placement as? T
     case .scrollpolicy: return policy as? T
     case .cliprect: return clips[id] as? T
@@ -157,7 +167,8 @@ final class Snapshot {
     }
   }
   func parent(_ id: UInt32) -> Int64 { id == 13 ? 12 : id == 2 ? 1 : -1 }
-  func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
+  var listChildren: [UInt32: [UInt32]] = [:]
+  func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : listChildren[id] ?? [] }
 }
 @MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
   host.curve
@@ -174,7 +185,10 @@ final class SessionView: UIView {
   func take() { applyListPlacements(afterEmptyTake: true) }
   func sessionError() -> String { "unexpected refusal" }
   func refuse(_ message: String) { fatalError(message) }
-  func enqueueScroll(_: UIScrollView, allowQuiet: Bool, interactive: Bool) {}
+  var reported: Double?
+  func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool) {
+    reported = mainAxis(scroll).offset
+  }
   func flushReports(finishedOnly: Bool = false) {}
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {}
@@ -270,6 +284,42 @@ struct StyleCornerClipMain {
   }
 
   static func virtualSnap() {
+    for (width, gap, prepended) in [(146, 8, 0), (96, 8, 3), (96, 16, 0)] {
+      let host = SessionView()
+      let scene = host.snapshot!
+      let scroll = CoastingList(frame: CGRect(x: 0, y: 0, width: 390, height: 96))
+      scroll.tag = 1
+      scroll.contentSize = CGSize(width: 208000, height: 96)
+      host.views[1] = scroll
+      scene.nodes[1] = .init(node: 1, flags: SceneFlag.scrolls, frame: scroll.frame)
+      if prepended == 0 { scene.placement = .init(total: 0) }
+      let start = CGFloat(31 * 104)
+      scroll.contentOffset.x = start
+      scene.snapAreas.apply(
+        Revision(
+          snapports: [scene.port], utf8: prepended == 0 ? "1 0 0 -8 2000 104" : "",
+          snapareas: [.init(node: 2, x: Float(start), width: 96)]))
+      let stride = width + gap
+      let position = CGFloat((31 + prepended) * stride)
+      let delta = Revision(
+        header: .init(whole: 0), snapports: [scene.port],
+        utf8: prepended == 0 ? "1 0 0 -\(gap) 2000 \(stride)" : "",
+        snapareas: [.init(node: 2, x: Float(position), width: Float(width))])
+      let rests = SnapRests(host, scene, delta)
+      scene.snapAreas.apply(delta)
+      scene.placement = .init(total: Float(position - start))
+      rests.restore(host, scene)
+      check(scroll.contentOffset.x == start, "snap moved card 31 before list placement")
+    }
+    var strip = SnapAreas()
+    let horizontal = ExactSceneSnapPort(axes: 1)
+    strip.apply(Revision(snapports: [horizontal], utf8: "1 1 0 -8 2000 104"))
+    let stop = strip.target(
+      1, horizontal, CGPoint(x: 180000, y: 0),
+      range: CGRect(x: 0, y: 0, width: 207602, height: 0),
+      visible: CGRect(x: 0, y: 0, width: 390, height: 96),
+      dragOrigin: CGPoint(x: 156000, y: 0), flick: CGPoint(x: 1, y: 0))
+    check(stop.x == 156104, "a fling skipped the next unmounted card")
     let port = ExactSceneSnapPort(axes: 2)
     let visible = CGRect(x: 0, y: 0, width: 320, height: 200)
     let range = CGRect(x: 0, y: 0, width: 0, height: 19800)
@@ -318,6 +368,94 @@ struct StyleCornerClipMain {
     }
   }
 
+  static func stripGesture() -> (SessionView, Snapshot, CoastingList) {
+    let host = SessionView()
+    let scene = host.snapshot!
+    let scroll = CoastingList(frame: CGRect(x: 0, y: 0, width: 390, height: 96))
+    scroll.across = true
+    scroll.tag = 1
+    scroll.contentSize = CGSize(width: 20000, height: 96)
+    host.views[1] = scroll
+    scene.nodes[1] = .init(node: 1, flags: SceneFlag.scrolls, frame: scroll.frame)
+    host.beginListGesture(scroll)
+    return (host, scene, scroll)
+  }
+
+  static func dragEditedStrip() {
+    let (host, scene, scroll) = stripGesture()
+    scroll.touching = true
+    scroll.contentOffset.x = 210
+    check(host.listMovement(scroll, true, false), "missed horizontal drag")
+    let card = UIView(frame: CGRect(x: 200, y: 0, width: 100, height: 96))
+    card.tag = 4
+    host.views[4] = card
+    scroll.addSubview(card)
+    scene.listChildren = [1: [3, 2, 4], 4: [5]]
+    scene.nodes[3] = .init(node: 3, flags: 0, frame: card.frame.offsetBy(dx: -200, dy: 0))
+    scene.nodes[2] = .init(node: 2, flags: 0, frame: card.frame.offsetBy(dx: -100, dy: 0))
+    scene.nodes[4] = .init(node: 4, flags: 0, frame: card.frame)
+    host.reports.skipped = [1]
+    host.reportLists(above: [2])
+    check(host.reported == 210, "missed the image before the visible card")
+
+    // Remove the first card as the image before the reader grows by 20 points.
+    let request = ExactSceneScrollPlacement(total: -80)
+    host.captureListRows(request)
+    scene.placement = request
+    scene.nodes[3] = nil
+    scene.listChildren[1] = [2, 4]
+    scene.nodes[2]?.frame = CGRect(x: 0, y: 0, width: 120, height: 96)
+    scene.nodes[4]?.frame.origin.x = 120
+    host.noteListPlacements([1])
+    card.frame = scene.nodes[4]!.frame
+    scroll.contentSize = host.listSize(scroll, 1, CGSize(width: 19920, height: 96))
+    check(scroll.contentSize.width == 20000, "shrink clamped the drag")
+    host.applyListPlacements(staging: true)
+    check(
+      card.frame.minX - scroll.contentOffset.x == -10 && card.frame.minY == 0,
+      "edit moved the card under the finger")
+    scroll.contentOffset.x = 50
+    host.boundListDrag(scroll)
+    check(scroll.contentOffset.x == 80, "drag exposed space before the first card")
+    scroll.touching = false
+    settleList(host, scroll)
+    check(
+      scroll.contentOffset == .zero && scroll.contentSize.width == 19920 && card.frame.minX == 120,
+      "strip did not restore its range and rows")
+  }
+
+  static func snapEditedStrip() {
+    let (host, scene, scroll) = stripGesture()
+    scene.snapAreas.apply(
+      Revision(
+        snapports: [scene.port], utf8: "1 0 0 0 200 100", snapareas: [.init(node: 2, width: 100)]))
+    beginSnapDrag(host, scroll)
+    scroll.contentOffset.x = 120
+    var target = CGPoint(x: 17240, y: 0)
+    host.scrollViewWillEndDragging(
+      scroll, withVelocity: CGPoint(x: 3, y: 0), targetContentOffset: &target)
+    check(target.x == 17200, "wrong strip release stop")
+    scroll.coasting = true
+    scroll.contentOffset.x = 9900
+    // A card behind the reader and one ahead each grow by ten points.
+    let delta = Revision(
+      header: .init(whole: 0), snapports: [scene.port],
+      utf8: "1 0 0 0 1 110 99 100 1 110 99 100")
+    let rests = SnapRests(host, scene, delta)
+    scene.placement = .init(total: 10)
+    scene.snapAreas.apply(delta)
+    host.noteListPlacements([1])
+    scroll.contentSize.width += 20
+    host.applyListPlacements(staging: true)
+    rests.restore(host, scene)
+    check(scroll.contentOffset.x == 9900, "measurement interrupted the fling")
+    check(snapRest(host, scene, 1)?.range.maxX == 19630, "snap range lost the translated end")
+    scroll.contentOffset = target
+    scroll.coasting = false
+    settleList(host, scroll)
+    check(scroll.contentOffset == CGPoint(x: 17220, y: 0), "strip missed the resized snap stop")
+  }
+
   static func placedSnap(_ shift: Float?, landing: CGFloat) {
     let host = SessionView()
     let scene = host.snapshot!
@@ -352,16 +490,20 @@ struct StyleCornerClipMain {
     check(scroll.contentOffset == before, "measurement interrupted deceleration")
     scroll.contentOffset = target
     scroll.coasting = false
+    settleList(host, scroll)
+    check(
+      scroll.contentOffset.y == landing + 20,
+      "placed list with shift \(String(describing: shift)) stopped at \(scroll.contentOffset.y) instead of \(landing + 20)"
+    )
+  }
+
+  static func settleList(_ host: SessionView, _ scroll: UIScrollView) {
     host.resumeListPlacements(scroll)
     var finished = false
     DispatchQueue.main.async { finished = true }
     let deadline = Date(timeIntervalSinceNow: 5)
     while !finished && Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
     check(finished, "list rest did not run")
-    check(
-      scroll.contentOffset.y == landing + 20,
-      "placed list with shift \(String(describing: shift)) stopped at \(scroll.contentOffset.y) instead of \(landing + 20)"
-    )
   }
 
   static func borderedScroll() {
@@ -508,6 +650,8 @@ struct StyleCornerClipMain {
       check(root.hitTest(CGPoint(x: 50, y: 50), with: nil) === front, "positioned hit")
     }
     virtualSnap()
+    dragEditedStrip()
+    snapEditedStrip()
     navigationList()
     borderedScroll()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))

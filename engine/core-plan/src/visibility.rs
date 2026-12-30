@@ -13,6 +13,20 @@ pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
 }
 
+impl crate::Links {
+    /// Whether each node carries the `visibility` that it declares.
+    pub fn carries_visibility(&self) -> bool {
+        self.columns.is_some_and(crate::ColumnLink::visibility)
+    }
+}
+
+/// What a declared word sets. Any other word leaves the element that of the one around it.
+pub fn word(text: &str) -> Option<bool> {
+    let is = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    let hidden = ["hidden", "collapse"].iter().any(is);
+    (hidden || ["visible", "initial"].iter().any(is)).then_some(!hidden)
+}
+
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
     p.bindings.iter().any(|b| declaration(&b))
@@ -25,6 +39,91 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
     declared(&node)
         || node.node_type == NodeType::Text as u8
             && node.parent.is_some_and(|parent| declared(&p.node(parent)))
+}
+
+/// Whether an element can show while one around it is hidden, because it is `visible` itself or its
+/// own transition keeps it, or can be outside the widget of the hidden one, because it is `fixed`.
+/// With `controls`, only a `visible` one counts, and only with something other than a plain box
+/// from it to the hidden element.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+fn nested(p: &Plan, controls: bool) -> bool {
+    let steps = |v: exact_plan::Value, visible: bool| {
+        let list = crate::named_animations(p, v.as_str()?)?;
+        let mut values = (list.0.iter()).flat_map(|a| a.keyframes.0.iter().flat_map(|f| &f.values));
+        let named = exact_motion::Property::Visibility;
+        Some(values.any(|(property, value)| *property == named && (value.x > 0.) == visible))
+    };
+    let keyframes = |b: &BindingsRow, visible: bool| {
+        let other = |v| (steps(v, visible) != Some(true)).then_some(());
+        (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+            && crate::binding_closed_values(p, b, other).is_none()
+    };
+    let can = |n: &NodesRow, visible: bool| {
+        node_bindings(p, n).any(|b| {
+            let other = |v: exact_plan::Value| (word(v.as_str()?) != Some(visible)).then_some(());
+            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none()
+                || keyframes(&b, visible)
+        })
+    };
+    let lasts = |n: &NodesRow| {
+        let at_once = |v: exact_plan::Value| {
+            let text = crate::presentation::transition_text(&v)?;
+            let list = exact_motion::Transitions::parse(text).ok()?;
+            let own = list.matching(exact_motion::Property::Visibility);
+            (!own.is_some_and(|t| t.starts())).then_some(())
+        };
+        node_bindings(p, n).any(|b| {
+            b.is_style(StyleId::Transition)
+                && crate::binding_closed_values(p, &b, at_once).is_none()
+        })
+    };
+    let fixed = |n: &NodesRow| {
+        let other = |v: exact_plan::Value| (v.as_str() != Some("fixed")).then_some(());
+        node_bindings(p, n).any(|b| {
+            b.is_style(StyleId::PositionType)
+                && crate::binding_closed_values(p, &b, other).is_none()
+        })
+    };
+    let mut index = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        if !can(&n, true) && (controls || !lasts(&n) && !fixed(&n)) {
+            return false;
+        }
+        let hides = |id: &NodesId| can(&p.node(*id), false);
+        let around = mounts.ancestors(&n);
+        if !controls {
+            return around.iter().any(hides);
+        }
+        // The platform draws a surface around every popover but a menu, which is `auto`.
+        let plain = |n: &NodesRow| {
+            let hint = |b: BindingsRow| {
+                b.is_prop(PropId::Popover)
+                    && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("auto"))
+            };
+            n.node_type == NodeType::View as u8 && !node_bindings(p, n).any(hint)
+        };
+        // The list joins every use of a component, so ask what is around each control.
+        around.iter().any(|id| {
+            let control = p.node(*id);
+            let within = |id: &NodesId| around.contains(id) && hides(id);
+            !plain(&control) && (hides(id) || mounts.ancestors(&control).iter().any(within))
+        })
+    })
+}
+
+/// Whether an element can need its own answer to whether it shows inside a hidden one.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn outlasts_hidden(p: &Plan) -> bool {
+    nested(p, false)
+}
+
+/// Whether an element that can be `visible` is in one that can be hidden, with something other
+/// than a plain box around it. A host can empty a box and keep what shows in it. A button, a
+/// scroller or a hint goes with all of its content.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn shows_inside_hidden_control(p: &Plan) -> bool {
+    nested(p, true)
 }
 
 /// This checks the declaration. Callers check for children and admission

@@ -86,6 +86,28 @@ pub(crate) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError>
     Ok(())
 }
 
+/// A gesture takes its element's own offset as a number of pixels, once per change of the app.
+pub(crate) fn check_gesture_offset(attrs: &[Attr]) -> Result<(), LowerError> {
+    use exact_kernel_style::style::offset::Offset;
+    if !attrs.iter().any(|a| a.name == "gesture") {
+        return Ok(());
+    }
+    for a in attrs.iter().filter(|a| a.name == "translate") {
+        crate::svg::each_literal(&a.value, &mut |text, _| {
+            if Offset::read(text).is_none() {
+                return Ok(());
+            }
+            let why = "has a calculation or a viewport length, and a `gesture` moves the same element. Put `translate` on a box around it";
+            err(
+                "lower-attr-value",
+                format!("`translate=\"{text}\"` {why}"),
+                a.span,
+            )
+        })?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
     let has = |name| attrs.iter().any(|a| a.name == name);
     if has("pan") && !has("gesture") {

@@ -1,0 +1,32 @@
+[package]
+name = "exact-library-session"
+description = "Per-session carrier table and HTTP request runner for compiled app libraries (LLP 1279)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+bench = false
+
+[features]
+http = ["dep:exact-grants", "dep:exact-service-authority", "dep:exact-service-http"]
+host-load = ["dep:libloading"]
+
+[dependencies]
+exact-engine-api = { path = "../../engine/api" }
+exact-library-carrier = { path = "../carrier" }
+exact-plan = { path = "../../plan" }
+exact-slab = { path = "../slab", features = ["plan"] }
+exact-grants = { path = "../../grants", optional = true }
+exact-service-authority = { path = "../../services/authority", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
+libloading = { version = "0.8", optional = true }
+
+[dev-dependencies]
+exact-app = { path = "../sdk" }
+exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_library)'] }

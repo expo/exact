@@ -12,6 +12,10 @@ array = "copy"
 key = "path"
 
 [[owner]]
+path = "app-library"
+owner = "data"
+
+[[owner]]
 path = "agent/mcp"
 owner = "contract"
 
@@ -37,6 +41,10 @@ owner = "android"
 
 [[owner]]
 path = "android/sound"
+owner = "android"
+
+[[owner]]
+path = "android/symbols"
 owner = "android"
 
 [[owner]]
@@ -610,3 +618,11 @@ owner = "auths6"
 [[owner]]
 path = "sdui"
 owner = "engine"
+
+[[owner]]
+path = "services/authority"
+owner = "runner"
+
+[[owner]]
+path = "services/http"
+owner = "runner"

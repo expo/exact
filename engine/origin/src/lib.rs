@@ -257,6 +257,9 @@ impl Collecting {
         pub fn set_wall_clock(&mut self, sample: fn(&mut exact_core_plan::host_facts::HostFacts) -> Result<(f64, f64), &'static str>);
         /// What `exactDelivery()` reads, before the first open.
         pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
+        /// A reset ends the account window's data actor.
+        #[cfg(not(exact_core_product))]
+        pub fn navigation_epoch(&self) -> u64;
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.
@@ -539,6 +542,15 @@ impl Collecting {
         if let Some(pending) = &mut self.pending {
             pending.page = Some(page);
         }
+    }
+
+    #[cfg(exact_frame_counts)]
+    pub fn attach_frame_counts(
+        &mut self,
+        counts: exact_core_plan::host_facts::FrameCounts,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.attach_frame_counts(counts))
+            .map_err(Into::into)
     }
 
     #[cfg(exact_page)]
@@ -848,6 +860,20 @@ impl Collecting {
             self.engine.push_log(format!("{what} refused"));
         }
         verdict
+    }
+
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn actor_epoch(&self, capability: &Capability) -> Option<u64> {
+        match capability {
+            Capability::Engine(cap) => self.engine.actor_epoch(cap),
+            Capability::Source(_) => None,
+        }
+    }
+
+    /// Reissue a still-open actor resource after its realm retired.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn retry_actor_read(&mut self, capability: &Capability) -> bool {
+        matches!(capability, Capability::Engine(cap) if self.engine.retry_actor_read(cap))
     }
 
     /// Whether a reply under `capability` is admitted, checked as its delivery checks it.
@@ -1260,6 +1286,10 @@ fn feed_window(plan: &mut Plan, declaration: &Declaration) -> Result<SlotsId, St
 
 impl Engine for Collecting {
     type Capability = Capability;
+
+    fn next_limit(&mut self) -> Option<String> {
+        self.engine.next_limit()
+    }
 
     fn info(capability: &Capability) -> CapabilityInfo {
         match capability {

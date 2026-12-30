@@ -1,6 +1,6 @@
 # Answer data requests in Rust
 
-A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. Otherwise use [`app.ts`](typescript.md), because no form of Rust data runs on every host.
+A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.rs`](rust.md) or [`app.ts`](typescript.md).
 
 There are two forms, and an app uses one of them:
 
@@ -8,17 +8,15 @@ There are two forms, and an app uses one of them:
 | --- | --- | --- |
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
-| Web | Yes | No |
+| Web | Yes | Beside `app.ts`, in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust) |
 | iOS | Yes, from a clone | Yes, from a clone |
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
 | Android | No | Yes, from a clone on macOS or Linux |
-| Windows | No | No |
+| Windows | No | Yes, from a clone on Windows |
 | `exact test` | Yes | Yes |
 
-Windows needs an `app.ts` export or a local module for these calls.
-
-On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android, Linux, Windows and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). `app.ts` has [limits on Linux and Windows](typescript.md#wait-for-a-promise). On Linux, an app with such a module can use live queries and no fixed answers.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -136,12 +134,12 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 - The crate is one file, `rust/src/lib.rs`, that uses only the standard library and the two Exact crates. It cannot read a file, the clock or the network.
 - Every `resource` that Rust answers needs arguments that are known when you build.
-- The app has no `app.ts`: a crate in `rust/` cannot share the app with one.
+- The app has no `app.ts`: a crate in `rust/` with saved answers cannot share the app with one.
 - A saved file holds up to 1,024 answers and 16 MiB.
 
 ## Live queries
 
-Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS and iOS apps.
+Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS, iOS and Windows apps. On the web, a Rust crate answers them beside `app.ts` in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust).
 
 On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
@@ -244,9 +242,52 @@ test "the next page brings new titles":
 
 `exact test` compiles the crate first, so the first run is slow. On a Mac with Xcode, use the CLI built from the same checkout as your crates. Run `exact build macos` or `exact build ios --sdk simulator`. For an iOS device, build with `exact build ios --sdk device --unsigned` and sign the bundle separately. Rebuild after editing Rust. Each window runs the queries on its own worker and keeps the same data source as the page changes.
 
-For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json` and call a local module from a resource or mutation in the same app.
+For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json`.
 
-Use this path for resource queries in an app without a collection or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+On Windows, use a CLI built from the same checkout as both Exact dependencies. Install Rust and the Desktop development with C++ workload of Visual Studio Build Tools. From the reader directory, run the following commands in PowerShell.
+
+```powershell
+exact check windows
+exact build windows
+.\target\exact-windows\build\Reader\Reader.exe
+```
+
+Press **Next page** to change “Field notes” to “A quieter harbor”. For automatic rebuilds, run `exact dev windows`. It watches the data crate, its local dependencies and the workspace files they use. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
+
+Use this path for resource queries in an app without a collection or signed updates. Except on the web, leave out `app.ts`, `app.ibc` and `host.macos.store`, and do not call the Rust data source from a mutation. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries.
+
+On iOS, macOS, Android and Windows, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
+
+```text
+  action next:
+    send answer = read()
+    page = page + 1
+```
+
+On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders. Its data crate can [keep a secret](#keep-a-secret) and [use files](#read-and-write-files) as in an app without a module.
+
+A module on Linux saves its files in `app:/data/modules/<name>`. With these methods in the data source, `resource report = report() as shape string` shows the `report.txt` that `local/meter` saved in its `data_dir()`:
+
+```rust
+fn grants(&self) -> &str {
+    "fs.read app:/data/modules/meter"
+}
+
+fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+    match source {
+        "report" => Ok(Answer::Later(storage::request(
+            "fs.readFile",
+            &[("path", "app:/data/modules/meter/report.txt")],
+        ))),
+        other => Err(DataError::UnknownSource(other.into())),
+    }
+}
+
+fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+    let report = storage::file(outcome)?.unwrap_or_default();
+    Ok(Value::str(&String::from_utf8_lossy(&report)).into())
+}
+```
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 
@@ -256,15 +297,17 @@ To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltr
 
 - **iOS and Linux** show the drawing. On iOS, an app that draws a canvas cannot send HTTP requests yet.
 - **Android** shows only the elements inside the `canvas`. Put there what a person must be able to read.
-- **macOS** cannot show a canvas, so `exact check macos` refuses the app.
+- **macOS** cannot show a canvas drawn by `data/`, so `exact check macos` refuses an app with `export_draw!`.
 
 On iOS, the type in `export_draw!` must match the type in `export!`. Exact links the crate once and makes a separate `DataSource` for each worker. Pass what the drawing needs as arguments of its surface because the drawing worker and the query worker share no fields.
 
-On iOS, a canvas that a shader draws shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
+On iOS, a canvas whose surface is missing from `canvas_surfaces` shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
+
+A [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader` needs no entry in `canvas_surfaces` and no `export_draw!`. Android draws it, and iOS and macOS draw it as a still picture. On all three, `exact check` refuses the app if it also has a canvas for `draw_2d`.
 
 ### Use other crates
 
-`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in standalone Android and Apple apps and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
+`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in standalone Windows, Android and Apple apps and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
 
 A crate that Exact does not use itself needs a lock of your own. After you add one, write the lock and commit it:
 
@@ -311,7 +354,7 @@ For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with
 data-source = "feeds::Reader"
 ```
 
-The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
+The standalone iOS, macOS, Android and Windows builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
 
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
@@ -406,9 +449,20 @@ impl DataSource for Reader {
 - **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
 - **Exact reads the secrets before each query of the source.** While the device refuses them, every query of the source fails, also one that uses no secret.
 - **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
-- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). An app with a local module or `copyText` needs no such presenter. Its build links the keyring from the Linux SDK, and needs the development files of `libsecret`. A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
-- **`exact open`, Android and Apple Watch** refuse the grant or the query by name. On Android, keep the secret from [`app.ts`](typescript.md#keep-a-secret).
+- **Android** seals each value with a key in Android Keystore. A standalone app keeps the values across launches. Clearing the app’s data removes them.
+- **Windows** keeps up to 2,560 UTF-8 bytes per value in Credential Manager. Development builds and installed apps have separate entries for the same `app.id`.
+- **`exact open` and Apple Watch** refuse the grant or the query by name.
+
+To try this in the reader without a sign-in service, replace `&new_token()?` with `"sample"`. To see which launch saves the value, add `return Ok(Value::Bool(false).into());` just after `store.set`. Use this view and run `exact build android` or `exact build windows`:
+
+```contract
+component App:
+  resource signedIn = signedIn() as shape bool
+  view:
+    text (signedIn ? "Found the token" : "Saved the token")
+```
 
 A policy after the name, such as `user-presence`, works only in `app.ts`.
 
@@ -445,6 +499,16 @@ impl DataSource for Notes {
 }
 ```
 
+To read the note only while signed in, return `"secret.keep reader.token\nfs.read app:/data/note.txt"` from `grants`. In `answer`, change `_: &mut Store` to `store: &mut Store` and put this guard before the `match`.
+
+```rust
+if store.get("reader.token").is_none() {
+    return Ok(Value::str("").into());
+}
+```
+
+The same store is available in `parse`. On sign-out, unmount the note resource to cancel any pending read. Call `store.forget("reader.token")?` in a successful query to remove the token for future reads.
+
 `parse` can return another `Answer::Later`, for example to write after it reads. `storage::file` gives the bytes of a file, and `storage::response` gives the result of any other operation as JSON.
 
 | Operation | Arguments beside `path` | Result |
@@ -456,16 +520,16 @@ impl DataSource for Notes {
 | `fs.stat` | | `size`, `isFile`, `isDirectory`, `modifiedMs` |
 | `fs.readdir` | | The names |
 
-- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On iOS and macOS an `image` can show a picture that you save under `app:/data/`.
+- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On Android, iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
-- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
+- **Android, iOS, macOS and Windows** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with a local module or `copyText` needs no such presenter. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
 - **`exact test`** gives each test empty folders.
-- **`exact open`, Android and Apple Watch** refuse the grant or the request by name.
+- **`exact open` and Apple Watch** refuse the grant or the request by name.
 
 ## What a query can do
 
-- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query. The web differs: a source beside `app.ts` [can make HTTP requests and send app files](../../@main/web/DATA.md#send-the-parts-from-rust), and has no wakes, secrets or storage requests.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

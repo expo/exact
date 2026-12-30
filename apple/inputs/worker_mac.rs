@@ -18,6 +18,57 @@ mod list_placement;
 #[cfg(exact_host_appkit)]
 pub use list_placement::*;
 
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+mod restoration {
+    use super::*;
+
+    type Receive = extern "C" fn(*mut c_void, *const u8, usize);
+
+    pub(in super::super) struct WindowReply {
+        context: *mut c_void,
+        receive: Receive,
+    }
+
+    // The host transfers a retained completion safe to run on either thread.
+    unsafe impl Send for WindowReply {}
+
+    impl WindowReply {
+        pub(in super::super) fn send(self, bytes: Option<Vec<u8>>) {
+            if let Some(record) = bytes {
+                (self.receive)(self.context, record.as_ptr(), record.len());
+                std::mem::forget(self);
+            }
+        }
+    }
+
+    // A full queue or teardown also finishes the encoder.
+    impl Drop for WindowReply {
+        fn drop(&mut self) {
+            (self.receive)(self.context, ptr::null(), 0);
+        }
+    }
+
+    worker_ffi! {
+        /// # Safety
+        /// Transfer one completion. It must copy the borrowed bytes before returning.
+        unsafe fn exact_worker_export_window(&s, context: *mut c_void, receive: Receive) {
+            let _ = s.queue_signal(WorkerSignal::ExportWindow(WindowReply { context, receive }));
+        }
+
+        /// # Safety
+        /// The live session owns the queue. The record is readable for this call.
+        unsafe fn exact_worker_restore_window(&s, bytes: *const u8, len: usize) -> bool {
+            if bytes.is_null() || len == 0 {
+                return false;
+            }
+            let record = slice::from_raw_parts(bytes, len).to_vec();
+            s.queue_signal(WorkerSignal::RestoreWindow(record)).is_ok()
+        }
+    }
+}
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+pub(super) use restoration::WindowReply;
+
 // The caller transfers an unmeasured context with immutable font descriptors.
 // Only the engine thread may create or access the lazy measurement caches.
 struct MacFontSeed(ContextStyledMeasure);
@@ -259,6 +310,9 @@ pub(super) fn apply_window(
         WindowEvent::PlaceLists(pixel) => {
             core.loaded.engine.set_list_placement(true, pixel);
             return Verdict::Accepted;
+        }
+        WindowEvent::WindowCorners(frame, radii) => {
+            core.loaded.engine.set_window_corners(frame, radii)
         }
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
@@ -719,14 +773,14 @@ impl Recovery {
 
 // Both operations hold the projection lock. A frame with no commands reaches
 // AppKit before its acknowledgement, so it needs a wake only for waiting input.
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 #[derive(Default)]
 pub(super) struct KeyCompletion {
     ready: Option<u64>,
     waiting: Option<u64>,
 }
 
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 impl KeyCompletion {
     pub(super) fn needs_wake(&mut self, request: u64) -> bool {
         return_if!(self.ready == Some(request) => false);
@@ -770,10 +824,13 @@ pub(super) struct Projection {
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(all(exact_mac_calls, any(exact_app_http, exact_live_queries)))]
+    #[cfg(all(
+        exact_mac_calls,
+        any(exact_app_http, exact_app_library, exact_live_queries)
+    ))]
     pub(super) retired: Vec<Ticket>,
-    /// The queries that main took and the engine still waits for.
-    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    /// The calls that main took and the engine still waits for.
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
     pub(super) asked: Vec<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
@@ -815,6 +872,7 @@ pub(super) struct Frame {
 }
 
 // The ordered set of live scroll nodes supplies both the list and quiet rows.
+#[cfg(any(exact_host_appkit, all(test, not(feature = "shown-archive"))))]
 pub(super) fn lookup<T>(rows: &[(u32, T)], node: u32) -> Option<&T> {
     let index = rows.binary_search_by_key(&node, |r| r.0).ok()?;
     Some(&rows[index].1)
@@ -846,7 +904,7 @@ pub(super) fn project<T: Copy + PartialEq>(
 }
 
 impl Frame {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "shown-archive")))]
     pub(super) fn shares_identifiers(&self, other: &Self) -> bool {
         self.stamp == other.stamp
             && Arc::ptr_eq(self.rows.as_ref().unwrap(), other.rows.as_ref().unwrap())
@@ -892,7 +950,7 @@ impl Projection {
         (old, reveals)
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn stage_reveals(
         &mut self,
         ack: Acknowledgement,
@@ -904,7 +962,7 @@ impl Projection {
         )
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn take_reveals(&mut self, ack: Acknowledgement) -> Vec<(u32, u32)> {
         self.shown_reveals
             .take_if(|(shown, _)| *shown == ack)
@@ -1015,10 +1073,10 @@ impl WorkerCore {
         drop(meta);
     }
 
-    /// Tell main which queries the engine stopped waiting for. The loader reports only the
+    /// Tell main which calls the engine stopped waiting for. The loader reports only the
     /// requests of its own.
-    #[cfg(all(exact_mac_calls, exact_live_queries))]
-    pub(super) fn retire_queries(&mut self) {
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
+    pub(super) fn retire_calls(&mut self) {
         let engine = &self.loaded.engine;
         let mut meta = self.meta.0.lock().unwrap();
         let app = &mut meta.appkit;
@@ -1115,11 +1173,11 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    #[cfg(any(exact_app_http, exact_live_queries))]
+    #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
     let result = exact_apple_session::mac_calls::exchange_worker_calls(
         raw,
-        #[cfg(any(exact_app_http, exact_live_queries))]
+        #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
         &retired,
         |answers| {
             for (cap, reply) in answers {
@@ -1142,7 +1200,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
             }
             let app = &mut s.meta.0.lock().unwrap().appkit;
             let calls = std::mem::take(&mut app.calls);
-            #[cfg(exact_live_queries)]
+            #[cfg(any(exact_live_queries, exact_app_library))]
             app.asked.extend(calls.iter().map(|c| c.capability.clone()));
             Ok(calls)
         },
@@ -1189,6 +1247,27 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
     insets: SafeAreaInsets,
 ) -> i32 {
     post_viewport(raw, host_viewport(width, height, font), insets, None)
+}
+
+/// # Safety
+/// The caller owns this live worker session on the main thread.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_window_corners(
+    raw: *mut c_void,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    tl: f32,
+    tr: f32,
+    br: f32,
+    bl: f32,
+) -> i32 {
+    let session = &mut *raw.cast::<WorkerSession>();
+    session.post_window("window corners", (-1, -2), |worker| {
+        worker.set_window_corners([x, y, width, height], [tl, tr, br, bl])
+    })
 }
 
 #[cfg(exact_native)]

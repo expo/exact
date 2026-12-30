@@ -428,6 +428,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "macOS Core products must pass exact_no_scene_colours: {args_rel:?}"
     );
     let (_, links_hello) = emit_links(&sel_rel);
+    assert!(!sel_rel.shaders && !links_hello.contains("ShaderPicture"));
     assert!(links_hello.contains("exact_session_create("));
     assert!(!links_hello.contains("exact_session_create_styled("));
     for row in [
@@ -707,10 +708,10 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
         sel_img.archive_plan.images,
         sel_img.archive_plan.tier2,
     );
-    let build_rs = include_str!("../src/build.rs");
+    let job = include_str!("../src/swift_job.rs");
     assert!(
-        build_rs.contains("selected.typography || selected.archive_plan.images"),
-        "build.rs must pass effective typography flag matching core_product.rs"
+        job.contains("selected.typography || selected.archive_plan.images"),
+        "the scene header must use the same typography flag as core_product.rs"
     );
     assert!(
         rust_match_h.contains("ExactSceneTextStyle"),
@@ -770,13 +771,15 @@ fn macos_wave4_dogfood_regressions_hold() {
 
     // 2. Default font size parity (`NSFont.systemFontSize`, never hardcoded 15pt).
     assert!(!applier.contains("snapshot.font(id) ?? 15"));
-    assert!(applier.contains("snapshot.font(id) ?? Float(NSFont.systemFontSize)"));
+    assert!(
+        applier.contains("snapshot.font(id) ?? previewFont(host) ?? Float(NSFont.systemFontSize)")
+    );
 
     // 3. Native `<button>` face detection ignores zero-sized child text nodes.
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
 
     // The AppKit window checks the order after a sibling loses its paint rank.
-    assert!(placement.contains("current.filter { isAppBackdropSubview($0)"));
+    assert!(placement.contains("isAppBackdropSubview($0) || MacParagraph.isReader($0)"));
     assert!(placement.contains("($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0)"));
     assert!(materials.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 
@@ -911,8 +914,22 @@ fn menus_project_only_authored_commands() {
     // A menu that takes no keys from a list links none of the code for it.
     assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
     let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
-    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
-    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
+    let mut list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(list.archive_plan.list_selection && list.list_menus && list.shortcuts);
+    for (menus, shortcuts) in [(true, true), (true, false), (false, true), (false, false)] {
+        list.list_menus = menus;
+        list.shortcuts = shortcuts;
+        let (_, links) = emit_links(&list);
+        assert_eq!(links.contains("captureKeys"), menus);
+        assert_eq!(
+            links.contains(include_str!("../swift/ListClipboard.swift")),
+            menus && shortcuts
+        );
+        assert_eq!(
+            links.contains("@inline(__always) func offersListEdit("),
+            !(menus && shortcuts)
+        );
+    }
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
@@ -922,6 +939,7 @@ fn menus_project_only_authored_commands() {
     assert!(!hello_links.contains("ExactSceneMenuCommand"));
     assert!(hello_links.contains("@inline(__always) func syncMacKeyListeners("));
     assert!(!hello_links.contains("MacProjectionIndex"));
+    assert!(!hello_links.contains("offersListEdit"));
 }
 
 #[test]
@@ -1132,7 +1150,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(world.contains(&format!(
         "extension SessionView {{\n  {flags}\n    if !forwardMacWorldKey(self, event: event, down: false)"
     )));
-    assert!(world.contains("case (var w3cCode, let down)? = Self.worldKey(event, down: down)"));
+    assert!(world.contains("case (let w3cCode, let down)? = Self.worldKey(event, down: down)"));
     assert!(
         world.contains("exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)")
     );
@@ -1145,7 +1163,7 @@ fn macos_wave6_dogfood_regressions_hold() {
 #[test]
 fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let build_rs = fs::read_to_string(manifest_dir.join("src/build.rs")).unwrap();
+    let dev_rs = fs::read_to_string(manifest_dir.join("src/build_dev.rs")).unwrap();
     let package_rs = fs::read_to_string(manifest_dir.join("src/package.rs")).unwrap();
 
     // Preserve symbols until dsymutil has extracted the release archive.
@@ -1178,9 +1196,10 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs
         .contains("dialog_commands: true from exact_core_link::dialog_commands_required(plan)"));
     assert!(select_rs.contains("appkit_host: true from true,"));
-    assert!(build_rs.contains("dev_host_cache_key("));
-    assert!(build_rs.contains("fs::copy(&template_exec"));
-    assert!(build_rs.contains("codesign failed on dev host"));
+    let (_, key) = dev_rs.split_once("pub fn dev_host_cache_key(").unwrap();
+    assert!(key.contains("url-result/URLPolicy.swift"));
+    assert!(dev_rs.contains("fs::copy(&template_exec"));
+    assert!(dev_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));
     assert!(package_rs.contains("\"--timestamp\""));
 
@@ -1197,13 +1216,17 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert_ne!(k1, k3, "Swift source change must invalidate .host-key");
 
     // An app without a manifest draws nothing in Rust; one with a declared world does.
-    assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
+    let draws = || {
+        let manifest = contract::Manifest::read(&tmp).unwrap();
+        exact_apple_tool::build::draws_with_gpu(&manifest, &hello)
+    };
+    assert!(!draws());
     fs::write(
         tmp.join("app.json"),
         r#"{"app":{"id":"org.example.stage","name":"Stage"},"worlds":{"stage":"demo"}}"#,
     )
     .unwrap();
-    assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
+    assert!(draws());
     let _ = fs::remove_dir_all(&tmp);
 }
 

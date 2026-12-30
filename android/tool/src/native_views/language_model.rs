@@ -1,5 +1,5 @@
 //! The on-device prompt client and its locked ML Kit libraries (LLP 1133.016).
-use super::{libraries::Libraries, maps, push, push::Credentials, Result};
+use super::{libraries::Libraries, maps, push, push::Credentials, vision, Result};
 use exact_module_schema::{
     local::{self, language_model},
     ModuleSchema, Target,
@@ -154,37 +154,69 @@ fn artifact_key<'a>(artifact: roxmltree::Node<'a, '_>) -> Result<[&'a str; 4]> {
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
 pub(super) fn project<'a>(
     plan: &exact_plan::Plan,
+    credentials: Option<Credentials>,
     shared: Option<&'a SharedLock>,
-) -> [(&'static str, &'a str); 5] {
+) -> Option<[(&'static str, &'a str); 5]> {
+    let faces = vision::provider(plan).is_some();
     macro_rules! variant {
-        ($partner:literal, $lock:literal) => {{
-            let [plain, immediate, signal] = files!["prompt/": $lock,
-                concat!($partner, "-immediate.lockfile"), concat!($partner, "-signal.lockfile")];
-            match push::credential_manager(plan) {
-                None => (concat!("partner=", $partner), plain.1),
-                Some(Credentials::Immediate) => (concat!("partner=", $partner, "\npasskeys=immediate"), immediate.1),
-                Some(Credentials::Signal) => (concat!("partner=", $partner, "\npasskeys=signal"), signal.1),
+        ($folder:literal, $prefix:literal, $partner:literal $(, $lock:literal)?) => {{
+            let [immediate, signal, plain @ ..] = files![$folder:
+                concat!($partner, "-immediate.lockfile"), concat!($partner, "-signal.lockfile")
+                $(, $lock)?];
+            match credentials {
+                None => (concat!($prefix, "partner=", $partner), plain.first()?.1),
+                Some(Credentials::Immediate) => (concat!($prefix, "partner=", $partner, "\npasskeys=immediate"), immediate.1),
+                Some(Credentials::Signal | Credentials::Google) => (concat!($prefix, "partner=", $partner, "\npasskeys=signal"), signal.1),
             }
         }};
     }
-    let (options, lock) = match (maps::used(plan), push::used(plan)) {
-        (false, false) => variant!("model", "gradle.lockfile"),
-        (true, false) => variant!("maps", "maps.lockfile"),
-        (false, true) => variant!("push", "push.lockfile"),
-        (true, true) => variant!("both", "both.lockfile"),
+    macro_rules! partners {
+        ($($args:literal),+) => {
+            if faces {
+                variant!("prompt/faces/", "faces=true\n", $($args),+)
+            } else {
+                variant!("prompt/", "", $($args),+)
+            }
+        };
+    }
+    let (options, lock) = match (provider(plan).is_some(), maps::used(plan), push::used(plan)) {
+        (true, false, false) => partners!("model", "gradle.lockfile"),
+        (true, true, false) => partners!("maps", "maps.lockfile"),
+        (true, false, true) => partners!("push", "push.lockfile"),
+        (true, true, true) => partners!("both", "both.lockfile"),
+        (false, true, true) => partners!("map-push", "map-push.lockfile"),
+        (false, true, false) if faces => variant!(
+            "prompt/faces/",
+            "faces=true\n",
+            "map-credentials",
+            "map-credentials.lockfile"
+        ),
+        (false, true, false) => variant!("prompt/", "", "map-credentials"),
+        (false, false, true) if faces => variant!(
+            "prompt/faces/",
+            "faces=true\n",
+            "face-push",
+            "face-push.lockfile"
+        ),
+        (false, false, false) if faces => variant!("prompt/faces/", "faces=true\n", "face"),
+        (false, false, _) => return None,
     };
     let [build, settings] = files!["prompt/": "build.gradle", "settings.gradle"];
     let (lock, verification) = match shared {
         Some(sdk) => (sdk.lock.as_str(), sdk.verification.as_str()),
+        None if faces => (
+            lock,
+            files!["prompt/faces/": "verification-metadata.xml"][0].1,
+        ),
         None => (lock, REVIEWED),
     };
-    [
+    Some([
         build,
         settings,
         (VERIFICATION, verification),
         ("gradle.properties", options),
         ("gradle.lockfile", lock),
-    ]
+    ])
 }
 pub(super) const MANIFEST: &str = files!["prompt/": "AndroidManifest.xml"][0].1;
 const SOURCES: [(&str, &str); 4] =
@@ -235,14 +267,20 @@ pub(super) fn record(
     ))
 }
 
-pub(super) fn link(
+/// Returns whether the selected packages linked together. A map alone uses its own project.
+pub(super) fn link_shared(
     libraries: &mut Libraries,
     app: &Path,
     plan: &exact_plan::Plan,
+    credentials: Option<Credentials>,
     dir: &Path,
     min_sdk: u32,
-) -> Result<()> {
-    let shared = shared_lock(app, plan)?;
+) -> Result<bool> {
+    let model = provider(plan).is_some();
+    let shared = if model { shared_lock(app, plan)? } else { None };
+    let Some(files) = project(plan, credentials, shared.as_ref()) else {
+        return Ok(false);
+    };
     let mut packages = Vec::new();
     if push::used(plan) {
         packages.push((
@@ -256,13 +294,25 @@ pub(super) fn link(
     if maps::used(plan) {
         packages.push((maps::REVIEWED[0].1, Some(maps::NATIVE)));
     }
-    if let Some(credentials) = push::credential_manager(plan) {
+    if let Some(credentials) = credentials {
         packages.push((credentials.manifest(), None));
     }
-    packages.push((MANIFEST, None));
+    let faces = vision::provider(plan).is_some();
+    if faces {
+        packages.push((vision::MANIFEST, Some(vision::NATIVE)));
+    }
+    let id = if model {
+        packages.push((MANIFEST, None));
+        ID
+    } else if faces {
+        vision::ID
+    } else {
+        maps::ID
+    };
     libraries
-        .link_packages(ID, &project(plan, shared.as_ref()), &packages, dir, min_sdk)
-        .map_err(|e| format!("The language model links ML Kit with Gradle. {e}"))
+        .link_packages(id, &files, &packages, dir, min_sdk)
+        .map_err(|e| format!("{id} links the selected Android libraries with Gradle. {e}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]

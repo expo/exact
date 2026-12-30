@@ -10,7 +10,7 @@ mod simple;
 mod unread;
 pub use memo::measure_leaf_over;
 pub use unread::is_unread;
-pub(crate) use unread::{reads_baseline, GivenHeights, Role, Unread};
+pub(crate) use unread::{may_align_baselines, reads_baseline, GivenHeights, Role, Unread};
 mod metrics;
 use memo::*;
 pub use metrics::*;
@@ -247,7 +247,7 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         && tree.parent(node).is_none_or(|p| {
             matches!(
                 tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock
+                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
             )
         })
 }
@@ -303,11 +303,8 @@ fn read_memoized_miss(
     let m = read(source, ctx, known)?;
     let is_answer = m.cacheable(known[0]) && m.baseline != Some(Baselines::UNREAD);
     if let Some(source) = source.filter(|_| is_answer) {
-        if !(m.overflows() && shows_overflow(source, ctx.tree, ctx.node)) {
-            let inv =
-                known[0].and_then(|_| invariant_from(source, ctx.tree, ctx.node, m.widest_line));
-            record_memo(memos.current(ctx.node, epoch, env), known, &m, inv);
-        }
+        let inv = known[0].and_then(|_| invariant_from(source, ctx.tree, ctx.node, m.widest_line));
+        record_memo(memos.current(ctx.node, epoch, env), known, &m, inv);
     }
     Ok(m)
 }
@@ -336,7 +333,7 @@ fn invariant_from(
 
 /// Measures a leaf that `is_simple_leaf` accepts, using the session `LeafMemo` cache.
 /// Returns `(min_w, max_w, nat_h, baseline)` (with `min_w == max_w == w` when `known[0]` is `Some(w)`),
-/// or `None` for text that shows outside its box: only the general solver reports its overflow.
+/// or `None` where only the general solver measures it.
 #[inline(never)]
 pub fn measure_leaf_cached(
     tree: &dyn LayoutTree,
@@ -360,20 +357,30 @@ pub fn measure_leaf_cached(
     let epoch = tree.epoch(node);
     let memo = leaf_memos.current(node, epoch, env);
     let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
-    let hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
-    let fits = |m: &LeafMetrics| !(m.overflows() && shows_overflow(src, tree, node));
+    let mut hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
+    if matches!(hit, Some(None)) && had_one_line(memo) && src.is_one_line_wherever_it_fits() {
+        // Its line then answers for each width that it fits (LLP 1186, "Few questions").
+        if let Some(text) = unwrapped(src).ok()? {
+            record_unwrapped(tree, node, src, text, memo);
+            hit = Some(lookup_memo(memo, Some(src), known, false));
+        }
+    }
     let measure = || {
         let mut m = src.measure(known).ok()?;
         if m.compresses {
             m.compress(tree, node);
         }
-        let m = Some(m).filter(|m| m.cacheable(known[0]) && fits(m))?;
+        let m = Some(m).filter(|m| m.cacheable(known[0]))?;
         let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
         debug_assert!(keeps_natural_height(tree.style(node), src, known, &m));
         record_memo(memo, known, &m, inv);
         Some(m)
     };
-    let m = hit.flatten().or_else(measure).filter(fits)?;
+    let m = hit.flatten().or_else(measure)?;
+    if m.overflows() && shows_overflow(src, tree, node) {
+        memo.reaches = true;
+        leaf_memos.reaches |= reach_bit(node);
+    }
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),
@@ -382,10 +389,11 @@ pub fn measure_leaf_cached(
     ))
 }
 
-/// The content size of an image whose host gives its natural size and ratio, or whose source has no
-/// ratio. A size that is `None` follows from the other, or both are natural. Without a width or a
-/// height in its style, an image whose ratio is not that of its rounded natural size takes its
-/// width back from its height: that is left to the general solver.
+/// The content size of an image whose host gives its ratio, or whose source has no ratio. A size
+/// that is `None` follows from the other. If both are, they are natural, and an image without a
+/// natural size, such as an `svg` with a `viewBox`, is left to the general solver. So is one with a
+/// natural size and no width or height in its style whose ratio is not that of its rounded size: it
+/// takes its width back from its height.
 #[cold]
 pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
@@ -401,8 +409,11 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     let parts = ratio_components(ratio, size);
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let is_plain = natural.valid([None; 2])
-        && (parts.is_some() || s.size.into_iter().any(given))
-        && natural.has_natural_size
+        && if natural.has_natural_size {
+            parts.is_some() || s.size.into_iter().any(given)
+        } else {
+            known != [None; 2]
+        }
         && natural.baseline.is_none()
         && natural.contributions == size.map(MinMaxSizes::fixed);
     if !is_plain {
@@ -462,7 +473,8 @@ pub fn measure_leaf_natural(
         )));
     }
     if let Some(text) = unwrapped(src)? {
-        record_unwrapped(tree, node, src, epoch, env, text, leaf_memos);
+        let memo = leaf_memos.current(node, epoch, env);
+        record_unwrapped(tree, node, src, text, memo);
         let [w, h, b] = text;
         return Ok(Some((None, w, h, Some(b))));
     }
@@ -1256,30 +1268,144 @@ fn answer_complex(
     ))
 }
 
-/// The box with the lines that reach past it. A line wider than the box starts at the
-/// box's start edge (CSS Text 3 §6.1).
+/// The box with the lines that show past it, or `None` where none does. A line wider than the box
+/// starts at the box's start edge (CSS Text 3 §6.1), which is the top or the bottom of a vertical text.
+#[inline]
+fn shown_lines(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    measured: &LeafMetrics,
+    size: LayoutSize,
+    edges: [U; 4],
+) -> Option<LayoutRect> {
+    if measured.overflows() {
+        shown_past_box(tree, node, measured, size, edges)
+    } else {
+        None
+    }
+}
+
 #[cold]
 #[inline(never)]
-fn text_overflow(
-    style: &BoxStyle,
-    size: LayoutSize,
-    [top, right, left]: [U; 3],
+fn shown_past_box(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
     measured: &LeafMetrics,
-) -> LayoutRect {
+    size: LayoutSize,
+    [top, right, bottom, left]: [U; 4],
+) -> Option<LayoutRect> {
+    let style = tree.style(node);
+    let source = tree.leaf_source(node).flatten()?;
+    if !shows_overflow(source.as_ref(), tree, node) || is_unread(tree, node, style) {
+        return None;
+    }
     let inset = style.padding_edge_inset();
-    let width = measured.reach();
-    let text = LayoutSize {
-        width,
-        height: measured.contributions[1].max_content,
+    let lines = [measured.reach(), measured.contributions[1].max_content];
+    let [width, height] = physical(style, lines);
+    let text = LayoutSize { width, height };
+    let [from_right, from_bottom] = style.writing.reversed_physical_axes();
+    let x = if from_right {
+        size.width - right - inset.right - width
+    } else {
+        left + inset.left
     };
-    let x = match style.writing.direction {
-        Direction::Ltr => left + inset.left,
-        Direction::Rtl => size.width - right - inset.right - width,
+    let y = if from_bottom {
+        size.height - bottom - inset.bottom - height
+    } else {
+        top + inset.top
     };
-    let y = top + inset.top;
     let mut bounds = ScrollContent::default();
     bounds.include(border_box(text), LayoutPoint { x, y });
-    bounds.border_overflow(size)
+    Some(bounds.border_overflow(size))
+}
+
+/// The bit of `Pages::reaches` that a text shares with others.
+#[inline(always)]
+fn reach_bit(node: NodeKey) -> u64 {
+    1 << (node.index % u64::BITS)
+}
+
+/// [`ColdContext::show_lines`] for a text that shares its bit with one whose lines show past its box.
+#[cold]
+#[inline(never)]
+fn show_lines(
+    ctx: &StepContext<'_>,
+    (node, info): (NodeKey, &NodeInfo<'_>),
+    id: FragmentId,
+    overflow: &mut LayoutRect,
+    memos: &mut Pages<LeafMemo>,
+) {
+    let memo = memos.get(&node).filter(|memo| memo.epoch == info.epoch);
+    if memos.reaches & reach_bit(node) == 0 || memo.is_some_and(|memo| !memo.reaches) {
+        debug_assert_eq!(past_own_box(ctx, id, memos), None, "{node:?}");
+        return;
+    }
+    if let Some(shown) = past_own_box(ctx, id, memos) {
+        ctx.arena.set_overflow(id, shown);
+        *overflow = ctx.arena.with(id, |f| f.overflow_for_parent(info.style));
+    }
+}
+
+/// The overflow of the box in `id`, if it is a text whose lines show past it.
+fn past_own_box(
+    ctx: &StepContext<'_>,
+    id: FragmentId,
+    memos: &mut Pages<LeafMemo>,
+) -> Option<LayoutRect> {
+    let tree = ctx.tree;
+    let (node, epoch, env, size, padding) = ctx.arena.with_space(id, |f, space| {
+        (f.node, f.key.1, space.env, f.size, f.padding)
+    });
+    let (source, style) = (tree.leaf_source(node).flatten()?, tree.style(node));
+    if !shows_overflow(source.as_ref(), tree, node) || is_unread(tree, node, style) {
+        return None;
+    }
+    debug_assert_eq!(style.writing.mode, WritingMode::HorizontalTb);
+    let inset = style.padding_edge_inset();
+    let width = size.width - padding.left - padding.right - inset.left - inset.right;
+    let height = size.height - padding.top - padding.bottom - inset.top - inset.bottom;
+    let (memo, known) = (memos.current(node, epoch, env), [Some(width), None]);
+    let kept = lookup_memo(memo, Some(source.as_ref()), known, false);
+    let mut measured = kept.or_else(|| source.measure(known).ok())?;
+    measured.size[1] = height;
+    let edges = [padding.top, padding.right, padding.bottom, padding.left];
+    shown_lines(tree, node, &measured, size, edges)
+}
+
+impl ColdContext<'_> {
+    /// A text can show below its box, which was made shorter than its lines.
+    pub fn note_reach(&mut self, node: NodeKey) {
+        self.leaf_memos.reaches |= reach_bit(node);
+        if let Some(memo) = self.leaf_memos.get_mut(&node) {
+            memo.reaches = true;
+        }
+    }
+
+    /// Where the box without children in `id` is a text whose lines show past it, adds them to
+    /// its overflow and to `overflow`, the part of it that counts for its parent.
+    #[inline(always)]
+    pub fn show_lines(
+        &mut self,
+        ctx: &StepContext<'_>,
+        child: (NodeKey, &NodeInfo<'_>),
+        id: FragmentId,
+        overflow: &mut LayoutRect,
+    ) {
+        let shares_bit = self.leaf_memos.reaches & reach_bit(child.0) != 0;
+        if (shares_bit || cfg!(debug_assertions)) && child.1.has_leaf {
+            show_lines(ctx, child, id, overflow, self.leaf_memos);
+        }
+    }
+}
+
+/// The width and the height of an inline and a block size.
+#[inline]
+fn physical(style: &BoxStyle, [inline, block]: [U; 2]) -> [U; 2] {
+    if style.writing.mode.is_vertical() {
+        [block, inline]
+    } else {
+        [inline, block]
+    }
 }
 
 #[inline]
@@ -1305,11 +1431,7 @@ fn leaf_fragment(
         measured.baseline
     };
     let baseline = line.map(|b| b + block_start);
-    let [width, height] = if style.writing.mode.is_vertical() {
-        [size[1], size[0]]
-    } else {
-        size
-    };
+    let [width, height] = physical(style, size);
     let size = LayoutSize { width, height };
     let scroll = style
         .is_scroll_container()
@@ -1317,24 +1439,19 @@ fn leaf_fragment(
             ScrollContent::default().finish(style, size, space.writing.reversed_physical_axes())
         })
         .flatten();
-    let source = || ctx.tree.leaf_source(ctx.node).flatten();
-    let shows_text = measured.overflows()
-        && line != Some(Baselines::UNREAD)
-        && style.writing.mode == WritingMode::HorizontalTb
-        && source().is_some_and(|source| shows_overflow(&**source, ctx.tree, ctx.node));
+    let overflow = shown_lines(
+        ctx.tree,
+        ctx.node,
+        measured,
+        size,
+        [top, right, bottom, left],
+    )
+    .unwrap_or(border_box(size));
     FrameAnswer::Layout(ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),
         size,
-        overflow: if shows_text {
-            text_overflow(style, size, [top, right, left], measured)
-        } else {
-            LayoutRect {
-                width,
-                height,
-                ..Default::default()
-            }
-        },
+        overflow,
         padding: LayoutSides {
             top,
             right,

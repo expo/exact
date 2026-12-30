@@ -25,6 +25,7 @@
 //! pumps it after each wake and after each call into its engine, dispatches the HTTP work it
 //! hands out, runs its sign-in steps and answers the app calls it passes on.
 use crate::fence::{Fence, Fenced, FencedDirectory};
+use crate::kept_file::{account_root, read_account_kept, write_account_kept};
 use crate::refresh::{RefreshWork, Refreshes, Resend};
 use crate::sign_in::{Attempt, Deferred, Kept, SignInWork, Slot};
 #[cfg(test)]
@@ -97,12 +98,40 @@ pub struct DoorCapability {
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
     pub(crate) inner: Capability,
+    #[cfg(feature = "account-actor")]
+    pub(crate) epoch: Option<u64>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) actor: Option<String>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) fetch: Option<crate::work::ActorFetch>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
 }
 
 impl DoorCapability {
+    #[cfg(feature = "account-actor")]
+    pub fn bind_actor(&mut self, source: &str) {
+        self.actor = Some(source.to_owned());
+    }
+
+    /// A reset may overtake an actor call before dispatch or while its reply waits for the lease.
+    #[cfg(feature = "account-actor")]
+    pub fn retired_actor(&self, epoch: u64) -> Option<Reply> {
+        let source = self.actor.as_ref()?;
+        (self.epoch != Some(epoch)).then(|| {
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                format!("{source}: [js:retired]"),
+            )))
+        })
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn is_actor(&self) -> bool {
+        self.actor.is_some()
+    }
+
     /// The identity of the door that handed it out ([`AccountDoor::id`]).
     pub fn door_id(&self) -> u128 {
         self.door
@@ -226,6 +255,7 @@ where
     /// last read whole, and the one the shown engine opened under.
     pub(crate) verified: u64,
     pub(crate) opened: u64,
+    signed_out: Option<u64>,
     /// The last read of the record found the store's lease held: account work waits.
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
@@ -484,6 +514,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             id: u128::from_ne_bytes(id),
             verified,
             opened: verified,
+            signed_out: None,
             contended: false,
             plan: opened.plan().clone(),
             name: opened.declaration().name.clone(),
@@ -600,6 +631,18 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// What the last partition's close left.
     pub fn ended(&self) -> Option<&Ended> {
         self.ended.as_ref()
+    }
+
+    /// Whether another holder had the store's lease at the last read of the record. The door then
+    /// withholds what the engine asks.
+    pub fn contended(&self) -> bool {
+        self.contended
+    }
+
+    /// The generation that the app's own last `exactSignOut` ended. A login that ended in
+    /// another way, such as in another process, leaves this as it was.
+    pub fn signed_out(&self) -> Option<u64> {
+        self.signed_out
     }
 
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
@@ -823,6 +866,27 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
+                #[cfg(feature = "account-actor")]
+                if let Some(fetch) = &capability.fetch {
+                    if capability.epoch == Some(engine.navigation_epoch())
+                        && fetch.owner.strong_count() != 0
+                        && fetch.answer.send(reply).is_ok()
+                    {
+                        verdict = Verdict::Accepted;
+                    }
+                    return;
+                }
+                #[cfg(feature = "account-actor")]
+                let reply =
+                    if let Some(retired) = capability.retired_actor(engine.navigation_epoch()) {
+                        if engine.retry_actor_read(&capability.inner) {
+                            verdict = Verdict::Accepted;
+                            return;
+                        }
+                        retired
+                    } else {
+                        reply
+                    };
                 verdict = engine.deliver(&capability.inner, reply);
                 let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
                 if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
@@ -866,6 +930,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// cancelled or superseded, under the same login and generation, it does not.
     pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
         let engine = self.stage.asked(&capability.inner);
+        #[cfg(feature = "account-actor")]
+        if let Some(fetch) = &capability.fetch {
+            return fetch.owner.strong_count() != 0
+                && engine.is_some_and(|e| capability.epoch == Some(e.navigation_epoch()));
+        }
         engine.is_some_and(|engine| engine.admit(&capability.inner).is_ok())
     }
 
@@ -882,6 +951,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             credentialed,
             inner,
             resend: None,
+            #[cfg(feature = "account-actor")]
+            epoch: None,
+            #[cfg(feature = "account-actor")]
+            actor: None,
+            #[cfg(feature = "account-actor")]
+            fetch: None,
         }
     }
 
@@ -937,11 +1012,23 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                     if W::LEAVES_FIRST {
                         self.follow_failed(&outcome);
                     }
+                    let own = outcome.is_ok();
                     let outcome = outcome.unwrap_or_else(AuthOutcome::from);
                     self.conclude(&call.source, &call.capability, &outcome);
+                    if own && self.generation() != generation {
+                        self.signed_out = Some(generation);
+                    }
                 }
                 _ => {
                     let capability = self.capabilities()(call.capability, false);
+                    #[cfg(feature = "account-actor")]
+                    let capability = DoorCapability {
+                        epoch: self
+                            .stage
+                            .asked(&capability.inner)
+                            .and_then(|engine| engine.actor_epoch(&capability.inner)),
+                        ..capability
+                    };
                     self.calls.push(Call {
                         capability,
                         target: call.target,
@@ -1284,137 +1371,6 @@ fn decode(config: &DoorConfig) -> Result<CollectionPlan, PlanError> {
 fn select(config: &DoorConfig) -> Result<SelectedCollection, String> {
     let plan = decode(config).map_err(|error| error.to_string())?;
     CollectionLinks::for_admitted_plan(&plan).select(plan)
-}
-
-/// Maximum size of an account-scoped `kept.exkp` image read from disk (`LLP 1162.000` D2).
-const ACCOUNT_KEPT_MAX_BYTES: u64 = 512 * 1024;
-
-/// Returns `<base>/Accounts/<account_key>` using `AccountDirectory`'s validated path.
-fn account_root(base: &std::path::Path, key: &str) -> Option<PathBuf> {
-    let dir = AccountDirectory::new(base, key).ok()?;
-    Some(dir.path().parent()?.to_owned())
-}
-
-fn read_account_kept(base: &std::path::Path, key: &str) -> Vec<u8> {
-    account_root(base, key)
-        .map(|dir| dir.join("kept.exkp"))
-        .filter(|path| {
-            path.metadata()
-                .is_ok_and(|meta| meta.len() <= ACCOUNT_KEPT_MAX_BYTES)
-        })
-        .and_then(|path| std::fs::read(path).ok())
-        .unwrap_or_default()
-}
-
-fn write_account_kept(base: &std::path::Path, key: &str, bytes: &[u8]) {
-    use std::io::Write;
-    if bytes.len() as u64 > ACCOUNT_KEPT_MAX_BYTES {
-        return;
-    }
-    let Some(parent) = account_root(base, key) else {
-        return;
-    };
-    let path = parent.join("kept.exkp");
-    if std::fs::create_dir_all(&parent).is_err() {
-        return;
-    }
-    let mut nonce_bytes = [0u8; 8];
-    if getrandom::fill(&mut nonce_bytes).is_err() {
-        return;
-    }
-    let nonce = u64::from_le_bytes(nonce_bytes);
-    let pid = std::process::id();
-    let mut created = None;
-    for attempt in 0..16u32 {
-        let tmp = parent.join(format!("kept.{pid}.{nonce:016x}.{attempt}.tmp"));
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        match opts.open(&tmp) {
-            Ok(file) => {
-                created = Some((tmp, file));
-                break;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return,
-        }
-    }
-    let Some((tmp, mut file)) = created else {
-        return;
-    };
-    let write_ok = file.write_all(bytes).and_then(|()| file.sync_all()).is_ok();
-    drop(file);
-    if !write_ok {
-        let _ = std::fs::remove_file(&tmp);
-        return;
-    }
-    if std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return;
-    }
-    #[cfg(unix)]
-    if let Ok(dir) = std::fs::File::open(parent) {
-        let _ = dir.sync_all();
-    }
-}
-
-#[cfg(test)]
-mod kept_tests {
-    use super::*;
-
-    #[test]
-    fn write_account_kept_handles_concurrent_same_process_writes_and_refuses_symlinks() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path();
-        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
-        // Concurrent writers in the same process never collide on a shared PID temp file
-        // and leave a valid complete payload without stray temp files.
-        let payload_a = vec![b'a'; 128];
-        let payload_b = vec![b'b'; 128];
-        std::thread::scope(|scope| {
-            let t1 = scope.spawn(|| {
-                for _ in 0..16 {
-                    write_account_kept(base, key, &payload_a);
-                }
-            });
-            let t2 = scope.spawn(|| {
-                for _ in 0..16 {
-                    write_account_kept(base, key, &payload_b);
-                }
-            });
-            t1.join().unwrap();
-            t2.join().unwrap();
-        });
-        let read_back = read_account_kept(base, key);
-        assert!(read_back == payload_a || read_back == payload_b);
-        let parent = account_root(base, key).unwrap();
-        let leftover_tmps: Vec<_> = std::fs::read_dir(&parent)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftover_tmps.is_empty(),
-            "leftover tmp files: {leftover_tmps:?}"
-        );
-
-        // A pre-existing symlink at the predictable PID-only temp name is never followed or overwritten.
-        #[cfg(unix)]
-        {
-            let outside = temp.path().join("outside.txt");
-            std::fs::write(&outside, b"untouched").unwrap();
-            let pid_tmp = parent.join(format!("kept.{}.tmp", std::process::id()));
-            std::os::unix::fs::symlink(&outside, &pid_tmp).unwrap();
-            write_account_kept(base, key, b"fresh-bytes");
-            assert_eq!(std::fs::read(&outside).unwrap(), b"untouched");
-            assert_eq!(read_account_kept(base, key), b"fresh-bytes");
-        }
-    }
 }
 
 /// Outside any partition a write has nowhere to go: refuse each, as a writer that must recover

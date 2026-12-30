@@ -20,7 +20,7 @@ pub(super) enum Measured {
 use Measured::*;
 
 /// The entries by kind, name, result and arguments.
-pub(super) const ENTRIES: [(Measured, &str, &str, &str); 24] = [
+pub(super) const ENTRIES: [(Measured, &str, &str, &str); 26] = [
     (Page, "update_owner", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *"),
     (PageKeyboard, "update_owner_with_keyboard", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, float"),
     (Page, "update_controller", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, ExactControllerMargins, const float *"),
@@ -29,6 +29,8 @@ pub(super) const ENTRIES: [(Measured, &str, &str, &str); 24] = [
     (PageBars, "update_controller_regions", "int32_t", "void *, ExactContentOwnerId, const ExactOwnerSample *, ExactControllerMargins, const float *, const ExactLayoutRegions *"),
     (Window, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
     (Window, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
+    (Window, "display_corner", "int32_t", "void *, float"),
+    (Window, "window_corners", "int32_t", "void *, float, float, float, float, float, float, float, float"),
     (Window, "keyboard_settled", "int32_t", "void *, float"),
     (Window, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
     (Window, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),

@@ -449,7 +449,7 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             "animationstart" | "animationiteration" | "animationend" | "animationcancel" | "transitionend"
         ) =>
         {
-            "; to run an action when a motion ends, write `motion(\"card\", then=advance)` in the action that starts it, with the element's `id`. It runs once, also when nothing plays, and never after another action turns the motion around. Use it on the web, on Linux and in standalone iOS and macOS apps."
+            "; to run an action when a motion ends, write `motion(\"card\", then=advance)` in the action that starts it, with the element's `id`. It runs once, also when nothing plays, and never after another action turns the motion around. Use it on the web, on Android, on Linux and in standalone iOS and macOS apps."
                 .into()
         }
         None if css_hint(&a.name).is_some() => css_hint(&a.name).unwrap_or_default(),
@@ -625,6 +625,15 @@ pub fn lint_with_views(
     views: &std::collections::BTreeMap<String, crate::DeclaredView>,
 ) -> Vec<LowerError> {
     lint_components(file, Some(views), |_| true)
+}
+
+/// Which of the file's components the root and the routes draw, themselves included.
+pub fn shown(file: &File) -> Vec<bool> {
+    let screens = file.routes.iter().flat_map(|routes| routes.components());
+    let screens =
+        screens.filter_map(|(name, _)| file.components.iter().position(|c| c.name == name));
+    let root = (!file.components.is_empty()).then_some(0);
+    reached(file, root.into_iter().chain(screens).collect())
 }
 
 /// Which of the file's components those at `todo` draw, themselves included.
@@ -834,6 +843,11 @@ fn lint_components(
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
+                                    if rows == [StyleId::ControlSize]
+                                        && crate::attrs::sizing::range(a)?.is_some()
+                                    {
+                                        return Ok(());
+                                    }
                                     let sized = (rows == [StyleId::ControlSize])
                                         .then(|| crate::attrs::control_size(a))
                                         .transpose()?;

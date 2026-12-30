@@ -134,7 +134,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
   }
 
-  /*files{*/
+  /*crop{*/const crops = new Map();
+  /*}else{*//*}crop*//*files{*/
   const files = new Map();
   function temporaryFile(blob) {
     const path = `app:/tmp/${Math.random().toString(36).slice(2)}`;
@@ -170,7 +171,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
 
   /*}else{*//*}files*/function contextFor(extension, api) {
     return {
-      /*files{*/...fileContext(extension, api),
+      /*crop{*/...(extension === "vision" && {
+        photo: id => instances.get("photos")?.impl.photo(id),
+        crops,
+        sources: () => bound.app && (options.pageSources ?? mounted.dataSources)(),
+      }),
+      /*}else{*//*}crop*//*files{*/...fileContext(extension, api),
       /*}else{*//*}files*/config: configs[extension] ?? {},
       grants: api ? grants.split("\n").filter(g => api.grants.some(s => s.name === g.split(/\s+/)[0])).join("\n") : grants,
       foreground: () => typeof document !== "object" || document.visibilityState !== "hidden",
@@ -205,7 +211,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         }
       }
       if (destroyed) return null;
-      /*login{*/if (login) {
+      /*crop-app{*/if (extension === "app" && bound.vision && mod.create) {
+        const build = mod.create;
+        const create = env => build({...env, temporary: path => crops.get(path)});
+        mod = options.login || options.pageSources ? {create} : await create({});
+      }
+      /*}else{*//*}crop-app*//*login{*/if (login) {
         login.signal.throwIfAborted();
         mod = await mod.create(login);
         login.signal.throwIfAborted();/*named{*/
@@ -262,25 +273,32 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         calls.delete(lease);
       });
     }
-    /*}else{*//*}typed*//*waits{*/
-    // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
-      if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
-      return entry.impl[op](args[0], signal);
-    });
-    /*}else{*//*}waits*/
-    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
-    /*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
-    // A browser write can still be pending when the next login starts.
+    /*}else{*//*}typed*//*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
+    // Each login owns its queue and its temporary pictures.
     if (login && login.signal !== queueOwner) {
       login.signal.addEventListener("abort", () => {
         instances.get("clipboard")?.impl.destroy();
-        instances.delete("clipboard");
+        instances.delete("clipboard");/*crop{*/
+        for (const id of ["photos", "vision"]) {
+          instances.get(id)?.impl.destroy();
+          instances.delete(id);
+        }/*}else{*//*}crop*/
       }, {once:true});
       queueOwner = login.signal;
       callQueue = Promise.resolve();
     }
-    /*}else{*//*}write-queue*/const turn = callQueue, run = turn.then(async () => {
+    /*}else{*//*}write-queue*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      /*login{*/login?.signal.throwIfAborted();
+      /*}else{*//*}login*/if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
+    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
+    const turn = /*pastes{*/
+      // Safari reads a picture only in the task of the press, so this call takes no turn.
+      extension === "clipboard" && op === "readImage" ? Promise.resolve() : /*}else{*//*}pastes*/callQueue, run = turn.then(async () => {
       // app.ts can give up on this call while it is queued, or while its package loads.
       signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -294,7 +312,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     });
     /*reads{*/
     // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
-    if (extension === "clipboard" && op === "readText") return run;
+    if (extension === "clipboard" && op.startsWith("read")) return run;
     /*}else{*//*}reads*/callQueue = turn.then(() => signal ? signal.aborted || Promise.race([run, new Promise(done => signal.addEventListener("abort", done, {once: true}))]) : run).catch(() => {});
     return run;
   };

@@ -17,12 +17,20 @@
 mod applier_helpers;
 #[path = "dialog_popover_anchor/apps.rs"]
 mod apps;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
+#[path = "dialog_popover_anchor/share_fullscreen.rs"]
+mod share_fullscreen;
+#[path = "dialog_popover_anchor/simulator.rs"]
+mod simulator;
 #[path = "support/ui.rs"]
 mod ui;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use simulator::create_ephemeral_simulator;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,122 +39,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        for command in ["shutdown", "delete"] {
-            let _ = Command::new("xcrun")
-                .args(["simctl", command, &self.udid])
-                .output();
-        }
-    }
-}
-
-fn create_ephemeral_simulator(
-    name: &str,
-    pad: bool,
-) -> exact_apple_tool::Result<Option<SimulatorLease>> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let rt_out = Command::new("xcrun")
-        .args(["simctl", "list", "runtimes", "-j"])
-        .output()
-        .map_err(|e| format!("list runtimes: {e}"))?;
-    if !rt_out.status.success() {
-        return Err(format!(
-            "simctl list runtimes failed: {}",
-            String::from_utf8_lossy(&rt_out.stderr)
-        )
-        .into());
-    }
-    let rt_json: serde_json::Value =
-        serde_json::from_slice(&rt_out.stdout).map_err(|e| format!("parse runtimes: {e}"))?;
-    let mut avail: Vec<&serde_json::Value> = rt_json["runtimes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| {
-            r["isAvailable"].as_bool() == Some(true)
-                && r["identifier"]
-                    .as_str()
-                    .is_some_and(|id| id.contains(".SimRuntime.iOS-"))
-        })
-        .collect();
-    avail.sort_by(|a, b| {
-        let ver = |v: &serde_json::Value| -> Vec<u32> {
-            v["version"]
-                .as_str()
-                .unwrap_or("")
-                .split('.')
-                .filter_map(|s| s.parse().ok())
-                .collect()
-        };
-        ver(b).cmp(&ver(a))
-    });
-    if avail.is_empty() {
-        return Ok(None);
-    }
-    let model = if pad { "iPad-Pro-11" } else { "iPhone" };
-    let (runtime_id, device_type) = avail
-        .into_iter()
-        .find_map(|runtime| {
-            let device = runtime["supportedDeviceTypes"]
-                .as_array()?
-                .iter()
-                .filter_map(|d| d["identifier"].as_str())
-                .find(|id| id.contains(model))?;
-            Some((runtime["identifier"].as_str()?, device))
-        })
-        .ok_or("no matching device type for runtime")?;
-    eprintln!("{device_type} on {runtime_id}");
-    let created = Command::new("xcrun")
-        .args(["simctl", "create", name, device_type, runtime_id])
-        .output()
-        .map_err(|e| format!("simctl create: {e}"))?;
-    if !created.status.success() {
-        return Err(format!(
-            "simctl create failed: {}",
-            String::from_utf8_lossy(&created.stderr)
-        )
-        .into());
-    }
-    let udid = String::from_utf8_lossy(&created.stdout).trim().to_owned();
-    let lease = SimulatorLease {
-        udid: udid.clone(),
-        _guard: guard,
-    };
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .map_err(|e| format!("simctl boot: {e}"))?;
-    let already_booted = String::from_utf8_lossy(&boot.stderr)
-        .contains("Unable to boot device in current state: Booted");
-    if !boot.status.success() && !already_booted {
-        return Err(format!(
-            "simctl boot failed: {}",
-            String::from_utf8_lossy(&boot.stderr)
-        )
-        .into());
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .map_err(|e| format!("simctl bootstatus: {e}"))?;
-    if !ready.status.success() {
-        return Err(format!(
-            "simctl bootstatus failed: {}",
-            String::from_utf8_lossy(&ready.stderr)
-        )
-        .into());
-    }
-    Ok(Some(lease))
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
@@ -179,8 +71,11 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     for file in [
         "swift/FieldCommands.swift",
         "swift/ShareRequest.swift",
+        "image-pipeline/ExactAppFiles.swift",
+        "share-files/ShareFiles.swift",
+        "share-files/ShareCopies.swift",
+        "share-files/ActivityFile.swift",
         "clipboard/MountedPicture.swift",
-        "swift/Share.swift",
         "share-outcome/ShareAnswer.swift",
         "share-outcome/ActivityResult.swift",
         "excerpt/Excerpt.swift",
@@ -210,7 +105,8 @@ import Foundation
 import UIKit
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
+enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4, site = 5 }
+struct ExactSceneSite { var grouped_edges: UInt32 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
@@ -251,8 +147,12 @@ final class Snapshot {
   var order: [UInt32] { all }
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
+  var reportScale: UInt32 = 2
   var sizes: [UInt32: (Float, Float)] = [:]
+  var childIDs: [UInt32: [UInt32]] = [:]
+  func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (200, 160)
@@ -266,6 +166,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .site: return id == 81 ? ExactSceneSite(grouped_edges: reportScale << 14) as? T : nil
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation, .paint: return nil
@@ -304,12 +205,18 @@ final class ShareOwner: UIViewController {
   }
 }
 
+@MainActor func presentedRouteView(_ host: SessionView) -> UIView? { host.route }
+
 final class SessionView: UIView {
+  var route: UIView?
   var button: (UIViewController, UIBarButtonItem)?
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var layers: [UInt32: CALayer] = [:]
+  var shadows: [UInt32: [CALayer]] = [:]
+  var boxParent: UIView?
   var departingLayers = Set<CALayer>()
   lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
@@ -483,8 +390,25 @@ struct DialogPopoverAnchorMain {
       check(host.answers.count == 6, "duplicate extension reply")
       checkClipboardPicture(in: host, chart: hero, parent: child.view)
       check(child.shares.count == 6, "copy without presenting a share sheet")
+      try! checkFiles(in: host)
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
+      checkTemplate(in: host)
+      checkBox(in: host, on: host)
+      let detached = SessionView()
+      detached.snapshot = snap
+      detached.route = host
+      checkBox(in: detached, on: host)
+      let message = AppleShareDecoder.Request(text: "Text")
+      let link = AppleShareDecoder.Request(origin: 77, url: "https://example.org/")
+      detached.route = child.view
+      check(message.activity(in: detached)?.0 === child, "share from the route without an invoker")
+      check(link.activity(in: detached)?.0 === child, "share after the button leaves")
+      detached.views[81] = UIView(frame: CGRect(x: 0, y: 0, width: 60, height: 20))
+      let report = AppleShareDecoder.Request(pictures: [81])
+      check(report.activity(in: detached)?.0 === child, "share an offscreen report from the route")
+      detached.route = nil
+      check(message.activity(in: detached) == nil, "a retired route cannot present a share")
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -781,7 +705,9 @@ final class Snapshot {
   ]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_: UInt32) -> Int64 { -1 }
+  func children(_ id: UInt32) -> [UInt32] { [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)
@@ -1211,7 +1137,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     );
     // Move the same delegate installation past UIKit's adaptation decision.
     let delegate = "panel.presentationController?.delegate = self";
-    let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
+    let after_present = "      nextSeq += 1\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,
@@ -1276,7 +1202,9 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     ];
     // The iPad mutations change only the placement files.
     let folder = |file: &str| match file {
-        "PopoverAnchor.swift" | "PopoverRect.swift" => repo_root().join("apple/controls"),
+        "PopoverAnchor.swift" | "PopoverRect.swift" | "PopoverRange.swift" => {
+            repo_root().join("apple/controls")
+        }
         _ => repo_root().join("apple/swift"),
     };
     let read = |file: &str| fs::read_to_string(folder(file).join(file)).unwrap();
@@ -1286,6 +1214,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         "PopoverSide.swift",
         "PopoverAnchor.swift",
         "PopoverRect.swift",
+        "PopoverRange.swift",
     ];
     let seeds: Vec<_> = if pad {
         apps::placement_seeds(read)

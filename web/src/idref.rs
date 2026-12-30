@@ -3,7 +3,7 @@ use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
-use exact_plan::{Code, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "field_ids.rs"]
@@ -11,15 +11,19 @@ pub(crate) mod field;
 
 pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
 
-pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
+pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, code: Code) -> bool {
     if let Some(name) = crate::plan::literal_string(plan, code) {
         return name.starts_with(ALERT_PREFIX);
     }
-    let mut scope = id_scope(plan, site);
+    let mut scope = ids.clone().in_arms(plan, arm);
     match crate::expr::id_text(plan, code, &scope) {
         Some(IdText::Constant(name)) => return name.starts_with(ALERT_PREFIX),
         Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,
-        _ => {}
+        // A substitution can finish a partial prefix, but it cannot change a mismatched byte.
+        Some(IdText::Edges { prefix, .. }) if !ALERT_PREFIX.starts_with(&prefix) => return false,
+        // Join each possible substitution to the literal part before testing the name.
+        Some(IdText::Edges { .. }) => scope.string_choices = true,
+        None => {}
     }
     let mut reserved = false;
     scope.validate_only = true;
@@ -101,6 +105,11 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
         })
 }
 
+// Each call replaces 28 bytes. The shared encoder and stack cost about five calls.
+pub(crate) fn shared_suffix(plan: &Plan) -> bool {
+    declarations(plan).row_ids >= 5
+}
+
 pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> String {
     let arm = plan.node(NodesId(site as u32)).arm;
     if !plan.repeated(arm) {
@@ -117,7 +126,11 @@ pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> 
         format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
     };
     let prefix = quote(&format!("{name}@{site}:"));
-    format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+    if shared_suffix(plan) {
+        format!("{prefix}+$rowId({keys})")
+    } else {
+        format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+    }
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))
@@ -164,27 +177,45 @@ fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, Strin
     }
     None
 }
-fn possible_id(plan: &crate::plan::Plan, site: usize, name: &str) -> bool {
+enum RowIds {
+    Keyed(String, String),
+    Choices(BTreeSet<String>),
+}
+
+fn row_ids(plan: &Plan, site: usize) -> RowIds {
+    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
+        return RowIds::Keyed(prefix, suffix);
+    }
+    let mut names = BTreeSet::new();
+    if let Some(binding) = binding(plan, site, PropId::Id) {
+        let result = crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
+            names.insert(v.text().to_owned());
+            Ok(crate::resource::quote(v.text()))
+        });
+        if result.is_err() {
+            names.clear();
+        }
+    }
+    RowIds::Choices(names)
+}
+
+fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
-    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
-        return name
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix(&suffix))
-            .is_some();
+    // Other references can ask about the same computed ID under different names.
+    let mut rows = declarations(plan).rows.borrow_mut();
+    // A cached derive prints a read where an inline derive printed its body.
+    let key = (site, plan.facts.derive_cache.get());
+    match rows.entry(key).or_insert_with(|| row_ids(plan, site)) {
+        RowIds::Keyed(prefix, suffix) => name
+            .strip_prefix(prefix.as_str())
+            .and_then(|s| s.strip_suffix(suffix.as_str()))
+            .is_some(),
+        RowIds::Choices(names) => names.contains(name),
     }
-    let Some(binding) = binding(plan, site, PropId::Id) else {
-        return false;
-    };
-    let mut found = false;
-    crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
-        found |= v.text() == name;
-        Ok(crate::resource::quote(v.text()))
-    })
-    .is_ok()
-        && found
 }
+
 fn existing_target(
     plan: &crate::plan::Plan,
     from: Option<usize>,
@@ -307,9 +338,11 @@ fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
 
 #[derive(Default)]
 pub(crate) struct Declarations {
+    rows: std::cell::RefCell<BTreeMap<(usize, bool), RowIds>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
     fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
     dynamic: Vec<usize>,
+    row_ids: usize,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
     calls: std::cell::OnceCell<BTreeMap<usize, CallIds>>,
@@ -443,9 +476,12 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
                 continue;
             };
             // Computed IDs and row keys still need the current scope's proof.
-            if crate::routes::split::literal_value(plan, id.expr).is_none()
-                || repeated_site(plan, site)
-            {
+            let repeated = repeated_site(plan, site);
+            let literal = crate::plan::literal_string(plan, id.expr).is_some();
+            if repeated && literal && plan.baked_site(&node) {
+                declarations.row_ids += 1;
+            }
+            if repeated || !literal {
                 declarations.dynamic.push(site);
             }
             let scope = ids.clone().in_arms(&proof, node.arm);
@@ -1074,4 +1110,36 @@ pub(super) fn expression(
         }
     };
     Ok(super::script_attribute(name, &lowered))
+}
+
+#[test]
+fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
+    let compiled = contract::compile(
+        r#"component App:
+  state left = false
+  state custom = "other"
+  derive label = left ? "west" : "east"
+  view:
+    column:
+      text "Choice" id=label
+      text "Open" id=(left ? "partial" : custom)
+      for i in range(2) key=i:
+        text "Row" id=`row-${i}-label`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let ids = declarations(&plan);
+    let &[choice, open, row] = ids.dynamic.as_slice() else {
+        panic!("expected three computed IDs")
+    };
+    for cached in [false, true] {
+        plan.facts.derive_cache.set(cached);
+        assert!(possible_id(&plan, choice, "west"));
+        assert!(possible_id(&plan, choice, "east"));
+        assert!(!possible_id(&plan, open, "partial"));
+        assert!(possible_id(&plan, row, "row-0-label"));
+        assert!(!possible_id(&plan, row, "row-0"));
+        assert_eq!(ids.rows.borrow().len(), if cached { 6 } else { 3 });
+    }
 }

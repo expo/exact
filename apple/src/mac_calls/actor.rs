@@ -8,7 +8,7 @@ use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
     actor::{
         sockets::{SocketEvent, SocketRequest},
-        ActorInstance, ActorOperation, ActorTicket,
+        ActorInstance, ActorOperation, ActorRead, ActorTicket,
     },
     IbexActorRuntime, IbexAppCarrier,
 };
@@ -26,6 +26,8 @@ use std::time::Duration;
 pub(super) struct Issued {
     sources: Sources,
     epochs: BTreeMap<u64, (u64, &'static str)>,
+    readers: BTreeMap<u64, (ActorTicket, Ticket, u64)>,
+    pub reads: Receiver<Update>,
 }
 
 /// The sources that share the actor, as the build recorded them: one name a line.
@@ -39,10 +41,12 @@ impl Sources {
 }
 
 impl Issued {
-    pub fn new(sources: Sources) -> Self {
+    pub fn new(sources: Sources, reads: Receiver<Update>) -> Self {
         Self {
             sources,
             epochs: BTreeMap::new(),
+            readers: BTreeMap::new(),
+            reads,
         }
     }
 
@@ -55,7 +59,14 @@ impl Issued {
         }
     }
 
+    pub fn stale(&self, ticket: u64, epoch: u64) -> bool {
+        self.epochs
+            .get(&ticket)
+            .is_some_and(|(issued, _)| *issued != epoch)
+    }
+
     pub fn settle(&mut self, ticket: u64, epoch: u64, reply: Reply) -> Reply {
+        self.readers.remove(&ticket);
         match self.epochs.remove(&ticket) {
             Some((issued, name)) if issued != epoch => {
                 Runtime::unavailable(&format!("{name}: [js:retired]"))
@@ -370,10 +381,9 @@ impl Actor {
 }
 
 #[cfg(any(exact_app_http, test))]
-use exact_js_ibex::{
-    actor::http::{Fetch, FetchReply},
-    capsec_carriers::HttpCalls,
-};
+use exact_js_ibex::actor::http::{Fetch, FetchReply};
+#[cfg(any(exact_app_http, test))]
+use exact_service_http::HttpCalls;
 
 #[cfg(any(exact_app_http, test))]
 impl Actor {
@@ -411,5 +421,136 @@ impl Actor {
         let token = self.vm.instance();
         self.vm.complete_fetch(reply);
         self.drain(token, cap, &lease, dispatch).0
+    }
+}
+
+pub(super) type Update = (Ticket, ActorTicket, ActorRead);
+
+impl Actor {
+    pub fn publish(&mut self, send: &Sender<Update>) -> bool {
+        let mut sent = false;
+        for (ticket, read) in self.vm.take_reads() {
+            let Some((issued, cap, _)) = self.calls.get(&ticket.id) else {
+                continue;
+            };
+            if issued != &ticket {
+                continue;
+            }
+            let cap = cap.clone();
+            if matches!(read, ActorRead::End) {
+                self.calls.remove(&ticket.id);
+            }
+            sent |= send.send((cap, ticket, read)).is_ok();
+        }
+        sent
+    }
+
+    pub fn pull(
+        &mut self,
+        ticket: ActorTicket,
+        cancel: bool,
+        dispatch: &Sender<Dispatch>,
+    ) -> (Answers, bool) {
+        if self
+            .calls
+            .get(&ticket.id)
+            .is_none_or(|(issued, _, _)| issued != &ticket)
+        {
+            return (vec![], false);
+        }
+        let (mut answers, dispatched) = self.turn(dispatch, |vm| {
+            vm.resume_read(&ticket, cancel);
+            Some(ticket.instance.clone())
+        });
+        if cancel {
+            if let Some((_, cap, _)) = self.calls.remove(&ticket.id) {
+                answers.push((cap, Runtime::unavailable("Actor read cancelled")));
+            }
+        }
+        (answers, dispatched)
+    }
+}
+
+impl Issued {
+    pub fn live_reads(&self) -> usize {
+        self.readers
+            .values()
+            .filter(|(_, _, seq)| *seq != 0)
+            .count()
+    }
+
+    pub fn publish(
+        &mut self,
+        engine: &mut super::Interim,
+        (cap, reader, read): Update,
+        requests: &Sender<super::Request>,
+    ) -> Result<bool, String> {
+        use exact_engine_api::{Engine, Verdict};
+        let id = cap.ticket();
+        if matches!(read, ActorRead::End) {
+            self.readers.remove(&id);
+            self.epochs.remove(&id);
+            engine.finish_actor_read(&cap);
+            return Ok(true);
+        }
+        let Some(&(epoch, _)) = self.epochs.get(&id) else {
+            return Ok(false);
+        };
+        let accepted = epoch == engine.navigation_epoch()
+            && match read {
+                ActorRead::Open => {
+                    self.readers.insert(id, (reader.clone(), cap.clone(), 0));
+                    engine.open_actor_read(&cap) == Verdict::Accepted
+                }
+                ActorRead::Value(bytes) => {
+                    self.readers.get_mut(&id).is_some_and(|(_, _, sequence)| {
+                        *sequence += 1;
+                        exact_plan::Value::from_bytes(&bytes).is_ok_and(|value| {
+                            engine.publish_module_value(&cap, *sequence, value) == Verdict::Accepted
+                        })
+                    })
+                }
+                ActorRead::End => unreachable!(),
+            };
+        let live = engine.accepts_reply(&cap);
+        if live && !accepted && epoch == engine.navigation_epoch() {
+            engine.deliver(&cap, Runtime::unavailable("Invalid actor iterator result"));
+        }
+        let cancel = !accepted || !live;
+        if cancel {
+            self.readers.remove(&id);
+        }
+        // The value or its failure can make a guard reset navigation. Reset closes every reader.
+        if epoch != engine.navigation_epoch() {
+            return Ok(false);
+        }
+        requests
+            .send(super::Request::Pull(reader, cancel))
+            .map_err(|_| "actor worker closed")?;
+        Ok(false)
+    }
+
+    pub fn cancel_left(
+        &mut self,
+        engine: &super::Interim,
+        requests: &Sender<super::Request>,
+    ) -> Result<(), String> {
+        let mut closed = false;
+        self.readers.retain(|id, (reader, cap, _)| {
+            if engine.accepts_reply(cap) {
+                return true;
+            }
+            if self.epochs[id].0 != engine.navigation_epoch() {
+                return false;
+            }
+            closed |= requests
+                .send(super::Request::Pull(reader.clone(), true))
+                .is_err();
+            false
+        });
+        if closed {
+            return Err("actor worker closed".into());
+        }
+        Ok(())
     }
 }

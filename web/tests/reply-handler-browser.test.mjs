@@ -152,3 +152,44 @@ test('a handler in a row of a routed page reads the values of the row', () =>
     await click('Send two');
     await shows('two', 'two:1 1 error');
   }), 60000);
+
+test('a page with two readers of a nested table loads and saves', () =>
+  exerciseSource(`type Row = { id: string }
+type Group = { title: string, items: Row[] }
+fn groups() -> Group[] = [
+  Group(title="North entrance of the station by the ticket office and platform", items=[Row(id="a"), Row(id="b")]),
+  Group(title="West entrance of the station by the taxi stand and bus terminal", items=[Row(id="c"), Row(id="d")])
+]
+source load() -> Row[]:
+  url "https://app.test/rows"
+source save() -> string:
+  url "https://app.test/save"
+  method "POST"
+component App:
+  resource rows = load() as shape Row[] else empty()
+  mutation saved as shape string
+  action submit:
+    send saved = save()
+  derive q = rows.length > 1 ? "a" : "d"
+  derive group = groups().filter(x => x.items.map(y => y.id).includes(q)).map(x => x.title).join(",")
+  derive titles = groups().map(x => x.title + q).join(",")
+  view:
+    column:
+      button "Save" press=submit
+      text group testId="group"
+      text titles testId="titles"
+      text (saved ?? "Waiting")
+`, [[], ['--dev']], async (page, {show}) => {
+    const requests = [];
+    await page.route('https://app.test/{rows,save}', route => {
+      const read = route.request().url().endsWith('/rows');
+      requests.push(route.request().method());
+      return route.fulfill({json: read ? [{id:'a'}, {id:'b'}] : 'Saved'});
+    });
+    await page.goto('https://app.test/');
+    await page.getByTestId('group').filter({hasText:'North'}).waitFor();
+    expect(await page.getByTestId('titles').textContent()).toContain('platforma,West');
+    await page.getByRole('button', {name:'Save'}).press('Enter');
+    await show('Saved');
+    expect(requests).toEqual(['GET', 'POST']);
+  }), 30000);

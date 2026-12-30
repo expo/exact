@@ -367,13 +367,24 @@ pub fn launch_interactive(
     launch_bundle(sim, &publication.bundle, &publication.identifier, url)
 }
 
-pub fn launch_bundle(
+/// Install `bundle` onto `sim` and launch it, returning the PID. With a URL it opens there in
+/// interactive live-clock mode. Without one it starts with no arguments, as from the Home Screen.
+pub fn launch_bundle<'a>(
     sim: &HumanSimulator,
     bundle: &Path,
     identifier: &str,
-    url: &str,
+    url: impl Into<Option<&'a str>>,
 ) -> Result<Option<u32>> {
-    launch_with_edits(sim, bundle, identifier, url, None)
+    match url.into() {
+        Some(url) => launch_with_edits(sim, bundle, identifier, url, None),
+        None => install_and_launch(sim, bundle, identifier, &[]),
+    }
+}
+
+/// The installed `.app` bundle path inside `sim` for `identifier`.
+pub fn app_container(sim: &HumanSimulator, identifier: &str) -> Result<std::path::PathBuf> {
+    let path = simulator::simctl(&["get_app_container", &sim.udid, identifier, "app"])?;
+    Ok(std::path::PathBuf::from(path.trim()))
 }
 
 pub fn launch_with_edits(
@@ -383,26 +394,66 @@ pub fn launch_with_edits(
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
+    install_and_launch(sim, bundle, identifier, &interactive(url, edits)?)
+}
+
+/// Only this launch receives the fixture directory. A module host reopens on edits.
+pub fn launch_preview(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    folder: &Path,
+) -> Result<Option<u32>> {
+    let mut arguments = interactive("exact3:///", None)?;
+    arguments.extend([
+        "--preview-data",
+        folder.to_str().ok_or("invalid preview folder path")?,
+    ]);
+    install_and_launch(sim, bundle, identifier, &arguments)
+}
+
+/// Starts the installed app again.
+pub fn relaunch_with_edits(
+    sim: &HumanSimulator,
+    identifier: &str,
+    url: &str,
+    edits: Option<&Path>,
+) -> Result<Option<u32>> {
+    launch(sim, identifier, &interactive(url, edits)?)
+}
+
+fn interactive<'a>(url: &'a str, edits: Option<&'a Path>) -> Result<Vec<&'a str>> {
+    let mut arguments = vec!["--interactive", "--url", url];
+    if let Some(path) = edits {
+        arguments.extend([
+            "--edit-socket",
+            path.to_str().ok_or("invalid edit socket path")?,
+        ]);
+    }
+    Ok(arguments)
+}
+
+fn install_and_launch(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    arguments: &[&str],
+) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
-    let stdout = crate::stage("installing and opening the app", || {
+    crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        let mut args = vec![
-            "launch",
-            "--terminate-running-process",
-            &sim.udid,
-            identifier,
-            "--interactive",
-            "--url",
-            url,
-        ];
-        if let Some(path) = edits {
-            args.extend([
-                "--edit-socket",
-                path.to_str().ok_or("invalid edit socket path")?,
-            ]);
-        }
-        simulator::simctl(&args)
-    })?;
+        launch(sim, identifier, arguments)
+    })
+}
+
+fn launch(sim: &HumanSimulator, identifier: &str, arguments: &[&str]) -> Result<Option<u32>> {
+    let launch = [
+        "launch",
+        "--terminate-running-process",
+        &sim.udid,
+        identifier,
+    ];
+    let stdout = simulator::simctl(&[&launch, arguments].concat())?;
     Ok(parse_launch_pid(&stdout))
 }
 

@@ -55,6 +55,8 @@ impl ParkedInput {
 
 #[derive(Default)]
 pub(super) struct ClockArm {
+    #[cfg(not(exact_core_product))]
+    pub(super) sequence_at: Option<f64>,
     serial: u64,
     active: bool,
     pub(super) selected: bool,
@@ -326,15 +328,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn internal_arm(&mut self) -> Option<ArmedDeadline> {
-        let Some(mut time) = self.issued_deadline() else {
+        let timer = self.issued_deadline().map(|mut time| {
+            let frame_ms = self.log.frame_ms();
+            if frame_ms > 0. && self.frame_timer_due() {
+                time.at_ms -= frame_reach(frame_ms);
+                time.tolerance_ms = frame_ms;
+            }
+            time
+        });
+        #[cfg(not(exact_core_product))]
+        let timer = match self.timing.arm.sequence_at {
+            Some(at_ms) if timer.is_none_or(|t| at_ms < t.at_ms) => Some(Deadline {
+                at_ms,
+                now_ms: self.session.as_ref()?.now(),
+                tolerance_ms: 0.,
+            }),
+            _ => timer,
+        };
+        let Some(time) = timer else {
             self.timing.arm.retire();
             return None;
         };
-        let frame_ms = self.log.frame_ms();
-        if frame_ms > 0. && self.frame_timer_due() {
-            time.at_ms -= frame_reach(frame_ms);
-            time.tolerance_ms = frame_ms;
-        }
         let construction = self.receiver.epoch.construction(self.view.scene.session());
         Some(ArmedDeadline {
             time,
@@ -412,7 +426,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let before = self.recorded();
         let (verdict, halted) = self.clock_due_armed(&arm, end, arrival);
         self.timing.arm.retire();
-        if !halted && self.timing.clock.is_none() {
+        let advance = self.timing.clock.is_none();
+        #[cfg(not(exact_core_product))]
+        let advance = advance || self.timing.arm.sequence_at.is_some_and(|at| at <= end);
+        if !halted && advance {
             let empty = self.recorded() == before;
             let session = self.session.as_mut().expect("open session");
             let remaining = (end - session.now()).max(0.);
@@ -554,6 +571,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mut arrival: Option<Arrival>,
         order: PostedOrder,
     ) -> Verdict {
+        exact_engine_api::retire_waiting_edit(&mut self.queue, &event, |held| &held.event);
         if self.queue.len() == QUEUE_BOUND {
             return Verdict::QueueFull;
         }

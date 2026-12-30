@@ -1,6 +1,8 @@
 //! LLP 1162.001: a `source` declared in `app.contract` is checked, written to
 //! the plan's `fetches` table, and left out of the data module's types.
 
+use crate::folder::Folder;
+
 const APP: &str = r#"type Current = {
   temperature_2m: number,
 }
@@ -31,7 +33,7 @@ component App:
 
 #[test]
 fn stateless_fetch_grant_only_warns_outside_the_declared_origins() {
-    let app = super::diagnostics::App::new("fetch-grant-consumer");
+    let app = super::diagnostics::App::new();
     let path = app.write("app.contract", APP);
     for (target, count) in [
         ("https://api.example.test", 0),
@@ -223,8 +225,7 @@ fn pages_and_placeholder_calls_take_their_declared_parameter_types() {
 
 #[test]
 fn a_declaration_outside_the_root_file_is_refused() {
-    let dir = std::env::temp_dir().join(format!("exact-declared-root-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "use Card from \"./card.contract\"\ncomponent App\n  view\n    Card()\n",
@@ -260,7 +261,6 @@ fn a_declaration_outside_the_root_file_is_refused() {
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -374,8 +374,7 @@ component App:
 
 #[test]
 fn an_event_stream_is_not_also_live() {
-    let app = std::env::temp_dir().join(format!("exact-live-stream-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
+    let app = Folder::new();
     let entry = app.join("app.contract");
     let source = r#"source changes() -> string:
   url "https://requests.example/changes"
@@ -396,13 +395,11 @@ component App:
     assert!(errors.contains("Remove `live` from `changes`"), "{errors}");
     std::fs::write(&entry, source.replace("  live\n", "")).unwrap();
     compile().unwrap();
-    std::fs::remove_dir_all(&app).unwrap();
 }
 
 #[test]
 fn only_a_declared_stream_reads_its_answer_as_an_option() {
-    let app = std::env::temp_dir().join(format!("exact-option-stream-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
+    let app = Folder::new();
     let entry = app.join("app.contract");
     let source = r#"source room(id: string) -> string:
   url "https://requests.example/{id}"
@@ -438,7 +435,6 @@ component App:
         let errors = format!("{:?}", compile(streams).unwrap_err());
         assert!(errors.contains("type-source-declared"), "{errors}");
     }
-    std::fs::remove_dir_all(&app).unwrap();
 }
 
 #[test]
@@ -527,8 +523,7 @@ fn a_timeout_is_whole_milliseconds_that_a_source_can_override() {
 /// A stream has no last byte, so it takes no limit, not even its `api`'s.
 #[test]
 fn an_event_stream_refuses_a_timeout() {
-    let app = std::env::temp_dir().join(format!("exact-timeout-stream-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
+    let app = Folder::new();
     let entry = app.join("app.contract");
     let source = r#"api posts:
   url "https://requests.example"
@@ -553,7 +548,6 @@ component App:
     let cleared = source.replace("\"/changes\"\n", "\"/changes\"\n    timeout none\n");
     std::fs::write(&entry, cleared).unwrap();
     compile().unwrap();
-    std::fs::remove_dir_all(&app).unwrap();
 }
 
 const PICTURE: &str = r#"source thumb(id: string, token: string) -> Image
@@ -609,18 +603,13 @@ fn a_source_that_answers_an_image_reads_a_picture() {
 fn a_host_that_cannot_show_the_picture_of_a_source_refuses_it() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, PICTURE).unwrap();
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["android", "linux", "windows"] {
-        for map in [Some(&map), None] {
-            let errors = contract::check_plan_target(&plan, host, map, path).unwrap_err();
-            let refusal = format!("{errors:?}");
-            assert!(refusal.contains("source-image-target"), "{refusal}");
-            assert!(
-                refusal.contains(&format!("`{host}` cannot show")),
-                "{refusal}"
-            );
-        }
+    for map in [Some(&map), None] {
+        let errors = contract::check_plan_target(&plan, "terminal", map, path).unwrap_err();
+        let refusal = format!("{errors:?}");
+        assert!(refusal.contains("source-image-target"), "{refusal}");
+        assert!(refusal.contains("`terminal` cannot show"), "{refusal}");
     }
 }

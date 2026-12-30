@@ -113,6 +113,8 @@ fi
 if [ -n "$version_name" ]; then
     set -- "$@" --version-name "$version_name"
 fi
+# Only the shell of a debuggable app can put an edited library into the app's own folder.
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
@@ -155,7 +157,15 @@ host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 
 keystore="$storage/debug.keystore"
-if [ ! -f "$keystore" ]; then
+key_alias=exact
+store_pass=pass:android
+key_pass=pass:android
+if [ "$own_key" = 1 ]; then
+    keystore=$EXACT_STORE_KEYSTORE
+    key_alias=$EXACT_STORE_ALIAS
+    store_pass=env:EXACT_STORE_PASSWORD
+    key_pass=env:EXACT_KEY_PASSWORD
+elif [ ! -f "$keystore" ]; then
     keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
         -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
@@ -166,9 +176,9 @@ echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
 "$build_tools/apksigner" sign \
     --v1-signing-enabled false \
     --ks "$keystore" \
-    --ks-pass pass:android \
-    --ks-key-alias exact \
-    --key-pass pass:android \
+    --ks-pass "$store_pass" \
+    --ks-key-alias "$key_alias" \
+    --key-pass "$key_pass" \
     --out "$stage/signed.apk" \
     "$stage/aligned.apk"
 
@@ -195,6 +205,7 @@ fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --expect-app-code-dev; fi
 if [ "$dev_host" = 1 ]; then set -- "$@" --all-features; fi
 check_offline_apk
 host_tool exact-android-tool "$@"

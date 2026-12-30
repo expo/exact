@@ -126,7 +126,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : CanvasOwner() {
+class SceneState : SlotOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
@@ -325,6 +325,7 @@ class SceneState : CanvasOwner() {
 
     /** Clear a partially mutated scene after a decode failure before requesting a whole snapshot (`LLP 1247.000` D2). */
     fun resetOnDecodeFailure() {
+        if (MOTION_RESULTS) motionResults?.reset()
         if (LAYOUT_PANS) interruptPan()
         if (LIST_PLACEMENT) placements.resetOnDecodeFailure()
         revision = 0L
@@ -438,6 +439,7 @@ class SceneState : CanvasOwner() {
         generation = incomingGeneration
         val whole = frameKind == 1
         if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
+        if (MOTION_RESULTS) readAwaited(buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
@@ -495,6 +497,9 @@ class SceneState : CanvasOwner() {
         if (stateChanged != null && stateChanged.isNotEmpty()) stateChanged.clear()
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !rootsUnchanged
 
+        if (TRACK_OVERFLOW) {
+            if (generation == previousGeneration) beginReadingRows(whole, removedIds, renewedIds)
+        }
         val savedMounts = if (whole && generation == previousGeneration) {
             survivingMounts(removedIds, renewedIds)
         } else null
@@ -525,7 +530,7 @@ class SceneState : CanvasOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
-                if (LIST_PLACEMENT && old != null) placements.remember(this, old, old.y, old.height, retiring = true)
+                if (LIST_PLACEMENT && old != null) placements.remember(this, old, retiring = true)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
@@ -651,16 +656,25 @@ class SceneState : CanvasOwner() {
             val oldText = node.text
             val oldUrl = node.imageUrl
 
+            if (TRACK_OVERFLOW) {
+                if (!isNew && generation == previousGeneration &&
+                    mask and (MASK_GEOM or MASK_CHILDREN or MASK_TEXT_STYLE) != 0) {
+                    rememberReadingRow(node)
+                }
+            }
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
+                if (LIST_PLACEMENT && !isNew) placements.remember(this, node, retiring = node.generation != nextGeneration)
                 if (isNew || node.generation != nextGeneration) {
-                    if (LIST_PLACEMENT && !isNew) placements.remember(this, node, oldY, oldH, retiring = true)
                     val previous = savedMounts?.get(id)?.takeIf { it.generation == nextGeneration }
                     node.mountedAt = previous?.mountedAt ?: revision
                     node.inputToken = previous?.token
                 }
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
-                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) node.scrollY = 0f
+                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) {
+                    if (LIST_STRIP) node.scrollX = 0f
+                    node.scrollY = 0f
+                }
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
@@ -674,9 +688,6 @@ class SceneState : CanvasOwner() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
-                if (LIST_PLACEMENT && !isNew && oldGen == nextGeneration && (oldY != node.y || oldH != node.height)) {
-                    placements.remember(this, node, oldY, oldH)
-                }
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0
@@ -1099,6 +1110,12 @@ class SceneState : CanvasOwner() {
         if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
+        if (TRACK_OVERFLOW) {
+            if (generation == previousGeneration && restoreReadingRows()) {
+                if (trackAx) axTopologyChanged = true
+                nvLayoutTouched = true
+            }
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

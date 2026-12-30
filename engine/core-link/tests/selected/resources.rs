@@ -206,9 +206,8 @@ fn a_keyed_send_alone_selects_the_code_that_tracks_keys() {
         (keyed.replace(" key=\"a\"", ""), false),
     ] {
         let plan = contract::compile(&source).unwrap();
-        let mut links = exact_core_link::DYNAMIC;
+        let links = exact_core_link::DYNAMIC;
         assert!(links.admit(&plan).unwrap().missing.is_empty());
-        links.property_mask = super::generated_mask(&plan);
         let marker = exact_plan::code_links::SEND_KEYS;
         let emitted = exact_core_link::emit(&plan).unwrap();
         assert_eq!(emitted.contains(marker), selected);

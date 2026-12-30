@@ -12,6 +12,7 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod row_users;
 mod slots;
 mod state;
 mod tree;
@@ -19,6 +20,7 @@ pub(crate) use tree::PageWalk;
 mod undo;
 pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;
+pub use row_users::always_uses_row;
 use slots::{DependencyWalk, KeywordWalk};
 pub(crate) use undo::{
     AncestorUndo, NodeFieldsSnapshot, RemovedNode, StyleChangeKind, TextFieldUndo,
@@ -126,6 +128,15 @@ impl LengthValue {
     #[inline(always)]
     pub fn is_auto(&self) -> bool {
         matches!(self, Self::Auto)
+    }
+    /// An authored percentage, where 10,000 basis points are `100%`. `0%` and `100%` are exact as
+    /// fractions, and get the form that a solver compares with where it has a shorter way for them.
+    pub const fn from_basis_points(basis_points: i32) -> Self {
+        match basis_points {
+            0 => Self::Percent(0.),
+            10_000 => Self::Percent(1.),
+            _ => Self::AuthoredPercent(AuthoredPercentage::from_basis_points(basis_points)),
+        }
     }
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
@@ -498,7 +509,7 @@ pub enum BoxPart {
     /// percentages of its columns.
     NestedTable,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct BoxStyle {
     pub display: Display,
     pub writing: Writing,
@@ -552,9 +563,16 @@ pub struct BoxStyle {
     pub absolute_clearance: LayoutSides,
     /// Bitmask (top=1, right=2, bottom=4, left=8) of positioned insets that
     /// already reference the cleared safe area and should credit clearance once.
-    pub inset_credit: u8,
+    /// In a row or cell of a table, also what the parts around it contain
+    /// ([`BoxStyle::ROW_CONTAINS`]).
+    pub positioned_flags: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
+}
+impl PartialEq for BoxStyle {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_ignoring(other, false, false)
+    }
 }
 impl Default for BoxStyle {
     #[inline]
@@ -600,7 +618,7 @@ impl Default for BoxStyle {
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
             absolute_clearance: LayoutSides::default(),
-            inset_credit: 0,
+            positioned_flags: 0,
             resolved_deps: SubtreeDeps::default(),
         }
     }
@@ -1021,11 +1039,20 @@ pub trait LayoutTree {
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
     }
+    /// The epoch of the boxes that this turn has changed, if the store changes.
+    fn turn_epoch(&self) -> Option<Epoch> {
+        None
+    }
     /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
     /// of a size from some pixels to others: an answer cached for it must not read how many.
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
         None
+    }
+    /// Whether some picture that [`SubtreeHints::intrinsic_depends_on_block`] may leave out can have
+    /// a height that follows the one of a box around it.
+    fn holds_row_pictures(&self) -> bool {
+        true
     }
     /// Whether no box reads the baseline of the measured box, or how far its lines reach where they
     /// can reach past it. A tree that cannot tell says no.
@@ -1178,6 +1205,9 @@ struct TreeNode {
     deps: SubtreeDeps,
     hints: SubtreeHints,
     has_leaf: bool,
+    /// Whether an edit once stopped at a box in it whose baseline moved and that nobody read. The
+    /// layout of this box can then have baselines of before the edit.
+    has_old_baselines: core::cell::Cell<bool>,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -1242,6 +1272,12 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// The boxes with old baselines that an edit makes readable. The turn lays them out anew.
+    pub(crate) read_anew: Vec<NodeKey>,
+    /// Never taken back.
+    holds_row_pictures: bool,
+    /// Whether any box has `has_old_baselines`, or one removed had.
+    any_old_baselines: core::cell::Cell<bool>,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.
@@ -1272,7 +1308,7 @@ impl SimpleTree {
         self.reparent_inner(k, p, index, None::<&mut fn(NodeKey)>);
     }
     pub fn remove(&mut self, k: NodeKey) {
-        self.detach_parent(k, None::<&mut fn(NodeKey)>);
+        self.detach_parent(k, None);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
             pending.extend(self.retire_node_slot(key).children);

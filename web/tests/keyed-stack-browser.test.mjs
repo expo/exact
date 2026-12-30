@@ -33,8 +33,8 @@ beforeAll(async () => {
   root = process.env.EXACT_KEYED_STACK_OUT;
   if (!root) {
     root = await mkdtemp(join(tmpdir(), 'keyed-stack-'));
-    const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-      'keyed-stack', '--', '--ignored'], {
+    const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'keyed_stack::', '--', '--ignored'], {
       env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_KEYED_STACK_OUT: root },
       stdout: 'inherit', stderr: 'inherit',
     });

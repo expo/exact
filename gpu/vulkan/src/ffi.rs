@@ -24,6 +24,9 @@ mod encode;
 mod layer_fault;
 #[cfg(target_os = "android")]
 pub(super) mod layer_memory;
+#[cfg(target_os = "linux")]
+#[path = "ffi/dmabuf.rs"]
+pub(super) mod layer_memory;
 mod legacy_barriers;
 mod mesh_pipeline;
 #[cfg(target_os = "android")]
@@ -46,7 +49,7 @@ mod reopen;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 pub(super) use reopen::ReopenInstance;
 mod resources;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 use resources::Backing;
 pub(super) use resources::{Descriptor, Destroy, Image, Owned};
 use resources::{Memory, MemoryPools};

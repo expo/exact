@@ -45,6 +45,14 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if n == natural_heights::TAKING {
         return Some(Rc::new(natural_heights::Taking));
     }
+    if n >= shown_lines::WORD {
+        return Some(Rc::new(shown_lines::Word(n - shown_lines::WORD)));
+    }
+    if n >= heights_in_grids::SHORT {
+        return Some(Rc::new(heights_in_grids::Short(
+            n - heights_in_grids::SHORT,
+        )));
+    }
     if n >= after_resizes::PLAIN {
         return Some(Rc::new(after_resizes::Plain(n - after_resizes::PLAIN)));
     }
@@ -1457,6 +1465,29 @@ fn an_image_of_given_width_in_a_cell_is_replaced_at_the_cost_of_a_text() {
         assert!(
             images.iter().zip(&words).all(near),
             "{count}: {images:?} {words:?}"
+        );
+    }
+}
+
+/// An image in a grid without columns of its own. The width of one given its height follows from its
+/// ratio, which is not that of its rounded size.
+#[test]
+fn a_stretched_image_as_high_as_its_row_follows_its_ratio() {
+    for source in [uneven(4, 2), uneven(5, 3), higher(4, 2), higher(3, 4)] {
+        let mut image = style(Display::Block);
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        image.grid_item.align_self = GridAlignment::Standard(AlignSelf::Stretch);
+        let grid = node(
+            style(Display::Grid),
+            vec![Node(image.clone(), source, vec![])],
+        );
+        let page = |width| sized(px(width), LengthValue::Auto);
+        let root = node(page(200.), vec![grid]);
+        assert_fresh(
+            root,
+            &[Edit::Style(0, page(300.)), Edit::Style(0, page(250.))],
         );
     }
 }

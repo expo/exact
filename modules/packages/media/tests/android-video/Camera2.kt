@@ -82,6 +82,9 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         const val TEMPLATE_PREVIEW = 1
     }
 
+    var maxMovieWidth = Int.MAX_VALUE
+    var maxAnalysisWidth = Int.MAX_VALUE
+    var refusePair = false
     var onConfigure: () -> Unit = {}
     var closed = false
     var rate: Range<Int>? = null
@@ -91,9 +94,17 @@ class CameraDevice(val id: String, val callback: StateCallback) {
     fun createCaptureRequest(template: Int) = CaptureRequest.Builder()
     fun createCaptureSession(session: SessionConfiguration) {
         check(!closed)
+        targets = emptyList()
         onConfigure()
         rate = session.sessionParameters?.rate
-        session.executor.execute { session.callback.onConfigured(CameraCaptureSession(this, session.outputs.map { it.surface })) }
+        val next = CameraCaptureSession(this, session.outputs.map { it.surface })
+        session.executor.execute {
+            val unsupported = session.outputs.size == 3 && session.outputs.any {
+                it.surface.readerWidth > maxAnalysisWidth || it.surface.movieWidth > maxMovieWidth
+            }
+            if (unsupported || (refusePair && session.outputs.size == 2)) session.callback.onConfigureFailed(next)
+            else session.callback.onConfigured(next)
+        }
     }
     fun close() {
         closed = true

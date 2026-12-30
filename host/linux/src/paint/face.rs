@@ -33,6 +33,19 @@ fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rg
     true
 }
 
+/// The box inside a field's border and padding, or inside `margins` without either.
+pub(super) fn content(view: &View<'_>, id: u32, rect: Rect, margins: [i32; 4]) -> Rect {
+    match view.companion.insets.get(&id) {
+        Some(&[t, r, b, l]) => Rect::snap(
+            rect.x as f32 + l,
+            rect.y as f32 + t,
+            (rect.w as f32 - l - r).max(0.),
+            (rect.h as f32 - t - b).max(0.),
+        ),
+        None => rect.inset(margins),
+    }
+}
+
 /// A control the scene leaves to its host, drawn plainly, as `paint.rs`
 /// says at its head. Returns the corners its shape has.
 #[allow(clippy::too_many_arguments)]
@@ -73,7 +86,6 @@ pub(super) fn face<const HARDWARE: bool>(
     let rect = grid.rect(bounds);
     let clip = grid.clip(layout_clip);
     let border = grid.widths(bounds, [1; 4]);
-    let middle = rect.y + (rect.h - font::LINE as i32) / 2;
     let draw_face = |frame: &mut Frame, radii| {
         frame.bordered(rect, radii, ground, border, [edge; 4], clip);
     };
@@ -116,8 +128,13 @@ pub(super) fn face<const HARDWARE: bool>(
             if !own {
                 draw_face(frame, SQUARE);
             }
-            let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
-            let within = rect.inset(padding);
+            let mut content = content(view, id, bounds, [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD]);
+            if !own {
+                // The frame takes a pixel that the padding may not have.
+                content = content.intersect(bounds.inset([1; 4]));
+            }
+            let within = grid.rect(content);
+            let middle = within.y + (within.h - font::LINE as i32) / 2;
             let value = field_value(view.snapshot, view.companion, view.typed, id);
             let secure = meta.is_some_and(|m| m.secure);
             let caret = view.caret == Some(id);
@@ -145,7 +162,7 @@ pub(super) fn face<const HARDWARE: bool>(
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };
-                let label = title(shown, bounds.inset(padding), colour, Pre);
+                let label = title(shown, content, colour, Pre);
                 if native.label(view, frame, label, batch) {
                     return SQUARE;
                 }
@@ -195,7 +212,15 @@ pub(super) fn face<const HARDWARE: bool>(
                 }
                 return CONTROL_RADII;
             }
-            let label = label(view.snapshot, id);
+            let label = if cfg!(feature = "toggles") && kind == Kind::File {
+                view.typed
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| view.snapshot.name(id).filter(|name| !name.is_empty()))
+                    .unwrap_or_else(|| "Choose file".into())
+            } else {
+                label(view.snapshot, id)
+            };
             #[cfg(feature = "artwork")]
             let bounds = artwork::icon::<HARDWARE>(
                 view,
@@ -215,10 +240,8 @@ pub(super) fn face<const HARDWARE: bool>(
             }
             // The symbol takes its part of the button.
             #[cfg(feature = "artwork")]
-            let (rect, middle) = {
-                let rect = grid.rect(bounds);
-                (rect, rect.y + (rect.h - font::LINE as i32) / 2)
-            };
+            let rect = grid.rect(bounds);
+            let middle = rect.y + (rect.h - font::LINE as i32) / 2;
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
             caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
             CONTROL_RADII

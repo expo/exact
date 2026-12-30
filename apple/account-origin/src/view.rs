@@ -285,6 +285,11 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_frame_counts)]
+entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::FrameCounts) -> bool {
+    v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
@@ -366,37 +371,6 @@ entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_ap
         engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len(), 0, 0));
         Ok(())
     });
-});
-
-type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
-
-impl View {
-    unsafe fn commands(
-        &mut self,
-        ack: Option<Acknowledgement>,
-        context: *mut c_void,
-        emit: CommandReceiver,
-    ) -> u32 {
-        let Some(commands) = self.call(|engine| Ok(engine.take_host_commands(ack))) else {
-            return 0;
-        };
-        let count = commands.len() as u32;
-        for (kind, arg) in commands
-            .into_iter()
-            .flat_map(exact_apple_session::window::host_command_wire)
-        {
-            emit(context, kind, arg);
-        }
-        count
-    }
-}
-
-entry!(exact_account_view_take_host_commands(v, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(None, context, emit)
-});
-
-entry!(exact_account_view_acknowledge_host_commands(v, ack: *const Acknowledgement, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(Some(*ack), context, emit)
 });
 
 entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {

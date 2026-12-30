@@ -11,9 +11,14 @@ UIKit image loader. A decoded size refers to the source and generation
 in the acknowledged snapshot and enters the existing engine turn before
 the next layout. Both kinds advance through the Canvas acknowledgement.
 Authored named colour roles in this catalogue use the kernel's Apple
-light and dark palette pairs. The GPU presenter for these surfaces is awaited (LLP 1172.018 E3). UIKit supports sRGB drawers.
+light and dark palette pairs. UIKit supports sRGB drawers.
 Build admission names a registered Canvas node whose `color-space` is
 computed or names another colour space.
+
+A standalone app can also use `surface=shader(src="assets/fog.wgsl", renderScale=0.5)`
+for a still or moving picture (LLP 1181). The build bakes the shader for Metal and links the
+surface host only when selected. The frame thread draws at half the display scale
+in this example. The layer stretches the picture to the full box.
 
 The worker owns the data source and calls it through the shared draw ABI. A
 request carries its engine incarnation, canvas lifetime, argument version,

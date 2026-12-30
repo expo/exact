@@ -27,6 +27,11 @@ object MarkdownFieldTest {
     }
 
     private fun composing() {
+        val hidden = listOf(MarkdownRow(8, 10, -1))
+        requireHybridEquals(
+            listOf(0) to emptyList<MarkdownRow>(), restyle(hidden, hidden, 8 until 10),
+            "a composing region uncovers an unchanged marker",
+        )
         val held = listOf(MarkdownRow(0, 9, 256), MarkdownRow(12, 16, 1))
         val wanted = listOf(MarkdownRow(0, 9, 512), MarkdownRow(12, 18, 1), MarkdownRow(20, 22, 64))
         requireHybridEquals(
@@ -46,7 +51,7 @@ object MarkdownFieldTest {
             return buf
         }
         val bold = intArrayOf(7, 7, 96, texts[0].size, 0, 0)
-        val link = intArrayOf(7, 7, 96 + texts[0].size, texts[1].size, 0, 0)
+        val link = intArrayOf(0, 7, 96 + texts[0].size, texts[1].size, 0, 0)
         val select = intArrayOf(7, 5, 2, 6, 0, 0)
         val focus = intArrayOf(8, 3, 0, 0, 0, 0)
         val buf = wire(select, bold, link, focus, trailing = 3)
@@ -58,7 +63,7 @@ object MarkdownFieldTest {
             { id, _ -> said.add("focus $id") }, { id, words -> said.add("format $id $words") },
         )
         requireHybridEquals(
-            listOf("select 7 2 6", "format 7 bold\n", "format 7 link\nhttps://e.dev/é", "focus 8"), said, "the order",
+            listOf("select 7 2 6", "format 7 bold\n", "format 0 link\nhttps://e.dev/é", "focus 8"), said, "the order",
         )
         requireThrows("a text out of place") { readSceneCommands(wire(select, link, bold, focus)) }
         requireThrows("a text past the end") {

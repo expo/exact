@@ -43,7 +43,6 @@ pub(super) fn find(plan: &Plan) -> Names {
     // The end of a range in a viewport list; the script looks for it on every parent.
     let range = crate::viewport_list::enabled(plan);
     let fields = (0..plan.nodes.len()).filter(|site| crate::control::submit::owns(plan, *site));
-    let fields = fields.filter(|site| visible(plan.node(NodesId(*site as u32)).arm));
     fields
         .filter_map(|site| {
             let id = binding(plan, site, PropId::Id)?;
@@ -53,7 +52,8 @@ pub(super) fn find(plan: &Plan) -> Names {
             collect(plan, &visible, arm, id.expr, &mut props, &mut texts);
             let names = USED.split_ascii_whitespace().chain(range.then_some("end"));
             let names = names.filter(|name| texts.iter().any(|text| text.could_be(name)));
-            Some((site, names.collect::<Vec<_>>())).filter(|(_, names)| !names.is_empty())
+            Some((site, names.collect::<Vec<_>>()))
+                .filter(|(_, names)| !names.is_empty() && visible(arm))
         })
         .collect()
 }
@@ -172,11 +172,17 @@ pub(crate) fn names(plan: &Plan) -> Option<String> {
     (!names.is_empty()).then(|| Vec::from_iter(names.into_iter().copied()).join("|"))
 }
 
-/// A method call that turns the published id of a field into the authored one. The ids of an
-/// embedded page have a prefix.
+/// A method call that turns the published id of a field into the authored one. A mount without a
+/// shadow root gives each id a prefix.
 pub(crate) fn authored_field(plan: &Plan) -> Option<String> {
-    let names = names(plan)?;
-    Some(format!(".replace(/^(ex\\d+-)?({names}){SUFFIX}$/,'$1$2')"))
+    let mount = plan
+        .facts
+        .route_options
+        .embedded
+        .then(|| ".replace(__own,'')".to_owned());
+    let field = names(plan).map(|names| format!(".replace(/^({names}){SUFFIX}$/,'$1')"));
+    let calls = Vec::from_iter([mount, field].into_iter().flatten());
+    (!calls.is_empty()).then(|| calls.concat())
 }
 
 /// The same for any id. A fixed id in a repeated region is published with its site and keys.
@@ -191,11 +197,27 @@ pub(crate) fn authored(plan: &Plan) -> Option<String> {
 pub(crate) fn read_authored(authored: Option<String>, script: &str) -> String {
     let mut script = script.to_owned();
     if let Some(authored) = authored {
-        for id in ["node.id", "button.id", "e.target.id", "e.relatedTarget?.id"] {
+        for id in [
+            "node.id",
+            "button.id",
+            "e.target.id",
+            "e.relatedTarget?.id",
+            ".closest?.('[id]')?.id",
+        ] {
             script = script.replace(id, &format!("{id}?{authored}"));
         }
     }
     script
+}
+
+pub(crate) fn mount(plan: &Plan) -> crate::events::Mount {
+    let options = &plan.facts.route_options;
+    let fields = crate::events::optional_fields(plan, "PointerEvent");
+    crate::events::Mount {
+        hosted: options.hosted,
+        embedded: options.embedded,
+        pointer_fields: read_authored(authored(plan), &fields),
+    }
 }
 
 #[cfg(test)]

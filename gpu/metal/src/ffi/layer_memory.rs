@@ -1,4 +1,5 @@
-//! Memory that a layer of the window system shows and the GPU draws into (LLP 1187 D4.2).
+//! Memory that a layer of the window system shows and the GPU draws into (LLP 1187 D4.2), or that the
+//! CPU writes and the GPU reads.
 use super::{encode::describe, *};
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_graphics::CGColorSpace;
@@ -8,15 +9,67 @@ use objc2_io_surface::{
 };
 use objc2_quartz_core::CALayer;
 
-/// A picture of 8-bit blue, green, red and alpha. The host keeps it while a layer or a texture
-/// uses it, and lets the GPU draw into it again only when [`LayerMemory::is_in_use`]
-/// says that the window system has finished with it.
+/// A picture with 8 bits a channel. The host keeps it while a layer or a texture uses it, and lets
+/// the GPU draw into it again only when [`LayerMemory::is_in_use`] says that the window system has
+/// finished with it.
 #[derive(Clone)]
-pub struct LayerMemory(CFRetained<IOSurfaceRef>);
+pub struct LayerMemory(CFRetained<IOSurfaceRef>, Holds);
+
+/// What a texture in this memory is.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// Pixels that the GPU draws, blue first.
+    Drawn,
+    /// Pixels that the CPU has written, red first.
+    Written,
+}
+
+// SAFETY: An IOSurface may be used on any thread. Its owner orders what is written and read.
+unsafe impl Send for LayerMemory {}
+unsafe impl Sync for LayerMemory {}
 
 impl LayerMemory {
     pub fn new(pixels: [u32; 2]) -> Result<Self, String> {
-        let numbers = [pixels[0], pixels[1], 4, u32::from_be_bytes(*b"BGRA")]
+        Self::of(pixels, Holds::Drawn)
+    }
+
+    /// Memory for a picture of 8-bit red, green, blue and alpha that a texture only reads. `write`
+    /// gets its rows and how many bytes each has, and writes them all.
+    pub fn written(pixels: [u32; 2], write: impl FnOnce(&mut [u8], usize)) -> Result<Self, String> {
+        use objc2_io_surface::IOSurfaceLockOptions as Lock;
+        let memory = Self::of(pixels, Holds::Written)?;
+        let (surface, mut seed) = (&memory.0, 0);
+        let row = surface.bytes_per_row();
+        // SAFETY: The memory is this function's own, and mapped and as long as it says while it is
+        // locked.
+        unsafe {
+            if surface.lock(Lock::empty(), &mut seed) != 0 {
+                return Err("no access to a picture's memory; fix: try again".into());
+            }
+            let start = surface.base_address().cast::<u8>().as_ptr();
+            write(
+                std::slice::from_raw_parts_mut(start, row * pixels[1] as usize),
+                row,
+            );
+            surface.unlock(Lock::empty(), &mut seed);
+        }
+        Ok(memory)
+    }
+
+    pub(crate) fn surface(&self) -> &IOSurfaceRef {
+        &self.0
+    }
+
+    pub(crate) fn is_written(&self) -> bool {
+        self.1 == Holds::Written
+    }
+
+    fn of(pixels: [u32; 2], holds: Holds) -> Result<Self, String> {
+        let format = match holds {
+            Holds::Drawn => *b"BGRA",
+            Holds::Written => *b"RGBA",
+        };
+        let numbers = [pixels[0], pixels[1], 4, u32::from_be_bytes(format)]
             .map(|number| CFNumber::new_i64(number.into()));
         let values: [&CFType; 4] = std::array::from_fn(|i| numbers[i].as_ref());
         // SAFETY: These are IOSurface's public keys, which live as long as the process.
@@ -32,7 +85,7 @@ impl LayerMemory {
         // SAFETY: Each key has a value of the type that the SDK documents for it.
         let surface = unsafe { IOSurfaceRef::new(wanted.as_ref()) }
             .ok_or("no memory for a layer's picture; fix: reduce its size")?;
-        Ok(Self(surface))
+        Ok(Self(surface, holds))
     }
 
     /// Says which colours its pixels are in, to a layer that it is shown in afterwards. Without this
@@ -63,6 +116,33 @@ impl LayerMemory {
         self.set(Purgeable::PurgeableNonVolatile) == Some(Purgeable::PurgeableVolatile)
     }
 
+    /// Takes the memory that was let go, as the system does when it is short of it.
+    #[doc(hidden)]
+    pub fn lose(&self) -> bool {
+        self.set(Purgeable::PurgeableEmpty).is_some()
+    }
+
+    /// The rows of a picture that the CPU has written.
+    #[doc(hidden)]
+    pub fn pixels(&self) -> Vec<u8> {
+        use objc2_io_surface::IOSurfaceLockOptions as Lock;
+        let (surface, mut seed) = (&self.0, 0);
+        let (row, width) = (surface.bytes_per_row(), surface.width() * 4);
+        // SAFETY: The memory is mapped and as long as it says while it is locked, and nothing writes.
+        unsafe {
+            assert_eq!(surface.lock(Lock::ReadOnly, &mut seed), 0);
+            let start = surface.base_address().cast::<u8>().as_ptr();
+            let all = std::slice::from_raw_parts(start, row * surface.height());
+            let rows = all
+                .chunks(row)
+                .flat_map(|line| &line[..width])
+                .copied()
+                .collect();
+            surface.unlock(Lock::ReadOnly, &mut seed);
+            rows
+        }
+    }
+
     /// The state before, or none if the system refuses.
     fn set(&self, state: Purgeable) -> Option<Purgeable> {
         let mut before = 0;
@@ -84,7 +164,11 @@ impl LayerMemory {
         levels: u32,
     ) -> Option<Obj<dyn MTLTexture>> {
         let size = [d.size.width, d.size.height].map(|side| side as usize);
-        if d.format != Format::Bgra8Unorm
+        let format = match self.1 {
+            Holds::Drawn => Format::Bgra8Unorm,
+            Holds::Written => Format::Rgba8Unorm,
+        };
+        if d.format != format
             || d.samples != SampleCount::One
             || d.layers != 0
             || levels != 1

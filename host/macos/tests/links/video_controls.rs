@@ -329,3 +329,18 @@ fn only_an_app_that_plays_a_part_of_a_video_links_it() {
         );
     }
 }
+
+#[test]
+fn a_shared_mac_player_names_the_standalone_build_for_a_poster() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = video("poster=\"https://media.example/cover.png\"");
+    admit_plan(&plan, dir.path(), false).unwrap();
+    let refused = admit_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.key.as_deref() == Some("video.poster")
+                && r.message.contains("standalone Mac app")),
+        "{refused:?}"
+    );
+}

@@ -21,7 +21,7 @@
     if(index>=0){
       const slot=list.slots.get(index),{port,rail}=list;
       if(slot)slot.scrollIntoView({block:'nearest',behavior:'instant'});
-      else /*across{*/if(list.across)port.scrollLeft+=rail.getBoundingClientRect().left-node.getBoundingClientRect().left+list.offsetAt(index);else /*}else{*//*}across*/port.scrollTop+=rail.getBoundingClientRect().top-(port===node?node.getBoundingClientRect().top:0)+list.offsetAt(index);
+      else /*across{*/if(list.across)/*snaps{*/port.scrollTo({left:port.scrollLeft+rail.getBoundingClientRect().left-node.getBoundingClientRect().left+list.offsetAt(index),behavior:'instant'});/*}else{*/port.scrollLeft+=rail.getBoundingClientRect().left-node.getBoundingClientRect().left+list.offsetAt(index);/*}snaps*/else /*}else{*//*}across*/port.scrollTop+=rail.getBoundingClientRect().top-(port===node?node.getBoundingClientRect().top:0)+list.offsetAt(index);
       return !!slot;
     }
 /*}else{*//*}windows*/    return 'no virtualized list here has a row with the key '+JSON.stringify(key);
@@ -36,7 +36,7 @@
     const rows=typeof resources==='undefined'?[]:resources;
     return [...capabilities.filter(c=>{
       const {status,request,resource}=book.get(c)??{};
-      return status==='Pending'&&(request?.appSource!==undefined||request?.share||request?.module&&(rows[resource]?.pending??true));
+      return status==='Pending'&&(request?.appSource!==undefined||request?.share||/*permission{*/request?.permission||/*}else{*//*}permission*/request?.module&&(rows[resource]?.pending??true));
     }),...rows.filter(row=>row.pending||row.pendingMore).flatMap(row=>row.active?row.active.request?.pageArgs?[row.active]:[]:row.appEsm||row.appMember&&!row.members?[row.seq]:[])];
   },
   refusal:()=>turn.error,

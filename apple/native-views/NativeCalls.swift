@@ -3,6 +3,8 @@ import Foundation
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
 
+@MainActor private func hearReminders(_: some AnyObject, _: ExactModule) {}
+
 extension ExactSDKHost: ModuleServiceLifetime {}
 
 extension _ExactUnsafeInteger {
@@ -13,10 +15,16 @@ extension _ExactUnsafeInteger {
   view.pumpAppModules(activated: true)
 }
 
+@MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }
+
 extension SessionView {
   @MainActor func pumpAppModules(activated: Bool = false) {
     guard let session else { return }
-    startAppModules { _ = AppModuleHost.owned(by: self).module($0) }
+    startAppModules {
+      if let module = AppModuleHost.owned(by: self).module($0) {
+        hearReminders(self, module)
+      }
+    }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
       {
@@ -108,7 +116,7 @@ extension SessionView {
             exact_app_modules_publish(
               session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &needsTake)
           }
-          if needsTake { self.take() }
+          if needsTake && !finishPendingModuleTurn(self) { self.take() }
           return accepted
         }
         success = true
@@ -144,7 +152,7 @@ extension SessionView {
         exact_app_modules_reply(
           session, id, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
-      if accepted { self.take() }
+      if accepted && !finishPendingModuleTurn(self) { self.take() }
     }
   }
 }

@@ -1,5 +1,7 @@
 //! `TextRange` and `commitTextRange` (LLP 1258.001 D3.2).
 
+use crate::folder::Folder;
+
 const APP: &str = r#"component App:
   state word = "生と生"
   state pending: TextRange? = none
@@ -32,9 +34,7 @@ const MENU: &str = r#"      button "Edit Reading" aria-controls="word" -exact-me
 
 /// The first refusal for `host`, as its id, its line and its text.
 fn refused(source: &str, host: &str) -> (String, u32, String) {
-    let dir = std::env::temp_dir().join(format!("exact3-ranges-{}", std::process::id()));
-    let dir = dir.join(format!("{:?}", std::thread::current().id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     match contract::compile_path_ported_for_target(&path, host) {
@@ -312,14 +312,20 @@ fn a_passive_reader_gives_its_menu_button_a_selection() {
       button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
       text marked
 "#;
-    assert_eq!(refused(source, "ios").2, "");
-    for host in ["macos", "windows", "android", "web", "linux"] {
-        assert!(refused(source, host).2.contains("-exact-menu"), "{host}");
+    for host in ["ios", "macos"] {
+        assert_eq!(refused(source, host).2, "", "{host}");
+        for invalid in [
+            source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),
+            source.replace("controls=\"chapter", "controls=\"other"),
+        ] {
+            assert!(refused(&invalid, host).2.contains("-exact-menu"), "{host}");
+        }
     }
-    for invalid in [
-        source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),
-        source.replace("controls=\"chapter", "controls=\"other"),
-    ] {
-        assert!(refused(&invalid, "ios").2.contains("-exact-menu"));
+    for host in ["windows", "android", "web", "linux"] {
+        let message = refused(source, host).2;
+        assert!(
+            message.contains("-exact-menu") && message.contains("iOS or macOS"),
+            "{host}: {message}"
+        );
     }
 }

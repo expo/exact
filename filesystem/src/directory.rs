@@ -288,17 +288,20 @@ impl Directory {
             )
         })?;
         let info = unsafe { info.assume_init() };
-        if info.st_mode & libc::S_IFMT == libc::S_IFLNK {
+        // On 32-bit Android `st_mode` is wider than `mode_t`.
+        #[allow(clippy::unnecessary_cast)]
+        let kind = info.st_mode as libc::mode_t & libc::S_IFMT;
+        if kind == libc::S_IFLNK {
             return Err(refuse(
                 "static app files cannot be symlinks; root must be a real directory",
             ));
         }
         // Darwin's dev_t is signed 32-bit; Linux's is already u64.
         #[allow(clippy::unnecessary_cast)]
-        let identity = (info.st_dev as u64, info.st_ino);
+        let identity = (info.st_dev as u64, info.st_ino as u64);
         Ok(Kind {
-            directory: info.st_mode & libc::S_IFMT == libc::S_IFDIR,
-            regular: info.st_mode & libc::S_IFMT == libc::S_IFREG,
+            directory: kind == libc::S_IFDIR,
+            regular: kind == libc::S_IFREG,
             len: u64::try_from(info.st_size).map_err(|_| refuse("invalid file size"))?,
             identity,
         })

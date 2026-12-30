@@ -10,6 +10,9 @@ use crate::{
 };
 use backend::{Backend, Surface};
 use browser::Browser;
+#[cfg(feature = "providers")]
+#[path = "account_linked.rs"]
+mod linked;
 #[path = "account_product.rs"]
 mod product;
 #[cfg(feature = "event-streams")]
@@ -21,11 +24,13 @@ use exact_auth_door::{
     SharedStore, SignInStep, SignInTicket,
 };
 use exact_auth_oauth::{AuthError, ServiceTransport};
-use exact_engine_api::{Engine, Reply};
+use exact_engine_api::{Engine, Reply, Ticket};
 use exact_origin_state::time::{launching_with, Launch, WallPoll};
 use exact_secrets::LeasedBackend;
 use gtk4::gio::{prelude::CancellableExt, Cancellable};
 pub use product::run as run_product;
+#[cfg(feature = "providers")]
+pub(super) use product::run_linked as run_linked_product;
 #[cfg(feature = "script")]
 pub use product::run_script as run_script_product;
 use std::sync::{mpsc::Receiver, Arc};
@@ -34,8 +39,8 @@ use std::time::Duration;
 pub(super) use super::opening::Screen;
 
 /// What a partition opens with: the clock, the zone and the person's languages.
-fn launch(wall: &WallPoll) -> Launch {
-    wall.posix_launch(true, |key| std::env::var(key).ok())
+fn launch(wall: &WallPoll, window: &Cell<WindowState>) -> Launch {
+    language::launch(wall, true, window.get().hours)
 }
 
 pub(super) fn wait(
@@ -85,8 +90,44 @@ fn profile(reply: Reply, subject: &str) -> Reply {
     reply
 }
 
-#[cfg(feature = "script")]
-type Calls = script::AccountCalls<DoorCapability>;
+/// What answers the calls of the app.
+#[derive(Default)]
+struct Answers {
+    #[cfg(feature = "script")]
+    script: Option<(exact_plan::Plan, Vec<u8>)>,
+    /// The packages that the program links. They also run app.ts.
+    #[cfg(feature = "providers")]
+    services: Option<crate::providers::Services>,
+}
+
+impl Answers {
+    #[cfg_attr(not(feature = "providers"), allow(unused_variables))]
+    fn open(self, input: &Sender<Action>) -> Result<Calls, String> {
+        #[cfg(feature = "providers")]
+        #[cfg_attr(not(feature = "script"), allow(unused_mut))]
+        if let Some(mut services) = self.services {
+            #[cfg(feature = "script")]
+            if let Some((plan, module)) = self.script {
+                services.run_script(&plan, module)?;
+            }
+            let calls = linked::Linked::new(services, input.clone());
+            return Ok(Calls::Linked(Box::new(calls)));
+        }
+        #[cfg(feature = "script")]
+        if let Some((plan, module)) = self.script {
+            return Ok(Calls::Script(script::AccountCalls::open(plan, module)?));
+        }
+        Ok(Calls::None)
+    }
+}
+
+enum Calls {
+    None,
+    #[cfg(feature = "script")]
+    Script(script::AccountCalls<DoorCapability>),
+    #[cfg(feature = "providers")]
+    Linked(Box<linked::Linked>),
+}
 
 /// Runs the person's step off the worker. The cancellable ends when the attempt does.
 type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthError> + Send + Sync>;
@@ -96,11 +137,11 @@ type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthErro
 struct WindowState {
     size: (u32, u32),
     facts: WindowFacts,
+    hours: Option<language::Hours>,
 }
 
 struct Session<'a, B: LeasedBackend + 'static> {
-    #[cfg(feature = "script")]
-    calls: Option<Calls>,
+    calls: Calls,
     door: AccountDoor<'a, B>,
     born: Option<(u64, Arc<()>)>,
     view: origin::Display,
@@ -134,19 +175,23 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
 
     fn dispatch_calls(
         &mut self,
-        work: Vec<exact_engine_api::Call<DoorCapability>>,
+        #[allow(unused_mut)] mut work: Vec<exact_engine_api::Call<DoorCapability>>,
+        #[cfg_attr(not(feature = "providers"), allow(unused_variables))] cancelled: Vec<Ticket>,
+        #[cfg_attr(not(feature = "providers"), allow(unused_variables))] withheld: bool,
     ) -> Result<(), String> {
-        #[cfg(feature = "script")]
-        if let Some(calls) = &mut self.calls {
+        #[cfg(any(feature = "script", feature = "providers"))]
+        {
             let generation = self.door.generation();
-            let mut work = work;
             // Dispatching a credentialed request can retire the same batch.
             work.retain(|call| call.capability.generation() == generation);
-            calls.dispatch(generation, work, &self.input);
-            return Ok(());
         }
-        if !work.is_empty() {
-            return Err("Unsupported account source".into());
+        match &mut self.calls {
+            #[cfg(feature = "script")]
+            Calls::Script(calls) => calls.dispatch(self.door.generation(), work, &self.input),
+            #[cfg(feature = "providers")]
+            Calls::Linked(calls) => calls.dispatch(&mut self.door, work, cancelled, withheld),
+            Calls::None if !work.is_empty() => return Err("Unsupported account source".into()),
+            Calls::None => {}
         }
         Ok(())
     }
@@ -163,17 +208,26 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 Answer::Profile(cap, reply) => self.door.deliver(&cap, reply),
             };
         }
-        #[cfg(feature = "script")]
-        if let Some(calls) = &mut self.calls {
-            calls.drain(|capability, reply| {
+        match &mut self.calls {
+            #[cfg(feature = "script")]
+            Calls::Script(calls) => calls.drain(|capability, reply| {
                 self.door.deliver(&capability, reply);
-            });
+            }),
+            #[cfg(feature = "providers")]
+            Calls::Linked(calls) => calls.receive(&mut self.door),
+            Calls::None => {}
         }
         #[cfg(feature = "event-streams")]
         if let Some(streams) = &mut self.streams {
             streams.hear(&mut self.door);
         }
+        self.release()
+    }
+
+    /// Send what the shown engine asks for.
+    fn release(&mut self) -> Result<(), String> {
         let outbound = self.door.take_outbound();
+        let withheld = self.door.contended();
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
             ended.cancel();
@@ -192,8 +246,11 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // represent a partition that failed to open.
             self.born = None;
             self.view = origin::Display::default();
-            return self.dispatch_calls(Vec::new());
+            return self.dispatch_calls(Vec::new(), Vec::new(), withheld);
         }
+        // The engine tells once which calls ended, and stops their streams as it does.
+        let engine = self.door.engine();
+        let cancelled = engine.map_or_else(Vec::new, |engine| engine.take_cancelled());
         #[cfg(feature = "event-streams")]
         if let Some(streams) = &mut self.streams {
             streams.run(&mut self.door, &self.input);
@@ -252,7 +309,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if again {
             let _ = self.input.send(Action::Wake);
         }
-        self.dispatch_calls(outbound.calls)?;
+        self.dispatch_calls(outbound.calls, cancelled, withheld)?;
         if self.door.failure().is_some() {
             return Err("Cannot open the account view".into());
         }
@@ -275,6 +332,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 let window = self.window.get();
                 engine.resize(viewport(window.size));
                 window.facts.tell(engine);
+                language::follow_collection(engine, window.hours);
             }
             self.view.update(engine)?;
         }
@@ -323,7 +381,6 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         &()
     }
 
-    #[cfg(feature = "commands")]
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
         std::mem::take(&mut self.view.aim)
     }
@@ -368,6 +425,24 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         Ok(())
     }
 
+    fn follow_hours(&mut self, hours: Option<language::Hours>) -> Result<(), String> {
+        self.window.set(WindowState {
+            hours,
+            ..self.window.get()
+        });
+        let shown = self.door.engine().filter(|_| self.born.is_some());
+        if shown.is_some_and(|engine| language::follow_collection(engine, hours)) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            engine.engine_mut().show_layers(layers);
+        }
+    }
+
     fn stale(&self) -> bool {
         self.view.dirty
     }
@@ -389,9 +464,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn settle(&mut self) -> Result<(), String> {
-        let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
-        wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
-        launching_with(launch(&self.wall), || self.pump())
+        // Before the window shows an engine, `timed` is not known.
+        if self.timed || self.born.is_none() {
+            let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
+            wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
+        }
+        launching_with(launch(&self.wall, &self.window), || self.pump())
     }
 
     fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {
@@ -404,7 +482,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         let Some(engine) = self.door.engine() else {
             return Ok(false);
         };
-        let accepted = launching_with(launch(&self.wall), || {
+        let accepted = launching_with(launch(&self.wall, &self.window), || {
             self.view.pick_files(engine, target, wire)
         })?;
         self.settle()?;
@@ -416,35 +494,64 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             if id == self.prompt {
                 if let Some(generation) = self.retry_generation.take() {
                     // The door may open the page outside before it returns.
-                    launching_with(launch(&self.wall), || self.door.retry_start(generation));
+                    launching_with(launch(&self.wall, &self.window), || {
+                        self.door.retry_start(generation)
+                    });
                     return self.settle();
                 }
             }
             return Ok(());
         }
         let mut window = self.window.get();
+        #[cfg(feature = "providers")]
+        let press = matches!(self.calls, Calls::Linked(_)) && action.presses();
+        #[cfg(feature = "providers")]
+        let next = |engine: &exact_engine_origin::Collecting| engine.engine().next_ticket();
+        #[cfg(feature = "providers")]
+        let from = self.door.engine_ref().map_or(0, next);
         if let Some(engine) = self.door.engine() {
             self.view.input(engine, &mut window.size, action)?;
         } else if let Action::Size(w, h) = action {
             window.size = worker::dimensions(w, h)?;
         }
         self.window.set(window);
+        #[cfg(feature = "providers")]
+        if press {
+            // The replies that `settle` delivers can make calls that are not of this press.
+            if let Some(engine) = self.door.engine() {
+                while engine.run() != exact_engine_api::Verdict::Idle {}
+                let made = from..next(engine);
+                if let Calls::Linked(calls) = &mut self.calls {
+                    calls.press(&mut self.door, made);
+                }
+            }
+            launching_with(launch(&self.wall, &self.window), || self.release())?;
+        }
         self.settle()
     }
 
     fn deadline(&mut self) -> Option<f64> {
-        let due = self
+        let door = self
             .door
             .deadline()
             .map(|at| at.saturating_duration_since(self.wall.origin).as_secs_f64() * 1000.);
-        if self.timed && self.born.is_some() {
+        // An engine has its live clock once the window shows it.
+        let Some(engine) = self.door.engine_ref().filter(|_| self.born.is_some()) else {
+            return door;
+        };
+        let timer = engine.timer_deadline().map(|(at, _)| at);
+        let due = door.into_iter().chain(timer).reduce(f64::min);
+        if self.timed {
             self.wall.deadline(due)
         } else {
             due
         }
     }
 
-    fn wake(&mut self, _: f64) -> Result<(), String> {
+    fn wake(&mut self, now: f64) -> Result<(), String> {
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            wall::run_timers(self.timed.then_some(&mut self.wall), now, engine)?;
+        }
         self.settle()
     }
 
@@ -453,7 +560,6 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         events: &Receiver<Action>,
         #[cfg(feature = "commands")] _: &super::windows::Ticket,
     ) -> Result<(), String> {
-        #[cfg(feature = "script")]
         drop(self.calls);
         #[cfg(feature = "event-streams")]
         drop(self.streams);
@@ -470,7 +576,8 @@ fn present(
     browser: Browser,
     name: String,
     options: Options,
-    #[cfg(feature = "script")] script: Option<(exact_plan::Plan, Vec<u8>)>,
+    answers: Answers,
+    turns: bool,
 ) -> Result<(), String> {
     let Browser {
         route,
@@ -495,6 +602,9 @@ fn present(
             else {
                 return Ok(());
             };
+            if let Some(door) = channels.turns.take().filter(|_| turns) {
+                channels.seen.turn = door.follow();
+            }
             let input = channels.input.clone();
             let _changes = store
                 .backend()
@@ -502,20 +612,8 @@ fn present(
                     let _ = input.send(Action::Wake);
                 })
                 .map_err(|e| e.to_string())?;
-            #[cfg(feature = "script")]
-            let calls = script
-                .map(|(plan, module)| Calls::open(plan, module))
-                .transpose()?;
             run(
-                config,
-                &store,
-                authorize,
-                font,
-                channels,
-                size,
-                dev,
-                #[cfg(feature = "script")]
-                calls,
+                config, &store, authorize, font, channels, size, dev, answers,
             )
         },
     );
@@ -567,22 +665,22 @@ fn opener(
     })
 }
 
-fn run<B: LeasedBackend + 'static>(
+/// Open the door and the first page, which the window does not show yet.
+fn start<'a, B: LeasedBackend + 'static>(
     config: DoorConfig,
-    store: &SharedStore<B>,
+    store: &'a SharedStore<B>,
     authorize: Authorize,
     font: text::Font,
-    #[cfg_attr(not(feature = "event-streams"), allow(unused_mut))] mut channels: worker::Channels,
+    channels: &mut worker::Channels,
     size: (u32, u32),
     dev: bool,
-    #[cfg(feature = "script")] calls: Option<Calls>,
-) -> Result<(), String> {
+    answers: Answers,
+) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
+    let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
     let wall = WallPoll::start(wall::read)?;
-    let zero = wall.origin;
-    let row = font.row;
     #[cfg(feature = "event-streams")]
     let streams = streams::Streams::new(std::mem::take(&mut channels.streams));
     #[cfg(feature = "event-streams")]
@@ -592,6 +690,7 @@ fn run<B: LeasedBackend + 'static>(
     let window = Rc::new(Cell::new(WindowState {
         size,
         facts: channels.seen.facts(),
+        hours: channels.seen.system.hours,
     }));
     let opener = opener(
         font,
@@ -603,12 +702,11 @@ fn run<B: LeasedBackend + 'static>(
     let wake = Arc::new(move || {
         let _ = tx.send(Action::Wake);
     });
-    let door = launching_with(launch(&wall), || {
+    let door = launching_with(launch(&wall, &window), || {
         AccountDoor::open(config, store, opener, wake)
     })?;
     let (send, answers) = mpsc::channel();
     let mut session = Session {
-        #[cfg(feature = "script")]
         calls,
         door,
         born: None,
@@ -631,6 +729,31 @@ fn run<B: LeasedBackend + 'static>(
         streams,
     };
     session.settle()?;
+    Ok(session)
+}
+
+fn run<B: LeasedBackend + 'static>(
+    config: DoorConfig,
+    store: &SharedStore<B>,
+    authorize: Authorize,
+    font: text::Font,
+    mut channels: worker::Channels,
+    size: (u32, u32),
+    dev: bool,
+    answers: Answers,
+) -> Result<(), String> {
+    let row = font.row;
+    let session = start(
+        config,
+        store,
+        authorize,
+        font,
+        &mut channels,
+        size,
+        dev,
+        answers,
+    )?;
+    let zero = session.wall.origin;
     worker::drive::<false, _>(
         session,
         Default::default(),

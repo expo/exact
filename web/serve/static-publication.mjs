@@ -9,11 +9,14 @@ import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} fro
 const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
-const policyShape = head => new RegExp(
+// A `net.websocket` grant can also name a scheme, or every host below a domain.
+const sockets = ' wss?:(?://\\*\\.[a-zA-Z0-9.:-]+)?';
+const policyShape = (head, views) => new RegExp(
   "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
+  + (views ? "; style-src 'self'" + hashes + "*; frame-src 'none'" : '')
   + "; worker-src (?:'none'|'self'(?: blob:)?|blob:); object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + '|' + sockets + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
 
 /** Whether scripts can have `blob:` addresses. Workers and pictures have lists of their own. */
@@ -131,6 +134,15 @@ function openedContinuation(source, module) {
   return path;
 }
 
+function viewPolicies(bytes) {
+  let policies;
+  try {
+    ({policies} = JSON.parse(bytes));
+  } catch {}
+  if (!policies || typeof policies !== 'object' || Array.isArray(policies)) throw Error('Malformed policies in sdui-csp.json');
+  return policies;
+}
+
 /** The adjacent build envelope records the served files and the policy of each split document.
  *  The two can move together: the digests tie them, not the folder that the build wrote. */
 export function staticPublication(dist) {
@@ -195,6 +207,10 @@ export function staticPublication(dist) {
       throw Error('Invalid recorded status for ' + file);
     }
   }
+  const permissions = result.permissions_policy;
+  if (permissions !== undefined && !/^accelerometer=\((self)?\), gyroscope=\(\1\)(?![\s\S])/.test(permissions)) {
+    throw Error('Invalid recorded permissions policy');
+  }
   const reader = result.reader_policies;
   // A split client shell with a reader records the same policy under both names.
   const split = result.regions, splitReader = !!reader && split?.client_shell === true;
@@ -217,11 +233,16 @@ export function staticPublication(dist) {
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
     throw Error('Invalid recorded local workers');
   }
-  const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
-  const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
-  // A worker runs the module of a provider written in Rust.
-  const rust = [...files.keys()].some(file => /^exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}\.wasm$/.test(file));
-  const shape = policyShape(!!result.head_policies);
+  // The build records the policies of pages with server-driven views in a file of the site.
+  const views = files.has('sdui-csp.json') ? viewPolicies(checked('sdui-csp.json')) : undefined;
+  const policies = new Map(Object.entries(views ?? result.regions?.policies ?? reader ?? {}));
+  // The documents themselves run the module of gestures, the app's own Rust code and the sound mixer of a game.
+  const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
+  // The marker of a game whose build is not finished holds null. Its mixer can still be missing here.
+  const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
+  // A worker runs the module of a provider or of the app's sources, written in Rust.
+  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
+  const shape = policyShape(!!result.head_policies, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
     if (policies.has(file)) throw Error('Duplicate recorded policy for ' + file);
@@ -232,7 +253,7 @@ export function staticPublication(dist) {
         || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && loadsBlobs(policy))
         || /; worker-src [^;]*blob:;/.test(policy) !== rust
-        || policy.includes(" 'wasm-unsafe-eval'") !== (rust || (!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
+        || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (rust || wasm || !!reader && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
@@ -325,7 +346,7 @@ export function staticPublication(dist) {
     const maps = scripts.filter(({type}) => type === 'importmap');
     const source = 'The import map for ' + file;
     if (maps.length > 1) throw Error(source + ' must appear once');
-    if (maps[0]?.inHead && (plain.has(file) || reader && !splitReader)) {
+    if (!views && maps[0]?.inHead && (plain.has(file) || reader && !splitReader)) {
       if (!validSiteMap(JSON.parse(maps[0].body))) throw Error(source + ' conflicts with reserved route modules');
       maps.pop();
     }
@@ -334,10 +355,14 @@ export function staticPublication(dist) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
-      const recorded = new Set(policy.match(/'sha256-[^']+'/g));
+      const recorded = new Set(policy.split('; ')[0].match(/'sha256-[^']+'/g));
       const expected = new Set(scripts.map(({body}) => "'sha256-" + createHash('sha256').update(body).digest('base64') + "'"));
       if (recorded.size !== expected.size || [...expected].some(hash => !recorded.has(hash))) {
         throw Error('Invalid recorded policy for ' + file + ': its inline hashes differ');
+      }
+      if (views) {
+        if (maps.length !== 1 || sharedBoot || loadsBlobs(policy)) throw Error('Invalid server-driven page policy for ' + file);
+        continue;
       }
       if (plain.has(file)) {
         if (maps.length || sharedBoot || loadsBlobs(policy) || entries?.[file]) throw Error('Invalid page policy for ' + file);
@@ -495,6 +520,6 @@ export function staticPublication(dist) {
     if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
     const body = await readFile(localPath);
     if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file)}};
+    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file), permissions: HTML.test(file) ? permissions : undefined}};
   };
 }

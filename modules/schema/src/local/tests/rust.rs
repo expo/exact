@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::rust::{
-    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
+    desktop, inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
 };
 
 const ID: &str = "local/barcode";
@@ -413,7 +413,7 @@ fn a_rust_provider_answers_calls_and_streams() {
         Target::Ios,
     );
     let api = api.unwrap();
-    assert!(api.contains("use super::module::{Fields, Json, Service};"));
+    assert!(api.contains("use super::module::{Fields as _Fields, Json, Service};"));
     assert!(api.contains(r#""decode" => &["bold", "text"],"#));
     assert!(api.contains("pub trait Operations"));
     assert!(api.contains("fn decode(") && api.contains("fn last("));
@@ -435,30 +435,40 @@ fn a_rust_provider_answers_calls_and_streams() {
         let error = generate(declaration, Target::Ios).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
-    for (declaration, expected, field) in [
+    for (declaration, field) in [
         (
             "  async decode(image: bytes) -> string\n",
-            "argument decode.image. Use bool, number, string or Id<T>",
             "pub image: Vec<u8>,",
         ),
-        (
-            "  read image() -> Image\n",
-            "field Image.data for image. Use bool, number, string, Id<T>",
-            "pub data: Vec<u8>,",
-        ),
+        ("  read image() -> Image\n", "pub data: Vec<u8>,"),
         (
             "  read images() -> bytes[]?\n",
-            "images. Return a scalar or a record",
             "-> Result<Option<Vec<Vec<u8>>>, String>",
         ),
     ] {
-        for target in [Target::Linux, Target::Windows] {
-            let error = generate(declaration, target).unwrap_err();
-            assert!(error.contains(expected), "{error}");
-        }
-        for target in [Target::Ios, Target::Macos, Target::Android, Target::Web] {
+        for target in [
+            Target::Ios,
+            Target::Macos,
+            Target::Android,
+            Target::Web,
+            Target::Linux,
+            Target::Windows,
+        ] {
             let api = generate(declaration, target).unwrap();
             assert!(api.contains(field), "{api}");
+        }
+    }
+    for (declaration, expected) in [(
+        "  async decode(image: bytes) -> string\n  value ready: boolean\n",
+        "refuses `value ready` of local/barcode. Declare",
+    )] {
+        for target in [Target::Linux, Target::Windows] {
+            let _ = generate(declaration, target);
+            let schema = load(&app, ID, target).unwrap();
+            let error = desktop::Library::select(&schema, target, "digest").err();
+            let error = error.unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("/lib.rs"), "{error}");
         }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);
@@ -478,6 +488,21 @@ fn a_rust_provider_answers_calls_and_streams() {
             "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
             "Operations::codes(self,context,args,context.sender()?).map(Json::from)",
             r#""codes" => &["from"],"#,
+        ] {
+            assert!(api.contains(part), "{api}");
+        }
+    }
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
+    ] {
+        let api = generate("  stream frames(key: bytes): Image lossless(3)\n", target).unwrap();
+        for part in [
+            "pub key: Vec<u8>,",
+            "args: FramesArgs, sender: Sender<Image>)",
         ] {
             assert!(api.contains(part), "{api}");
         }
@@ -789,10 +814,10 @@ module:
 fn rust_compiles_prelude_choices_and_a_provider_without_arguments() {
     let source = "enum Option = \"some\" | \"none\"
 enum From = \"here\" | \"there\"
-type Chosen = { choice: Option, from: From }
+type Fields = { choice: Option, from: From }
 module:
   async choose(choice: Option, from: From) -> Option
-  async describe(choice: Option) -> Chosen
+  async describe(choice: Option) -> Fields
 ";
     let app = App::new();
     let api =
@@ -804,8 +829,8 @@ module:
 pub struct Provider;
 impl Operations for Provider {
     fn choose(&mut self, _: &Context, args: ChooseArgs) -> Result<Option, String> { Ok(args.choice) }
-    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Chosen, String> {
-        Ok(Chosen { choice: args.choice, from: From::Here })
+    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Fields, String> {
+        Ok(Fields { choice: args.choice, from: From::Here })
     }
 }
 ",

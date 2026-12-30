@@ -56,7 +56,8 @@ ${panes}`, [[], ['--dev']], async (page, {click, show}) => {
 test('the selected tab receives clicks and restores focus inside its page', async () => {
   await exercise('tab-outlet', async (page, {click, show}) => {
     await page.goto('https://app.test/');
-    await page.getByRole('link', {name:'More'}).click();
+    // WebKit on a Mac does not focus a link that the mouse presses.
+    await page.getByRole('link', {name:'More'}).press('Enter');
     const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
     await about.waitFor();
     // With no saved control, traversal falls back to the page heading.
@@ -106,24 +107,26 @@ ${'      text `Row ${edits}`\n'.repeat(200)}`;
       field.dispatchEvent(new Event(type, {bubbles:true}));
     }, type);
     const result = () => page.getByTestId('result').textContent();
-    await page.goto('https://app.test/');
+    // Firefox keeps the fields' text through a reload.
+    const open = () => page.goto('https://app.test/');
+    await open();
     await fire('Live', 'input');
     expect(await result()).toBe('1 0:Oslo');
-    await page.reload();
+    await open();
     await fire('Commit', 'change');
     expect(await result()).toBe('0 1:Oslo');
-    await page.reload();
+    await open();
     await fire('Both', 'input');
     expect(await result()).toBe('1 0:Oslo');
     await fire('Both', 'change');
     expect(await result()).toBe('1 1:Oslo');
-    await page.reload();
+    await open();
     await edit('Live').evaluate(field => {
       field.value = field.defaultValue;
       field.dispatchEvent(new Event('input', {bubbles:true}));
     });
     expect(await result()).toBe('1 0:');
-    await page.reload();
+    await open();
     await edit('Live').focus();
     await fire('Live', 'input');
     expect(await result()).toBe('1 0:Oslo');

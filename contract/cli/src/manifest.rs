@@ -22,6 +22,7 @@ mod assets;
 mod car;
 mod channels;
 mod icons;
+mod push_answers;
 mod streams;
 mod television;
 pub use activities::{Activity, LiveUpdate};
@@ -166,6 +167,7 @@ impl Manifest {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
                     // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or module background task.
+                    || (host == "ios" && m.json.pointer("/host/ios/extensions").is_some())
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
@@ -191,7 +193,7 @@ impl Manifest {
     /// Shared UIKit hosts have no per-window frame observer.
     pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
         if self.frame_health_core() && !standalone {
-            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Otherwise set frame_health.mode to \"off\".".into());
         }
         Ok(())
     }
@@ -219,14 +221,10 @@ impl Manifest {
         })
     }
 
-    /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
-    pub fn admit_data_actor(
-        &self,
-        standalone_apple: bool,
-        development: bool,
-    ) -> Result<(), String> {
-        if !self.data_actor().is_empty() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
+    /// Restrict retained realms to the web and standalone Apple development hosts (LLP 1192 D1).
+    pub fn admit_data_actor(&self, standalone: bool, development: bool) -> Result<(), String> {
+        if !self.data_actor().is_empty() && !(standalone && development) {
+            return Err("app.json/dataActor requires the web or a standalone development build. Run `exact build web`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
@@ -353,8 +351,13 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
-        let icon = Self::largest_png(&self.json, app_dir, purpose)?;
+        let icon = Self::largest_png(&self.json, app_dir, purpose, false)?;
         Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// The largest square PNG in `icons` and its `src`, taking one drawn for `any` first.
+    pub fn square_png_icon(&self, app_dir: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+        Self::largest_png(&self.json, app_dir, "any", true)
     }
 
     /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
@@ -367,15 +370,15 @@ impl Manifest {
                 self.television_banner(app_dir)?;
                 self.notification_icon(app_dir)?;
                 let alternates = self.launcher_icons(app_dir)?.current;
-                let own = Self::largest_png(&self.json, app_dir, "maskable")?;
+                let own = Self::largest_png(&self.json, app_dir, "maskable", false)?;
                 let alternates = alternates.into_iter().map(|icon| (icon.src, icon.png));
                 own.into_iter().chain(alternates).collect()
             }
-            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),
-            // A stamped app and a site take every listed PNG that is there.
+            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any", false)?),
             "ios" | "web" => {
                 let alternates = self.json["alternate_icons"]
                     .as_array()
+                    .filter(|_| host == "ios")
                     .into_iter()
                     .flatten();
                 let sets = std::iter::once(&self.json).chain(alternates);
@@ -412,6 +415,7 @@ impl Manifest {
         set: &serde_json::Value,
         app_dir: &Path,
         purpose: &str,
+        square: bool,
     ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in set["icons"].as_array().into_iter().flatten() {
@@ -426,11 +430,15 @@ impl Manifest {
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
             let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
-            // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
+            // A PNG starts with its signature and an IHDR chunk, whose first two fields are the
+            // width and the height.
             let width = bytes
                 .get(16..20)
                 .filter(|_| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
                 .ok_or_else(|| refuse("is not a PNG"))?;
+            if square && bytes.get(20..24) != Some(width) {
+                continue;
+            }
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
                 best = Some((rank, (src.to_owned(), bytes)));

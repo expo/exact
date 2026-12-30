@@ -40,6 +40,9 @@ pub(super) struct Placement {
     pub(super) revealed: bool,
     /// A reveal ran since the last host report.
     directed: bool,
+    /// Passes that measured rows before the end of a replacement, since the last report or
+    /// change of the rows.
+    pub(super) steps_back: u8,
     /// An element reveal may leave a prepared window ahead of the clip.
     resume_at_clip: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
@@ -245,6 +248,52 @@ impl List {
         Ok(restored((offset, shift)))
     }
 
+    /// Without a placement consumer, the window report retires the reveal
+    /// and records the end pin before an edit can clamp the offset.
+    pub(super) fn report_unplaced_window(&mut self, index: &SizeIndex, height: f64) {
+        let placement = &mut self.placement;
+        if placement.planner.host_offset().is_some() {
+            return;
+        }
+        placement.directed = false;
+        placement.revealed = false;
+        if self.options.follow_end {
+            let distance = index.max_offset(height) - self.offset;
+            placement.planner.set_follow_end(true, Some(distance));
+        }
+    }
+
+    /// A replacement can fill the host clip beyond the estimated end.
+    /// Stop once the end is measured, even if a child overflows its row.
+    pub(super) fn replacement_preparation(
+        &self,
+        index: &SizeIndex,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> Option<(f64, WindowTarget)> {
+        self.port?;
+        let placement = &self.placement;
+        if placement.revealed || placement.directed {
+            return None;
+        }
+        let top = placement
+            .planner
+            .host_offset()
+            .unwrap_or(self.observed_offset);
+        let shown = top.min(port.maximum);
+        if shown <= self.offset + index.leading() {
+            return None;
+        }
+        let end = feedback::physical_max(index, port);
+        if shown <= end || end_measured(self, index, f64::from(port.height)) {
+            return None;
+        }
+        Some(if placement.planner.pinned() {
+            (end, WindowTarget::PrepareEnd)
+        } else {
+            (shown, WindowTarget::Prepare(Some(top)))
+        })
+    }
+
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
         let offset = (self.offset + index.leading()).max(0.);
         (offset, WindowTarget::Prepare(None))
@@ -291,19 +340,36 @@ impl List {
         };
         Ok([index.host_band(at, height)?, shown, other])
     }
+}
 
+impl Options {
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
-    pub(super) fn read_policy(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
-        let Some(reader) = &self.options.policy else {
+    pub(super) fn read_policy(
+        &mut self,
+        site: &SoleSite,
+        p: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<(), Trap> {
+        let Some(reader) = &self.policy else {
             return Ok(());
         };
         let earlier = scope.reads().map(core::mem::take);
-        let mut follow = self.options.follow_end;
         let mut next = reader.clone();
-        window_inputs(&self.site.context, scope, &|_| {}, |scope| {
+        window_inputs(&site.context, scope, &|_| {}, |scope| {
+            #[cfg(any(not(exact_core_product), exact_list_strip))]
+            if let Some(body) = &reader.width {
+                let width = exact_core_eval::run(body, p, scope)?
+                    .as_number()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+                let units = width * 64.;
+                if !(1.0..=f64::from(i32::MAX)).contains(&units) {
+                    return Err(Trap::Malformed { pc: 0 });
+                }
+                self.estimate = f64::from((units + 0.5) as i32) / 64.;
+            }
             if let Some(body) = &reader.follow {
-                follow = exact_core_eval::run(body, p, scope)?
+                self.follow_end = exact_core_eval::run(body, p, scope)?
                     .as_bool()
                     .ok_or(Trap::Malformed { pc: 0 })?;
             }
@@ -323,16 +389,7 @@ impl List {
                 Rc::make_mut(&mut next).reads = reads;
             }
         }
-        self.options.policy = Some(next);
-        if follow != self.options.follow_end {
-            self.options.follow_end = follow;
-            if const { PLACES } {
-                let gap = self
-                    .port
-                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
-                self.placement.planner.set_follow_end(follow, gap);
-            }
-        }
+        self.policy = Some(next);
         Ok(())
     }
 }
@@ -405,7 +462,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let [host, shown, other] = list.deferred_bands(&index, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
         let measured = index.bands_measured([host, landing, shown, other]);
-        (!measured || !list.sections_measured()).then(|| list.prepare_current(&index))
+        // The deferred band needs measurement alongside the replacement's
+        // target, even when the estimated window still sits at the start.
+        (!measured || !list.sections_measured()).then(|| {
+            self.window_preparation(id)
+                .unwrap_or_else(|| list.prepare_current(&index))
+        })
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {

@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-Exact builds an Android app as an APK for 64-bit Arm phones and emulators. There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
 
 ## Install the tools
 
@@ -18,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. In an app's folder, it also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
@@ -32,13 +32,34 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
 The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+
+### Sign with your own key
+
+Android installs an update only if [the same key](https://developer.android.com/studio/publish/app-signing#considerations) signed it. An APK that people install directly needs a key that you keep. Make one once, outside the folder of the app, and back it up.
+
+```sh
+mkdir -p ../keys
+keytool -genkeypair -keystore ../keys/myapp.p12 -alias myapp -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Set the keystore, the alias and the password, then build. A relative path starts at the folder of the app.
+
+```sh
+export EXACT_STORE_KEYSTORE=../keys/myapp.p12 EXACT_STORE_ALIAS=myapp
+read -rs EXACT_STORE_PASSWORD && export EXACT_STORE_PASSWORD
+exact build android --profile app-drop
+```
+
+Set `EXACT_KEY_PASSWORD` too if the key has a password of its own. The build checks the key before it compiles anything. `--release` uses the key as well. A development build keeps the test key, and so does every build without these settings. A phone that has the app with the test key needs it uninstalled first, which deletes its data.
+
+If you already set these variables for Play, the same upload key signs your direct APKs. With `--json`, a build reports `"signing": "keystore"` for your key and `"signing": "local-test"` for the test key. Play signs the APKs it delivers with the app signing key. When that key differs from the upload key, a Play install and a direct install cannot update each other.
 
 ## Keep a secret
 
@@ -50,16 +71,51 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb`:
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which is what `exact build android` makes.
+
+### Press by testId
+
+Open the app on a device or an emulator, then run `exact press` in the app's folder:
 
 ```sh
-adb shell uiautomator dump /sdcard/page.xml
-adb shell cat /sdcard/page.xml
-adb exec-out screencap -p > page.png
+exact press android "save"
+exact press android "qty" --action "Reset quantity"
+```
+
+The first command presses the element with that `testId`. The second runs [an action that the element offers to TalkBack](../accessibility.md#offer-a-buttons-press-on-another-element), by the name that TalkBack speaks, and leaves the focus where it is. This includes the Delete of a row with `delete=`, and "Move up" and "Move down" on a reorder handle.
+
+- Both use the element's accessibility node, as TalkBack does, and send no touch. TalkBack itself does not run. To test a touch, use `adb shell input tap` as below.
+- An unknown name fails, and the message lists the names that the element offers. A disabled button, an element that TalkBack cannot reach and a press that the app refuses fail with the reason.
+- The app must be in front. If a popover and the page share a `testId`, the popover takes the press. With several devices connected, name one in `ANDROID_SERIAL`.
+- The command reports a refusal from the press itself. It does not wait for later work such as a network reply. If Android stops waiting for the app, the press may still run. Read the screen before trying again.
+- An APK from `--profile app-drop` or a release does not answer. One from `--host-pack` answers only if the pack was made from a development build.
+- `exact test` has no Android device to run on. It runs `tap "qty" action "Reset quantity"` without a device, also with `--target android`.
+
+### List the elements on the screen
+
+```sh
+adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The dump lists the texts and controls with their bounds in pixels. A `testId` is the end of the `resource-id`. `uiautomator` waits for a second without a change on the page. While something keeps changing, such as a clock or a marked word, it gives up after ten seconds with `could not get idle state`. Dump the page before you start the motion or after you pause it, and in between take a screenshot and tap at the bounds that you know.
+The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+
+```
+  element [63,373][1017,499] testId="save" text="Save"
+```
+
+The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
+
+```sh
+tap() {
+  set -- $(adb shell dumpsys activity com.example.app |
+    sed -nE "s/^ *element \[(.*),(.*)\]\[(.*),(.*)\] testId=\"$1\" .*/\1 \2 \3 \4/p" | head -1)
+  [ $# = 4 ] && adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+tap save
+```
+
+`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
 
 ## Diagnose a style refusal
 
@@ -67,17 +123,18 @@ For `animation` and `-exact-exit-animation`, check and build require a complete 
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
-Run `adb logcat -s Exact:W` with a development build. Each refusal below logs one warning naming `launch` or the action, the property and the fix.
+Run `adb logcat -s Exact:W` with a development build. Each style below that Android leaves unset logs its property and the fix. A refused action logs its name and the fix. Any refused action also logs its reason after `session error`.
 
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.
 
-Check and build flag invalid width and stacking literals, including those in a choice. A computed string can pass both steps and still cause a crash at launch. Android can refuse a binding even on a hidden view, or refuse a value when the view first appears. If a later press produces an unreadable value, Android refuses the press and keeps the previous screen.
+Check and build flag invalid width and stacking literals, including those in a choice. A computed string can pass both steps and still be unreadable, as can a value from a store or a server. The view then appears without that style, and the rest of the page is unaffected. If a later press gives an unreadable value to a style that the view shows, Android refuses the press and keeps the previous screen.
 
 ## App settings
 
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.
-- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33), ARM64 and Vulkan 1.1. The standalone `game.apk` still requires API 33. The target stays at API 36.
+- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33) and Vulkan 1.1. A direct APK with an embedded game can include both Arm ABIs. The standalone `game.apk` requires ARM64 and API 33.
+- Set `host.android.targetSdkVersion` to `37` to opt into [Android 17 behavior](https://developer.android.com/about/versions/17/behavior-changes-17) without raising the minimum. The default is `36`. Keep `36` if the app uses `@exact/local-network`. The package cannot yet request local network access.
 - To open links to your website in the app, list its hosts in `host.android.appLinks`. See [Web links on Android](../../../@main/contract/reference/APP-JSON.md#web-links-on-android).
 - Every app can use the network. Other permissions come from the packages the app uses, and `app.json` names them in two places. For a standard package such as `@exact/location`, write each permission with its usage text in the top-level `permissions`. For a module of the app's own, list the names in `android.permissions`, as [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) describes.
 - A local build shows the largest PNG in `icons` of `app.json` as its app icon, taking one with the `maskable` purpose first. Without a PNG, Android shows its default icon, and `exact check android` warns when `icons` lists only other formats, such as SVG.
@@ -93,7 +150,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The menu that a `select` opens (`PopupMenu`, or `ListPopupWindow` when an option has a second line)
 - The calendar of a date input (`DatePickerDialog`)
 - The clock of a time input (`TimePickerDialog`), in 12 or 24 hours as the phone is set. A date with a time opens the calendar and then the clock
-- The document picker of a file input (`ACTION_OPEN_DOCUMENT`), which needs no permission
+- The document picker of a file input (`ACTION_OPEN_DOCUMENT`), which needs no permission. [Set `accept` from state](../contract-grammar.md#records-and-lists) to change the filter between picks.
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - The share sheet, and the app that `showFile` opens
@@ -105,7 +162,7 @@ The canvas draws switches, checkboxes, sliders, progress bars and spinners in th
 
 ### Popovers and menus
 
-Android centers a popover in its own window and leaves the page undimmed. With a [`position-anchor`](../interactions.md#popovers) the popover opens beside the box you name and follows it as the page scrolls. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
+Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them it is in the middle of the screen. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
 
 A `manual` popover stays open on an outside tap or Back. Give it a button with `popovertarget` and `popovertargetaction="hide"`. An explicit `closedby` overrides these defaults. Use `any` for both ways to dismiss, `closerequest` for Back alone or `none` for neither.
 
@@ -123,10 +180,10 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 
 `exact check android` refuses these, which other platforms accept:
 
-- A `webkitdirectory` or computed `accept` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
+- `webkitdirectory` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` that animates `opacity`, `rotate`, `scale` or `translate` with an easing Android cannot play (`steps()`, `step-start`, `step-end` or `linear()`), or beside another entry Android cannot play (such as `color`). One such entry stops the whole list. See [Motion](../motion.md#animate-a-change-with-transition).
-- `transform-origin` on a box that slides, turns or has a `gesture`. Use it on a box that only scales.
+- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.

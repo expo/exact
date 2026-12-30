@@ -309,6 +309,16 @@ extension MacInsetCell {
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
   // AppKit can resize the clip and reset its scroll origin before layout.
   override func setFrameSize(_ size: NSSize) {
     let narrowed = !isBezeled && !isBordered && size.width < frame.width
@@ -885,6 +895,16 @@ private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout N
 
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
   // Mounted scroll views always have a document. AppKit can still ask
   // about layout and accessibility while the empty shell is parked.
   var textArea: MacAreaView { documentView as! MacAreaView }
@@ -978,6 +998,7 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     else { return }
     if editor.isContinuousSpellCheckingEnabled { editor.isContinuousSpellCheckingEnabled = false }
     editor.host = nil
+    macReleaseFindBar(self)
     sparePlaceholder = editor.placeholderField
     editor.placeholderField = nil
     sparePlaceholder?.removeFromSuperview()
@@ -1022,6 +1043,16 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   MacSingleLine
 {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
 
   override func layout() {
     super.layout()
@@ -1225,12 +1256,13 @@ extension SessionView {
   }
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
+    var left = ""
     if focused {
       fieldViews.focusEvent = NSApp.currentEvent?.timestamp
       syncAppCaret(self, field: nodeId)
-      flushPendingFocusOut()
+      left = flushPendingFocusOut(to: nodeId)
     }
-    deliverMacNodeFocus(nodeId, focused: focused)
+    deliverMacNodeFocus(nodeId, focused: focused, other: left)
   }
 
   // An edit no handler reads stays a native draft. Recording it as authored would let the
@@ -1277,14 +1309,6 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     return finishActivation(postAppFieldSubmit(session, target, snapshot))
-  }
-
-  func noteFieldBlur(_ nodeId: UInt32) {
-    guard fieldFocus?.node == nodeId, fieldFocus?.ending == false else { return }
-    fieldFocus?.ending = true
-    // AppKit can end editing inside a responder change. A subsequent input
-    // flushes this first. Without another input, blur still needs a turn.
-    DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
   }
 }
 

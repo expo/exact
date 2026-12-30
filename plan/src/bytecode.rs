@@ -9,7 +9,7 @@ use alloc::string::String;
 use crate::bytes::{Reader, SmallSet, SmallStack};
 pub use crate::is_literal;
 pub use crate::strings::MAX_STRING;
-use crate::{Opcode, Operand, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
+use crate::{Opcode, Plan, ResourcesId, Stdlib, TypeKind, TypesId};
 
 /// The most values a list, record or option the VM builds may hold, a shared
 /// one counted once per place it appears: that expanded tree is what
@@ -63,31 +63,12 @@ pub struct DecodeError {
 #[inline]
 pub fn decode(r: &mut Reader<'_>) -> Result<Instruction, DecodeError> {
     let pc = r.position();
-    let malformed = |_| DecodeError { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or(DecodeError { pc })?;
-    let mut args = [0; 3];
-    let mut number = 0.0;
-    match op.operands() {
-        &[] => {}
-        &[Operand::U8 | Operand::Enum(_)] => args[0] = r.u8().map_err(malformed)? as u64,
-        &[Operand::U16] => args[0] = r.u16().map_err(malformed)? as u64,
-        &[Operand::U32 | Operand::Str | Operand::Idx(_)] => {
-            args[0] = r.u32().map_err(malformed)? as u64;
-        }
-        &[Operand::F64] => number = r.f64().map_err(malformed)?,
-        operands => {
-            for (i, operand) in operands.iter().enumerate() {
-                match operand {
-                    Operand::U8 | Operand::Enum(_) => args[i] = r.u8().map_err(malformed)? as u64,
-                    Operand::U16 => args[i] = r.u16().map_err(malformed)? as u64,
-                    Operand::U32 | Operand::Str | Operand::Idx(_) => {
-                        args[i] = r.u32().map_err(malformed)? as u64
-                    }
-                    Operand::F64 => number = r.f64().map_err(malformed)?,
-                }
-            }
-        }
-    }
+    let (op, mut args) = Opcode::read_raw(r).ok_or(DecodeError { pc })?;
+    let number = if op == Opcode::Number {
+        f64::from_bits(core::mem::take(&mut args[0]))
+    } else {
+        0.0
+    };
     Ok(Instruction {
         pc,
         op,
@@ -258,7 +239,7 @@ pub fn transitive_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<false>(plan, code)
+    dependencies::<false>(plan, code, first_visit())
 }
 
 /// Follow the calculations that supply an expression, including settled
@@ -267,15 +248,58 @@ pub fn input_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<true>(plan, code)
+    dependencies::<true>(plan, code, first_visit())
+}
+
+fn first_visit() -> impl FnMut(u32) -> bool {
+    let mut seen = SmallSet::<u32, 8>::default();
+    move |id| seen.insert(id)
+}
+
+/// Dependencies already checked for one plan and one predicate.
+#[derive(Default)]
+pub struct CheckedInputs(alloc::vec::Vec<u64>);
+
+impl CheckedInputs {
+    /// Follow every input of this body that earlier checks did not cover.
+    pub fn check(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mut allowed: impl FnMut(Instruction) -> bool,
+    ) -> bool {
+        let mut seen = core::mem::take(&mut self.0);
+        seen.resize((plan.derives.len() + plan.slots.len()).div_ceil(64), 0);
+        let mut added = SmallStack::<u32, 8>::default();
+        let first = |id: u32| {
+            let word = &mut seen[id as usize / 64];
+            let bit = 1 << (id % 64);
+            if *word & bit != 0 {
+                return false;
+            }
+            *word |= bit;
+            added.push(id);
+            true
+        };
+        let valid =
+            dependencies::<true>(plan, code, first).all(|step| step.is_ok_and(&mut allowed));
+        // A short walk can mark inputs it never visits. Undo only its own marks.
+        if !valid {
+            for &id in added.iter() {
+                seen[id as usize / 64] &= !(1 << (id % 64));
+            }
+        }
+        self.0 = seen;
+        valid
+    }
 }
 
 fn dependencies<'a, const INPUTS: bool>(
     plan: &'a Plan,
     code: &'a [u8],
+    mut first: impl FnMut(u32) -> bool + 'a,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
     let mut bodies = SmallStack::<crate::Code, 8>::default();
-    let mut seen = SmallSet::<u32, 8>::default();
     let mut current = instructions_of(crate::CodeSlice::borrowed(code));
 
     core::iter::from_fn(move || loop {
@@ -287,13 +311,13 @@ fn dependencies<'a, const INPUTS: bool>(
         let id = ins.args[0] as u32;
         if INPUTS && ins.op == Opcode::LoadSlot {
             if let Some(slot) = plan.slots.get(id as usize) {
-                if slot.owner.is_some() && seen.insert(plan.derives.len() as u32 + id) {
+                if slot.owner.is_some() && first(plan.derives.len() as u32 + id) {
                     bodies.push(slot.init);
                 }
             }
         } else if ins.op == Opcode::LoadDerive {
             let row = plan.derives.get(id as usize);
-            if let Some(row) = row.filter(|r| (INPUTS || r.unsettled) && seen.insert(id)) {
+            if let Some(row) = row.filter(|r| (INPUTS || r.unsettled) && first(id)) {
                 let prop = (INPUTS && row.unsettled)
                     .then(|| plan.component_prop(id))
                     .flatten();
@@ -508,7 +532,16 @@ pub fn js_number(n: f64) -> String {
 /// Finite `f64` as a parenthesized-when-negative JavaScript number literal,
 /// keeping a leading `-` apart from any preceding unary or binary operator.
 pub fn js_number_literal(n: f64) -> Option<String> {
-    n.is_finite().then(|| js_number_expr(n))
+    if !n.is_finite() {
+        return None;
+    }
+    if n == f64::MAX {
+        return Some("Number.MAX_VALUE".into());
+    }
+    if n == -f64::MAX {
+        return Some("(-Number.MAX_VALUE)".into());
+    }
+    Some(js_number_expr(n))
 }
 
 /// Any `f64` (including `NaN`, `Infinity`, and `-Infinity`) as a JavaScript
@@ -1025,11 +1058,46 @@ mod tests {
         assert_eq!(js_number_literal(-3.5).as_deref(), Some("(-3.5)"));
         assert_eq!(js_number_literal(42.0).as_deref(), Some("42"));
         assert_eq!(js_number_literal(-1e300).as_deref(), Some("(-1e+300)"));
+        assert_eq!(
+            js_number_literal(f64::MAX).as_deref(),
+            Some("Number.MAX_VALUE")
+        );
+        assert_eq!(
+            js_number_literal(-f64::MAX).as_deref(),
+            Some("(-Number.MAX_VALUE)")
+        );
         assert_eq!(js_number_literal(f64::NAN), None);
         assert_eq!(js_number(-f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::INFINITY), "Infinity");
         assert_eq!(js_number_expr(f64::NEG_INFINITY), "(-Infinity)");
+    }
+
+    #[test]
+    fn only_completed_checks_can_skip_an_input() {
+        let mut builder = PlanBuilder::new(0, 1);
+        let ty = builder.primitive(TypeKind::Number);
+        let body = builder.constant(&crate::Value::Number(1.0));
+        let input = builder.derive("input", ty, body);
+        let mut read = Asm::new();
+        read.load_derive(input);
+        let code = read.finish();
+        let plan = builder.finish().unwrap();
+        for allowed in [false, true] {
+            let mut checked = CheckedInputs::default();
+            let mut visits = 0;
+            for _ in 0..2 {
+                let valid = checked.check(&plan, &code, |step| {
+                    if step.op != Opcode::Number {
+                        return true;
+                    }
+                    visits += 1;
+                    allowed
+                });
+                assert_eq!(valid, allowed);
+            }
+            assert_eq!(visits, if allowed { 1 } else { 2 });
+        }
     }
 
     #[test]
@@ -1055,6 +1123,8 @@ mod tests {
             .collect();
         assert_eq!(ops.len(), 2);
         assert_eq!(ops[0].op, Opcode::Number);
+        assert_eq!(ops[0].number, 1.0);
+        assert_eq!(ops[0].args, [0; 3]);
         assert_eq!(ops[1].op, Opcode::Return);
     }
 }

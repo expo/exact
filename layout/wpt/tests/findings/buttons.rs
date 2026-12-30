@@ -128,7 +128,7 @@ fn native_button_text_cannot_determine_a_checked_size() {
 }
 
 #[test]
-fn button_frames_preserve_the_width_keyword_and_publish_the_content_end_baseline() {
+fn a_button_keeps_its_width_keyword_and_has_no_baseline_of_its_own() {
     use crate::parity::unit;
     use exact_layout::{LayoutTree, LeafSizing, LengthValue, SizeKeyword};
 
@@ -155,7 +155,7 @@ fn button_frames_preserve_the_width_keyword_and_publish_the_content_end_baseline
             let fragment = job.arena().get(child(child(laid.root)));
             assert_eq!(fragment.node, key);
             assert_eq!(fragment.size.width, unit(16.));
-            assert_eq!(fragment.baselines.last, Some(unit(22.)));
+            assert_eq!(fragment.baselines, exact_layout::Baselines::default());
             let style = job.tree().style(key);
             assert_eq!(style.size[0], expected);
             assert_eq!(style.leaf_sizing, LeafSizing::Button);

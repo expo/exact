@@ -1,0 +1,546 @@
+{
+  "enums": {
+    "FaceLandmarkType": [
+      "eye",
+      "mouth",
+      "nose"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/vision",
+  "operations": [
+    {
+      "answers": "string",
+      "grants": [],
+      "name": "cropImage",
+      "options": {
+        "crop": {
+          "optional": false,
+          "type": "VisionBox",
+          "wire": {
+            "kind": "named",
+            "name": "VisionBox"
+          }
+        },
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "string",
+        "max_bytes": null
+      },
+      "slice": "crop"
+    },
+    {
+      "answers": "DetectedBarcodes",
+      "grants": [],
+      "name": "detectBarcodes",
+      "options": {
+        "formats": {
+          "optional": false,
+          "type": "option<string[]>",
+          "wire": {
+            "inner": {
+              "item": {
+                "kind": "string",
+                "max_bytes": null
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedBarcodes"
+      },
+      "slice": "barcodes"
+    },
+    {
+      "answers": "DetectedFaces",
+      "grants": [],
+      "name": "detectFaces",
+      "options": {
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "maxDetectedFaces": {
+          "optional": false,
+          "type": "option<number>",
+          "wire": {
+            "inner": {
+              "kind": "int",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedFaces"
+      },
+      "slice": "faces"
+    },
+    {
+      "answers": "DetectedText",
+      "grants": [],
+      "name": "detectText",
+      "options": {
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedText"
+      },
+      "slice": "text"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "AndroidDetectedFace": {
+      "leftEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "rightEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      }
+    },
+    "DetectedBarcode": {
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "format": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "rawValue": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "DetectedBarcodes": {
+      "barcodes": {
+        "optional": false,
+        "type": "DetectedBarcode[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "DetectedBarcode"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "DetectedFace": {
+      "android": {
+        "optional": false,
+        "type": "option<AndroidDetectedFace>",
+        "wire": {
+          "inner": {
+            "kind": "named",
+            "name": "AndroidDetectedFace"
+          },
+          "kind": "option"
+        }
+      },
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "faceCaptureQuality": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "landmarks": {
+        "optional": false,
+        "type": "FaceLandmark[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "FaceLandmark"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "pose": {
+        "optional": false,
+        "type": "FacePose",
+        "wire": {
+          "kind": "named",
+          "name": "FacePose"
+        }
+      }
+    },
+    "DetectedFaces": {
+      "faces": {
+        "optional": false,
+        "type": "DetectedFace[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "DetectedFace"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "DetectedText": {
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "lines": {
+        "optional": false,
+        "type": "TextLine[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "TextLine"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "FaceLandmark": {
+      "locations": {
+        "optional": false,
+        "type": "VisionPoint[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "VisionPoint"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "type": {
+        "optional": false,
+        "type": "enum<eye|mouth|nose>",
+        "wire": {
+          "kind": "named",
+          "name": "FaceLandmarkType"
+        }
+      }
+    },
+    "FacePose": {
+      "pitch": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "roll": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "yaw": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "TextLine": {
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "rawValue": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "VisionBox": {
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "VisionPoint": {
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "barcodes": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Barcodes.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Barcodes.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_barcodes",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS.",
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
+    },
+    "crop": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Crop.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Crop.swift"
+        ],
+        "web": [
+          "web/vision.mjs"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_crop",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS."
+      }
+    },
+    "faces": {
+      "adapterSources": {
+        "android": [
+          "android/Faces.kt"
+        ],
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Faces.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Faces.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_faces",
+      "targetRefusals": {
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
+    },
+    "text": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Text.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Text.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_text",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS.",
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "linux": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web.",
+    "tvos": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web.",
+    "windows": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

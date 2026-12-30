@@ -483,7 +483,8 @@ pub(super) fn lift(
     value_names: &BTreeSet<String>,
     span: crate::Span,
     routed: bool,
-    state_owner: Owner,
+    // A task keeps the state at the root, but not the mutations.
+    (state_owner, request_owner): (Owner, Owner),
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
@@ -495,7 +496,7 @@ pub(super) fn lift(
         shown
     } else {
         let message = if keyed_mount(ctx) {
-            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
+            format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -534,7 +535,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if matches!(state_owner, Owner::Arm { .. }) {
+    if matches!(request_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -600,7 +601,7 @@ pub(super) fn lift(
     let mut wrappers = Vec::new();
     for m in &c.mutations {
         if routed
-            || (matches!(state_owner, Owner::Arm { .. })
+            || (matches!(request_owner, Owner::Arm { .. })
                 && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());
@@ -677,7 +678,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 
 /// A lifted action takes its captured props before any argument from the
 /// scheduler. Only actions with captures need a wrapper to supply them.
-fn callback(
+pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
@@ -751,7 +752,16 @@ pub(super) fn lift_tasks(
                 .any(|g| matches!(g, Gate::Row | Gate::Local)),
         };
         let frame = if screen {
-            " Or, outside the web, move the task and its state to a component that this screen shows.".into()
+            let mut remedy = String::new();
+            if c.states.is_empty() {
+                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+            }
+            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
+                remedy.push_str(&format!(
+                    " To keep the task on this screen outside the web, remove `{option}=`."
+                ));
+            }
+            remedy
         } else if !framed || !c.states.is_empty() {
             String::new()
         } else {
@@ -761,13 +771,11 @@ pub(super) fn lift_tasks(
             };
             format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
         };
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`).{frame}"
-            ),
-            span,
-        );
+        let rule = match page {
+            true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
+            false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),
+        };
+        ctx.refuse("syntax-child-request-place", rule + &frame, span);
         return None;
     };
     let mut wrappers = Vec::new();
@@ -868,15 +876,17 @@ pub(super) fn check_task_actions(
     if root.tasks.is_empty() {
         return;
     }
-    let framed: BTreeSet<_> = root
+    let states: BTreeSet<_> = root
         .states
         .iter()
         .zip(owners)
         .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
         .map(|(s, _)| s.name.as_str())
-        .chain(arm_mutations(&root.mutations, requests).map(String::as_str))
         .collect();
-    if framed.is_empty() {
+    let mutations: BTreeSet<_> = arm_mutations(&root.mutations, requests)
+        .map(String::as_str)
+        .collect();
+    if states.is_empty() && mutations.is_empty() {
         return;
     }
     let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
@@ -887,17 +897,27 @@ pub(super) fn check_task_actions(
         let mut names = BTreeSet::new();
         derives::stmt_reads(&action.body, &mut names);
         names.extend(action.effects().iter().map(|effect| effect.target));
-        if let Some(state) = names.intersection(&framed).next() {
-            let state = state.split('#').next().unwrap();
-            let task_name = task.name.split('#').next().unwrap();
-            errors.push(SyntaxError {
-                id: "syntax-child-request-state",
-                message: format!(
-                    "The action for task `{task_name}` uses `{state}` from an enclosing arm. Move `{state}` and the action outside the arm so the timer can reach them."
-                ),
-                span: task.span,
-            });
-        }
+        // Declaring the task beside a mutation does not make it reachable, so name a mutation first.
+        let mutation = names.intersection(&mutations).next();
+        let Some(used) = mutation.or_else(|| names.intersection(&states).next()) else {
+            continue;
+        };
+        let used = used.split('#').next().unwrap();
+        let task_name = task.name.split('#').next().unwrap();
+        let remedy = if mutation.is_some() {
+            format!("Move `{used}` and the action outside the arm so the timer can reach them.")
+        } else {
+            format!(
+                "Declare the task in the component that owns `{used}`, which then keeps its value while the arm is hidden. To start over each time the arm shows, also add `key=` to the call of that component."
+            )
+        };
+        errors.push(SyntaxError {
+            id: "syntax-child-request-state",
+            message: format!(
+                "The action for task `{task_name}` uses `{used}` from an enclosing arm. {remedy}"
+            ),
+            span: task.span,
+        });
     }
 }
 

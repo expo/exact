@@ -140,6 +140,11 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         ..placed
             .find("  @discardableResult\n  func reorderSubviews")
             .unwrap()];
+    // An app without slots takes this fallback.
+    let slot = placed
+        .lines()
+        .find(|line| line.contains("func nativeSlot<T>("))
+        .unwrap();
     let route = include_str!("../../swift/RoutePlacement.swift");
     let attach = &route[route.find("  func attachRoute(").unwrap()..];
     let cached = &applier[applier.find("    var parentCache:").unwrap()
@@ -167,7 +172,7 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         include_str!("../../swift/GeometryOnly.swift"),
         fields, "  }", sample,
         include_str!("../PageZoom.swift"),
-        grid, document_grid,
+        grid, document_grid, slot,
         "extension SessionView { func swiped(_ frame: CGRect, _: UInt32, _: Snapshot) -> CGRect { frame } }",
         "extension SessionView {", placement, attach,
         "extension SessionView { func appliedFrame(_ id: UInt32, _ snapshot: Snapshot) -> CGRect {",

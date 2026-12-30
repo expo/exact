@@ -6,6 +6,7 @@ extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use exact_layout::no_std_prelude::{self, *};
+mod box_geometry;
 mod contribution;
 mod geometry;
 mod lanes;
@@ -67,9 +68,22 @@ enum Phase {
     Release,
 }
 
+/// Where the layout that measured an item's row is its layout in the row too.
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    /// Where nothing about the row differs.
+    Unchanged,
+    /// Also in a row that is as high as the layout.
+    AtItsHeight,
+    /// The same if that height is definite, and proved for the layout.
+    AtItsProvedHeight,
+    /// Only there: something in the item reads whether the height is definite.
+    OnlyAtItsProvedHeight,
+}
+
 struct RowMeasureSpec {
     space: ConstraintSpace,
-    exact_only: bool,
+    stands: Stands,
     fitted_inline: bool,
 }
 
@@ -158,6 +172,8 @@ struct InlineContribution {
     // The row can raise the automatic minimum above the initial column cap.
     initial: Contribution,
     revised: Option<(bool, Contribution)>,
+    /// [`always_uses_row`], where the first pass had to ask.
+    uses_row: Option<bool>,
 }
 
 pub struct GridFrame {
@@ -181,6 +197,8 @@ pub struct GridFrame {
     laid_out: Vec<LaidOutItem>,
     laid_out_held_from: usize,
     row_measured: Vec<Option<RowMeasured>>,
+    /// The geometry that sized each item's row, where its place in the row follows from it.
+    row_geometry: Vec<Option<ItemGeometry>>,
     children: ChildList,
     out_of_flow: Vec<OutOfFlow>,
     positioned: VecDeque<OutOfFlow>,
@@ -237,6 +255,7 @@ impl GridFrame {
             laid_out: Vec::new(),
             laid_out_held_from: 0,
             row_measured: Vec::new(),
+            row_geometry: Vec::new(),
             children: ChildList::default(),
             out_of_flow: Vec::new(),
             positioned: VecDeque::new(),
@@ -376,7 +395,13 @@ impl GridFrame {
         // preferred size and maximum (CSS Tables 3 §3.9–10).
         if style.display == Display::Table {
             sizing.fit.intrinsic_bounds[0] |= axis == 1 || basis.is_some();
-            sizing.table = Some(TableTracks::new(axis, sizing.count(), style, &self.kind));
+            sizing.table = Some(TableTracks::new(
+                axis,
+                sizing.count(),
+                style,
+                &self.kind,
+                retry.is_some(),
+            ));
         }
         sizing.fit_range =
             self.repeats[axis].fit_range(style.grid_container.auto_repeat[axis].as_ref());
@@ -449,30 +474,45 @@ impl GridFrame {
                 && (self.column_review.is_none() || self.reviewed_columns);
             let spec = if can_save {
                 let deps = ctx.tree.deps(node);
-                let block_independent = row_basis_independent(deps)
-                    && style.aspect_ratio.is_none()
+                let plain = style.aspect_ratio.is_none()
                     && !style.has_intrinsic_bounds(1)
                     && !style.establishes_columns()
                     && !style.is_scroll_container()
                     && style.writing.mode == WritingMode::HorizontalTb;
-                if block_independent {
-                    let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
-                    let fixed_or_non_stretch = deps.available_block == 0
+                let block_independent = plain && row_basis_independent(deps);
+                // In a turn an item of a grid stands here where the fast path lays it out and keeps
+                // it, so that an edit asks nothing that the turn before did not. One that did not
+                // stand is only measured, which costs less than a layout.
+                let settled = || {
+                    plain
+                        && ctx.last_at_content_height(node)
+                        && ctx.tree.style(ctx.node).display == Display::Grid
+                        && settled_in_row(ctx.tree, ctx.arena, node)
+                };
+                let fixed_or_non_stretch = || {
+                    deps.available_block == 0
                         && (!style.size[1].is_auto()
-                            || !matches!(
-                                geometry.align[1],
-                                AlignSelf::Normal | AlignSelf::Stretch
-                            )
+                            || !matches!(geometry.align[1], AlignSelf::Normal | AlignSelf::Stretch)
                             || style.leaf_sizing.is_replaced()
-                            || !geometry.margin[1].iter().all(Option::is_some));
-                    (natural_ok || fixed_or_non_stretch).then_some(RowMeasureSpec {
-                        space: geometry.space,
-                        exact_only: !natural_ok,
-                        fitted_inline,
-                    })
-                } else {
-                    None
-                }
+                            || !geometry.margin[1].iter().all(Option::is_some))
+                };
+                let stands =
+                    if block_independent && natural_grid_item(ctx.tree, ctx.arena, node, style) {
+                        Some(Stands::AtItsHeight)
+                    } else if settled() {
+                        Some(if block_independent {
+                            Stands::AtItsProvedHeight
+                        } else {
+                            Stands::OnlyAtItsProvedHeight
+                        })
+                    } else {
+                        (block_independent && fixed_or_non_stretch()).then_some(Stands::Unchanged)
+                    };
+                stands.map(|stands| RowMeasureSpec {
+                    space: geometry.space,
+                    stands,
+                    fitted_inline,
+                })
             } else {
                 None
             };
@@ -693,14 +733,21 @@ impl GridFrame {
             return false;
         }
         if space.fixed[1] == spec.space.fixed[1] {
-            return true;
+            return spec.stands != Stands::OnlyAtItsProvedHeight;
         }
-        let Some((target_h, _)) = space.fixed[1].filter(|_| !spec.exact_only) else {
+        let Some((target_h, _)) = space.fixed[1] else {
             return false;
+        };
+        let proved_only = match spec.stands {
+            Stands::Unchanged => return false,
+            Stands::AtItsHeight => false,
+            _ => true,
         };
         let writing = self.geometry.as_ref().unwrap().writing;
         ctx.arena.with(saved.id, |f| {
-            logical_size(writing, f.size)[1] == target_h && f.out_of_flow.is_empty()
+            logical_size(writing, f.size)[1] == target_h
+                && f.out_of_flow.is_empty()
+                && (!proved_only || f.proof != HeightProof::Unproved)
         })
     }
 
@@ -935,12 +982,26 @@ impl GridFrame {
                 }
                 Phase::Forward(index, in_flow) => {
                     let child = self.children.get(self.children.len() - 1).unwrap();
-                    let (entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
+                    let (mut entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
                         (
                             fragment.out_of_flow[index].forwarded(child.offset, fragment, ctx.tree),
                             fragment.out_of_flow.len(),
                         )
                     });
+                    if entry.containing_block.is_none() {
+                        let mut part = ctx.arena.with(child.fragment, |fragment| fragment.node);
+                        if !in_flow && ctx.tree.style(ctx.node).display == Display::Table {
+                            // The absolute box around this one is in a cell.
+                            while let Some(up) = ctx.tree.parent(part).filter(|&up| up != ctx.node)
+                            {
+                                part = up;
+                            }
+                        }
+                        let position = ctx.tree.style(entry.node).position;
+                        if ctx.tree.style(part).is_in_row_containing(position) {
+                            entry.containing_block = self.row_container(ctx, part, position);
+                        }
+                    }
                     self.positioned.push_back(entry);
                     self.phase = if index + 1 < oof_len {
                         Phase::Forward(index + 1, in_flow)

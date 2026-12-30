@@ -4,6 +4,9 @@
 use crate::no_std_prelude::*;
 use crate::*;
 
+/// Whether this product places boxes outside normal flow.
+pub const OUT_OF_FLOW: bool = cfg!(exact_out_of_flow);
+
 type U = LayoutUnit;
 const Z: U = U::ZERO;
 
@@ -113,6 +116,16 @@ pub struct PositionedMargins {
 }
 
 impl BoxStyle {
+    /// The bits of `positioned_flags` in a table's row or cell that say whether the row group or
+    /// row around it contains absolute boxes, and whether it contains fixed ones. The tree
+    /// holds these parts next to each other.
+    pub const ROW_CONTAINS: [u8; 2] = [1 << 4, 1 << 5];
+
+    /// Whether a row or row group around this part of a table contains a `child` in it.
+    pub fn is_in_row_containing(&self, child: Position) -> bool {
+        self.positioned_flags & Self::ROW_CONTAINS[usize::from(child == Position::Fixed)] != 0
+    }
+
     /// The viewport handles any out-of-flow descendant exported past this box.
     pub fn contains_positioned(&self, child: Position) -> bool {
         self.contains_fixed || (child != Position::Fixed && self.position != Position::Static)
@@ -120,26 +133,26 @@ impl BoxStyle {
 
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
+    /// Between other insets an alignment changes no size.
     pub fn has_simple_absolute_sizing(&self) -> bool {
         self.is_simple_absolute_but_for_alignment()
-            && [0, 1]
-                .into_iter()
-                .all(|axis| match abspos_self_alignment(self, axis) {
-                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
-                    // Between two insets, a stretched box can overflow and move.
-                    GridAlignment::Standard(AlignSelf::Stretch) => {
-                        let [low, high] = [[3, 1], [0, 2]][axis];
-                        self.inset[low].is_auto() || self.inset[high].is_auto()
-                    }
-                    _ => false,
-                })
+            && [0, 1].into_iter().all(|axis| {
+                let [low, high] = [[3, 1], [0, 2]][axis];
+                // Between two insets, even a stretched box can overflow and move.
+                matches!(
+                    abspos_self_alignment(self, axis),
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal)
+                ) || self.inset[low].is_auto()
+                    || self.inset[high].is_auto()
+            })
     }
 
     /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an
     /// image has none. Without a ratio, a keyword for the height is the height of the content
     /// (CSS Sizing 3 §5.1), whatever the room between the insets.
     pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
-        self.position == Position::Absolute
+        OUT_OF_FLOW
+            && self.position == Position::Absolute
             && self.writing == Writing::default()
             && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
             && self.block.is_none()
@@ -157,9 +170,9 @@ impl BoxStyle {
     ) -> Result<[Option<U>; 4], UnitDiagnostic> {
         let basis = [rect.height, rect.width, rect.height, rect.width].map(Some);
         let mut insets = resolve_lengths(self.inset, basis, calc)?;
-        if self.inset_credit != 0 {
+        if self.positioned_flags != 0 {
             for (side, amount) in clearance.into_iter().enumerate() {
-                if self.inset_credit & (1 << side) != 0 && amount > Z {
+                if self.positioned_flags & (1 << side) != 0 && amount > Z {
                     insets[side] = insets[side].map(|v| (v - amount).max(Z));
                 }
             }

@@ -172,6 +172,15 @@ fn seeded_a_held_button_needs_the_same_id_until_release() {
     host.pointer_up(x, y).unwrap();
     host.frame().unwrap();
     assert_eq!(text(&host, "count"), "2");
+
+    host.touch_down(1, x, y);
+    for key in ["ArrowDown", "ArrowUp"] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+    }
+    host.touch_up(1).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
 }
 
 #[test]
@@ -337,6 +346,19 @@ fn a_tap_that_drifts_inside_the_slop_still_presses_at_its_lift() {
         ("under;", "under")
     );
     assert!(!ringed(&host, "under"));
+}
+
+#[test]
+fn a_tap_cannot_press_a_button_that_scrolled_away() {
+    let mut host = boot();
+    let (x, y) = centre(&host, "row1");
+    host.touch_down(1, x, y);
+    host.wheel(x, y, 80.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (0., 80.));
+    host.touch_up(1).unwrap();
+    assert_eq!(text(&host, "log"), "");
+    assert_eq!(host.focus(), None);
 }
 
 #[test]
@@ -1121,5 +1143,87 @@ fn controls_take_the_accent_that_follows_a_dial() {
             let differ = same.filter(|(a, b)| a != b).count();
             assert_eq!(differ, 0, "pixels at {hue}, dark {dark}");
         }
+        // A design that no dial changes gives its controls the accent too.
+        let [designed, named] = [
+            support::dial::designed(180),
+            support::dial::accents(Some(180)),
+        ];
+        let [designed, named] = [designed, named].map(|plan| frame(&boot(plan, dark)).pixels);
+        assert!(designed == named, "a fixed accent, dark {dark}");
+    }
+}
+
+fn windows_host(source: &str) -> Host {
+    const LINKS: exact_core_plan::Links =
+        exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    let links = exact_core_plan::Links {
+        native: Some(&const { LINKS.native.unwrap().with_windows_display(false) }),
+        ..LINKS.with_windows_events()
+    };
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot_product(plan, "/", (), (), (320, 240), links).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
+    let mut host = windows_host(
+        r#"component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        button "Open" popovertarget="menu" testId="open"
+      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44
+      text `${calls}` testId="calls"
+"#,
+    );
+    let choice = host.find("choice").unwrap();
+    for (calls, visible) in [("1", false), ("2", true)] {
+        click_on(&mut host, "open");
+        let shown = host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .any(|c| c.node == choice);
+        assert_eq!(
+            (host.text("calls").as_deref(), shown),
+            (Some(calls), visible)
+        );
+    }
+}
+
+#[test]
+fn windows_parent_can_cancel_a_link_without_a_handler() {
+    let mut host = windows_host(
+        r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state calls = 0
+  action parent:
+    if calls == 0:
+      preventDefault()
+    calls = calls + 1
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        link "Next" href="/item" testId="next"
+      text `${calls}` testId="calls"
+"#,
+    );
+    for (calls, url) in [("1", "/"), ("2", "/item")] {
+        click_on(&mut host, "next");
+        assert_eq!(
+            (host.text("calls").as_deref(), host.url().as_str()),
+            (Some(calls), url)
+        );
     }
 }

@@ -12,8 +12,8 @@ need `permissions["android.permission.ACCESS_NETWORK_STATE"]`, except
 - `networkChanges()` is a resource that holds the current `NetworkState` and
   follows its changes. `revision` grows with each change, so a reconnect
   shows even when every other field reads the same.
-- `exitReasons()` is a resource on Android only: how the system recorded the
-  ends of the app's earlier processes, as `ExitReason[]`. See how to
+- `exitReasons()` returns `ExitReason[16]` on Android, iOS and macOS. On iOS and
+  macOS the resource updates when MetricKit delivers a report. See how to
   [read how the app ended before](../../../../modules/PACKAGES.md#read-how-the-app-ended-before).
 - `requestPinWidget(kind="forecast")` works in an action on Android only: the
   launcher offers a widget of the app. See how to

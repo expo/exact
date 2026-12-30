@@ -261,14 +261,27 @@ fn lower_with_census(
     tier: crate::ComponentTier,
     capture_census: bool,
 ) -> (exact_plan::Plan, Option<crate::FramingCensus>) {
+    lower_with_options(
+        source,
+        design,
+        tier,
+        crate::LowerOptions {
+            capture_framing_census: capture_census,
+            ..Default::default()
+        },
+    )
+}
+
+fn lower_with_options(
+    source: &str,
+    design: Option<&str>,
+    tier: crate::ComponentTier,
+    options: crate::LowerOptions,
+) -> (exact_plan::Plan, Option<crate::FramingCensus>) {
     let file = designed(source, design);
     let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let mut capture = crate::LowerCapture::default();
-    let options = crate::LowerOptions {
-        capture_framing_census: capture_census,
-        ..crate::LowerOptions::default()
-    };
     let (plan, _) = crate::lower_all_with_options(
         &checked,
         &analysis,
@@ -345,6 +358,7 @@ component Field(id: string)
         assert_eq!(reason(&source.replace("region", role)), None, "{role}");
     }
     for command in [
+        "blur()",
         "blur(id)",
         "selectText(id)",
         "setSelectionRange(id, 0, 1)",
@@ -356,7 +370,7 @@ component Field(id: string)
             "{command}"
         );
     }
-    for command in ["focus()", "blur()", "openURL(id)"] {
+    for command in ["focus()", "selectText()", "openURL(id)"] {
         assert_eq!(
             reason(&source.replace("focus(id)", command)).as_deref(),
             Some("incomplete-types-or-impure-action"),
@@ -820,7 +834,7 @@ fn svg_tint_admission_accepts_direct_svg_and_path_tint_and_keeps_others_strict()
       VarIcon(size=16, color="#ef4444")
       VarIcon(size=16, color="light-dark(var(--brand), #ffffff)")
       FillIcon(size=16, tint="#ef4444")
-      FillIcon(size=16, tint="#2563eb")
+      FillIcon(size=16, tint="-exact-secondary-label")
       DerivedTintIcon(size=16, color="#ef4444")
       DerivedTintIcon(size=16, color="#2563eb")
       TextTint(label="a", color="#ef4444")
@@ -878,10 +892,16 @@ component TextTint
     let census = census.unwrap();
     assert_eq!(
         census.final_defs,
-        vec!["PathIcon", "SvgIcon"],
+        vec![
+            "DerivedTintIcon",
+            "FillIcon",
+            "PathIcon",
+            "SvgIcon",
+            "TextTint"
+        ],
         "unexpected census: {census:#?}"
     );
-    assert_eq!(plan.component_uses.len(), 5);
+    assert_eq!(plan.component_uses.len(), 11);
 
     let by_name = |name: &str| census.components.iter().find(|c| c.name == name).unwrap();
     let svg_icon = by_name("SvgIcon");
@@ -898,14 +918,10 @@ component TextTint
     assert_eq!(var_icon.stage, crate::FramingStage::Fallback);
     assert_eq!(var_icon.remaining_inline_uses, 2);
 
-    for strict in ["FillIcon", "DerivedTintIcon", "TextTint"] {
-        let entry = by_name(strict);
-        assert_eq!(entry.stage, crate::FramingStage::Fallback, "{strict}");
-        assert_eq!(
-            entry.rejection_reason.as_deref(),
-            Some("literal-input"),
-            "{strict} must keep strict literal-input rejection"
-        );
+    for proved in ["FillIcon", "DerivedTintIcon", "TextTint"] {
+        let entry = by_name(proved);
+        assert_eq!(entry.stage, crate::FramingStage::Display, "{proved}");
+        assert_eq!(entry.remaining_inline_uses, 0, "{proved}");
     }
 }
 
@@ -1329,139 +1345,14 @@ component Frame:
     }
 }
 
-#[test]
-fn repeated_styles_share_the_verdict_across_components() {
-    for (style, valid) in [("margin-top=(gap + 1)", true), ("widows=gap", false)] {
-        let source = format!(
-            r#"component App
-  view
-    column
-      Tag(gap=0)
-      Tag(gap=0)
-      Badge(gap=0)
-      Badge(gap=0)
-component Tag(gap: number)
-  view
-    text "Tag" {style}
-component Badge(gap: number)
-  view
-    text "Badge" {style}
-"#
-        );
-        let (names, work) = kept(&contract_syntax::parse(&source).unwrap());
-        assert_eq!(names.len(), if valid { 2 } else { 0 }, "{style}");
-        assert_eq!(work.style_checks, 1, "{style}");
-    }
-}
+#[path = "components_forwarded.rs"]
+mod forwarded_actions;
 
-/// A state that a color reads starts from what its component is given, so the props that its start
-/// value reads count as the color's own. A length can stay in a shared body.
-#[test]
-fn a_color_reads_the_props_that_its_state_starts_from() {
-    for (start, style, shared) in [
-        ("name", "background-color", 0),
-        ("(size > 1 ? \"red\" : name)", "background-color", 0),
-        ("\"red\"", "background-color", 2),
-        ("name", "height", 2),
-    ] {
-        let source = format!(
-            r#"component App:
-  view:
-    column:
-      Dot(name="red", size=1)
-      Dot(name="blue", size=2)
-component Dot(name: string, size: number):
-  state start = {start}
-  state room = size
-  view:
-    column width=room {style}=start
-"#
-        );
-        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
-        assert_eq!(plan.component_uses.len(), shared, "{start} {style}");
-    }
-}
+#[path = "components_sizes.rs"]
+mod sizes;
 
-#[test]
-fn publication_reuses_each_selection_and_literal_style() {
-    for (extra, expansions) in [("", 1), ("      Icon(tint=shade)", 2)] {
-        let source = format!(
-            r##"component App:
-  state shade = "red"
-  view:
-    column width=321:
-      Icon(tint="red")
-      Icon(tint="blue")
-{extra}
-      Label(flag=false)
-component Label(flag: bool):
-  view:
-    column:
-      if flag:
-        text "Discard"
-      else:
-        text "Keep"
-component Icon(tint: string):
-  view:
-    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
-      path d="M2 2h20v20H2z" fill="currentColor"
-"##
-        );
-        crate::components_admit::EXPANSIONS.set(0);
-        crate::cx::STYLE_PROBES.set(0);
-        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
-        assert_eq!(plan.component_uses.len(), 2);
-        assert!(!plan.strings.iter().any(|s| s == "Discard"));
-        assert_eq!(crate::components_admit::EXPANSIONS.get(), expansions);
-        // The column width and both SVG dimensions are checked once each.
-        assert_eq!(crate::cx::STYLE_PROBES.get(), 3);
-    }
-}
+#[path = "components_families.rs"]
+mod families;
 
-#[test]
-fn settled_grouped_labels_keep_the_else_text() {
-    for (condition, written) in [
-        ("flag", "false"),
-        ("!enabled", "!true"),
-        (r#"name == "b""#, r#""a" == "b""#),
-    ] {
-        for tag in ["header", "footer"] {
-            let source = format!(
-                r#"component App:
-  view:
-    Labels(flag=false, enabled=true, name="a")
-component Labels(flag: bool, enabled: bool, name: string):
-  view:
-    list listStyle="inset-grouped":
-      section:
-        {tag}:
-          if {condition}:
-            text "Excluded"
-          else:
-            text "Visible"
-      section:
-        {tag}:
-          if {written}:
-            text "Other"
-          else:
-            text "Written"
-"#
-            );
-            let file = designed(&source, None);
-            let mut checked = contract_types::check(&file, crate::is_module_tag).unwrap();
-            assert!(checked.expanded.decided_arms);
-            for publish in [false, true] {
-                checked.expanded.decided_arms = publish;
-                let analysis = contract_analyze::check(&checked).unwrap();
-                let plan = crate::lower(&checked, &analysis, None).unwrap();
-                assert!(plan.strings.iter().any(|s| s == "Written"), "{source}");
-                assert!(plan.strings.iter().any(|s| s == "Visible"), "{source}");
-                assert_eq!(
-                    plan.strings.iter().any(|s| s == "Excluded"),
-                    !publish,
-                    "{source}"
-                );
-            }
-        }
-    }
-}
+#[path = "components_verdicts.rs"]
+mod verdicts;

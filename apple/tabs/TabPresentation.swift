@@ -1,13 +1,7 @@
 import UIKit
 
-@available(iOS 18, *)
-extension SessionView {
-  func tabBarController(
-    _ tabs: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
-    animator: any UITabBarController.Sidebar.Animating
-  ) {
-    animator.addCompletion { [weak self] in self?.scheduleViewportUpdate() }
-  }
+@MainActor func reportTabPresentation(_ host: SessionView) {
+  host.scheduleViewportUpdate()
 }
 
 @MainActor func tabPresentation(_ host: SessionView, _ node: UInt32) -> UInt16 {

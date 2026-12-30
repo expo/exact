@@ -1,4 +1,4 @@
-check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test compounds -- --nocapture"
+check = "cargo test --release --manifest-path game/physics/2d/Cargo.toml --test all compounds:: -- --nocapture"
 
 gate = false
 

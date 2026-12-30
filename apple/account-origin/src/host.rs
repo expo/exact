@@ -68,6 +68,8 @@ pub enum Startup {
 pub struct Prepared<B> {
     #[cfg(feature = "app-sources")]
     pub script: Option<Vec<u8>>,
+    #[cfg(feature = "account-actor")]
+    pub actor: Vec<String>,
     pub envelope: Vec<u8>,
     pub backend: B,
     pub auth: AuthConfig,
@@ -82,6 +84,8 @@ struct Landed<B> {
     answers: Answers,
     #[cfg(feature = "app-sources")]
     script: Option<Vec<u8>>,
+    #[cfg(feature = "account-actor")]
+    actor: Vec<String>,
 }
 
 /// A request the carrier has not answered: the login generation that asked, and the shown
@@ -89,6 +93,8 @@ struct Landed<B> {
 struct Flight<A> {
     generation: u64,
     asked: Option<A>,
+    #[cfg(feature = "account-actor")]
+    actor: Option<(u64, std::sync::Weak<()>)>,
     attempt: Option<SignInTicket>,
     gate: Option<Arc<ExchangeGate>>,
 }
@@ -173,6 +179,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     answers,
                     #[cfg(feature = "app-sources")]
                     script: prepared.script,
+                    #[cfg(feature = "account-actor")]
+                    actor: prepared.actor,
                 })
             },
             wake.clone(),
@@ -325,7 +333,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let launched = landed.and_then(|read| {
                 #[cfg(feature = "app-sources")]
                 if let Some(script) = read.script {
-                    self.app = Some(crate::app::App::new(&read.envelope, script)?);
+                    self.app = Some(crate::app::App::new(
+                        &read.envelope,
+                        script,
+                        #[cfg(feature = "account-actor")]
+                        read.actor,
+                    )?);
                 }
                 Ok((
                     Trying::primed(read.backend, Some(read.answers)),
@@ -385,6 +398,18 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 }
                 #[cfg(feature = "app-sources")]
                 Completion::Called(capability, reply) => door.deliver(&capability, reply),
+                #[cfg(feature = "account-actor")]
+                Completion::Fetch(capability, request, fetch) => {
+                    door.actor_fetch(
+                        capability,
+                        request.method.to_string(),
+                        request.url,
+                        request.headers,
+                        request.body,
+                        fetch,
+                    );
+                    continue;
+                }
                 Completion::Answered(id, capability, reply) => {
                     self.in_flight.remove(&id);
                     door.deliver(&capability, reply)
@@ -434,6 +459,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     let flight = Flight {
                         generation: door.generation(),
                         asked: None,
+                        #[cfg(feature = "account-actor")]
+                        actor: None,
                         attempt: Some(ticket.clone()),
                         gate: Some(gate.clone()),
                     };
@@ -458,6 +485,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let flight = Flight {
                 generation: door.generation(),
                 asked: None,
+                #[cfg(feature = "account-actor")]
+                actor: None,
                 attempt: None,
                 gate: Some(gate.clone()),
             };
@@ -483,17 +512,32 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             // does, and nothing waits for the answer here.
             let owed = inbox.clone();
             let picture = work.picture().cloned();
+            #[cfg(feature = "account-actor")]
+            let peer = work.actor_address();
             let sent = door.dispatch(&work, move |out| {
                 owed.owe();
                 let request = crate::Request {
                     picture,
+                    #[cfg(feature = "account-actor")]
+                    peer,
                     id,
                     method: out.method.into(),
                     url: out.url.into(),
                     headers: out.headers.to_vec(),
                     body: out.body.to_vec(),
                 };
+                #[cfg(feature = "account-actor")]
+                let bearer = peer.and_then(|_| {
+                    request.headers.iter().find_map(|(name, value)| {
+                        (name == "Authorization")
+                            .then(|| value.strip_prefix("Bearer "))
+                            .flatten()
+                            .map(str::to_owned)
+                    })
+                });
                 let done = move |answer: Answer| {
+                    #[cfg(feature = "account-actor")]
+                    let answer = answer.without_bearer(bearer.as_deref());
                     inbox.push(Completion::Answered(id, capability, answer.reply()));
                 };
                 carrier.send(request, Box::new(done));
@@ -503,6 +547,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 let flight = Flight {
                     generation,
                     asked: Some(asked),
+                    #[cfg(feature = "account-actor")]
+                    actor: work.actor_owner(),
                     attempt: None,
                     gate: None,
                 };
@@ -513,9 +559,13 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let calls = door.take_calls();
         #[cfg(feature = "app-sources")]
         let scope = (door.generation(), door.snapshot().generation);
+        #[cfg(feature = "account-actor")]
+        let epoch = W::navigation_epoch(door);
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {
             app.follow(scope);
+            #[cfg(feature = "account-actor")]
+            app.reset(epoch);
         }
         for call in calls {
             #[cfg(feature = "app-sources")]
@@ -539,6 +589,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             door.deliver(&call.capability, Reply::Called(Err(failure)));
         }
         self.cancel(|flight| {
+            #[cfg(feature = "account-actor")]
+            if let Some((issued, owner)) = &flight.actor {
+                return *issued != epoch || owner.strong_count() == 0;
+            }
             (flight.asked.as_ref()).is_some_and(|asked| cancelled.contains(asked))
         });
         self.cancel_ended_exchange();

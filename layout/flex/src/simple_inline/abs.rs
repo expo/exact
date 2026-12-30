@@ -19,7 +19,7 @@ pub(super) fn abs_child_is_simple(
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
     if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
-        || !(cs.has_simple_absolute_sizing() || aligned_without_stretch(cs))
+        || !cs.has_simple_absolute_sizing()
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
@@ -68,6 +68,9 @@ pub(super) fn place_simple_abs_children(
     placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
 ) -> Option<()> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
     let port = parent
         .is_scroll_container()
@@ -124,6 +127,7 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
+                        None,
                     );
                     // The width offered is final, though not fixed.
                     let solved = solved.map(|id| (id, cold.last_serial()));
@@ -192,21 +196,23 @@ pub(super) fn solve_abs_only_flex(
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
     let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
-    place_simple_abs_children(
-        node,
-        my_serial,
-        s,
-        space.env,
-        size,
-        padding,
-        kids,
-        ctx,
-        cold,
-        budget,
-        depth,
-        &mut placed,
-        &mut bounds,
-    )?;
+    if abs_count != 0 {
+        place_simple_abs_children(
+            node,
+            my_serial,
+            s,
+            space.env,
+            size,
+            padding,
+            kids,
+            ctx,
+            cold,
+            budget,
+            depth,
+            &mut placed,
+            &mut bounds,
+        )?;
+    }
     budget.charge((abs_count as u32) * 3 + 3);
     #[cfg(debug_assertions)]
     {
@@ -237,14 +243,6 @@ fn height_proof(definite: bool) -> HeightProof {
     } else {
         HeightProof::Measured
     }
-}
-
-/// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing
-/// reads that alignment's size: it changes one only between opposing insets.
-fn aligned_without_stretch(cs: &BoxStyle) -> bool {
-    (cs.inset[0].is_auto() || cs.inset[2].is_auto())
-        && cs.grid_item == GridItemStyle::default()
-        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of

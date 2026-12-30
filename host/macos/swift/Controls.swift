@@ -18,12 +18,42 @@ extension NSControl {
   }
 }
 
+@MainActor private func forgetKeyboardLook<T>(_: T) {}
+@MainActor private func resetHoverPaint<T>(_: T) {}
+@MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
 private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
 
+extension NSView {
+  func enclosingSessionView(_ nodeId: UInt32) -> SessionView? {
+    for v in sequence(first: self as NSView, next: \.superview).dropFirst() {
+      if let s = v as? SessionView { return s }
+    }
+    if let first = window?.sheetParent ?? window?.parent {
+      for w in sequence(first: first, next: \.sheetParent) {
+        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) ?? previewPage(w) {
+          return s
+        }
+      }
+    }
+    return NSApp?.windows.lazy
+      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) ?? previewPage($0) }
+      .first { $0.views[nodeId] === self }
+  }
+}
+
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
+
+  override func setFrameSize(_ size: NSSize) {
+    // AppKit fits glass content in window points even when the box is scaled.
+    if let owner, owner.paintSurface === owner, superview !== owner {
+      super.setFrameSize(owner.bounds.size)
+    } else {
+      super.setFrameSize(size)
+    }
+  }
 }
 
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
@@ -41,6 +71,7 @@ class SceneBoxView: SceneLayerNode {
   func invalidateLayer() { painted = nil }
   /// Takes the paint off `paintSurface` before the box draws on another layer.
   final func clearSurface() {
+    resetHoverPaint(self)
     if let layer = paintSurface.layer { MacBoxBorder.paintUniform(layer) }
     MacBoxBorder.clear(&borderLayers)
     backgroundTransition.detach()
@@ -60,6 +91,7 @@ class SceneBoxView: SceneLayerNode {
   private(set) var fillLayer: CALayer? {
     willSet {
       guard newValue !== fillLayer else { return }
+      moveHoverFill(self, fillLayer, newValue)
       if fillLayer != nil { backgroundTransition.detach() }
       fillLayer?.removeFromSuperlayer()
       // A fill layer is a sibling of the children and needs the same depth as NativeGradient.
@@ -147,6 +179,8 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    forgetKeyboardLook(self)
+    resetHoverPaint(self)
     clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
@@ -201,14 +235,19 @@ class SceneBoxView: SceneLayerNode {
   private func uniformWidth(_ p: ExactScenePaint, _ dark: Bool, _ scale: CGFloat, in rect: CGRect)
     -> CGFloat
   {
-    let width = max(0, CGFloat(p.top))
-    guard width > 0, scale > 0, (dark ? p.top_dark : p.top_light) & 255 != 0 else { return width }
-    // A stroke as wide as a one-pixel rounded box can disappear entirely.
-    return max(width, min(1 / scale, min(rect.width, rect.height) * 0.5))
+    MacBoxBorder.rasterWidth(
+      max(0, CGFloat(p.top)), dark ? p.top_dark : p.top_light, scale,
+      min(rect.width, rect.height))
   }
 
   private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
-    guard let p = prev.paint, p.top > 0 else { return false }
+    guard let p = prev.paint else { return false }
+    if prev.radius < 0 {
+      let border = MacBoxBorder(p: p, dark: prev.dark)
+      return border.rasterWidths(in: rect, scale: scale)
+        != border.rasterWidths(in: paintedBounds, scale: prev.scale)
+    }
+    guard p.top > 0 else { return false }
     return uniformWidth(p, prev.dark, scale, in: rect)
       != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
   }
@@ -313,14 +352,23 @@ class SceneBoxView: SceneLayerNode {
     needsDisplay = true
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if painted != nil { refreshBorderScale() }
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    refreshBorderScale()
+  }
+
+  private func refreshBorderScale() {
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
-      if let prev = painted, prev.scale != scale, prev.radius >= 0 {
+      if let prev = painted, prev.scale != scale {
         if widthChanges(prev, at: scale, in: paintedBounds) {
           needsDisplay = true
-        } else {
+        } else if prev.radius >= 0 {
           painted?.scale = scale
         }
       }
@@ -350,22 +398,53 @@ class SceneBoxView: SceneLayerNode {
     return MacBoxBorder(p: p, dark: false).path(in: rect, inner: true)
   }
 
+  private var clipsInsideBorder: Bool {
+    paint.map { max($0.top, $0.right, $0.bottom, $0.left) > 0 } ?? false
+  }
+
+  // An effect or edge extension can share the padding clip's container.
+  // Keep that view (and its mask) when only its native parent changes.
+  @discardableResult
+  func syncContent(
+    clipped: Bool? = nil, mount: ((MacBoxContent) -> Void)? = nil
+  ) -> NSView {
+    let surface = paintSurface
+    if clipped != nil, let childContainer, childContainer.superview !== surface {
+      return childContainer
+    }
+    let innerClip = (clipped ?? (clipMaskLayer != nil)) && clipsInsideBorder
+    let previous = childContainer
+    let parent: NSView
+    if let mount {
+      let content = makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = true
+      mount(content)
+      parent = content
+    } else if surface !== self || innerClip {
+      let content = makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = surface !== self
+      if content.superview !== surface { surface.addSubview(content) }
+      parent = content
+    } else {
+      parent = self
+      childContainer = nil
+    }
+    if previous !== childContainer {
+      let source: NSView = previous ?? self
+      for child in source.subviews where child !== parent && !isAppBackdropSubview(child) {
+        parent.addSubview(child)
+      }
+      previous?.removeFromSuperview()
+    }
+    return parent
+  }
+
   func applyClip(_ clip: ExactSceneClipRect?) {
     guard clip != nil || clipMaskLayer != nil || childContainer != nil else { return }
     let face = paintSurface
     guard let layer = face.layer else { return }
-    var masked: NSView = self
-    // Keep the clip inside an extension and off a painted border.
-    if face !== self, let childContainer {
-      masked = childContainer
-    } else if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
-      if childContainer == nil { addSubview(makeContent()) }
-      masked = makeContent()
-    } else if let content = childContainer, content.superview === self {
-      for child in content.subviews { addSubview(child) }
-      content.removeFromSuperview()
-      childContainer = nil
-    }
+    let parent = syncContent(clipped: clip != nil)
+    let masked = face !== self || clipsInsideBorder ? parent : self
     if layer.masksToBounds != (clip != nil) {
       layer.masksToBounds = clip != nil
       painted = nil
@@ -437,27 +516,16 @@ class SceneBoxView: SceneLayerNode {
     return enclosingSessionView()?.performAccessiblePress(nodeId) ?? false
   }
 
-  func enclosingSessionView() -> SessionView? {
-    for v in sequence(first: self as NSView, next: \.superview).dropFirst() {
-      if let s = v as? SessionView { return s }
-    }
-    if let first = window?.sheetParent ?? window?.parent {
-      for w in sequence(first: first, next: \.sheetParent) {
-        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) { return s }
-      }
-    }
-    return NSApp?.windows.lazy
-      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) }
-      .first { $0.views[nodeId] === self }
-  }
+  func enclosingSessionView() -> SessionView? { enclosingSessionView(nodeId) }
 
   override func layout() {
     super.layout()
     // Autoresizing follows the frame. A scaled box has bounds of another size.
-    if let content = childContainer, content.superview === self,
-      content.frame.size != bounds.size
-    {
-      content.setFrameSize(bounds.size)
+    if let content = childContainer, paintSurface === self {
+      if content.superview !== self, let backdrop = subviews.first, backdrop.frame != bounds {
+        backdrop.frame = bounds
+      }
+      if content.frame.size != bounds.size { content.setFrameSize(bounds.size) }
     }
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
@@ -475,7 +543,7 @@ class SceneBoxView: SceneLayerNode {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // An inert subtree skips native children too. Zero opacity still permits hits.
     guard !isHidden, !isInert else { return nil }
-    let local = convert(point, from: superview)
+    guard let local = listHit(self as NSView, convert(point, from: superview)) else { return nil }
     let inside = clipMaskLayer?.path?.contains(local) ?? true
     if !inside {
       // With the mask on the content, the visible border around it still takes a hit.
@@ -590,6 +658,10 @@ let macButtonSamples = MainActor.assumeIsolated {
 /// AppKit owns caption layout and highlighting. The enclosing control stays
 /// the only hit target, responder and accessibility element.
 final class MacButtonFace: SceneBitmapView {
+  var control: SceneControlView? {
+    (superview as? MacBoxContent)?.owner as? SceneControlView ?? superview as? SceneControlView
+  }
+
   let cell = newMacButtonCell()
   var reported: (UInt32, UInt32, String, NSSize)?
   var selectedBezel = false
@@ -742,7 +814,7 @@ class SceneControlView: MacInterestControl {
       return face
     }
     if face == nil {
-      addSubview(view)
+      (childContainer ?? self).addSubview(view)
       face = view
     }
     let cell = view.cell
@@ -970,8 +1042,11 @@ final class SceneProgressView: SceneBoxView {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }
 
 // An app with a heading links the concrete overload.
 @inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }
 
 @inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }
+
+@MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }

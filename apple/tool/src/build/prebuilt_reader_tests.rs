@@ -22,8 +22,11 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
         "apple/worker/",
         "runs the engine of a simple app off the main thread",
     ),
-    ("apple/panes/ContentPane", "holds a pane of a split"),
     ("apple/panes/Inspector", "shows the inspector of a split"),
+    (
+        "apple/panes/SplitResize",
+        "lets the user drag the divider where the template keeps the plan's column widths",
+    ),
     ("apple/search/SearchResults", "places results in a split"),
     (
         "apple/selection/GlyphLayout",
@@ -60,17 +63,20 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 12] = [
+const STAND_INS: [&str; 15] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
+    "apple/motion/NoPinchFrames.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/share-files/NoFiles.swift",
     "apple/share-preview/None.swift",
     "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
+    "apple/swift/ScrollInterruption.swift",
     "apple/swift/TextMeasureLabel.swift",
     "apple/title/NoBackTitle.swift",
 ];
@@ -87,6 +93,26 @@ component App
   view
     main
       text `${box.available}` id="probe"
+"#;
+
+const SPLIT: &str = r#"
+routes nav:
+  home "/":
+    detail "/detail"
+    info "/info" detents="large"
+component App:
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationSplit="split":
+            header:
+              input type="search" aria-label="Find" aria-controls="matches" searchResultsPlacement="detail"
+            column id="matches":
+              text "Results"
+        if e.name == "info":
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true:
+            text "Info"
 "#;
 
 /// What one build compiles: files of the repository, Swift conditions, and `Links.swift`,
@@ -108,6 +134,10 @@ impl Linked {
         self.links = fs::read_to_string(self.out.path().join("Links.swift"))?;
         let files = sources.iter().filter_map(|p| p.strip_prefix(root()).ok());
         self.names = files.map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            own.config.uikit.title_group,
+            self.names.contains("apple/title/TitleGroup.swift")
+        );
         let elsewhere = [
             (flags.field_change, "FIELD_CHANGE"),
             (own.config.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
@@ -127,14 +157,7 @@ impl Linked {
         source: &Path,
         included: &Included,
     ) -> Result<Self> {
-        let mut linked = Self {
-            out: tempfile::tempdir()?,
-            names: BTreeSet::new(),
-            links: String::new(),
-        };
-        let action = BuildAction::ListSwift(&build, &mut linked);
-        let app = ("readers", source);
-        build_at(options, app, true, false, None, action, None)?;
+        let mut linked = Self::select(build, options, source, None)?;
         for line in linked.links.lines() {
             for (name, text) in included.get(line).into_iter().flatten() {
                 if linked.links.contains(text) {
@@ -143,6 +166,23 @@ impl Linked {
             }
             linked.names.extend(switch(line).map(str::to_owned));
         }
+        Ok(linked)
+    }
+
+    fn select(
+        build: BuildAction<'_>,
+        options: Options,
+        source: &Path,
+        canvas: Option<&canvas::CanvasProduct>,
+    ) -> Result<Self> {
+        let mut linked = Self {
+            out: tempfile::tempdir()?,
+            names: BTreeSet::new(),
+            links: String::new(),
+        };
+        let action = BuildAction::ListSwift(&build, &mut linked);
+        let app = ("readers", source);
+        build_at(options, app, true, false, None, action, canvas)?;
         Ok(linked)
     }
 }
@@ -209,7 +249,14 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
-    assert!(template.names.contains("apple/panes/SplitHost.swift"));
+    for reader in [
+        "apple/panes/SplitHost.swift",
+        "apple/panes/ContentPane.swift",
+        "apple/share-files/ShareFiles.swift",
+        "apple/swift/Reports.swift",
+    ] {
+        assert!(template.names.contains(reader), "{reader}");
+    }
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
     let app = tempfile::tempdir().unwrap();
@@ -218,10 +265,12 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let geometry = app.path().join("geometry.contract");
     fs::write(&geometry, GEOMETRY).unwrap();
+    let split = app.path().join("split.contract");
+    fs::write(&split, SPLIT).unwrap();
     let fixtures = ["apple/tool/tests", "contract/corpus", "host/macos/tests"];
     let fixtures = fixtures.iter().flat_map(|dir| files(dir, "contract"));
     let mut left_out = BTreeMap::new();
-    for fixture in fixtures.chain([geometry]) {
+    for fixture in fixtures.chain([geometry, split]) {
         fs::copy(&fixture, &source).unwrap();
         let stamp = classify::classify(&ClassifyRequest {
             app_dir: app.path(),
@@ -431,6 +480,92 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
     assert_eq!(&shared & &link("apple-alerts"), every);
     every.insert("apple/accessibility/FlatAccessibility.swift".to_owned());
     assert_eq!(shared, every);
+}
+
+pub(super) fn split_header(detail: &str, body: &str) -> String {
+    let child = if detail == "empty=Decks" {
+        "Library"
+    } else {
+        "Decks"
+    };
+    let body = body.replace('\n', "\n      ");
+    format!(
+        r#"routes nav:
+  library "/" split Library width=240 minWidth=600 {detail}:
+    all "/all" {child}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    text "Library"
+component Decks:
+  view:
+    column:
+      {body}
+"#
+    )
+}
+
+#[test]
+fn a_split_detail_alone_selects_its_native_title_and_controls() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let body = r#"header:
+  row:
+    image "assets/logo.png" alt=""
+    h2 "All Decks"
+  select aria-label="Mode":
+    option "One" value="one""#;
+    for (detail, page, grouped, projected) in [
+        ("default=all", body, false, true),
+        ("empty=Decks", body, false, true),
+        ("default=all", body, true, true),
+        ("empty=Decks", body, true, true),
+        (
+            "empty=Decks",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+            false,
+        ),
+    ] {
+        let mut fixture = split_header(detail, page);
+        if grouped {
+            fixture = fixture.replace(
+                r#"text "Library""#,
+                r#"column navigationScroll="decks":
+      list id="decks" listStyle="inset-grouped":
+        section:
+          link href="/all":
+            text "Library"
+            Count(value=3)"#,
+            );
+            fixture.insert_str(0, "use Count from \"exact:content\"\n");
+        }
+        fs::write(&source, fixture).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(linked.links.contains("func toolbarPage("), projected);
+        for name in ["SidebarList", "SidebarCount"] {
+            assert!(
+                !linked.names.contains(&format!("apple/panes/{name}.swift")),
+                "{detail} {name}"
+            );
+        }
+        for file in [
+            "swift/Chrome",
+            "title/Wordmark",
+            "controls/BarSelect",
+            "panes/Inspector",
+        ] {
+            assert_eq!(
+                linked.names.contains(&format!("apple/{file}.swift")),
+                projected,
+                "{detail} {file}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -657,5 +792,230 @@ fn only_motion_actions_override_vector_timing_after_creation() {
         let linked = Linked::of(link, Options::release(false), &source, &Included::new()).unwrap();
         let reader = "let exact_revision_still = exact_images_revision_still";
         assert_eq!(linked.links.contains(reader), !policy.is_empty());
+    }
+}
+
+#[path = "../../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    title_groups::cases(|app, selected| {
+        // UIKit admission refuses an empty target before linking.
+        if app.contains(r#"popovertarget="""#) {
+            let plan = contract::compile(app).unwrap();
+            assert_eq!(
+                crate::selection::headers::controls(&plan).title_group,
+                selected
+            );
+            return;
+        }
+        fs::write(&source, app).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleGroup.swift"),
+            selected,
+            "{app}"
+        );
+        if selected {
+            assert!(linked.names.contains("apple/title/TitleView.swift"));
+        }
+    });
+}
+
+#[test]
+fn only_a_title_links_pointer_tips() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (element, tips) in [
+        (r#"text "13""#, false),
+        (r#"button "12" aria-description="Opens details""#, false),
+        (r#"text "13" title="No activity""#, true),
+        (
+            r#"button "12" title="18 minutes" aria-description="Opens details""#,
+            true,
+        ),
+    ] {
+        fs::write(&source, format!("component App:\n  view:\n    {element}\n")).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/tooltips/PointerTips.swift"),
+            tips,
+            "{element}"
+        );
+    }
+}
+
+#[test]
+fn scene_record_follows_the_session_that_opens_the_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.scene","name":"Scene"}}"#,
+    )
+    .unwrap();
+    let check = |build, text: &str, canvas, record, worker| {
+        fs::write(&source, text).unwrap();
+        let selected = Linked::select(build, Options::release(false), &source, canvas).unwrap();
+        assert_eq!(
+            selected
+                .names
+                .contains("apple/restoration/SceneRecord.swift"),
+            record,
+            "{text}"
+        );
+        assert_eq!(
+            selected
+                .names
+                .contains("apple/restoration/CanvasLaunch.swift"),
+            canvas.is_some() && record
+        );
+        assert_eq!(selected.links.contains("SceneRecord.restore("), record);
+        assert_eq!(selected.links.contains("SceneRecord.export("), record);
+        assert_eq!(
+            selected
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            worker,
+            "{text}"
+        );
+        assert!(!selected.names.contains("apple/swift/WindowHost.swift"));
+    };
+    let core = || BuildAction::LinkOwn(Own::Core);
+    let plain = r#"component App:
+  state selection = "" restore
+  view:
+    text selection
+"#;
+    check(core(), plain, None, true, false);
+    check(core(), &plain.replace(" restore", ""), None, false, false);
+    let button = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      button "More" appearance="auto" -exact-control-size="regular" press=more
+"#;
+    check(core(), button, None, false, true);
+    check(
+        core(),
+        &button.replace("count = 1", "count = 1 restore"),
+        None,
+        true,
+        false,
+    );
+    let canvas = canvas::CanvasProduct {
+        drawers: vec!["bar".into()],
+        ..Default::default()
+    };
+    let drawing = include_str!("../../tests/canvas/workspace/app.contract");
+    check(core(), drawing, Some(&canvas), false, false);
+    let marked = drawing.replace("presses = 0", "presses = 0 restore");
+    check(core(), &marked, Some(&canvas), true, false);
+    let notes = include_str!("../../tests/origin/default-order/app.contract");
+    let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
+    assert_ne!(marked, notes);
+    check(BuildAction::Link, &marked, None, false, false);
+}
+
+#[test]
+fn only_writing_mode_links_vertical_columns() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (mode, vertical) in [("", false), (r#" writing-mode="vertical-rl""#, true)] {
+        fs::write(
+            &source,
+            format!("component App:\n  view:\n    text \"今日\" user-select=\"text\" height=130{mode}\n"),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for name in [
+            "VerticalText",
+            "UIKitColumns",
+            "ColumnSelection",
+            "ColumnReader",
+        ] {
+            assert_eq!(
+                linked
+                    .names
+                    .contains(&format!("apple/vertical/{name}.swift")),
+                vertical
+            );
+        }
+    }
+}
+
+#[test]
+fn concentric_list_keeps_its_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.readers","name":"Readers"}}"#,
+    )
+    .unwrap();
+    for control in [
+        r#"list height=200:
+        for i in range(80) key=i:
+          row height=40:
+            text "Message" font-size=17"#,
+        r#"button "More" appearance="auto" -exact-control-size="regular" press=more"#,
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      {control}
+      column border-radius=24 padding=8:
+        view height=80 border-radius="-exact-concentric"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::select(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            None,
+        )
+        .unwrap();
+        assert!(
+            linked
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            "{control}"
+        );
+        assert!(!linked
+            .names
+            .contains("apple/display-corner/WindowCorners.swift"));
     }
 }

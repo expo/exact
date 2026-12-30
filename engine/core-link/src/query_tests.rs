@@ -1,4 +1,4 @@
-use super::material_sp;
+use super::{material_sp, plan_summary};
 
 #[test]
 fn only_named_text_selects_material_samples() {
@@ -58,6 +58,61 @@ fn android_opens_the_menu_of_a_held_button_and_links_that_only_where_asked() {
     assert!(answers(r#"press=back contextPopover="history""#));
     assert!(answers("contextmenu=back"));
     assert!(!answers(r#"press=back popovertarget="history""#));
+}
+
+#[test]
+fn plan_summary_reports_app_id_and_component_counts() {
+    let mut b = exact_plan::builder::PlanBuilder::new(1, 2);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let _ = b.node(1, Some(root), None, 0, &[], &[], None);
+    let mut plan = b.finish().unwrap();
+    plan.app_id = "app.example.demo".into();
+    let parsed: serde_json::Value = serde_json::from_str(&plan_summary(&plan, false)).unwrap();
+    assert_eq!(parsed["appId"], "app.example.demo");
+    assert_eq!(parsed["nodes"], 2);
+    assert_eq!(parsed["bindings"], 0);
+    assert_eq!(parsed["componentDefs"], 0);
+    assert_eq!(parsed["componentUses"], 0);
+    assert!(parsed.get("componentDefNames").is_none());
+
+    let with_names: serde_json::Value = serde_json::from_str(&plan_summary(&plan, true)).unwrap();
+    assert_eq!(with_names["componentDefNames"], serde_json::json!([]));
+}
+
+#[test]
+fn plan_summary_sorts_definition_names_and_counts_each_use() {
+    let mut plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Badge()
+      Label()
+      Badge()
+      Label()
+component Badge:
+  view:
+    text "New"
+component Label:
+  view:
+    text "Inbox"
+"#,
+    )
+    .unwrap();
+    plan.component_defs.reverse();
+    let mut expected = serde_json::json!({
+        "appId": plan.app_id,
+        "nodes": plan.nodes.len(),
+        "bindings": plan.bindings.len(),
+        "componentDefs": 2,
+        "componentUses": 4,
+    });
+    let summary = |name| {
+        let render = super::value_query(name).unwrap();
+        serde_json::from_str::<serde_json::Value>(&render(&plan)).unwrap()
+    };
+    assert_eq!(summary("--plan-summary"), expected);
+    expected["componentDefNames"] = serde_json::json!(["Badge", "Label"]);
+    assert_eq!(summary("--plan-summary-names"), expected);
 }
 
 #[test]
@@ -136,5 +191,40 @@ component App:
             assert!(gap.message.contains("textarea") && gap.repair.contains("Remove"));
         }
         assert_eq!(crate::emit_android(&plan).is_err(), refused, "{markup}");
+    }
+}
+
+#[test]
+fn only_a_transition_on_a_box_with_a_list_selects_the_android_player() {
+    for (node, selected) in [
+        (r#"box transition="transform 1s""#, false),
+        (
+            r#"column:
+      box transform="skewX(10deg)"
+      svg width=100 height=100 transform="skewX(10)" transition="transform 1s":
+        rect width=10 height=10"#,
+            false,
+        ),
+        (
+            r#"box transform="skewX(10deg)" transition="transform 1s" animation="none""#,
+            true,
+        ),
+        (
+            r#"svg width=100 height=100 transform="skewX(10)" transition="transform 1s, rotate 1s":
+      rect width=10 height=10"#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {node}\n")).unwrap();
+        assert_eq!(
+            super::answer(&plan, "--has-list-transitions"),
+            Some(selected),
+            "{node}"
+        );
+        assert!(
+            !crate::android_presenter_refusals(&plan)
+                .any(|gap| gap.key == "host.android.transition.transform"),
+            "{node}"
+        );
     }
 }

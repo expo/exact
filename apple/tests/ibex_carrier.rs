@@ -243,7 +243,10 @@ void exact_mac_calls_close(void *);\n",
         concat!(
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
+func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
+let hasAppCode = false\n\
+func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
 final class SessionView: NSObject {\n\
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
   func dispatchIbexImports() {}\n\
@@ -1324,4 +1327,151 @@ export async function bgExpire() {
 
         exact_ibex_carrier_free(handle);
     }
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn identical_activations_reach_only_the_bound_session() {
+    use exact_apple_session::app_modules::exact_app_module_activation;
+    use exact_engine_api::Engine;
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/clicks/app.contract");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    let bytes = plan.encode();
+    let mut session = worker_session(&bytes);
+    let mut peer = worker_session(&bytes);
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let null = std::ptr::null();
+    let click = c"notificationclick".as_ptr();
+    for (pkg, name, len) in [
+        (null, click, 0),
+        (package.as_ptr(), null, 0),
+        (package.as_ptr(), click, 0),
+        (package.as_ptr(), click, 1),
+    ] {
+        assert!(!unsafe {
+            exact_app_module_activation(native::raw(&mut session), pkg, name, null.cast(), len)
+        });
+    }
+    let mut send = |name: &std::ffi::CStr, body: &str| unsafe {
+        exact_app_module_activation(
+            native::raw(&mut session),
+            package.as_ptr(),
+            name.as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    let answer = r#"{"id":"gate","title":"Visitor","body":"Here","action":"reply","reply":"yes","data":"{}"}"#;
+    assert!(!send(c"other", answer));
+    assert!(!send(
+        c"notificationclick",
+        r#"{"id":"gate","title":"Visitor","body":"Here","action":5,"reply":"yes","data":"{}"}"#
+    ));
+    assert!(send(c"notificationclick", answer));
+    assert!(send(c"notificationclick", answer));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}"));
+    assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
+
+    // A handler that ignores the event needs no payload.
+    let post = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "post")
+        .unwrap();
+    plan.module_events[0].action = exact_plan::ActionsId(post as u32);
+    let mut no_arg = worker_session(&plan.encode());
+    assert!(unsafe {
+        exact_app_module_activation(
+            native::raw(&mut no_arg),
+            package.as_ptr(),
+            click,
+            null.cast(),
+            0,
+        )
+    });
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
+    use exact_apple_session::app_modules::{exact_app_module_activation, exact_app_module_emit};
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/shows/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut session = worker_session(&plan.encode());
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    use exact_engine_api::Engine;
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let body =
+        br#"{"id":"gate","title":"Visitor","body":"Here","action":"","reply":"","data":"{}"}"#;
+    let send = |session: &mut _, activation| unsafe {
+        let deliver = if activation {
+            exact_app_module_activation
+        } else {
+            exact_app_module_emit
+        };
+        deliver(
+            native::raw(session),
+            package.as_ptr(),
+            c"notificationshow".as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    assert!(!send(&mut session, true));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(false, true)
+        .unwrap();
+    assert!(!send(&mut session, false));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(true, false)
+        .unwrap();
+    assert!(send(&mut session, false));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHere{}"));
 }

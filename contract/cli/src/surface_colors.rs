@@ -20,8 +20,8 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
                 continue;
             };
             let name = plan.str(plan.surface_arg(arg).name);
-            let message = if !matches!(target, "web" | "android") {
-                format!("`{name}=color(…)` passes a colour to a surface, which {target} does not do yet. The web and Android do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
+            let message = if !matches!(target, "web" | "android" | "ios" | "macos" | "linux") {
+                format!("`{name}=color(…)` passes a colour to a surface, which {target} does not do yet. The web, Android, iOS, macOS and Linux do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
             } else if surface_colour_value(plan, text).is_none() {
                 format!("`{name}=color(\"{text}\")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme")
             } else {

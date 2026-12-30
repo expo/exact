@@ -12,11 +12,61 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// and its value, each a little-endian `u32` length and that many bytes.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |_| None)
+    }
+
+    /// Resolve each colour at this canvas, after checking its generation.
+    #[cfg(not(exact_core_no_std))]
+    fn surface_args_with(
+        &self,
+        node: u32,
+        generation: u32,
+        colour: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+    ) -> Option<Vec<u8>> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let shown = session.evaluate_canvas_surfaces(&[slot], &self.surface_names());
         let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
-        self.surface_fields(slot, &names, &values, &mut |_| None)
+        self.surface_fields(slot, &names, &values, colour)
+    }
+
+    /// The arguments with each colour resolved by what `read` answers for the canvas's place:
+    /// for 0 whether it is dark, for `u32::MAX` a local accent, and for any other key the scene
+    /// role of that number. A colour is RGBA, and a larger number stands for none.
+    #[cfg(not(exact_core_no_std))]
+    pub fn placed_surface_args(
+        &self,
+        node: u32,
+        generation: u32,
+        mut read: impl FnMut(u32) -> u64,
+    ) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |text| {
+            let colour = exact_core_plan::surface_colour_value(&self.plan, text)?;
+            if colour.value.eq_ignore_ascii_case("AccentColor") {
+                if let Ok(accent) = u32::try_from(read(u32::MAX)) {
+                    return Some(accent.to_be_bytes());
+                }
+            }
+            let value = colour.own.unwrap_or(colour.value);
+            let dark = read(0) != 0;
+            if let Some(rgba) = exact_core_plan::scheme_colour(value, dark) {
+                return Some(rgba.to_be_bytes());
+            }
+            let name = value.strip_prefix("-exact-").unwrap_or(value);
+            let (id, role) = exact_schema::COLOR_ROLES
+                .iter()
+                .enumerate()
+                .find(|(_, r)| {
+                    r.name.eq_ignore_ascii_case(name)
+                        || (!r.alias.is_empty() && r.alias.eq_ignore_ascii_case(value))
+                })?;
+            let fallback = if dark { role.dark } else { role.light };
+            Some(
+                u32::try_from(read(id as u32 + 1))
+                    .unwrap_or(fallback)
+                    .to_be_bytes(),
+            )
+        })
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -118,6 +168,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// mounted canvas: 1 for left and right, plus 2 for up and down.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let open = self.surface_pan_directions(node, generation)?;
+        if !cfg!(exact_android_canvas) && !matches!(open, 3 | 12 | 15) {
+            return None;
+        }
+        Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
+    }
+
+    /// Page directions allowed on this canvas, in the bit order of `presentation::open_pans`.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pan_directions(&self, node: u32, generation: u32) -> Option<u32> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let bindings = self.plan.node(session.node_site(slot)?).bindings;
@@ -126,15 +186,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
         })?;
         match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
-            "auto" => Some(3),
-            "pan-x" => Some(1),
-            "pan-y" => Some(2),
-            // The canvas around the surface knows the direction.
-            action if cfg!(exact_android_canvas) => {
-                let open = exact_core_plan::presentation::open_pans(action)?;
-                Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
-            }
-            _ => None,
+            "auto" | "manipulation" => Some(15),
+            word => exact_core_plan::presentation::open_pans(word).filter(|&o| o != 0),
         }
     }
 

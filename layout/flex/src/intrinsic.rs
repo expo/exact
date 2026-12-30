@@ -904,10 +904,13 @@ fn simple_flex_intrinsic(
             None
         };
         let auto_min = is_row && cs.automatic_content_minimum(0);
+        // An automatic minimum is at most the item's own size (CSS Flexbox 1 §4.5), which a flex
+        // basis can go below.
+        let sized = !auto_min || cbasis.is_none();
         let can_skip = csize.is_some()
+            && sized
             && !cinfo.has_leaf
-            && cinfo.hints.intrinsic_depends_on_block == 0
-            && (!is_row || !auto_min);
+            && cinfo.hints.intrinsic_depends_on_block == 0;
         let clamp_c = |v: U| v.min(cmax.unwrap_or(U::MAX)).max(cmin);
 
         // Without a flex basis below it, such an item takes its max-content width for both.
@@ -936,8 +939,6 @@ fn simple_flex_intrinsic(
                 if !cs.leaf_sizing.is_replaced() && !is_simple_leaf(cs, src.as_ref()) {
                     return None;
                 }
-                // An automatic minimum is at most the item's own size.
-                let sized = !(is_row && auto_min) || cbasis.is_none();
                 let known_x = csize.filter(|_| sized).map(clamp_c);
                 if let Some(kw) = known_x {
                     MinMaxSizes::fixed(kw)
@@ -954,8 +955,15 @@ fn simple_flex_intrinsic(
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
+                    // A column is as narrow as its widest minimum: a text no wider than those
+                    // before it does not decide.
+                    let decided = !is_row && sums[0] > 0 && enough != U::MAX;
+                    let enough = match decided {
+                        true => enough.max(unit(sums[0] - cm_x)),
+                        false => enough,
+                    };
                     let enough = match cmax {
-                        _ if room.is_none() => enough,
+                        _ if room.is_none() && !decided => enough,
                         Some(max) if max <= enough => U::MAX,
                         _ => enough - cedges,
                     };

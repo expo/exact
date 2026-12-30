@@ -94,6 +94,40 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
+/// A collection's session takes no window readings, so its rows keep the authored fallback.
+#[test]
+fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
+    use super::{compile_presented_app, MacosAppConfig};
+    for name in ["fixtures/local", "release"] {
+        let app = tempfile::tempdir().unwrap();
+        let notes = super::root().join("apps/notes").join(name);
+        fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let view = "    column gap=8:\n";
+        assert!(source.contains(view), "{name}");
+        let path = app.path().join("app.contract");
+        let heading = format!(
+            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
+        text "Notes" border-radius="-exact-concentric"
+      view height=80 border-radius="max(24px, -exact-concentric)"
+"#
+        );
+        fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let selected = presented.select(&mut config, true);
+        assert!(selected.origin);
+        let (_, swift) = super::emit_links(&selected);
+        assert!(!swift.contains("class WindowCorners"));
+        assert!(
+            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
+            "{name}"
+        );
+    }
+}
+
 /// Account windows sample the language at launch and use no local collection observer.
 #[test]
 fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
@@ -175,7 +209,12 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
-    for (line, reads) in [(asks, true), ("draftText = \"\"", false)] {
+    for (line, reveal) in [
+        (asks, false),
+        (r#"scrollIntoView("list")"#, true),
+        ("scrollBy(0, 120)", true),
+        ("draftText = \"\"", false),
+    ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -188,6 +227,11 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            for entry in ["take_host_commands", "acknowledge_host_commands"] {
+                let symbol = format!("exact_{owner}_view_{entry}(");
+                assert_eq!(header.contains(&symbol), reveal);
+                assert_eq!(swift.contains(&symbol), reveal);
+            }
             assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
@@ -197,10 +241,91 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} {line}");
             }
         }
     }
+}
+
+#[test]
+fn a_macos_account_collection_refuses_focus_even_when_it_scrolls() {
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_with(app.path(), "scrollBy(0, 120)\n    focus(\"editor\")");
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(
+        error.contains("host commands other than scrolling"),
+        "{error}"
+    );
+}
+
+#[test]
+fn account_widgets_are_refused_before_staging_and_in_the_signing_plan() {
+    use super::{compile_presented_app, record_signing_plan, MacosBuildOptions};
+    use serde_json::json;
+
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_control(
+        dir,
+        "  derive entries = [ReadingEntry(date=1, props=Props(title=draft))]\n",
+        "",
+    );
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        r#"
+type Props = { title: string }
+type ReadingEntry = { date: number, props: Props }
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#,
+    );
+    fs::write(path, source).unwrap();
+    let file = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["widgets"] = json!([{"kind":"reading","families":["systemSmall"],
+        "component":"Reading","props":"Props","refresh":"entries","preview":{"title":""}}]);
+    fs::write(file, manifest.to_string()).unwrap();
+    let options = MacosBuildOptions {
+        unsigned: true,
+        release: true,
+        ..Default::default()
+    };
+    let error = record_signing_plan(&mut json!({}), dir, &options, false, &mut Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot publish account collection data"),
+        "{error}"
+    );
+    let build = compile_presented_app(dir, None, true).err().unwrap();
+    assert_eq!(build.to_string(), error);
+}
+
+#[test]
+fn a_macos_account_collection_refuses_shader_canvases() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_control(
+        app.path(),
+        "",
+        "        canvas surface=shader(src=\"assets/fog.wgsl\") width=80 height=40 aria-hidden=true\n",
+    );
+    let file = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["packages"] = serde_json::json!([PACKAGE_ID]);
+    fs::write(file, manifest.to_string()).unwrap();
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("use shader from \"{PACKAGE_ID}\"\n{source}")).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let why = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(why.contains("shader canvases"), "{why}");
 }
 
 /// Document windows and a window that stays when it closes need what the account's windows lack,
@@ -695,7 +820,7 @@ fn staged_bundle_declares_the_apps_languages() {
         "component App:\n  view:\n    text \"Shop\"\n",
     )
     .unwrap();
-    let stage = |keys, expected: &[&str]| {
+    let stage = |keys, expected: &[&str], preview_region: &str| {
         let doc = json!({
             "app": {"id": "com.example.shop", "name": "Shop"}, "lang": "de",
             "host": {"macos": {"infoPlist": keys}}
@@ -704,28 +829,38 @@ fn staged_bundle_declares_the_apps_languages() {
         let config = MacosAppConfig::load(app).unwrap();
         let presented = compile_presented_app(app, None, false).unwrap();
         presented.stage(app, &contents, &config).unwrap();
-        let xml = fs::read_to_string(contents.join("Info.plist")).unwrap();
+        let preview = app.join("Preview.plist");
+        fs::write(&preview, crate::plist::render_info_plist(&config).unwrap()).unwrap();
+        let staged = contents.join("Info.plist");
         let strings: String = expected
             .iter()
             .map(|tag| format!("<string>{tag}</string>"))
             .collect();
         let languages = format!("<key>CFBundleLocalizations</key><array>{strings}</array>");
-        let region = format!(
-            "<key>CFBundleDevelopmentRegion</key><string>{}</string>",
-            expected[0]
-        );
+        let xml = fs::read_to_string(&staged).unwrap();
         assert_eq!(xml.matches("<key>CFBundleLocalizations</key>").count(), 1);
-        assert!(xml.contains(&languages) && xml.contains(&region), "{xml}");
+        assert!(xml.contains(&languages), "{xml}");
+        for (path, region) in [(&staged, expected[0]), (&preview, preview_region)] {
+            let xml = fs::read_to_string(path).unwrap();
+            let xml: String = xml.lines().map(str::trim).collect();
+            let key = "<key>CFBundleDevelopmentRegion</key>";
+            assert_eq!(xml.matches(key).count(), 1, "{xml}");
+            assert!(
+                xml.contains(&format!("{key}<string>{region}</string>")),
+                "{xml}"
+            );
+        }
     };
-    stage(json!({}), &["de"]);
+    stage(json!({}), &["de"], "de");
     fs::create_dir(app.join("strings")).unwrap();
     for tag in ["en", "ja"] {
         fs::write(app.join(format!("strings/{tag}.json")), "{}").unwrap();
     }
-    stage(json!({}), &["en", "ja"]);
+    stage(json!({}), &["en", "ja"], "de");
     stage(
         json!({"CFBundleLocalizations": ["fr", "ja"]}),
         &["fr", "ja"],
+        "fr",
     );
 }
 
@@ -738,7 +873,11 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
             "protocol_handlers": [{"protocol": "shop", "url": "/open?u=%s"}],
             "host": {"macos": {
                 "activationPolicy": "accessory", "infoPlist": keys,
-                "appTransportSecurity": {"allowsLocalNetworking": true}, "workspace": {
+                "appTransportSecurity": {
+                    "allowsLocalNetworking": true,
+                    "allowsArbitraryLoadsInWebContent": true
+                },
+                "workspace": {
                     "panes": ["a", "b"], "dividers": ["c"], "rows": "d",
                     "documentField": "e", "documentTitle": "f"
                 },
@@ -781,8 +920,13 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
         let error = MacosAppConfig::parse_json(&doc, "shop").unwrap_err();
         assert!(error.contains("host.macos.appTransportSecurity"), "{error}");
     }
-    let local = serde_json::json!({"NSAllowsLocalNetworking": true});
-    assert_eq!(written["NSAppTransportSecurity"], local);
+    assert_eq!(
+        written["NSAppTransportSecurity"],
+        serde_json::json!({
+            "NSAllowsLocalNetworking": true,
+            "NSAllowsArbitraryLoadsInWebContent": true
+        })
+    );
     assert!(written.len() > 18, "{written:?}");
     assert_eq!(written["CFBundleDevelopmentRegion"], "en");
     // An app's own list of languages replaces the derived one before rendering.
@@ -868,4 +1012,102 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
             }
         }
     }
+}
+
+#[test]
+fn account_actor_requires_one_development_window() {
+    use super::compile_presented_app;
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_with(dir, "draftText = \"again\"");
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    fs::write(manifest, json.to_string()).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "let n = 0; export function visit(draft: string): number { return ++n }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(&path).unwrap()
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()");
+    fs::write(&path, &source).unwrap();
+    let compiled = compile_presented_app(dir, None, false).unwrap();
+    assert!(compiled.account.is_some());
+    let mut config = super::MacosAppConfig::load(dir).unwrap();
+    let mut selected = compiled.select(&mut config, false);
+    selected.archive_plan.data_actor = vec!["visit".into()];
+    assert!(!super::host_sources(&selected, dir, false)
+        .iter()
+        .any(|p| p.ends_with("ActorHTTP.swift")));
+    let manifest = contract::Manifest::read(dir).unwrap();
+    assert!(
+        super::admit_manifest(manifest, &compiled.plan, false, true, true)
+            .unwrap_err()
+            .contains("dataActor")
+    );
+    fs::write(
+        path,
+        source.replace(
+            "draftText = \"again\"",
+            "openWindow(path(\"notes\"), reuse=false)",
+        ),
+    )
+    .unwrap();
+    let error = compile_presented_app(dir, None, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("single window"), "{error}");
+}
+
+#[test]
+fn local_window_records_use_the_collection_view() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    let app = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let mut config = MacosAppConfig::load(app.path()).unwrap();
+    for marker in ["", " restore"] {
+        let opened = r#"state opened = """#;
+        fs::write(
+            app.path().join("app.contract"),
+            source.replace(opened, &format!("{opened}{marker}")),
+        )
+        .unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        for release in [false, true] {
+            let selected = presented.select(&mut config, release);
+            let (header, swift) = emit_links(&selected);
+            let linked = !marker.is_empty();
+            assert_eq!(swift.contains("class MacWindowRecord:"), linked);
+            for call in ["export_nav", "restore_nav"] {
+                let name = format!("exact_origin_view_{call}");
+                assert_eq!(header.contains(&name), linked);
+                assert_eq!(swift.contains(&name), linked);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_collection_explains_why_it_cannot_open_a_second_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+    let path = dir.path().join("app.contract");
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let library = source.replace(
+        "    column gap=8:",
+        r#"    column gap=8:
+      link href="/" target="_blank":
+        text "New window""#,
+    );
+    fs::write(&path, format!("routes nav:\n  library \"/\"\n{library}")).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(error.contains("target=\"_blank\""), "{error}");
 }

@@ -292,7 +292,7 @@ component App:
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    let app = App::new("zero-dep-json");
+    let app = App::new();
     app.write("app.contract", src);
     let dir = &app.0;
     let rust = || rust_cli(&app);
@@ -362,7 +362,7 @@ component App:
   view:
     text `${page.platform} ${rows.length} ${stats.id} ${names.length} a string of the view`
 "#;
-    let app = App::new("source-dir");
+    let app = App::new();
     app.write("app.contract", source);
     let rust = |args: &[&str]| rust_cli(&app).args(args).output().unwrap();
     let written = |name: &str| std::fs::read(app.0.join("out/worker").join(name)).unwrap();

@@ -38,6 +38,8 @@ struct Kept {
     same_run: bool,
     /// Another run or parent replaced what an earlier run of the caller's serial asked.
     replaced: bool,
+    /// Such a run had a later serial than the caller's, now or before.
+    later: bool,
 }
 
 /// Whether a boundary held below a box since the box was laid out.
@@ -83,6 +85,12 @@ pub(crate) enum Missed {
     Height,
     /// A run asked more than is recorded.
     Asked,
+    /// So did a run of a later serial than the record's, whose questions it lost.
+    Later,
+    /// So did a fast run, which measured the height of the box in one layout and placed another:
+    /// the records below the box cover only one of the two. The general solver records both, and
+    /// answers the parent once an edit comes up from here.
+    Unmatched,
     /// So did a measuring frame: a later run's list is not complete either.
     Standing,
 }
@@ -272,6 +280,14 @@ impl ObservedEntry {
         }
     }
 
+    /// The environment that the question was asked in.
+    pub(super) fn env(&self, arena: &FragmentArena) -> EnvRevision {
+        match self {
+            Self::Box(_, _, asked, answer) => arena.space(asked.space(arena, *answer)).env,
+            Self::Intrinsic(_, of) | Self::Allows(_, of) => of.input().env,
+        }
+    }
+
     /// The layout whose run asked the children, if the answer was one.
     #[inline]
     pub(crate) fn layout(&self) -> Option<FragmentId> {
@@ -452,7 +468,7 @@ const WIDTHS: u8 = 8;
 const OWN: u8 = 128;
 /// An earlier turn began the record.
 const EARLIER: u8 = 16;
-/// A positioned box may have left since the last run.
+/// A positioned box may have left since the last run, or its children have newer records.
 const LEFT: u8 = 32;
 /// An edit has left a newer record of the box waiting.
 #[cfg(debug_assertions)]
@@ -485,7 +501,8 @@ impl ObservedNode {
     }
     /// Whether an edit since the box's last run may have taken a positioned box from it. The
     /// next run then has a serial of its own even if it lays out as many boxes, so that the
-    /// record of the one that left is not taken for a question of the accepted layout.
+    /// record of the one that left is not taken for a question of the accepted layout. A box that
+    /// was measured after its last run has this mark too: its children's records are the measure's.
     #[inline(always)]
     pub(crate) fn left(&self) -> bool {
         self.flags & LEFT != 0
@@ -606,6 +623,7 @@ impl ObservedNode {
                 questions: 0,
                 same_run: false,
                 replaced: caller.joined && self.parent().is_some(),
+                later: false,
             };
         }
         let (epoch, run) = pending
@@ -615,6 +633,8 @@ impl ObservedNode {
         let same_epoch = epoch == caller.epoch;
         // Under a serial shared since before the box changed, an old question may no longer count.
         // The record starts again, and as an earlier run's questions are gone, it is incomplete.
+        // A lower serial can also be of a later run that joined an older one. The record is then
+        // incomplete already, and stays so.
         let same_run = run == caller.run && same_epoch;
         // A record with standing questions has no pending run.
         let questions = match pending {
@@ -628,13 +648,18 @@ impl ObservedNode {
             same_run,
             replaced: caller.joined
                 && !same_run
-                && (caller.earlier || run == 0 || run >= caller.run),
+                && (caller.earlier
+                    || run == 0
+                    || run >= caller.run
+                    || self.missed == Missed::Later),
+            later: run > caller.run || self.missed == Missed::Later,
         }
     }
     fn miss(&mut self, stands: bool) {
         self.missed = match self.missed {
             Missed::Standing => Missed::Standing,
             _ if stands => Missed::Standing,
+            Missed::Later => Missed::Later,
             _ => Missed::Asked,
         };
     }
@@ -644,6 +669,11 @@ impl ObservedNode {
         let mut widths = self.questions.iter().filter_map(width);
         self.questions.len() > 1
             && (widths.next()).is_some_and(|first| widths.any(|other| other != first))
+    }
+    /// Whether the parent has asked for a layout before the box had a width.
+    pub(super) fn asked_before_its_width(&self, arena: &FragmentArena) -> bool {
+        (self.questions.iter().filter_map(|q| q.space(arena)))
+            .any(|s| s.fixed[0].is_none() && s.available[0] == Available::MaxContent)
     }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
@@ -683,9 +713,16 @@ fn last_layout(asked: &[ObservedEntry]) -> Option<FragmentId> {
     })
 }
 
-/// Every fragment field a parent solver can observe from a child's layout or measure answer.
-pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) -> bool {
-    if a.size != b.size || a.index != b.index || a.baselines != b.baselines {
+/// Every fragment field a parent solver can observe from a child's layout or measure answer. Some
+/// solvers ask first whether there is a baseline, so one may be old but not come or go.
+pub(crate) fn parent_summary_eq(
+    style: &BoxStyle,
+    a: &Fragment,
+    b: &Fragment,
+    keeps_old_baseline: impl FnOnce() -> bool,
+) -> bool {
+    let has = |f: &Fragment| [f.baselines.first, f.baselines.last].map(|b| b.is_some());
+    if a.size != b.size || a.index != b.index || has(a) != has(b) {
         return false;
     }
     // A table without a shared baseline has it at the content edge of a cell.
@@ -714,6 +751,7 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
         && a.out_of_flow == b.out_of_flow
         && a.proof == b.proof
         && a.provisional == b.provisional
+        && (a.baselines == b.baselines || keeps_old_baseline())
 }
 
 impl crate::job::JobState {
@@ -1240,7 +1278,10 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 ..
             }) => {
                 let Kept {
-                    same_run, replaced, ..
+                    same_run,
+                    replaced,
+                    later,
+                    ..
                 } = kept.expect("of the caller");
                 let same_epoch = obs.parent() == Some(parent)
                     && pending.map_or(obs.parent_epoch, |p| p.0) == parent_epoch;
@@ -1265,7 +1306,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     }
                 }
                 if replaced && obs.missed == Missed::Nothing {
-                    obs.missed = Missed::Asked;
+                    obs.missed = if later { Missed::Later } else { Missed::Asked };
                 }
                 obs.set_parent(Some(parent));
                 obs.parent_epoch = parent_epoch;

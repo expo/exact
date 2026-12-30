@@ -85,6 +85,17 @@ fn each_clipboard_write_links_only_its_own_files() {
     for (name, call, own, sanitizes) in [
         ("writeText", r#"writeText(text="a")"#, None, false),
         (
+            "writeImage",
+            r#"writeImage(source="assets/map.jpg")"#,
+            Some(vec![
+                "ExactAppFiles.swift",
+                "Sanitizer.swift",
+                "PicturePNG.swift",
+                "WriteImage.swift",
+            ]),
+            true,
+        ),
+        (
             "writeText",
             r#"writeText(text="a", localOnly=true)"#,
             Some(vec!["WriteText.swift"]),
@@ -121,7 +132,7 @@ component App:
             let contract::PortCompiled::Ordinary(plan, _) = compiled else {
                 panic!("expected an ordinary app")
             };
-            assert_eq!(writes_clipboard_html(&plan), sanitizes, "{call}");
+            assert_eq!(needs_clipboard_sanitizer(&plan), sanitizes, "{call}");
             // The host writes a text without options itself.
             assert_eq!(
                 exact_core_plan::clipboard_writer_required(&plan),
@@ -129,6 +140,7 @@ component App:
                 "{call}"
             );
             let packages = resolve(&plan, app.path(), target).unwrap();
+            assert_eq!(packages.writes_clipboard_image(), name == "writeImage");
             let linked = packages.providers.iter().flat_map(|provider| {
                 let names = provider
                     .sources
@@ -148,6 +160,69 @@ component App:
 }
 
 #[test]
+fn clipboard_picture_pastes_on_apple() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let package = local::clipboard::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.paste", "name": "Paste"},
+        "packages": [package],
+        "grants": ["clipboard.read"]
+    });
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        &entry,
+        format!(
+            r#"use readImage, ClipboardImage from "{package}"
+component App:
+  mutation pasted as shape ClipboardImage
+  derive status = match pasted {{ case some(c) => c.path ?? "No picture", case none => "Ready" }}
+  action paste:
+    send pasted = readImage()
+  view:
+    column:
+      button "Paste" press=paste
+      text status
+"#
+        ),
+    )
+    .unwrap();
+    for target in [Target::Ios, Target::Macos] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, target.as_str()).unwrap()
+        else {
+            panic!()
+        };
+        assert!(needs_clipboard_sanitizer(&plan));
+        let packages = resolve(&plan, app.path(), target).unwrap();
+        assert!(packages.picked_files);
+        let files: BTreeSet<_> = packages.providers[0]
+            .sources
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            files,
+            BTreeSet::from([
+                "Module.swift",
+                "Sanitizer.swift",
+                "PicturePNG.swift",
+                "ExactAppFiles.swift",
+                "ReadImage.swift"
+            ])
+        );
+    }
+    for target in ["linux", "android", "windows", "web"] {
+        let contract::PortCompiled::Ordinary(plan, map) =
+            contract::compile_path_ported_for_target(&entry, target).unwrap()
+        else {
+            panic!()
+        };
+        contract::check_plan_target(&plan, target, Some(&map), &entry).unwrap();
+    }
+}
+
+#[test]
 fn ordered_items_link_only_on_apple() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
@@ -161,7 +236,7 @@ fn ordered_items_link_only_on_apple() {
         format!(
             r#"use writeItems, ClipboardItem from "{}"
 component App:
-  state items: ClipboardItem[] = []
+  state items: ClipboardItem[256] = []
   mutation copied as shape bool
   action copy:
     send copied = writeItems(items=items)
@@ -245,7 +320,14 @@ fn clipboard_item_calls_check_bounds_and_compile_with_text_and_html() {
             ("ExactModules", &["ExactModules.swift"][..]),
             (
                 "ExactAppModules",
-                &["ExactAppModules.swift", "ExactSDK.swift"][..],
+                &[
+                    "ExactAppModules.swift",
+                    "ExactSDK.swift",
+                    "ExactFileSnapshot.swift",
+                    "ExactTemporaryFiles.swift",
+                    "ExactPickedFiles.swift",
+                    "../../apple/image-pipeline/ExactAppFiles.swift",
+                ][..],
             ),
         ] {
             assert!(swift()
@@ -263,11 +345,12 @@ fn clipboard_item_calls_check_bounds_and_compile_with_text_and_html() {
         }
         let package_id = local::clipboard::PACKAGE_ID;
         let select = |other: &str| {
-            fs::write(&entry, format!(r#"use writeItems, ClipboardItem, readText, ClipboardText, writeHtml, writeText from "{package_id}"
+            fs::write(&entry, format!(r#"use writeItems, ClipboardItem, readText, ClipboardText, writeHtml, writeText, writeImage, readImage, ClipboardImage from "{package_id}"
 component App:
-  state items: ClipboardItem[] = []
+  state items: ClipboardItem[256] = []
   mutation copied as shape bool
   mutation pasted as shape ClipboardText
+  mutation picture as shape ClipboardImage
   mutation html as shape string
   action copy:
     send copied = writeItems(items=items)
@@ -290,7 +373,9 @@ component App:
             cmd
         };
         let mut mixed = select(
-            r#"    send pasted = readText()
+            r#"    send picture = readImage()
+    send pasted = readText()
+    writeImage(source="assets/map.jpg")
     send html = writeHtml(html="<b>a</b>")
     writeText(text="b", localOnly=true)"#,
         );
@@ -341,36 +426,50 @@ import ExactModules
 fn clipboard_png_from_typescript_links_the_sanitizer_without_the_command_writer() {
     let app = root().join("modules/packages/clipboard/tests/picture");
     let source = app.join("app.contract");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
-    else {
-        panic!("expected an ordinary app")
-    };
-    let packages = resolve(&plan, &app, Target::Ios).unwrap();
-    let [provider] = &packages.providers[..] else {
-        panic!("expected one clipboard provider")
-    };
-    let files: BTreeSet<_> = provider
-        .sources
-        .iter()
-        .map(|p| p.file_name().unwrap().to_str().unwrap())
-        .collect();
-    assert_eq!(
-        files,
-        BTreeSet::from(["Module.swift", "Sanitizer.swift", "WritePng.swift"])
-    );
-    assert!(provider.bindings.contains("writePng"));
-    assert!(!provider
-        .bindings
-        .contains("transcode(bytes, toProvider: true)"));
-    assert!(!provider.bindings.contains("writeHtml"));
-    let mut product = crate::build::core_product::Selected::default();
-    let manifest = serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
-    product
-        .select_app_providers(&plan, &manifest, true)
-        .unwrap();
-    assert!(product.config.clipboard_html);
-    assert!(!product.config.clipboard_writer);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
+    let ungranted = tempfile::tempdir().unwrap();
+    let mut denied = manifest.clone();
+    denied["grants"] = serde_json::json!([]);
+    fs::write(ungranted.path().join("app.json"), denied.to_string()).unwrap();
+    for target in [Target::Macos, Target::Ios] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&source, target.as_str()).unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let packages = resolve(&plan, &app, target).unwrap();
+        let [provider] = &packages.providers[..] else {
+            panic!("expected one clipboard provider")
+        };
+        let files: BTreeSet<_> = provider
+            .sources
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            files,
+            BTreeSet::from([
+                "Module.swift",
+                "Sanitizer.swift",
+                "Write.swift",
+                "WritePng.swift"
+            ])
+        );
+        assert!(provider.bindings.contains("writePng"));
+        assert!(!provider
+            .bindings
+            .contains("transcode(bytes, toProvider: true)"));
+        assert!(!provider.bindings.contains("writeHtml"));
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &manifest, true)
+            .unwrap();
+        assert!(product.config.clipboard_html);
+        assert!(!product.config.clipboard_writer);
+        let error = resolve(&plan, ungranted.path(), target).err().unwrap();
+        assert!(error.contains("clipboard.write"), "{error}");
+    }
 }
 
 fn check_call_context(out: &Path, mut swift: std::process::Command) {
@@ -452,4 +551,27 @@ final class Probe: ExactModule {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "links development and release apps with the iOS simulator SDK"]
+fn clipboard_image_alone_links_and_bundles_assets() {
+    let app = root().join("modules/packages/clipboard/tests/image");
+    let badge = "assets/badge.png";
+    for development in [true, false] {
+        let product = crate::build::build_app_from(
+            crate::build::Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "clipboard-image",
+            &app.join("app.contract"),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(product.bundle.join(badge)).unwrap(),
+            fs::read(app.join(badge)).unwrap()
+        );
+    }
 }

@@ -83,14 +83,51 @@ fn native_video_checks_every_unsupported_binding() {
         let mut options = options.clone();
         options.retain(|option| {
             let part = option.starts_with("startTime") || option.starts_with("endTime");
-            let poster = host == "android" && option.starts_with("poster");
-            !part && !poster && !option.starts_with("disablepicture")
+            let poster = option.starts_with("poster");
+            let home = host != "macos" && option.starts_with("canStartPicture");
+            !home && !part && !poster && !option.starts_with("disablepicture")
         });
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+}
+
+#[test]
+fn a_video_can_float_on_home_only_on_mobile() {
+    let home = "canStartPictureInPictureAutomaticallyFromInline=true";
+    let android = check("android", &[home]);
+    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
+    for (host, reason) in [("ios", "backgroundModes"), ("macos", "no automatic entry")] {
+        let out = check(host, &[home]);
+        assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{:?}",
+            out.findings
+        );
+    }
+    let source =
+        format!("component App\n  view\n    video \"https://example.com/movie.mp4\" {home}\n");
+    let manifest = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let run_ios = |json: &[u8]| {
+        run(
+            "exact check ios --strict",
+            &[("app.contract", source.as_bytes()), ("app.json", json)],
+        )
+        .0
+    };
+    let ios = run_ios(manifest);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+    let shared = run_ios(br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"ios":{"backgroundModes":["audio"]}},"worlds":{"world":"exact-game-plant-life"}}"#);
+    assert!(
+        shared.findings.iter().any(|f| f.actual.as_deref()
+            == Some("video.canStartPictureInPictureAutomaticallyFromInline")
+            && f.message.contains("standalone")),
+        "{:?}",
+        shared.findings
+    );
 }
 
 #[test]
@@ -157,28 +194,9 @@ fn an_app_hears_the_speed_that_a_person_chose() {
 }
 
 #[test]
-fn a_host_without_posters_names_what_works_there() {
-    let taken = check("android", &BROWSER[..1]);
-    assert_eq!(taken.exit_code, 0, "{:?}", taken.findings);
-    let instead = r#"component App:
-  state waits = true
-  action ran:
-    waits = false
-  view:
-    box width=320 height=180 position="relative":
-      video src="https://example.com/movie.mp4" controls=true width=320 height=180 play=ran
-      if waits:
-        image "https://example.com/cover.jpg" alt="" position="absolute" top=0 left=0 width=320 height=180 pointer-events="none"
-"#;
-    for host in ["ios", "macos"] {
-        let refused = check(host, &BROWSER[..1]);
-        assert!(
-            refused.findings[0].message.ends_with("Remove `poster` from the video. Lay an `image` over it, and hide the image when `play` arrives."),
-            "{:?}",
-            refused.findings
-        );
-        let files = [("app.contract", instead.as_bytes()), POSTER[1]];
-        let (out, _) = run(&format!("exact check {host} --strict"), &files);
+fn a_video_can_show_a_poster() {
+    for host in ["ios", "macos", "android", "web"] {
+        let out = check(host, &BROWSER[..1]);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
@@ -197,20 +215,81 @@ fn a_video_plays_a_part_of_its_file_on_apple_and_android() {
     }
 }
 
+/// Checks an app for Linux whose view holds `player`.
+fn linux(player: &str) -> Envelope {
+    let app = format!(
+        r#"component App:
+  state second = 0
+  state clips: Picked[] = []
+  action loaded(files: Picked[]):
+    clips = files
+  action tick(t: number):
+    second = t
+  view:
+    column:
+      {player} width=320 height=180
+"#
+    );
+    let manifest = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+    let files: super::Files = &[
+        ("app.contract", app.as_bytes()),
+        ("app.json", manifest),
+        ("assets/clip.mp4", b"clip"),
+    ];
+    run("exact check linux --strict", files).0
+}
+
 #[test]
 fn desktop_video_refusals_name_the_part_and_its_remedy() {
-    for host in ["linux", "windows"] {
-        let out = check(host, &["startTime=1", "endTime=2"]);
-        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
-        for (name, line) in [("startTime", 5), ("endTime", 6)] {
-            let found = out.findings.iter().any(|f| {
-                f.message.contains(name)
-                    && f.message.contains("Remove")
-                    && f.range.as_ref().is_some_and(|r| r.line == line)
-            });
-            assert!(found, "{host}: {name}: {:?}", out.findings);
-        }
+    let refused = |out: Envelope, name: &str, line: usize| {
+        let found = out.findings.iter().any(|f| {
+            f.message.contains(name)
+                && (f.message.contains("Remove") || f.message.contains("Give it"))
+                && f.range.as_ref().is_some_and(|r| r.line == line)
+        });
+        assert!(found, "{name}: {:?}", out.findings);
+    };
+    for (name, line) in [("startTime", 5), ("endTime", 6)] {
+        refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
     }
+    let out = check("linux", &["startTime=1"]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;
+    let out = linux(part);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    refused(
+        linux(&format!("{part} controls=true").replace(" startTime=1 endTime=2", "")),
+        "controls",
+        10,
+    );
+    refused(linux(&format!("{part} playbackRate=2")), "playbackRate", 10);
+}
+
+#[test]
+fn a_linux_window_plays_only_the_files_that_the_app_holds() {
+    // The person chooses this file while the app runs.
+    let picked = r#"input type="file" change=loaded aria-label="Import"
+      for clip in clips key=clip.path:
+        video clip.path"#;
+    for (out, reason, line) in [
+        (
+            linux(r#"video "assets/none.mp4""#),
+            "no file `assets/none.mp4`",
+            10,
+        ),
+        (linux(picked), "app's own files", 12),
+    ] {
+        assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+        let found = out.findings.iter().find(|f| f.message.contains(reason));
+        assert_eq!(found.unwrap().range.as_ref().unwrap().line, line);
+    }
+}
+
+#[test]
+fn a_linux_app_that_reads_the_clock_plays_a_video() {
+    let clock = r#"time datetime=1700000300000 format="countdown""#;
+    let out = linux(&format!("{clock}\n      video \"assets/clip.mp4\""));
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
 #[test]
@@ -240,7 +319,7 @@ fn ios_video_stamp_separates_player_settings_from_host_support() {
             ("", None),
             ("disablepictureinpicture=true", None),
             ("disablepictureinpicture=false", None),
-            (BROWSER[0], Some("Remove `poster`")),
+            (BROWSER[1], Some("Remove `preload`")),
         ] {
             let video = source.replace(BROWSER[0], option);
             let (plan, _) = run(&command, &[("app.contract", video.as_bytes()), POSTER[1]]);
@@ -275,6 +354,31 @@ fn ios_video_stamp_separates_player_settings_from_host_support() {
     }
 }
 
+#[test]
+fn a_shared_ios_player_names_its_poster_beside_background_audio() {
+    let shared = r#"{"app":{"id":"org.example.player","name":"Player"},"worlds":{"world":"exact-game-plant-life"}HOST}"#;
+    for host in ["", r#","host":{"ios":{"backgroundModes":["audio"]}}"#] {
+        let app = shared.replace("HOST", host);
+        let files = &[POSTER[0], ("app.json", app.as_bytes())];
+        let (out, _) = run("exact check ios", files);
+        let named = |key: &str| {
+            let of = out
+                .findings
+                .iter()
+                .filter(|f| f.actual.as_deref() == Some(key));
+            of.count()
+        };
+        assert_eq!(named("video.poster"), 1, "{:?}", out.findings);
+        let mode = usize::from(!host.is_empty());
+        assert_eq!(
+            named("host.ios.backgroundModes"),
+            mode,
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_video_build_keeps_the_binding_and_product_refusals() {
@@ -287,18 +391,21 @@ component Episode:
     show: bool
   view:
     if show:
-      video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg"
+      video src="https://example.com/movie.mp4" preload="metadata"
     else:
       text "Episode"
 "#;
-    for source in [pruned.as_slice(), POSTER[0].1] {
+    let initial = std::str::from_utf8(POSTER[0].1)
+        .unwrap()
+        .replace(BROWSER[0], BROWSER[1]);
+    for source in [pruned.as_slice(), initial.as_bytes()] {
         let files = &[("app.contract", source), POSTER[1]];
         let (check, _) = run("exact check macos", files);
         let (build, _) = run("exact build macos --unsigned", files);
         assert_eq!(build.exit_code, 1, "{:?}", build.findings);
-        let refused = super::finding(&build, "video.poster")
+        let refused = super::finding(&build, "video.preload")
             .unwrap_or_else(|| panic!("{:?}", build.findings));
-        let expected = super::finding(&check, "video.poster").unwrap();
+        let expected = super::finding(&check, "video.preload").unwrap();
         assert!(refused.range.is_some());
         assert_eq!(refused.range, expected.range);
         assert_eq!(refused.message, expected.message);
@@ -374,4 +481,48 @@ fn standalone_apple_apps_admit_an_audio_range() {
             }
         }
     }
+}
+
+#[test]
+fn best_start_is_a_native_video_preference() {
+    for host in ["ios", "macos", "android", "web", "linux", "windows"] {
+        let out = check(host, &[r#"-exact-video-start="best""#]);
+        if matches!(host, "ios" | "macos" | "android") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_eq!(out.exit_code, 1);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("-exact-video-start")
+                        && f.message.contains("Remove")),
+                "{host}: {:?}",
+                out.findings
+            );
+            let reason = "The browser chooses the rendition";
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            assert_eq!(messages.any(|m| m.contains(reason)), host == "web");
+        }
+    }
+}
+
+#[test]
+fn best_start_on_linux_needs_a_stream() {
+    let run = |source: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      video {source} -exact-video-start=\"best\" width=320 height=180\n"
+        );
+        run(
+            "exact check linux --strict",
+            &[("app.contract", source.as_bytes()), POSTER[1]],
+        )
+        .0
+    };
+    let out = run(r#""https://example.com/clip/master.m3u8""#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = run(r#""https://example.com/clip.mp4""#);
+    assert_eq!(out.exit_code, 1);
+    let repair = "Remove `-exact-video-start`";
+    let mut messages = out.findings.iter().map(|f| &f.message);
+    assert!(messages.any(|m| m.contains(repair)), "{:?}", out.findings);
 }

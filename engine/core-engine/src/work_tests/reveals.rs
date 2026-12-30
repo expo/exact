@@ -232,3 +232,60 @@ fn command_only_drain_waits_while_a_scene_is_in_flight() {
     assert_eq!(host.take_host_commands(), [HostCommand::Blur]);
     assert!(host.take_host_commands().is_empty());
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_missing_document_reports_once_and_sends_no_scroll() {
+    let plan = contract::compile(
+        r#"component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    scroll height=100:
+      button "Down" press=down
+      text "Body" height=400 flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let mut host = grid_engine(&plan, 7, 640.);
+    host.open("/").unwrap();
+    present_revision(&mut host, 7);
+    host.act_by_name("down", &[]).unwrap();
+    assert!(host.take_host_commands().is_empty());
+    assert_eq!(host.next_limit().as_deref(), Some(NO_DOCUMENT_SCROLLER));
+    assert!(host.next_limit().is_none());
+}
+
+#[cfg(all(exact_host_appkit, not(exact_native)))]
+#[test]
+fn page_scroll_resolves_the_document_after_an_incremental_change() {
+    let plan = contract::compile(
+        r#"component App:
+  state title = "Before"
+  action down:
+    title = "After"
+    scrollBy(0, 120)
+  view:
+    scroll document height=100:
+      button title press=down
+      text "Body" height=400 flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let mut host = grid_engine(&plan, 7, 640.);
+    host.open("/").unwrap();
+    present_revision(&mut host, 7);
+    host.act_by_name("down", &[]).unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    assert_eq!(h.whole, 0);
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    let commands = host.take_acknowledged_host_commands(ack);
+    assert_eq!(
+        commands,
+        [HostCommand::ScrollBy(
+            host.document_scrollers()[0],
+            [0, 120f32.to_bits()]
+        )]
+    );
+}

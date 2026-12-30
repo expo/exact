@@ -1,12 +1,14 @@
 //! Boxes on their way to a new style, in a window whose clock the test steps.
 use super::*;
-use crate::desktop::motion::{player, Player};
+use crate::desktop::motion::{player, Motion, Moved, Player};
 use gtk4::{graphene::Point, PickFlags};
 
 #[path = "drags.rs"]
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "visibility.rs"]
+mod visibility;
 
 const CARD: &str = r##"component App:
   state open = false
@@ -190,6 +192,57 @@ fn seeded_transition_moves_a_box_and_its_press_together() {
     stage.expect(start);
     assert_eq!(stage.player.step(20.5), None);
     assert_eq!(stage.state.fixed.child_transform(&stage.widget()), place);
+}
+
+/// The calculation of a `translate` takes bytes that these records have free without it.
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn a_calculated_translate_adds_nothing_to_the_records_of_a_box() {
+    let style = size_of::<exact_core_engine::MotionStyle>();
+    assert_eq!(
+        [style, size_of::<Motion>(), size_of::<Moved>()],
+        [152, 280, 976]
+    );
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_resized_window_moves_a_box_without_its_transition() {
+    let host = boot(
+        r##"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button testId="card" press=toggle appearance="none" padding=0 width=100 height=40 background-color="#ff0000" translate=(open ? "0 0" : "0 min(50vh, 100px)") transition="translate 1s linear":
+        text "Card"
+"##,
+    );
+    let card = super::target(&host, "card");
+    let actions = [
+        Action::Presented(1),
+        Action::Size(400, 120),
+        Action::Presented(2),
+        Action::Press(card),
+        Action::End,
+    ];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 3);
+    let mut stage = Stage::show(frames, card, true);
+    let at = |y| (1., [50., y], 100., 0xff0000ff);
+    stage.expect(at(120.));
+    stage.next();
+    stage.wait();
+    stage.expect(at(80.));
+    assert_eq!(stage.player.step(10.), None);
+    // The app's own change plays.
+    stage.next();
+    stage.wait();
+    stage.at(20.);
+    stage.expect(at(80.));
+    stage.at(20.5);
+    stage.expect(at(50.));
 }
 
 #[gtk4::test]
@@ -678,7 +731,7 @@ component App:
       text "After" testId="after"
 "##;
 
-fn hidden_from_assistive_technology(widget: &Widget) -> bool {
+pub(super) fn hidden_from_assistive_technology(widget: &Widget) -> bool {
     use gtk4::ffi;
     // GTK's variadic check takes a `gboolean` and returns an owned mismatch.
     let mismatch: Option<glib::GString> = unsafe {

@@ -396,6 +396,15 @@ impl CoreLeaf {
                     LayoutKind::Range => self.measurer.borrow().slider_height().unwrap_or(h),
                     _ => h,
                 };
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Checkbox | LayoutKind::Switch => self
+                        .extras
+                        .as_ref()
+                        .and_then(|e| e.control_fit)
+                        .unwrap_or([w, h]),
+                    _ => [w, h],
+                };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
                 let mut m = control(w, h);
@@ -445,11 +454,14 @@ impl CoreLeaf {
                 }
             }
             LayoutKind::Field | LayoutKind::TextArea => {
-                // The sample is measured at the width offered, and its answer kept
-                // under that width: unoffered in the intrinsic slot, offered in the other.
+                // The platform measures the sample unwrapped at every offer.
+                // A grid or custom measurer can wrap it at the offered width.
+                let measurer = self.measurer.borrow();
+                let width = known[0]
+                    .filter(|_| measurer.uses_default_grid() || measurer.uses_custom_measurer());
                 let multiline = self.kind == LayoutKind::TextArea;
-                let w = known[0].map_or(i32::MAX, LayoutUnit::raw);
-                let kept = match known[0] {
+                let w = width.map_or(i32::MAX, LayoutUnit::raw);
+                let kept = match width {
                     None => self.intrinsic.get().map(|(m, _)| m),
                     Some(_) => self
                         .at_width
@@ -460,7 +472,6 @@ impl CoreLeaf {
                 let nat = if let Some(m) = kept {
                     m
                 } else {
-                    let measurer = self.measurer.borrow();
                     let ask = |multiline, font| {
                         self.asked.host.set(self.asked.host.get() + 1);
                         let (m, ..) = measurer
@@ -471,7 +482,7 @@ impl CoreLeaf {
                     let m = ask(multiline, font)?;
                     #[cfg(exact_host_appkit)]
                     let m = self.field_in_border(m, font, ask)?;
-                    match known[0] {
+                    match width {
                         None => self.intrinsic.set(Some((m, None))),
                         Some(_) => self.at_width.set(Some((w, m))),
                     }
@@ -519,7 +530,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            let mut min = if runs.is_none() && self.is_one_word(&measurer, typography) {
+            let mut min = if runs.is_none() && self.never_wraps(&measurer, typography) {
                 nat
             } else {
                 self.asked.host.set(self.asked.host.get() + 1);
@@ -595,6 +606,10 @@ impl MeasureLeaf for CoreLeaf {
         matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.line_holds(None)
+    }
+
     fn first_line(&self) -> i32 {
         self.first_line.get()
     }
@@ -626,8 +641,7 @@ impl MeasureLeaf for CoreLeaf {
 
 impl super::NodeMeta {
     pub(crate) fn owns_caption(&self) -> bool {
-        self.kind == LayoutKind::Button
-            || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
+        self.kind == LayoutKind::Button || (cfg!(exact_select_control) && self.kind.is_select())
     }
 
     pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
@@ -707,6 +721,11 @@ impl super::CoreLayoutDriver {
                 || kind != LayoutKind::Image
                 || style.needs_image_size()
         });
+        #[cfg(exact_native_slots)]
+        let natural = natural.or_else(|| {
+            let height = self.observations.as_ref()?.slot_heights.get(&id)?;
+            Some((0., height.raw() as f32 / 64.))
+        });
         #[cfg(exact_date_metrics)]
         if kind == LayoutKind::Date {
             if let Some(metrics) = self.measurer.borrow().buttons() {
@@ -716,7 +735,7 @@ impl super::CoreLayoutDriver {
                     .unwrap_or_default()
                     .trim_end_matches('\0');
                 return Rc::new(button::ButtonLeaf::new(
-                    [0, tag.len() as u32],
+                    [0, tag.len() as u32 | (u32::from(style.text_limit()) << 8)],
                     metrics.clone(),
                     format!("{tag}{}", &**text),
                     None,
@@ -727,6 +746,27 @@ impl super::CoreLayoutDriver {
         let reservation = self.reservations.get(&id).cloned();
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        let popup = kind == LayoutKind::Select && !style.text.font();
+        let kind = kind.control_kind();
+        #[cfg(all(exact_button_metrics, exact_checkbox_control))]
+        if kind == LayoutKind::Checkbox {
+            use exact_core::layout_seam::{measured_button_size, CHECKBOX_FACE};
+            if let Some(metrics) = self.measurer.borrow().buttons() {
+                if let Ok(leaf) = button::ButtonLeaf::try_new(
+                    [
+                        0,
+                        measured_button_size(CHECKBOX_FACE, style.text_limit() as u8),
+                    ],
+                    metrics.clone(),
+                    String::new(),
+                    None,
+                    None,
+                ) {
+                    return Rc::new(leaf);
+                }
+            }
+        }
         let label = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText);
         let transform = style.text_transform();
         // The Markdown reader transforms the words it shows, never the source.
@@ -788,9 +828,13 @@ impl super::CoreLayoutDriver {
             self.measurer.clone(),
             self.asked.clone(),
         );
+        #[cfg(all(exact_button_metrics, exact_select_control))]
+        if popup {
+            leaf.fit_popup(style);
+        }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
-        leaf.set_field_padding(style);
+        leaf.set_control_metrics(style);
         if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
             if let Some(extras) = &mut leaf.extras {
                 let meta = self.nodes.find(&super::slot_key(id));
@@ -817,17 +861,18 @@ impl super::CoreLayoutDriver {
         }
     }
 
-    #[cfg(any(exact_host_appkit, exact_button_metrics))]
-    pub(crate) fn refresh_text_leaves(&mut self) {
+    pub(crate) fn refresh_text_leaves<const ALL: bool>(&mut self) {
         let leaves: alloc::vec::Vec<_> = self
             .nodes
             .iter()
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
-                #[cfg(not(exact_host_appkit))]
-                if kind != LayoutKind::Button
+                if !ALL
+                    && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
+                    && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
+                    && !(cfg!(exact_select_control) && kind.is_select())
                 {
                     return None;
                 }

@@ -32,8 +32,9 @@ private final class SurfacePan: UIPanGestureRecognizer, UIGestureRecognizerDeleg
     return scroll.panGestureRecognizer === other || scroll.pinchGestureRecognizer === other
   }
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    let speed = velocity(in: surface)
-    return surface?.leaves(speed == .zero ? translation(in: surface) : speed) == false
+    let delta = translation(in: nil)
+    let finger = delta == .zero ? velocity(in: nil) : delta
+    return surface?.leaves(CGPoint(x: -finger.x, y: -finger.y)) == false
   }
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
@@ -57,6 +58,46 @@ extension UIGestureRecognizer {
 }
 
 extension SurfaceView {
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    if let handle { exact_world_release_keys(handle) }
+    return true
+  }
+
+  override var canBecomeFirstResponder: Bool {
+    input.listens && !isShader && acceptsInput && handle != nil
+  }
+
+  // UIKit removes Shift too. Compare Option with the shifted legend where we know it.
+  private func withoutOption(_ key: UIKey) -> String {
+    let plain = key.charactersIgnoringModifiers
+    guard key.modifierFlags.contains([.shift, .alternate]),
+      key.modifierFlags.intersection([.command, .control]).isEmpty
+    else { return plain }
+    let legends = #"`1234567890-=[]\;',./"#
+    let shifted = #"~!@#$%^&*()_+{}|:"<>?"#
+    if plain.count == 1, let legend = plain.first, let index = legends.firstIndex(of: legend) {
+      return String(shifted[index])
+    }
+    return plain.uppercased()
+  }
+
+  override func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
+  {
+    guard canBecomeFirstResponder, let handle else { return false }
+    var handled = false
+    for press in presses {
+      guard let key = press.key else { continue }
+      if exact_world_surface_key(
+        handle, "", UInt32(key.keyCode.rawValue), down, modifiers(key.modifierFlags),
+        key.characters, withoutOption(key))
+      {
+        handled = true
+      }
+    }
+    return handled
+  }
+
   func listen() {
     guard !input.listens else { return }
     input.listens = true
@@ -64,7 +105,11 @@ extension SurfaceView {
     _ = SurfacePan(self, wheel: .continuous)
     _ = SurfacePan(self, wheel: .discrete)
     addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch)))
-    addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+    for type in [UITouch.TouchType.indirectPointer, .pencil] {
+      let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover))
+      hover.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+      addGestureRecognizer(hover)
+    }
   }
 
   @objc fileprivate func wheel(_ pan: UIPanGestureRecognizer) {
@@ -74,7 +119,7 @@ extension SurfaceView {
     if acceptsInput, let handle, precise || moved != .zero {
       exact_world_wheel(
         handle, precise ? pan.step : 255, false, precise, Float(at.x), Float(at.y),
-        Float(-moved.x), Float(-moved.y))
+        Float(-moved.x), Float(-moved.y), modifiers(pan.modifierFlags))
     }
   }
 
@@ -87,12 +132,14 @@ extension SurfaceView {
     }
   }
 
-  @objc private func hover(_ hover: UIHoverGestureRecognizer) {
+  @objc fileprivate func hover(_ hover: UIHoverGestureRecognizer) {
     guard acceptsInput, let handle else { return }
     let over = hover.state == .began || hover.state == .changed
     let at = hover.location(in: self)
+    let pen = hover.allowedTouchTypes.first?.intValue == UITouch.TouchType.pencil.rawValue
     _ = exact_world_point(
-      handle, over ? 4 : 5, 0, 0, modifiers(hover.modifierFlags), Float(at.x), Float(at.y), 0)
+      handle, over ? 4 : 5, 0, pen ? 3 : 1, 0, modifiers(hover.modifierFlags), Float(at.x),
+      Float(at.y), 0)
   }
 
   private func modifiers(_ flags: UIKeyModifierFlags) -> UInt8 {
@@ -107,8 +154,15 @@ extension SurfaceView {
     let at = touch.location(in: self)
     let mask = event?.buttonMask ?? []
     let button: UInt8 = mask.contains(.secondary) ? 2 : mask.contains(.button(3)) ? 1 : 0
+    let kind: UInt8
+    switch touch.type {
+    case .direct: kind = 2
+    case .pencil: kind = 3
+    case .indirectPointer: kind = 1
+    default: kind = 0
+    }
     return exact_world_point(
-      handle, phase, UInt8(clamping: contact), button, modifiers(event?.modifierFlags ?? []),
+      handle, phase, UInt8(clamping: contact), kind, button, modifiers(event?.modifierFlags ?? []),
       Float(at.x), Float(at.y), touch.timestamp)
   }
 
@@ -116,6 +170,7 @@ extension SurfaceView {
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let free = input.contacts.firstIndex { $0 == nil } ?? input.contacts.count
       guard point(touch, event, 0, free) else { continue }
+      if !wantsText && canBecomeFirstResponder && !isFirstResponder { _ = becomeFirstResponder() }
       if free == input.contacts.count { input.contacts.append(nil) }
       input.contacts[free] = touch
     }

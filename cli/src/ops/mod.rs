@@ -1,6 +1,7 @@
 //! The handlers of the CLI's own rows. Each is named by its row's `handler`
 //! in `tables/operations.toml`; nothing else calls them.
 
+mod android_press;
 pub mod cache;
 pub mod check;
 mod check_admit;
@@ -34,6 +35,15 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
     if request.host.is_none() {
         return exact_session::cli::test_with_builder(request, crate::APP_BUILDER);
     }
+    if request.host == Some("windows") {
+        #[cfg(windows)]
+        return exact_session::cli::windows_test(request, windows::tests_host::publish);
+        #[cfg(not(windows))]
+        return exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
+            exact_diag::ids::CLI_HOST_UNSUPPORTED,
+            "Run `exact test windows` on Windows with the Windows host source and C++ build tools. For a hostless test, run `exact test --target windows`.",
+        )]);
+    }
     #[cfg(unix)]
     if request.host != Some("ios") {
         return verify::web_test(request);
@@ -44,6 +54,17 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
         exact_diag::ids::CLI_HOST_UNSUPPORTED,
         "Run `exact test ios` on macOS with Xcode or `exact test web` on macOS or Linux. For a hostless test, run `exact test`.",
     )])
+}
+
+/// `android` is a device or an emulator that runs an installed app, so it needs no session.
+pub(crate) fn press(request: &Request) -> exact_op::Outcome {
+    if request.host == Some("android") {
+        return android_press::run(request);
+    }
+    #[cfg(unix)]
+    return exact_session::cli::press(request);
+    #[cfg(not(unix))]
+    session_unavailable(request)
 }
 
 #[cfg(not(unix))]

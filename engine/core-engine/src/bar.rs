@@ -73,6 +73,9 @@ pub(super) struct BarNode {
     pub bar_flags: u32,
 }
 
+pub(super) const TITLE_GROUPS: bool = cfg!(any(not(exact_core_product), exact_title_group))
+    && !cfg!(any(exact_host_appkit, exact_android_canvas));
+
 pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, String> {
     let props_read = &row.properties;
     let owned = |key| props_read.owned(key).map_err(|e| format!("{e:?}"));
@@ -95,23 +98,31 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         NodeType::from_wire(site.node_type).expect("admitted node kind")
     };
     let search_control = search_control(columns);
-    let facts = fact::from_attrs(fact::BarAttrs {
-        node_type: Some(node_type),
-        role: role.as_deref(),
-        heading_level: props_read.heading_level().map(i64::from),
-        control_type: Some(site.control(plan).unwrap_or("text")),
-        semantic_tag: semantic_tag.as_deref(),
-        has_href,
-        has_popover,
-        id: None,
-        navigation_bar: bar.as_deref(),
-        display_none: site.hidden || row.layout.is_some_and(|l| l.display == Display::None),
-        authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
-        disabled,
-        press: site.press,
-        opens: opens || search_control,
-        back: None,
-    });
+    let mut facts = fact::from_attrs_for_titles(
+        fact::BarAttrs {
+            node_type: Some(node_type),
+            role: role.as_deref(),
+            heading_level: props_read.heading_level().map(i64::from),
+            control_type: Some(site.control(plan).unwrap_or("text")),
+            semantic_tag: semantic_tag.as_deref(),
+            has_href,
+            has_popover,
+            id: None,
+            navigation_bar: bar.as_deref(),
+            display_none: site.hidden || row.layout.is_some_and(|l| l.display == Display::None),
+            authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
+            disabled,
+            press: site.press,
+            opens: opens || search_control,
+            context_menu: TITLE_GROUPS
+                && matches!(column(PropId::ContextPopover), Some(Value::Str(s)) if !s.with_str(str::is_empty)),
+            back: None,
+        },
+        TITLE_GROUPS,
+    );
+    if facts & fact::SELECT != 0 && props_read.flag(PropId::Multiple as u16) == Some(true) {
+        facts |= fact::PAGE_CHOICE;
+    }
     Ok(BarNode {
         facts,
         role,

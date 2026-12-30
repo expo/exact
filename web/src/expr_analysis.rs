@@ -66,6 +66,32 @@ pub(super) struct Navigation<'a> {
     pub(super) forwards: Option<bool>,
 }
 
+impl Navigation<'_> {
+    /// Follows the address into `target`. `plain` is false where the call may not run.
+    pub(super) fn call(
+        &mut self,
+        plan: &Plan,
+        target: exact_plan::ActionsId,
+        args: &[Entry],
+        plain: bool,
+    ) {
+        let body = plan.action(target).body;
+        let router = plan.router.map(|slot| u64::from(slot.0));
+        if !plan.any_instruction(vec![body], |op| {
+            op.op == Opcode::StoreSlot && Some(op.args[0]) == router
+        }) {
+            return;
+        }
+        let carried = args.iter().position(|arg| arg.carried);
+        let carried = carried.map_or(u32::MAX, |at| at as u32);
+        for arg in args {
+            hint_values(arg, self.hints);
+        }
+        let forwards = navigation_hints(plan, body, carried, self.hints);
+        self.forwards = Some(self.forwards.is_none() && plain && forwards);
+    }
+}
+
 pub(crate) fn navigation_hints(
     plan: &Plan,
     code: Code,
@@ -236,6 +262,9 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
 impl Scope {
     pub(crate) fn proof_scan() -> Self {
         Self {
+            // The proof discards the script. Naming rows locally avoids
+            // deciding whether the page joins routes just to name a row.
+            named_frames: true,
             proofs: Some(Default::default()),
             ..Self::default()
         }
@@ -361,24 +390,52 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
-    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64) {
+    // A direct field read has the same dependency through a declaration as
+    // it does inline. Other declarations can reach more rows through callees.
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
+        if let Some([load, field]) = crate::plan::pair(plan, body) {
+            if load.op == Opcode::LoadItem && field.op == Opcode::Field {
+                self.record_outer_item_read(plan, load.args[0], Some(field.args[0]));
+                return;
+            }
+        }
+        let (outer, inner) = self.frames.split_at(self.visible_frames().len());
+        let rows = |frame: &super::Frame| {
+            let id = RegionsId(frame.3?);
+            (plan.region(id).kind == RegionKind::Each).then_some(id)
+        };
+        let mut reads = plan.facts.outer_item_reads.borrow_mut();
+        for child in inner.iter().filter_map(rows) {
+            for parent in outer.iter().filter_map(rows) {
+                reads.entry((parent, child)).or_default().insert(None);
+            }
+        }
+    }
+
+    pub(crate) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
         if !plan.facts.flat_view.get() {
             return;
         }
         let Some(frame) = self.frame_region(depth) else {
             return;
         };
-        plan.facts.outer_item_reads.borrow_mut().extend(
-            self.frames
-                .iter()
-                .rev()
-                .take(depth as usize + self.shift as usize)
-                .filter_map(|child| Some((frame, exact_plan::RegionsId(child.3?)))),
-        );
+        let mut reads = plan.facts.outer_item_reads.borrow_mut();
+        for child in self
+            .frames
+            .iter()
+            .rev()
+            .take(depth as usize + self.shift as usize)
+            .filter_map(|child| child.3)
+        {
+            reads
+                .entry((frame, RegionsId(child)))
+                .or_default()
+                .insert(field);
+        }
     }
     pub(crate) fn row_item(&self, plan: &Plan, depth: u64) -> Option<String> {
-        self.record_outer_item_read(plan, depth);
-        self.item(depth, self.uses_route_frames(plan))
+        self.record_outer_item_read(plan, depth, None);
+        self.item(plan, depth)
     }
     /// The items of every row around this code, from the innermost.
     pub(crate) fn row_items(&self, plan: &Plan) -> Vec<String> {
@@ -386,10 +443,10 @@ impl Scope {
             .filter_map(|depth| self.row_item(plan, depth))
             .collect()
     }
-    pub(crate) fn item(&self, depth: u64, joined: bool) -> Option<String> {
-        if joined && !self.fixed_fields {
+    pub(crate) fn item(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if self.uses_route_frames(plan) && !self.fixed_fields {
             self.frame(depth)?.0.as_ref()?;
-            Some(format!("items[{}]", self.route_depth(depth)))
+            Some(format!("items[{}]", self.frame_offset(plan, depth)))
         } else {
             self.frame(depth)?.0.clone()
         }

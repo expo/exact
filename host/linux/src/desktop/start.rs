@@ -108,16 +108,21 @@ pub fn run_providers(
     packages: Vec<crate::providers::Package>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
-    let provider = api::Provider::Providers;
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
     let linked = Linked {
         release,
         packages,
         factories,
     };
+    // Only the build of an app with an account sets the feature.
+    if cfg!(feature = "account") {
+        #[cfg(feature = "account")]
+        return account::run_linked_product(identity, linked);
+    }
+    let provider = api::Provider::Providers;
+    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
+        return Ok(());
+    };
+    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
     let launch = Launch {
         entry,
         dev,
@@ -140,7 +145,8 @@ pub struct Embedded<'a> {
     pub packages: Vec<crate::providers::Package>,
     pub factories: &'a [views::Bindings],
     pub entry: LaunchUrl,
-    /// The folder that the paths of the application's font files start from.
+    /// The folder of the query worker, `app.queries`, if the application has one. The paths of
+    /// its font files start from here.
     pub folder: &'a std::path::Path,
     /// The first width and height of the window in logical pixels, or the usual ones.
     pub size: Option<(i32, i32)>,
@@ -185,9 +191,71 @@ pub(super) struct Launch<'a> {
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
-    /// Where the fonts are, unless they are beside the program.
+    /// Where the fonts and the query worker are, unless they are beside the program.
     folder: Option<&'a std::path::Path>,
     size: Option<(i32, i32)>,
+}
+
+/// The linked packages of a window, and what it shows for them.
+#[cfg(feature = "providers")]
+pub(super) struct Connected {
+    pub calls: crate::providers::Services,
+    pub views: views::Registry,
+    pub editors: Option<editor::Inbox>,
+}
+
+#[cfg(feature = "providers")]
+pub(super) fn connect(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    linked: Linked,
+) -> Result<Connected, String> {
+    let Linked {
+        release,
+        packages,
+        factories,
+    } = linked;
+    let release: exact_module_schema::local::Release =
+        serde_json::from_slice(release).map_err(|e| e.to_string())?;
+    if release.surface.artifact_id != app.id {
+        return Err("Linux module application identity changed".into());
+    }
+    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
+    let grants = exact_module_door::SessionGrants {
+        capabilities: release.linux_capabilities(&schemas)?,
+        programs: release.programs.clone(),
+        ..Default::default()
+    };
+    let mut calls = crate::providers::Services::start(
+        plan,
+        packages,
+        grants,
+        data_dir(app).ok().as_deref(),
+        exact_module_schema::Target::Linux,
+    )?;
+    let views = views::Registry::bind(plan, &calls, factories)?;
+    if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(plan) {
+        return Err("Linux clipboard writer and application disagree".into());
+    }
+    #[cfg_attr(
+        not(any(feature = "clipboard-image", feature = "clipboard-paste")),
+        allow(unused_mut)
+    )]
+    let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
+    #[cfg(feature = "clipboard-image")]
+    if let Some(reads) = editors.as_mut().and_then(|inbox| inbox.reads.as_mut()) {
+        let photos = app.images.photos.clone();
+        reads.pictures = clipboard_read::image::Pictures::new(photos, data_dir(app).ok());
+    }
+    #[cfg(feature = "clipboard-paste")]
+    if let (Some(inbox), Some(pasted)) = (editors.as_mut(), &app.images.pasted) {
+        inbox.reads.as_mut().unwrap().pasted = pasted.clone();
+    }
+    Ok(Connected {
+        calls,
+        views,
+        editors,
+    })
 }
 
 #[cfg(feature = "providers")]
@@ -197,11 +265,6 @@ pub(super) fn show_providers(
     linked: Linked,
     launch: Launch,
 ) -> Result<(), String> {
-    let Linked {
-        release,
-        packages,
-        factories,
-    } = linked;
     let Launch {
         entry,
         dev,
@@ -215,38 +278,32 @@ pub(super) fn show_providers(
         return Err("wrong Linux module launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let release: exact_module_schema::local::Release =
-        serde_json::from_slice(release).map_err(|e| e.to_string())?;
-    if release.surface.artifact_id != app.id {
-        return Err("Linux module application identity changed".into());
-    }
-    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
-    let grants = exact_module_door::SessionGrants {
-        capabilities: release.linux_capabilities(&schemas)?,
-        programs: release.programs.clone(),
-        ..Default::default()
+    #[cfg(feature = "queries")]
+    let worker = {
+        let file = match folder {
+            Some(folder) => folder.join(api::live::FILE),
+            None => std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(api::live::FILE),
+        };
+        match api::live::beside_modules(&app, &plan, &file)? {
+            true => Some((file, query_needs(&app)?)),
+            false => None,
+        }
     };
-    let mut calls = crate::providers::Services::start(
-        &plan,
-        packages,
-        grants,
-        data_dir(&app).ok().as_deref(),
-        exact_module_schema::Target::Linux,
-    )?;
-    let views = views::Registry::bind(&plan, &calls, factories)?;
-    if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
-        return Err("Linux clipboard writer and application disagree".into());
-    }
+    #[cfg_attr(
+        not(any(feature = "queries", all(feature = "notifications", feature = "tray"))),
+        allow(unused_mut)
+    )]
+    let Connected {
+        mut calls,
+        views,
+        editors,
+    } = connect(&app, &plan, linked)?;
+    calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
     if module_commands && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
-    }
-    #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
-    let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
-    #[cfg(feature = "clipboard-image")]
-    if let Some(reads) = editors.as_mut().and_then(|inbox| inbox.reads.as_mut()) {
-        let photos = app.images.photos.clone();
-        reads.pictures = clipboard_read::image::Pictures::new(photos, data_dir(&app).ok());
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
@@ -369,7 +426,11 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Default::default()
     };
-    match transport {
+    #[cfg(feature = "queries")]
+    let supervisor = worker
+        .map(|(file, needs)| calls.run_queries(file, needs))
+        .transpose()?;
+    let result = match transport {
         Transport::Offline => {
             let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
@@ -388,7 +449,14 @@ pub(super) fn show_providers(
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),
         #[cfg(not(feature = "sends"))]
         _ => unreachable!("refused above"),
+    };
+    #[cfg(feature = "queries")]
+    if let Some(supervisor) = supervisor {
+        supervisor
+            .join()
+            .map_err(|_| "Linux query supervisor failed")?;
     }
+    result
 }
 
 pub fn run<const MOTION: bool, H: Http + 'static>(

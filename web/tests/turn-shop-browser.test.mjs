@@ -13,7 +13,7 @@ describe('routed source turn costs',()=>{
  let temp,browser,server,html,releaseDir,release,served,countedRows,n,invalidRow=false,requests=0;
  beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-shop-turn-'));
-  const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn','turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
+  const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','turn::turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
   expect(await run.exited).toBe(0);
   html=readFileSync(resolve(temp,'dev/turn-shop/index.html'),'utf8');
   releaseDir=resolve(temp,'release/turn-shop');
@@ -116,7 +116,7 @@ describe('routed source turn costs',()=>{
   await expect(run(64,'other',{hide:true,seed:s=>once(s,'[resources[0].value,routeTop()?.[4]?.[0]]','[resources[0].value]')})).rejects.toThrow();
  });
  test('re-expanding a mapped argument per group fails the same card-call bound',async()=>{
-  const row=await run(64,'append',{seed:s=>once(s,'(l0,(a1*4)',`(${countedRows},(a1*4)`)});
+  const row=await run(64,'append',{seed:s=>once(s,'($step,l0,(a1*4)',`($step,${countedRows},(a1*4)`)});
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='pure')).toBe(true);
  });
  test('re-parsing retained decimal fields fails the same append bound',async()=>{
@@ -124,7 +124,7 @@ describe('routed source turn costs',()=>{
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='numbers')).toBe(true);
  });
  test('restoring whole-record subtree inputs refuses the scope and visit bound',async()=>{
-  const row=await run(256,'other',{seed:s=>once(s,"[d0(''),items,indices]","[d0(''),nav,items,indices]")});
+  const row=await run(256,'other',{seed:s=>once(s,"[d0(''),items]","[d0(''),nav,items]")});
   expect(shopFailures([row],[256],['other']).some(f=>f.law==='scopes')).toBe(true);
  });
  test('dropping scalar leaf preparation leaves an old quantity and is refused',async()=>{

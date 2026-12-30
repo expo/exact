@@ -33,6 +33,13 @@ private fun failure(error: Throwable?) = when {
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
+    interface Bearer {
+        fun value(): String?
+        fun refresh(done: (signedOut: Boolean) -> Unit)
+    }
+
+    fun authorization(name: String, url: String): Bearer? = null
+
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
 
@@ -79,9 +86,12 @@ internal class LocalCalls(context: Activity) {
         Class.forName("exact.android.app.GeneratedLocalCalls").getDeclaredConstructor().newInstance() as ExactOperationEntry
     }
     private val entry by provider
+    fun authorization(name: String, url: String) = entry.authorization(name, url)
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
+    fun notifySignedOut(handle: Long, now: Long) = signedOut(handle, now)
+    private external fun signedOut(handle: Long, now: Long): Boolean
     private external fun take(handle: Long): ByteArray?
     private external fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean
 
@@ -142,7 +152,7 @@ internal class LocalCalls(context: Activity) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
         if (!presentation.acquire(id, activation, observed)) {
-            throw SecurityException("Cannot present without a foreground activation")
+            throw SecurityException("Presentation needs a foreground user action")
         }
         lease.onStop { releasePresentation(id, activity) }
         lease.permissions = { requested ->

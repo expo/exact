@@ -13,6 +13,7 @@ use std::path::Path;
 pub(super) enum Target<'a> {
     Standalone(&'a Path, bool),
     Resident,
+    Preview(&'a str),
     Core,
 }
 
@@ -25,6 +26,7 @@ pub(super) struct Origin {
     pub(super) account: Option<String>,
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
+    pub(super) account_actor: Vec<String>,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
@@ -85,16 +87,19 @@ pub(super) fn compile_for_build(
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
     // A one-shot build needs the same call and handler locations as the editor.
-    let compiled = session
-        .unwrap_or(&mut contract::CompileSession::new())
-        .compile_path_ported_for_target(source, "ios")
-        .map_err(&compiler_error)?;
+    let mut fresh = contract::CompileSession::new();
+    let compiler = session.unwrap_or(&mut fresh);
+    let compiled = match target {
+        Target::Preview(name) => compiler.compile_dev_preview(source, "ios", name),
+        _ => compiler.compile_path_ported_for_target(source, "ios"),
+    }
+    .map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     if let Some((manifest, _)) = map.admitted_manifest() {
-        let standalone = !matches!(target, Target::Resident);
+        let standalone = !matches!(target, Target::Resident | Target::Preview(_));
         manifest
             .admit_data_actor(standalone, true)
             .and_then(|_| manifest.admit_frame_health_host(standalone))
@@ -177,6 +182,8 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
+    reject_if!(super::app_code::file(&compiled.directory).is_some() =>
+        at_collection(super::app_code::no_collections(super::app_code::file_name_in(&compiled.directory))));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;
     let (plan, mut origin) =
@@ -193,6 +200,13 @@ pub(super) fn select_collection(
         origin.account_modal_panels = crate::selection::modal_panels(&plan.0);
         origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
         origin.account_images = crate::selection::native(&plan.0, "Image");
+        if let Some((manifest, _)) = plan.1.admitted_manifest() {
+            origin.account_actor = manifest.data_actor();
+            if !origin.account_actor.is_empty() && (origin.account_windows || origin.account_files)
+            {
+                return Err(refusal(source, origin.range, "An iOS account dataActor requires a single window without local/storage. Remove dataActor or use a single window and the account collection.".into()));
+            }
+        }
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
             && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
@@ -248,6 +262,9 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     }
     if plan.router.is_some() {
         return Some("`routes`");
+    }
+    if archive.frame_counts {
+        return Some("`exactFrames()`");
     }
     if archive.page {
         return Some("`exactPage()`");
@@ -305,7 +322,7 @@ impl Origin {
             (SERVED, _) => {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
             }
-            (ORIGIN, Target::Resident) => {
+            (ORIGIN, Target::Resident | Target::Preview(_)) => {
                 let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
                 format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }
@@ -326,6 +343,7 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_actor: Vec::new(),
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,
@@ -366,19 +384,25 @@ pub(super) struct HostCalls {
     pub(super) measures: bool,
     /// Why each node was drawn, for the log of a development build.
     pub(super) explains: bool,
+    records: bool,
 }
 
 impl HostCalls {
-    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool) -> Self {
+    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool, records: bool) -> Self {
         Self {
             native: inputs || native_hints,
             measures: native_hints,
             explains,
+            records,
         }
     }
 
     /// Bind each entry of `prefix` to the name that the host calls.
     pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
+        if self.records {
+            header.push_str(&format!("const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);\n"));
+            registry.push_str(&format!("let exact_session_export_nav = {prefix}export_nav\nlet exact_session_restore_nav = {prefix}restore_nav\n"));
+        }
         if self.native {
             header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
             registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));

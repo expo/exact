@@ -1,0 +1,9 @@
+check = "RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http' cargo test -p exact-apple-session --lib library"
+
+gate = false
+
+package = "exact-apple-session"
+
+paths = ["apple/src/mac_calls.rs", "apple/src/mac_calls", "app-library", "services/authority", "services/http"]
+
+reason = "A session asks the app's compiled code for its sources, and carries its requests under the grants of the app (LLP 1279). The flags link both, which the ordinary library tests leave out."

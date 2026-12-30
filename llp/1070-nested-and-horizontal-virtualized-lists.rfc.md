@@ -2,9 +2,9 @@
 
 **Type:** RFC
 **Status:** Implemented in part, 2026-12-28
-**Systems:** Windowed lists, layout, the web window, the test runner
+**Systems:** Windowed lists, layout, the web window, UIKit, AppKit, GTK, the test runner
 **Related:** LLP 1172.002, LLP 1172.002.001, LLP 1070.000
-**Scope:** A virtualized list that runs from left to right builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
+**Scope:** A virtualized list that scrolls horizontally builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
 
 ## Properties
 
@@ -12,6 +12,8 @@
 |---|---|---|---|
 | `1070/strip-window` | A strip of 2,000 items mounts fewer than 20 of them at its start, middle and end, each where a strip that builds them all puts it (H2). | `cargo test -p exact-core-plan --lib a_strip_mounts_only_the_items_near_the_port` | holds |
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
+| `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
+| `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
 
 ## H2. A horizontal list is a flex row
 
@@ -27,17 +29,27 @@ is a number of points, literal or computed: the tallest mounted item cannot give
 it, because the mounted items change with every scroll. `estimated-item-width`
 stands for the width of an item that has not been measured.
 
-A window does not take a wrapping or reversed row, right-to-left flow or
-`reorderdrop`. An item's own width can be `100%` of the port, and no other share
-of it, because an item stands in a wrapper that fits it.
+A window takes one unwrapped row in key order. A strip with `reorderdrop`
+on iOS and macOS can start at either edge (LLP 1215.004 D4). The window
+measures from the first key. For a strip starting at the right, subtract
+the native clip offset from its maximum and reverse the sign of corrections.
+An item can take `100%` of the port width. Other percentages have no fixed
+basis because the wrapper fits the item.
 
 ## H3. One window for both axes
 
 The size index is a list of extents along the scroll, whichever axis that is.
-Only two places know the axis. `Session::list_port` gives the window a port with
+`Session::list_port` gives the horizontal window a port with
 its sides exchanged, and `Options::size_edge` names the side of a row's frame
 that the index records. The window, the anchor, both reached edges, pinned rows,
-reveals and the placement at the end have no second path.
+reveals and the placement at the end share one path. To report visible keys,
+compare row boxes with the physical clip and return the interval in which
+those keys stay visible as distances from the first key. Use the same
+distance to find the first visible key and its offset in a `ScrollEvent`.
+Only `scrollLeft` and the handler’s x argument take the CSS sign.
+To restore a key and offset in a strip starting at the right, subtract the
+distance from the document's right edge to the clip's right edge and the
+saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. On the web, a reveal first builds the item and
@@ -53,7 +65,15 @@ one with `display="none"` takes none. The index records which items have no box,
 since a width of zero does not tell. A change of the gap keeps the measured
 widths and the item under the finger.
 
-A product build has no horizontal windows, so its index has no field for the gap.
+Standalone iOS and macOS release apps link the gap field only when they use a strip.
+A strip evaluates its width estimate before it builds the index and chooses
+the first window. Unless the app sets `initial-item-count`, that window covers
+512 estimated points, rounded up to a whole card and limited to 16 cards.
+A computed width estimate subscribes to the cells it reads. When it changes,
+one pass updates unmeasured and invalidated widths.
+Measured cards keep their widths and hidden cards stay hidden. The window
+restores the reading key and measures the mounted cards. A refused turn
+restores the previous estimate and widths.
 
 ## H5. The web
 
@@ -65,16 +85,75 @@ An item stands in an absolutely positioned slot, which is a flex row of its own.
 Some lists keep all their items in the page, where `content-visibility` skips
 those out of view:
 
-- a list with `scroll-snap-type`, because a browser stops only at an element that exists
-- an item whose width, margin or padding is a percentage
+- a list with `scroll-snap-type` whose items do not meet the conditions of H7
+- an item whose width, margin or padding is a percentage, except a width of `100%` that meets the conditions of H7
 - an item that grows, has a `flex-basis` or aligns to a shared baseline
 - an item with an `order` or an automatic margin, which moves its siblings. The
   test runner builds every item of a strip with an `order` too.
 
 ## H6. The hosts
 
-The web and the test runner window a horizontal list. iOS, macOS, Android and
-Linux refuse it in `exact check` as `list.window-axis`, whose repair says what
-works there. Windows refuses the property `estimated-item-width`. The scroll
-views and accessibility trees of these hosts still place a windowed row by its
-vertical offset.
+The web, the test runner, Linux apps and standalone UIKit, AppKit and Android apps
+window a horizontal list. A Mac app needs the list placement consumer
+to restore the reading key after a change. A host without it reports
+`list.window-axis`. The AppKit test `horizontal_list_placement` checks
+both engine owners in a hidden window. Fewer than 20 of 2,000 fields
+are mounted at the start, middle and end. After a keyed jump, a width
+change and a gap change, inserting a card before the focused field
+preserves its position and its editor.
+
+The native hosts use the axis of the published scroll extent
+for placement, and UIKit includes the leading and trailing insets. Only list
+placement restores that axis after an edit. On iOS a status bar tap leaves a
+strip alone. An `x` snap port with aligned cards describes even unmounted
+targets as runs of equal strides. The stride includes the gap, which the snap
+area excludes. Runs advance from left to right. For a strip starting on the
+right, emit the last key first and exchange start and end alignment.
+
+An Android build compiles the horizontal axis into its scroll code
+(`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
+builds get `ListStripStub.kt`, whose constant removes it.
+
+On Linux, GTK shows every plan with a horizontal window, and the presenter that
+draws straight to a Wayland surface leaves such a plan to GTK. One GTK scroller
+serves both axes. `Port::across` names the axis along which it holds the mounted
+items in view until the next ones arrive, applies the anchor's shift and reports
+the offset. A keyed reveal reads the same axis from `RowAim::across`. Snap
+targets come from the mounted items only. The strip settles once its scroll has
+been still for 120 ms, usually after the items there arrive. A strip with
+`reorderdrop` reports `list.window-axis`.
+
+Windows refuses the property `estimated-item-width`.
+
+## H7. Snapping strips and pagers on the web
+
+A browser [stops a snapping scroll](https://drafts.csswg.org/css-scroll-snap-1/#snap-concepts)
+only at an element that exists, and chooses where a fling ends when the finger
+lifts. So the strip holds an empty element, a mark, with the item's
+`scroll-snap-align`, `scroll-snap-stop` and scroll margins at the place of each
+item near the reader. Marks reach at least 6,000 pixels each way, past the end of
+an ordinary fling. The first and last items always have one, and a script that
+scrolls the strip, with `scrollTo` or `scrollBy`, first puts marks at its destination.
+
+A mark belongs to the key of its item. The browser stays on the mark when the item
+is built or removed, and follows it when a resize or an insertion moves it.
+`scrollsnapchange` names the item, not the mark.
+
+When a resize gives the items another width, the item at rest keeps its place at
+the start, center or end of the strip. The browser has moved the offset by the time
+the page learns the new width, so the window uses the offset of its last band. A
+script that scrolls the strip first lets the window take in new items and widths.
+
+The place of an item has to be known before it is built. The window takes a
+snapping strip only if every item has the same width:
+
+- a number of points
+- a computed number that `estimated-item-width` repeats
+- `100%`, which the page reads from the list, also without `scroll-snap-type`
+
+The item has no horizontal margin, minimum or maximum width. With horizontal
+padding, a border or a `border-style` it has `box-sizing="border-box"`, because a
+content box is wider than its `width`. Its snap styles do not depend on state, its
+scroll margins are in pixels, and no element inside it has a `scroll-snap-align`.
+A strip whose items have no `scroll-snap-align` or the value `none`, or whose
+`scroll-snap-type` is `none`, is a plain strip without marks.

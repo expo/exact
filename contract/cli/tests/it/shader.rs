@@ -1,12 +1,11 @@
 //! `@exact/shader`'s canvas before its WGSL is read (LLP 1181).
-use std::path::PathBuf;
+use crate::folder::Folder;
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("contract-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn new() -> Self {
+        let dir = Folder::new();
         std::fs::write(
             dir.join("app.json"),
             r#"{"app":{"id":"example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
@@ -25,29 +24,23 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn canvas(args: &str) -> String {
     format!("      canvas id=\"fog\" surface=wgsl(src=\"assets/fog.wgsl\"{args}) height=80")
 }
 
 #[test]
-fn a_shader_canvas_is_named_by_its_id_and_drawn_on_the_web_and_android_only() {
-    let app = App::new("shader-name");
+fn a_shader_canvas_is_named_by_its_id_and_needs_a_supported_host() {
+    let app = App::new();
     let plan = app
         .compile(&canvas(", renderScale=0.5, maxFps=30, playbackRate=rate"))
         .unwrap();
     assert_eq!(plan.str(plan.surfaces[0].name), "@exact/shader:fog");
     let file = app.0.join("app.plan");
-    for target in ["web", "android"] {
+    for target in ["web", "android", "ios", "macos"] {
         contract::check_plan_target(&plan, target, None, &file).unwrap();
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    for target in ["ios", "macos", "linux", "windows", "tvos"] {
+    for target in ["linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert!(saved[0].message.contains("`shader`"), "{saved:?}");
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
@@ -62,7 +55,7 @@ fn a_shader_canvas_is_named_by_its_id_and_drawn_on_the_web_and_android_only() {
 
 #[test]
 fn each_shader_canvas_has_a_name_of_its_own() {
-    let app = App::new("shader-names");
+    let app = App::new();
     let plain = canvas("").replace(" id=\"fog\"", "");
     let plan = app
         .compile(&[canvas(""), plain.clone(), plain].join("\n"))
@@ -75,7 +68,7 @@ fn each_shader_canvas_has_a_name_of_its_own() {
 #[test]
 fn a_shaders_own_arguments_are_checked_where_they_are_written() {
     const NO_COLOUR: &str = "surface \"@exact/shader:fog\" takes no color(…)";
-    let app = App::new("shader-arguments");
+    let app = App::new();
     for (args, expected) in [
         (
             ", renderScale=0",

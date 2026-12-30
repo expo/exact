@@ -32,10 +32,16 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/observation.rs",
             "apple/src/revision.rs",
             "apple/src/scroll_clip.rs",
+            "apple/src/hover_look.rs",
+            "apple/src/focus_look.rs",
             "apple/src/scroll_zoom.rs",
+            "apple/src/image_fade.rs",
             "apple/src/snapshot.rs",
         ],
-        "exact-core-plan" => &["modules/packages/clipboard/src/identity.rs"],
+        "exact-core-plan" => &[
+            "modules/packages/clipboard/src/identity.rs",
+            "modules/registry/declarations/notifications.json",
+        ],
         "exact-image-api" => &["engine/api/src/images.rs"],
         "exact-schema" => &[SCHEMA, "kernel/tables/scale-measured.md"],
         "contract-lower" => &[SCHEMA],
@@ -366,7 +372,7 @@ impl Snapshot {
         (self.files.iter()).filter_map(|(path, state)| state.as_ref().map(|_| path.as_path()))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn watched(&self) -> usize {
         self.files.len()
     }
@@ -1217,21 +1223,34 @@ pub fn build_environment(name: &OsStr) -> bool {
     // Only the catalogue includes the SDK and dynamic loader in this key.
     super::build_environment(name)
         || name.to_str().is_some_and(|name| {
-            ["SDKROOT", "DEVELOPER_DIR", "DYLD_"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
+            // Cargo can inherit these from its caller for dependencies and libraries.
+            matches!(name, "CARGO_BIN_NAME" | "CARGO_PRIMARY_PACKAGE")
+                || ["SDKROOT", "DEVELOPER_DIR", "DYLD_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
         })
 }
 
-fn library_paths(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
-    dir.read_dir()
-        .and_then(|entries| entries.map(|e| Ok(e?.path())).collect())
-        .map_err(|e| {
+fn library_paths(root: &Path) -> io::Result<BTreeSet<PathBuf>> {
+    let mut files = BTreeSet::new();
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        let entries = directory.read_dir().map_err(|e| {
             io::Error::new(
                 e.kind(),
-                format!("list Rust library directory {}: {e}", dir.display()),
+                format!("list Rust library directory {}: {e}", directory.display()),
             )
-        })
+        })?;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.path());
+            } else {
+                files.insert(entry.path());
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn hash_state(
@@ -1253,18 +1272,7 @@ fn hash_state(
 
 /// Every file below `root`, by its path there, size and time.
 fn source_tree(root: &Path, snapshot: &mut Snapshot) -> io::Result<Hash> {
-    let mut files = BTreeSet::new();
-    let mut directories = vec![root.to_owned()];
-    while let Some(directory) = directories.pop() {
-        for entry in directory.read_dir()? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                directories.push(entry.path());
-            } else {
-                files.insert(entry.path());
-            }
-        }
-    }
+    let files = library_paths(root)?;
     let mut hash = Sha256::new();
     for file in &files {
         let name = file.strip_prefix(root).map_err(io::Error::other)?;
@@ -1277,7 +1285,12 @@ pub(super) fn target_libraries(directory: &Path, snapshot: &mut Snapshot) -> io:
     let files = library_paths(directory)?;
     let mut hash = Sha256::new();
     for file in &files {
-        hash_state(&mut hash, file.file_name().unwrap(), file, snapshot)?;
+        snapshot.watch(file)?;
+        let name = file.strip_prefix(directory).map_err(io::Error::other)?;
+        frame(&mut hash, name.as_os_str().as_encoded_bytes());
+        let mut bytes = Sha256::new();
+        io::copy(&mut fs::File::open(file)?, &mut bytes)?;
+        hash.update(bytes.finalize());
     }
     snapshot
         .library_directories

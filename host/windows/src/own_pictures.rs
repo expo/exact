@@ -1,10 +1,10 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
 use crate::detail::Detail;
-use crate::picture::{still, Codec, Shown};
+use crate::picture::{shown, File, Shown};
+use crate::Artwork;
 use display::Picture;
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -16,6 +16,10 @@ const KEPT: Duration = Duration::from_secs(10);
 
 /// Whether `source` names a file of the app itself.
 pub(crate) fn owns(source: &str) -> bool {
+    #[cfg(feature = "clipboard-read-image")]
+    if exact_linux_api::pasted::names(source) {
+        return true;
+    }
     source.starts_with(ROOT)
 }
 
@@ -47,11 +51,10 @@ impl Own {
     }
 }
 
-/// Asks for the pictures below `folder`. The first one starts the thread that reads them.
+/// The first request for a file starts the thread that reads it.
 pub(crate) struct Files {
     own: Own,
-    folder: PathBuf,
-    codec: Codec,
+    art: Arc<Artwork>,
     detail: Detail,
     wake: Option<Wake>,
     /// Each file's source, and whether it failed before.
@@ -60,8 +63,7 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn new(
-        folder: PathBuf,
-        codec: Codec,
+        art: Arc<Artwork>,
         detail: Detail,
         wake: Weak<impl Fn() + Send + Sync + 'static>,
     ) -> (Self, Own) {
@@ -73,8 +75,7 @@ impl Files {
         });
         let files = Self {
             own: own.clone(),
-            folder,
-            codec,
+            art,
             detail,
             wake: Some(wake),
             work: None,
@@ -93,7 +94,7 @@ impl Files {
                 let Some(State::Ready(_, shown)) = held.insert(source.into(), taken) else {
                     unreachable!()
                 };
-                self.detail.holds(source, shown.held);
+                self.detail.gives(source, &shown);
                 return Some(shown.picture);
             }
             _ => (),
@@ -107,8 +108,8 @@ impl Files {
         drop(held);
         if let Some(wake) = self.wake.take() {
             let (work, asked) = mpsc::channel::<(String, bool)>();
-            let (own, folder) = (self.own.0.clone(), self.folder.clone());
-            let (codec, detail) = (self.codec.clone(), self.detail.clone());
+            let own = self.own.0.clone();
+            let (art, detail) = (self.art.clone(), self.detail.clone());
             std::thread::spawn(move || loop {
                 let next = if expire(&own) {
                     asked.recv_timeout(KEPT)
@@ -117,7 +118,7 @@ impl Files {
                 };
                 match next {
                     Ok((source, again)) => {
-                        let state = match read(&folder, &source, &codec, &detail) {
+                        let state = match read(&art, &source, &detail) {
                             Ok(shown) => State::Ready(Instant::now(), shown),
                             Err(error) => {
                                 if !again {
@@ -157,20 +158,37 @@ fn expire(own: &Held) -> bool {
     held.values().any(|state| matches!(state, State::Ready(..)))
 }
 
-fn read(folder: &Path, source: &str, codec: &Codec, detail: &Detail) -> Result<Shown, String> {
-    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
+fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
     let within = |length: u64| match length {
         0..=MOST_BYTES => Ok(()),
         _ => Err(format!(
             "it has {length} bytes. The limit is {MOST_BYTES} (32 MiB)."
         )),
     };
+    let show = |bytes: Vec<u8>| {
+        within(bytes.len() as u64)?;
+        shown(
+            Arc::new(bytes),
+            File::Saved,
+            &art.codec,
+            detail.cover(source),
+        )
+    };
+    #[cfg(feature = "clipboard-read-image")]
+    if exact_linux_api::pasted::names(source) {
+        let bytes = art
+            .pasted
+            .read(source, MOST_BYTES + 1)
+            .ok_or("Unknown pasted picture")?;
+        return show(bytes);
+    }
+    let folder = art.folder.as_ref().ok_or("Missing app folder")?;
+    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
     let length = file.metadata().map_err(|e| e.to_string())?.len();
     within(length)?;
     let mut bytes = Vec::with_capacity(length as usize);
     let read = file.take(MOST_BYTES + 1).read_to_end(&mut bytes);
     read.map_err(|e| e.to_string())?;
-    // The module can still be writing.
-    within(bytes.len() as u64)?;
-    still(&bytes, true, codec, detail.cover(source))
+    // The module can still be writing, so check the length again.
+    show(bytes)
 }

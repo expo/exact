@@ -331,7 +331,10 @@ pub(crate) fn control_sizing<const SELECT: u32>(p: &Plan, n: &NodesRow, b: &Bind
     }
     SELECT & crate::PROPERTY_WORDS != 0
         && (button(p, n)
-            || form_control(p, n) == Some(LayoutKind::Select)
+            || matches!(
+                form_control(p, n),
+                Some(LayoutKind::Select | LayoutKind::Switch | LayoutKind::Checkbox)
+            )
             || n.node_type == NodeType::TextInput as u8 && !color_input(p, n))
         && button_sizes(p, b, |_| {})
         && node_bindings(p, n).all(|style| measurable_style(p, &style))

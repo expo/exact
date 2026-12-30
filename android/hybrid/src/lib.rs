@@ -18,8 +18,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 pub mod app_http;
+#[cfg(exact_app_library)]
+pub mod app_library;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
 #[cfg(all(exact_native, exact_markdown_labels))]
@@ -54,6 +56,8 @@ mod exit_player;
 mod field_decorations;
 pub mod fields;
 pub mod flight;
+#[cfg(any(test, exact_focus_groups))]
+mod focus;
 #[cfg(all(exact_native, exact_android_frames))]
 mod frames;
 pub mod gestures;
@@ -67,6 +71,10 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(all(exact_app_library, exact_app_http))]
+pub mod library_http;
+#[cfg(all(exact_app_secrets, exact_rust_sources))]
+pub use kept_secrets::query_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -132,6 +140,8 @@ pub use delta::{wire_role, POSN_MAGIC};
 pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+#[cfg(exact_query_files)]
+pub use sources::query_files;
 #[cfg(exact_rust_sources)]
 pub use sources::{
     query_worker, SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession,
@@ -254,6 +264,9 @@ pub const FLAG_AX_COLLAPSED: u32 = 1 << 31;
 /// `"EXMT"` as a little-endian word: this scene shows its changes without a transition.
 #[cfg(exact_motion_transaction)]
 pub(crate) const STILL_TAIL_MAGIC: u32 = 0x4558_4D54;
+/// `"EXMA"` as a little-endian word, before the motions that actions await in this scene.
+#[cfg(exact_motion_results)]
+pub(crate) const AWAITED_MAGIC: u32 = 0x4558_4D41;
 /// Little-endian magic tag `"AXVL"` identifying the optional accessibility range-value tail
 /// emitted right after `ENTR` whenever one or more delta nodes carry [`FLAG_AX_VALUED`] (`P9`).
 pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;
@@ -563,8 +576,10 @@ impl Session {
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
-            #[cfg(exact_android_diagnostics)]
+            #[cfg(any(test, exact_android_diagnostics))]
             next_report: 0,
+            #[cfg(any(test, exact_android_diagnostics))]
+            next_line: 0,
             error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
@@ -580,8 +595,10 @@ impl Session {
             activity_sends: Vec::new(),
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
             app_http: Default::default(),
+            #[cfg(exact_app_library)]
+            app_libraries: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
@@ -607,6 +624,8 @@ impl Session {
             host_commands: Vec::new(),
             #[cfg(exact_motion_transaction)]
             still: false,
+            #[cfg(exact_motion_results)]
+            awaited: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -726,7 +745,7 @@ impl Session {
         #[cfg(all(exact_native, exact_android_toggles))]
         let changed = crate::fields::checked(&self.snapshot, node).is_some()
             && self.toggle_control(Target::new(revision, node, generation), now_ms);
-        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        #[cfg(all(exact_native, not(exact_android_toggles)))]
         let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]
@@ -761,11 +780,8 @@ impl Session {
         let v = self.drain_engine();
         #[cfg(exact_local_calls)]
         if _activates {
-            self.pump_after_activation(v, now_ms);
-        } else {
-            self.pump_loader(now_ms);
+            self.activate_input(v);
         }
-        #[cfg(not(exact_local_calls))]
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle)
     }
@@ -872,8 +888,7 @@ impl Session {
         let edited = edit(self.engine_mut()) == Ok(true);
         #[cfg(exact_local_calls)]
         if edited {
-            self.pump_after_activation(Verdict::Accepted, now_ms);
-            return true;
+            self.local_calls.activate(None);
         }
         self.pump_loader(now_ms);
         edited
@@ -901,8 +916,7 @@ impl Session {
             }
             let v = self.drain_engine();
             #[cfg(exact_local_calls)]
-            self.pump_after_activation(v, now_ms);
-            #[cfg(not(exact_local_calls))]
+            self.activate_input(v);
             self.pump_loader(now_ms);
             v == Verdict::Accepted
         }
@@ -968,8 +982,9 @@ impl Session {
             );
             return self.post_one(Event::Observed { record, value }, now_ms);
         }
-        // How a reveal ended: its ticket, a space and the outcome. The ticket names the reveal,
-        // whatever revision the canvas shows by now.
+        // How a reveal or an awaited motion ended: its ticket, a space and the outcome. The ticket
+        // names a reveal, whatever revision the canvas shows by now. A motion ended in `revision`,
+        // and a later one can have turned it around.
         #[cfg(all(exact_native, any(not(exact_core_product), exact_reveal_results)))]
         if wire_kind == NativeEvent::RevealEnd as u32 {
             let Some((ticket, outcome)) = value.split_once(' ') else {
@@ -979,8 +994,10 @@ impl Session {
                 return false;
             };
             let shown = self.snapshot.header.revision;
+            let motion = cfg!(exact_motion_results) && matches!(outcome, "finished" | "cancelled");
+            let seen = if motion { revision } else { shown };
             let event = Event::Native {
-                target: Target::new(shown, node, generation),
+                target: Target::new(seen, node, generation),
                 kind: NativeEvent::RevealEnd,
                 request,
                 value: outcome.into(),
@@ -1277,6 +1294,24 @@ fn log_warning(warning: Option<String>) {
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
+fn last_layout_error(engine: &ActiveEngine, index: u64) -> Option<String> {
+    let last = index + 1 == engine.next_turn_index();
+    last.then(|| engine.layout_error()).flatten()
+}
+
+/// Why the engine refused the action of a turn. One that it runs again later is not refused, and
+/// an event that nothing listens to has no action, such as the press of a switch after its `change`.
+#[cfg(any(test, exact_android_diagnostics))]
+fn turn_refusal(engine: &ActiveEngine, index: u64) -> Option<String> {
+    use exact_core_plan::{ActionError, EventError::MissingHandler};
+    let refused = engine.action_refusal(index).filter(|r| !r.retry)?;
+    if matches!(refused.error, ActionError::Event(MissingHandler(_))) {
+        return None;
+    }
+    last_layout_error(engine, index).or_else(|| Some(refused.message(engine.plan())))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
 fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let key = engine.refusal(index)?;
     let plan = engine.plan();
@@ -1284,7 +1319,7 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
-    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+    if let Some(error) = last_layout_error(engine, index) {
         return Some(error);
     }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
@@ -1292,6 +1327,32 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
+    let repair = style_repair(reason)?;
+    let action = action.replace(['\0', '\r', '\n'], " ");
+    Some(format!("{action} refused. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+impl Session {
+    /// The warnings for the styles left unset since the last call.
+    fn unset_warnings(&mut self) -> impl Iterator<Item = String> {
+        let lines = core(&mut self.engine).journal_since(&mut self.next_line);
+        lines.into_iter().filter_map(|line| unset_warning(&line))
+    }
+}
+
+/// The warning for a journal line about a style whose value the engine left out. It omits the value.
+#[cfg(any(test, exact_android_diagnostics))]
+fn unset_warning(line: &str) -> Option<String> {
+    let (_, invalid) = line.strip_suffix("; unset")?.split_once(": invalid ")?;
+    let (name, _) = invalid.split_once(" value")?;
+    let repair = style_repair(&format!("Invalid `{name}` binding "));
+    let repair = repair.unwrap_or("Check the computed value and its units.");
+    Some(format!("`{name}` left unset. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+fn style_repair(reason: &str) -> Option<&'static str> {
     let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
         key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
@@ -1309,8 +1370,7 @@ fn style_warning(action: &str, reason: &str) -> Option<String> {
     } else {
         return None;
     };
-    let action = action.replace(['\0', '\r', '\n'], " ");
-    Some(format!("{action} refused. {repair}"))
+    Some(repair)
 }
 
 /// Bit 6 is field-only on inputs. Images use it to request the file dimensions.

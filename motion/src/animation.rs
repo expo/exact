@@ -30,7 +30,7 @@ pub const MAX_KEYFRAMES: usize = 32;
 
 /// Most values one keyframe declares: one per property, and one per axis
 /// of a `font-variation-settings`.
-pub const MAX_VALUES: usize = Property::COUNT + parse::MAX_AXES - 1;
+pub const MAX_VALUES: usize = Property::COUNT + parse::MAX_AXES;
 
 /// `animation-direction`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -604,7 +604,7 @@ impl Animation {
     /// [`Animation::directed_progress`], and CSS Easing 1 §3.2's before flag:
     /// set in the before phase going forwards and in the after phase going
     /// backwards (Web Animations 1, "calculating the transformed progress").
-    fn directed(&self, t: f64) -> Option<(f64, bool)> {
+    pub fn directed(&self, t: f64) -> Option<(f64, bool)> {
         // An unresolved local time (NaN) is the idle phase: no effect (Web
         // Animations 1, animation effect phases).
         if t.is_nan() {
@@ -681,7 +681,7 @@ impl Animation {
             underlying,
             dark,
             &self.easing,
-            |track, declared| declared.then(|| sample_track(track, p, before)),
+            |track, declared| declared.then(|| property.shown(sample_track(track, p, before))),
         )
     }
 
@@ -730,7 +730,7 @@ impl Animation {
     ) -> Value {
         self.keyframes
             .with_track(property, underlying, dark, &self.easing, |track, _| {
-                sample_track(track, p, before)
+                property.shown(sample_track(track, p, before))
             })
     }
 }

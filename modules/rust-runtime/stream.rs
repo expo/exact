@@ -54,11 +54,22 @@ impl Line {
     /// Add a value by the policy of the stream. True if none waited before, and none once the page
     /// has closed the stream.
     pub fn send(&self, value: Json) -> Option<bool> {
+        self.enqueue(value, true)
+    }
+
+    /// End a lossless stream on overflow when the producer cannot wait for the page.
+    pub fn enqueue(&self, value: Json, wait: bool) -> Option<bool> {
         let mut state = self.state();
-        while self.lossless && !state.closed && state.waiting.len() == self.capacity {
+        while self.lossless && !state.closed && !state.ended && state.waiting.len() == self.capacity
+        {
+            if !wait {
+                state.ended = true;
+                self.changed.notify_all();
+                return None;
+            }
             state = self.wait(state);
         }
-        if state.closed {
+        if state.closed || state.ended {
             return None;
         }
         let first = state.waiting.is_empty();
@@ -114,6 +125,13 @@ impl Line {
         value
     }
 
+    /// One value if any waits, for a reader that asks for each.
+    pub fn pop(&self) -> Option<Json> {
+        let value = self.state().waiting.pop_front()?;
+        self.changed.notify_all();
+        Some(value)
+    }
+
     /// The page reads no more. Call it without a lock that a hook can need, such as the session's:
     /// a hook can drop a sender.
     pub fn close(&self) {
@@ -151,19 +169,21 @@ pub trait Output: Send + Sync {
 
 /// Sends the values of one stream to the page. Keep it in the provider or move it to a thread.
 /// The stream ends when its last clone is dropped.
-pub struct Sender<T> {
-    output: Arc<dyn Output>,
+pub type Sender<T> = TypedSender<T, dyn Output>;
+
+pub struct TypedSender<T, O: Output + ?Sized> {
+    pub(super) output: Arc<O>,
     values: PhantomData<fn(T)>,
 }
 
-impl<T> Clone for Sender<T> {
+impl<T, O: Output + ?Sized> Clone for TypedSender<T, O> {
     fn clone(&self) -> Self {
         Self::new(self.output.clone())
     }
 }
 
-impl<T> Sender<T> {
-    pub(crate) fn new(output: Arc<dyn Output>) -> Self {
+impl<T, O: Output + ?Sized> TypedSender<T, O> {
+    pub(crate) fn new(output: Arc<O>) -> Self {
         let values = PhantomData;
         Self { output, values }
     }

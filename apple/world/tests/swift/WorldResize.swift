@@ -30,7 +30,8 @@ final class World: View {
   struct Traits { let displayScale: CGFloat = 1 }
   let window: Window? = Window()
   let traitCollection = Traits()
-  let handle: Int? = 1
+  var handle: Int?
+  let failure: String? = nil
   let layer = Layer()
   var metalLayer: Layer { layer }
   var bounds = CGRect.zero
@@ -40,10 +41,33 @@ final class World: View {
   func exact_world_resize(_ handle: Int, _ w: UInt32, _ h: UInt32, _ scale: Float) {
     sizes.append([w, h])
   }
+  enum Mode { case scaleToFill, scaleAspectFit }
+  var isShader = false
+  var ratio: CGFloat = 1
+  var contentMode: Mode = .scaleAspectFit
+  func mountIfNeeded() {
+    // Prepare drawable
+    handle = 1
+  }
   // WorldView layout
 }
 
+for ratio in [1.0, 0.5] {
+  let canvas = World()
+  canvas.isShader = true
+  canvas.ratio = ratio
+  canvas.layer.animating = false
+  canvas.bounds.size = CGSize(width: 200, height: 100)
+  canvas.mountIfNeeded()
+  guard canvas.contentMode == .scaleToFill, canvas.metalLayer.contentsScale == 3 * ratio
+  else { exit(4) }
+  canvas.layoutSubviews()
+  guard canvas.sizes.isEmpty else { exit(5) }
+}
+
 let world = World()
+world.mountIfNeeded()
+guard world.contentMode == .scaleAspectFit else { exit(6) }
 world.bounds.size = CGSize(width: 402, height: 874)
 world.layer.bounds.size = CGSize(width: 874, height: 402)
 world.layoutSubviews()

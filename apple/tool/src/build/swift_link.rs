@@ -11,7 +11,9 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
+pub(super) use product::{
+    app_code_build, entitle_simulator, link_extension, SimulatorEntitlements,
+};
 
 impl core_product::Selected {
     fn has_intent_parameters(&self) -> bool {
@@ -65,6 +67,7 @@ impl swift_hooks::SwiftHooks {
             sources.swift(self.alerts, "swift/PopoverSide");
             sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
             sources.swift(self.alerts && self.popover_rect, "controls/PopoverRect");
+            sources.swift(self.alerts && self.popover_range, "controls/PopoverRange");
         }
     }
 
@@ -148,7 +151,9 @@ impl swift_hooks::SwiftHooks {
         required: bool,
         sources: &mut Vec<PathBuf>,
     ) -> bool {
+        sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
+            || self.pointer_titles
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
@@ -159,7 +164,8 @@ impl swift_hooks::SwiftHooks {
             || self.transform
             || self.gestures
             || exact_core_plan::shared_elements(plan)
-            || selection::appearance(plan);
+            || selection::appearance(plan)
+            || selection::focus_look(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
@@ -234,6 +240,12 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     })
 }
 
+pub(super) fn vertical_sources(sources: &mut Vec<PathBuf>, enabled: bool) {
+    if enabled {
+        sources.group("vertical", &["VerticalText", "UIKitColumns"]);
+    }
+}
+
 /// `reload` is the host of a plan that can change. It has images and hover only if it links them.
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
@@ -254,6 +266,7 @@ pub(super) fn text_sources(
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
     let symbols = reload.is_some_and(|h| h.images) || exact_core_plan::symbol_runs(plan);
     if typography {
+        vertical_sources(sources, reloadable || selection::vertical_text(plan));
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
@@ -283,6 +296,10 @@ pub(super) fn text_sources(
         }
         sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
+        sources.swift(
+            reloadable || selection::grouped_labels(plan),
+            "fonts/GroupedLabel",
+        );
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
     let inline = reloadable
@@ -310,14 +327,14 @@ const ATOM_PRESS: [&str; 2] = [
     "apple/fonts/AtomPress.swift",
 ];
 
-fn link_label_layout(sources: &mut Vec<PathBuf>) {
+pub(super) fn link_label_layout(sources: &mut Vec<PathBuf>) {
     let layout = root().join("apple/swift/TextSelectionLayout.swift");
     if !sources.contains(&layout) {
         sources.push(layout);
     }
 }
 
-/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+/// A menu or hover over text needs layout only if the app reads the character.
 pub(super) fn context_sources(
     sources: &mut Vec<PathBuf>,
     hooks: &swift_hooks::SwiftHooks,
@@ -331,7 +348,7 @@ pub(super) fn context_sources(
     );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
-    if hooks.context_events && character {
+    if (hooks.context_events || hooks.hover_pointer) && character {
         sources.swift(true, "selection/CharacterRange");
         sources.swift(tier2, "selection/GlyphCharacter");
         link_label_layout(sources);
@@ -367,6 +384,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
+            || self.canvas_capture
             || self.file_drops
             || self.native_views
             || self.reader.is_some()
@@ -409,6 +427,7 @@ impl swift_hooks::SwiftHooks {
             || self.stepper
             || self.color_well
             || self.switch_control
+            || self.checkbox
             || self.file_picker
             || self.date_picker.any()
     }
@@ -420,6 +439,8 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.material
             || self.transform
+            // Keyboard and pointer paint both read the resting transform.
+            || selection::focus_look(plan)
             || exact_core_link::plan_uses_button_face(plan)
     }
 }
@@ -440,6 +461,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let edit = selection::list_edit(plan);
+    sources.swift(edit, "list-selection/ListEdit");
+    sources.swift(
+        edit || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
@@ -448,13 +479,25 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_start, "video/VideoStart");
+    sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(own.config.playback.video_reports, "video/VideoReportsUIKit");
+    sources.swift(own.config.playback.poster, "video/VideoPoster");
+    sources.swift(
+        own.config.playback.poster && controls,
+        "video/VideoPosterControls",
+    );
+    sources.swift(own.config.playback.poster, "video/VideoPosterUIKit");
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
+    sources.swift(
+        own.config.playback.picture && exact_core_plan::native_tables::automatic_picture(plan),
+        "video/VideoAutomatic",
+    );
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -464,12 +507,16 @@ pub(super) fn select_opt_in_hosts(
         tier2_text: own.is_tier2(),
         uniform: own.config.uniform,
         video,
+        reader_edges: own.config.reader_edges,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
+        popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
+        box_transforms: own.config.box_transforms,
+        list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -479,6 +526,10 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
+        widget_back: !canvas
+            && (resident || exact_core_plan::back_guards_required(plan))
+            && own.packages.may_supply_history()
+            && (resident || selection::uikit_navigation_chrome(plan)),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -491,6 +542,7 @@ pub(super) fn select_opt_in_hosts(
         color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
+        checkbox: !canvas && (reloadable || exact_core_plan::needs_checkbox(plan)),
         file_drops: !canvas && (reloadable || selection::file_drops(plan)),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         picked_files: own.packages.picked_files && own.packages.calls,
@@ -507,6 +559,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
+    sources.swift(hooks.widget_back, "native-views/WidgetBack");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
@@ -536,8 +589,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(fields, "search/FieldSuggestions");
     sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
+    sources.swift(hooks.checkbox, "checkbox/Checkbox");
+    sources.swift(hooks.checkbox || hooks.switch_control, "controls/Toggle");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
+    sources.swift(hooks.switch_control, "controls/SwitchWidth");
     sources.swift(
         hooks.file_picker || hooks.date_picker.button() || hooks.color_well,
         "swift/PickerButton",
@@ -551,6 +607,14 @@ pub(super) fn select_opt_in_hosts(
                     .any(|id| handles(plan, &plan.node(id), event)))
     };
     hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_folders = hooks.file_picker && (reloadable || exact_core_plan::folder_input(plan));
+    sources.swift(hooks.file_folders, "scene/FileFolders");
+    sources.swift(
+        hooks.file_picker && !hooks.file_folders,
+        "scene/FileFoldersStub",
+    );
+    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");
@@ -561,7 +625,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button
-            || own.config.uikit.date_metrics
+            || own.config.uikit.button_metrics
             || hooks.material
             || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -571,9 +635,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let animations = link::plan_uses_animations(plan);
-    let motion = animations || link::plan_uses_press_feedback(plan);
-    reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
+    let (animations, motion) = crate::admit::uikit_motion(plan, canvas)?;
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
@@ -598,6 +660,7 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.scroll_timelines, "motion/TimelineNames");
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
+        sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(
             (reloadable || link::plan_uses_exits(plan))
@@ -622,6 +685,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
+    hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -629,10 +693,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.date_metrics,
+        hooks.text_size_limit || own.config.uikit.button_metrics || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
@@ -644,6 +709,8 @@ pub(super) fn select_opt_in_hosts(
     let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
     let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
     sources.swift(sections, "tabs/SidebarSections");
+    hooks.sidebar_content = sections && (reloadable || link::plan_uses_sidebar_content(plan));
+    sources.swift(hooks.sidebar_content, "tabs/SidebarContent");
     sources.swift(sections || compact, "tabs/TabPages");
     sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
@@ -657,7 +724,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(menus, "tabs/TabMenus");
     let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
     sources.swift(presentation, "tabs/TabPresentation");
-    sources.sidebar_delegate(menus || presentation);
+    let visibility = presentation || hooks.sidebar_content;
+    sources.swift(visibility, "tabs/SidebarVisibility");
+    sources.sidebar_delegate(menus || visibility);
     let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
     let drops = hooks.native_tab_bar
         && (reloadable
@@ -680,10 +749,7 @@ pub(super) fn frame_health(
         .admit_frame_health_host(!shared_host)
         .map_err(Failure::check)?;
     Ok(if manifest.frame_health_core() {
-        concat!(
-            include_str!("../../../frame-health/UIUpdateCounts.swift"),
-            include_str!("../../../frame-health/FrameHealth.swift"),
-        )
+        include_str!("../../../frame-health/FrameHealth.swift")
     } else {
         ""
     })
@@ -707,7 +773,52 @@ pub(super) fn triple(simulator: bool, minimum_os: &str) -> String {
     format!("arm64-apple-ios{minimum_os}{suffix}")
 }
 
-/// The Swift conditions of the presenters that a host links.
+pub(super) fn bridge_flags(
+    hooks: &swift_hooks::SwiftHooks,
+    geometry: bool,
+    admission: bool,
+) -> [(bool, &'static [&'static str]); 5] {
+    [
+        (geometry, &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"]),
+        (hooks.images, SWIFT_IMAGES),
+        (hooks.vectors, SWIFT_VECTORS),
+        (hooks.native_hints, SWIFT_NATIVE_HINTS),
+        (admission, SWIFT_SCENE_ADMISSION),
+    ]
+}
+
+pub(super) fn captured_defines(captured: Option<CapturedInputs>) -> [(bool, &'static str); 3] {
+    [
+        (captured.is_some(), "CAPTURED_SESSION"),
+        (captured.is_some_and(|i| i.clock), "CAPTURED_CLOCK"),
+        (captured.is_some_and(|i| i.shown), "CAPTURED_SHOWN"),
+    ]
+}
+
+pub(super) fn presenter_bridge(
+    own: &core_product::Selected,
+    hooks: &swift_hooks::SwiftHooks,
+    sources: &mut Vec<PathBuf>,
+) -> String {
+    let mut bridge = String::new();
+    own.select_scene_fields(&mut bridge);
+    hooks.link_dialog_fields(&mut bridge, sources);
+    if hooks.box_transforms {
+        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        if hooks.list_transitions {
+            bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
+        }
+        sources.swift(true, "transform/BoxList");
+        sources.swift(true, "transform/ListHit");
+    }
+    hooks.link_background_layers(&mut bridge, sources);
+    bridge
+}
+
+pub(super) fn document_head(hooks: &swift_hooks::SwiftHooks, own: &core_product::Selected) -> bool {
+    hooks.document_head || own.config.screen_requests()
+}
+
 pub(super) fn host_defines(
     hooks: &swift_hooks::SwiftHooks,
     flags: &SwiftFlags,
@@ -720,6 +831,14 @@ pub(super) fn host_defines(
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
         (hooks.reader.is_some(), "DOCUMENT_READER"),
+        (
+            hooks
+                .reader
+                .as_ref()
+                .is_some_and(|r| !r.illustrations.is_empty()),
+            "READER_ILLUSTRATIONS",
+        ),
+        (hooks.reader_edges, "READER_EDGES"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),
         (flags.field_policy, "FIELD_POLICY"),
@@ -944,10 +1063,7 @@ pub(super) fn compile_and_link(
         development,
         reference,
     } = ctx.options;
-    let mut bridge = String::new();
-    ctx.own.select_scene_fields(&mut bridge);
-    hooks.link_dialog_fields(&mut bridge, &mut sources);
-    hooks.link_background_layers(&mut bridge, &mut sources);
+    let mut bridge = presenter_bridge(ctx.own, hooks, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -956,6 +1072,10 @@ pub(super) fn compile_and_link(
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
+        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",
@@ -1003,6 +1123,12 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.surface_editor {
+        bridge += surface::EDITOR_HEADER;
+    }
+    if hooks.canvas_capture {
+        bridge += surface::CAPTURE_HEADER;
+    }
     sdui::attach(&root(), hooks.sdui, &mut bridge, &mut sources);
     let packages = &ctx.own.packages;
     let names = ctx
@@ -1123,16 +1249,11 @@ pub(super) fn compile_and_link(
     // can import the same Clang SDK modules.
     let per_app = ordinary_resident.is_none();
     if per_app {
-        for (enabled, flag) in [
-            (
-                ctx.own.config.geometry_observers,
-                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
-            ),
-            (hooks.images, SWIFT_IMAGES),
-            (hooks.vectors, SWIFT_VECTORS),
-            (hooks.native_hints, SWIFT_NATIVE_HINTS),
-            (ctx.flags.scene_admission, SWIFT_SCENE_ADMISSION),
-        ] {
+        for (enabled, flag) in bridge_flags(
+            hooks,
+            ctx.own.config.geometry_observers,
+            ctx.flags.scene_admission,
+        ) {
             if enabled && incremental {
                 bridge.insert_str(0, &format!("#define {} 1\n", &flag[1][2..]));
             } else if enabled {
@@ -1163,6 +1284,9 @@ pub(super) fn compile_and_link(
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
+    if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
+        args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
+    }
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
@@ -1189,13 +1313,12 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.wakelock || ctx.own.config.uikit.orientationlock;
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
             (transport, "TRANSPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
-            (hooks.document_head || lifecycle, "DOCUMENT_HEAD"),
+            (document_head(hooks, ctx.own), "DOCUMENT_HEAD"),
             (counted, "ORIGIN_ROW_REUSE"),
             (ctx.app == "notes", "NOTES"),
             (reference, "REFERENCE"),
@@ -1205,14 +1328,13 @@ pub(super) fn compile_and_link(
     let captured = ctx
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
-    args.extend(swift_defines([
-        (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
-        (captured.is_some(), "CAPTURED_SESSION"),
-        (captured.is_some_and(|i| i.clock), "CAPTURED_CLOCK"),
-        (captured.is_some_and(|i| i.shown), "CAPTURED_SHOWN"),
-    ]));
+    args.extend(swift_defines([(
+        per_app && hooks.has_acceptance(),
+        "ACCEPTANCE",
+    )]));
+    args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
-    if simulator && !ctx.own.module_host {
+    if ctx.own.simulator_checks(ctx.options) {
         if hooks.nested_paging_fixture {
             sources.group("tool/tests/nested_paging", &["Witness", "PlacementWitness"]);
         }
@@ -1327,7 +1449,7 @@ mod progressive_blur_tests;
 #[path = "swift_link_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "release_flags_tests.rs"]
 mod release_flags_tests;
 

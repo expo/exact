@@ -203,6 +203,15 @@ fn loader_product(
     exact_apple_tool::run_swift(&args, out)?;
     fs::write(bundle.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.exact.images.acceptance</string><key>CFBundleExecutable</key><string>Images</string><key>CFBundleName</key><string>Images</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>MinimumOSVersion</key><string>16.0</string><key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>"#).unwrap();
     fs::write(bundle.join("sample.png"), network::png(40, 20)).unwrap();
+    if checks.contains(&"apple/video/VideoPoster.swift") {
+        fs::create_dir_all(bundle.join("assets")).unwrap();
+        fs::write(bundle.join("assets/cover.png"), network::png(40, 20)).unwrap();
+        fs::write(
+            bundle.join("assets/clip.mp4"),
+            include_bytes!("../../../host/macos/tests/mail/clip.mp4"),
+        )
+        .unwrap();
+    }
     let cover = network::png(512, 256);
     for scale in [2, 3] {
         fs::write(bundle.join(format!("cover@{scale}x.png")), &cover).unwrap();
@@ -257,3 +266,42 @@ mod accessibility;
 
 #[path = "images/report_identity.rs"]
 mod report_identity;
+
+#[test]
+#[ignore = "plays a held video in a private simulator with the UIKit image loader"]
+fn video_poster_waits_for_a_frame() -> Result<()> {
+    let name = format!("fu-ios-poster-rest-{}", std::process::id());
+    let out = root().join("target").join(&name);
+    fs::create_dir_all(&out).unwrap();
+    let file = out.join("Player.swift");
+    let view = include_str!("../../video/VideoView.swift")
+        .split_once("extension SessionView {")
+        .unwrap()
+        .0;
+    let policy = exact_apple_tool::admit::Playback::default().swift();
+    fs::write(&file, format!("{policy}{view}")).unwrap();
+    let product = loader_product(
+        &out,
+        false,
+        &[
+            file.to_str().unwrap(),
+            "apple/video/VideoResolution.swift",
+            "apple/video/PlaybackControls.swift",
+            "apple/video/VideoPoster.swift",
+            "apple/video/VideoPart.swift",
+            "apple/video/VideoPosterControls.swift",
+            "apple/tool/tests/images/Poster.swift",
+        ],
+    )?;
+    let server = network::Server::start();
+    let mut device = Simulator::named(&name)?;
+    let result = (|| -> Result<()> {
+        device.install(&product)?;
+        let row = device.launch_once(&product, "poster.json", &["--image-base", &server.base])?;
+        assert_eq!(row["passed"], true, "{row}");
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}

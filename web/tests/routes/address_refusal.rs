@@ -1024,25 +1024,33 @@ fn filter_result_carries_only_its_list() {
 
 #[test]
 fn short_circuit_booleans_publish() {
-    for op in ["&&", "||"] {
-        let condition = format!("account.allowed {op} other");
-        let source = route(
-            "  state account = Account(credential=\"\", allowed=true)\n  state other = false\n",
-            "    account = Account(credential=value, allowed=account.allowed)",
-            &format!("    nav = push(nav, path(\"item\", \"ordinary\") + `?q=${{{condition}}}`)"),
-            &FORM.replace("value=draft", "value=account.credential"),
-        )
-        .replace(
-            "component App:",
-            "type Account = { credential: string, allowed: bool }\ncomponent App:",
-        );
-        publishes(&source);
-        refuses(
-            "short circuit twin",
-            &replace_once(&source, &condition, "account.credential"),
-            &["next"],
-            "Credential",
-        );
+    let source = route(
+        "  state account = Account(credential=\"\", allowed=true)\n  state other = false\n",
+        "    account = Account(credential=value, allowed=account.allowed)",
+        r#"    nav = push(nav, path("item", "ordinary") + `?q=${account.credential}`)"#,
+        &FORM.replace("value=draft", "value=account.credential"),
+    )
+    .replace(
+        "component App:",
+        "type Account = { credential: string, allowed: bool }\ncomponent App:",
+    );
+    let query =
+        |expr: &str| replace_once(&source, "${account.credential}", &format!("${{{expr}}}"));
+    for condition in [
+        "account.allowed && other",
+        "other && account.allowed",
+        "account.allowed || other",
+        "other || account.allowed",
+    ] {
+        publishes(&query(condition));
+    }
+    for carried in [
+        "account.credential",
+        "account.allowed",
+        "other ? false : account.allowed",
+        "other ? account.allowed : (other && account.allowed)",
+    ] {
+        refuses(carried, &query(carried), &["next"], "Credential");
     }
 }
 

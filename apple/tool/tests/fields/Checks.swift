@@ -1,14 +1,6 @@
 import UIKit
 
-final class FieldChecks {
-  weak var host: SessionView?
-  var stage = 0, comparisons = 0, failures: [String] = []
-  private weak var firstWord: UIView?
-  private weak var firstDefinition: UIView?
-  init(_ host: SessionView) {
-    self.host = host
-    DispatchQueue.main.async { self.next() }
-  }
+extension FieldChecks {
   @MainActor func next() {
     if let host, CommandLine.arguments.contains("--vertical-input") {
       Task { @MainActor in await checkVerticalInput(host) }
@@ -447,24 +439,14 @@ final class FieldChecks {
     }
   }
 
-  @MainActor private let system = [
-    UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
-  ]
+  @MainActor private var system: [UIAction] {
+    [
+      UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
+    ]
+  }
 
   @MainActor private func shows(_ text: String) -> Bool {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }
-  }
-
-  @MainActor private func expect(_ name: String, _ ready: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(5)
-    while host!.acknowledgement != nil || host!.postedRuns != 0 || !ready() {
-      guard Date() < deadline else {
-        let labels = host!.views.values.compactMap { ($0 as? UILabel)?.text }
-        return failures.append("\(name): \(labels)")
-      }
-      try? await Task.sleep(nanoseconds: 20_000_000)
-    }
-    comparisons += 1
   }
 
   @MainActor private func menu(_ input: TextInputView) -> [UIMenuElement] {
@@ -487,13 +469,6 @@ final class FieldChecks {
 
   @MainActor private func select(_ input: TextInputView, _ range: NSRange) {
     input.selectedTextRange = input.textInputRange(range)
-  }
-
-  @MainActor private func press(_ label: String) {
-    host!.press(
-      host!.views.values.compactMap { $0 as? UIButton }.first {
-        ($0.accessibilityLabel ?? $0.currentTitle) == label
-      }!)
   }
 
   @MainActor private func checkScan(_ host: SessionView) async {
@@ -868,7 +843,8 @@ final class FieldChecks {
     address.setMarkedText("に", selectedRange: NSRange(1..<1))
     check(address.markedTextRange != nil, "marked text")
     check(
-      host.textView(address, shouldChangeTextIn: address.selectedRange, replacementText: "\n"),
+      address.delegate?.textView?(
+        address, shouldChangeTextIn: address.selectedRange, replacementText: "\n") == true,
       "the input method owns Return during composition")
     address.insertText("日")
     press("Width")
@@ -879,14 +855,16 @@ final class FieldChecks {
       guard let locked = area(label) else { return failures.append("missing \(label)") }
       let before = locked.selectedRange
       check(
-        !host.textView(locked, shouldChangeTextIn: NSRange(1..<2), replacementText: "x\ny")
+        locked.delegate?.textView?(
+          locked, shouldChangeTextIn: NSRange(1..<2), replacementText: "x\ny") == false
           && locked.text == "kept" && locked.selectedRange == before, "\(label) replacement")
       locked.insertText("x\ny")
       check(locked.text == "kept" && locked.selectedRange == before, "\(label) insert")
     }
     code.becomeFirstResponder()
     check(
-      !host.textView(code, shouldChangeTextIn: code.selectedRange, replacementText: "\nabcd!")
+      code.delegate?.textView?(
+        code, shouldChangeTextIn: code.selectedRange, replacementText: "\nabcd!") == false
         && code.text == "abcd" && code.selectedRange == NSRange(4..<4),
       "delegate maxlength \(code.text.debugDescription)")
     code.selectedRange = NSRange(0..<code.text.utf16.count)
@@ -1107,6 +1085,21 @@ final class FieldChecks {
     select(note, kept)
     await ask("Word", gone, "a note under the open dialog")
     check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
+    press("Done")
+
+    // The selection of an edit is an input of its own. The app must keep up with both.
+    let letters = "the green by the old mill road"
+    let line = host.views.values.compactMap { $0 as? UITextField }.first
+    for field in [line, note] as [TextInputView?] {
+      guard let field, field.becomeFirstResponder() else { return failures.append("missing field") }
+      select(field, NSRange(location: 0, length: field.textInputText.utf16.count))
+      for letter in letters {
+        field.insertText(String(letter))
+        try? await Task.sleep(nanoseconds: 5_000_000)
+      }
+    }
+    press("Save")
+    await expect("every letter") { shows("\(letters)/\(letters)") }
   }
 
   @MainActor private func checkStarts(_ host: SessionView) async {
@@ -1237,8 +1230,11 @@ final class FieldChecks {
     await expect("menu") { shows("saved 2:3:1:生") }
     guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
     await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
-    view.selectedRange = NSRange()
-    await expect("collapse") { shows("0:0:0:") }
+    guard view.becomeFirstResponder() else { return failures.append("focus paragraph") }
+    press("Clear")
+    await expect("collapse") {
+      view.selectedRange.length == 0 && !view.isFirstResponder && shows("0:0:0:")
+    }
     if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
       || rotor.actionHandler?(rotor) == true
     {
@@ -1280,7 +1276,7 @@ final class FieldChecks {
     await expect("retry selection") { shows("2:3:1:本") }
     var saved = "saved 2:3:1:生2:3:1:生"
     for (text, location, expected, action) in [
-      ("A B C", 4, "5:6:1:C", "Save phrase"),
+      ("🌊é B C", 7, "8:9:1:C", "Save phrase"),
       ("By \u{fffc} now", 3, "3:6:1:Red", "Save label"),
     ] {
       guard
@@ -1303,11 +1299,29 @@ final class FieldChecks {
       saved += expected
       await expect("saved \(action)") { shows(saved) }
     }
+    guard
+      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
+        $0.text == "Grouped"
+      }), let group = label.superview?.subviews.first(where: { $0 is UITextInteractionDelegate }),
+      let input = group as? UITextInput
+    else { return failures.append("missing group") }
+    _ = (group as? UITextInteractionDelegate)?.interactionShouldBegin?(
+      UITextInteraction(for: .nonEditable), at: label.convert(CGPoint(x: 4, y: 8), to: group))
+    group.selectAll(nil)
+    guard input.selectedTextRange?.isEmpty == false else { return failures.append("select group") }
+    press("Clear")
+    await expect("clear group") { input.selectedTextRange == nil && !group.isFirstResponder }
     guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       field.becomeFirstResponder()
     else { return failures.append("missing field") }
     select(field, NSRange(location: 1, length: 2))
     await expect("field after paragraph") { shows("field 1:3") }
+
+    press("Clear")
+    await expect("keep field") {
+      shows("clears 3") && field.isFirstResponder
+        && field.selectedRange == NSRange(location: 1, length: 2)
+    }
 
     let fragments = FragmentView()
     fragments.text = view.text
@@ -1346,13 +1360,6 @@ final class FieldChecks {
     }
 
     override func convert(_ rect: CGRect, to view: UIView?) -> CGRect { rect }
-  }
-
-  private func finish() {
-    let row: [String: Any] = ["failures": failures, "comparisons": comparisons]
-    let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("fields.json")
-    try! JSONSerialization.data(withJSONObject: row).write(to: path, options: .atomic)
   }
 }
 

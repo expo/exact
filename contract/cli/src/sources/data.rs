@@ -4,7 +4,10 @@
 //! The TypeScript walk matches the bake's `usedPackages`
 //! (`js/bake/src/typescript.mjs`).
 
-use super::{uses::contract_only, Loader, Package};
+use super::{
+    uses::{contract_only, streams},
+    Loader, Package,
+};
 #[cfg(feature = "ts-imports")]
 use crate::resolve::lexical;
 use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
@@ -91,7 +94,7 @@ impl Loader<'_, '_> {
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        self.load_packages(names)
+        self.load_packages(names, target)
     }
 
     /// LLP 1172.014 E7. Resolve these roots before name allocation so
@@ -117,7 +120,7 @@ impl Loader<'_, '_> {
                 )
             })
             .collect();
-        self.load_packages(roots)
+        self.load_packages(roots, None)
     }
 
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
@@ -250,7 +253,7 @@ impl Loader<'_, '_> {
                 )])
             } else {
                 let step = crate::module_targets::PackageStep::view(&name);
-                self.load_package(resolved, &name, None, step)
+                self.load_package(resolved, &name, None, step, None)
             };
             self.kept(depth, linked)?;
         }
@@ -267,6 +270,7 @@ impl Loader<'_, '_> {
     fn load_packages(
         &mut self,
         names: BTreeMap<(PathBuf, String), ImportedNames>,
+        target: Option<&str>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let app_root = self.app_root;
         for ((directory, name), imported) in names {
@@ -329,7 +333,7 @@ impl Loader<'_, '_> {
                 .map(|within| crate::module_targets::portable_path(&within))
                 .unwrap_or_default();
             let step = crate::module_targets::PackageStep::data(&name, within);
-            let linked = self.load_package(resolved, &name, Some(&imported), step);
+            let linked = self.load_package(resolved, &name, Some(&imported), step, target);
             self.kept(depth, linked)?;
         }
         Ok(())
@@ -341,6 +345,7 @@ impl Loader<'_, '_> {
         name: &str,
         imported: Option<&ImportedNames>,
         step: crate::module_targets::PackageStep,
+        target: Option<&str>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let span = Span::at(1, 0, 0, 0);
         match &resolved.origin {
@@ -435,15 +440,28 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
+        // Without a target the build of each host decides.
+        let reads = matches!(target, None | Some("linux" | "windows"));
+        let contract_only =
+            |m: &contract_syntax::ModuleDecl| contract_only(m).filter(|_| !(reads && streams(m)));
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
         if let Some(member) = names.iter().chain(members).find(|n| {
             file.modules
                 .iter()
                 .any(|m| m.declared == **n && contract_only(m).is_some())
         }) {
+            let stream = file
+                .modules
+                .iter()
+                .any(|m| m.declared == *member && streams(m));
+            let more = if stream {
+                ", and read this stream only on Linux and Windows"
+            } else {
+                ""
+            };
             return Err(vec![locate(member, super::name_error(
                 "contract-module-kind",
-                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations."),
+                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations{more}."),
                 span,
             ))]);
         }
@@ -662,8 +680,13 @@ fn secret_refusal(
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }
-    let message =
-        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
+    let message = if host == "web" {
+        "The web cannot load `exact:secrets`, because every script of a page can read what the page \
+         stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
+            .into()
+    } else {
+        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
+    };
     Some(refuse("contract-module-target-unsupported", message, site))
 }
 
@@ -733,9 +756,14 @@ fn imported(
             }
             direct = site;
             if let Some(host) = target {
-                refusal = passkey_names(program, host);
+                refusal = crate::modules::HOST_OPTIONS
+                    .iter()
+                    .find_map(|rule| host_option(program, host, rule));
             }
         });
+        if let Some(grants) = grants.as_mut().filter(|_| file == module) {
+            grants.exports.clone_from(&own.names);
+        }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
                 "contract-module-target-unsupported",
@@ -1131,11 +1159,11 @@ impl<'a> Visit<'a> for Imports {
 }
 
 #[cfg(feature = "ts-imports")]
-fn passkey_names<'a>(
+fn host_option<'a>(
     program: &'a oxc_ast::ast::Program<'a>,
     host: &str,
+    rule: &crate::modules::HostOption,
 ) -> Option<(String, oxc_span::Span)> {
-    use exact_module_schema::local::passkeys;
     use oxc_ast::ast::{ObjectPropertyKind, Statement};
     let bindings = program
         .body
@@ -1144,12 +1172,12 @@ fn passkey_names<'a>(
             let Statement::ImportDeclaration(import) = stmt else {
                 return None;
             };
-            (import.source.value.as_str() == Some(passkeys::PACKAGE_ID)).then_some(import)
+            (import.source.value.as_str() == Some(rule.package)).then_some(import)
         })
         .flat_map(|import| import.specifiers.iter().flatten())
         .filter_map(|spec| match spec {
             ImportDeclarationSpecifier::ImportSpecifier(row)
-                if row.imported.name() == passkeys::SIGNAL =>
+                if row.imported.name() == rule.operation =>
             {
                 Some((row.local.name, false))
             }
@@ -1171,7 +1199,7 @@ fn passkey_names<'a>(
                 let AstKind::StaticMemberExpression(member) = nodes.parent_kind(id) else {
                     continue;
                 };
-                if member.property.name != passkeys::SIGNAL {
+                if member.property.name != rule.operation {
                     continue;
                 }
                 id = nodes.parent_id(id);
@@ -1188,7 +1216,7 @@ fn passkey_names<'a>(
                 continue;
             };
             let mut known = Some(false);
-            // A later spread or computed key can override an earlier display name.
+            // A later spread or computed key can override an earlier option.
             for field in obj.properties.iter().rev() {
                 let ObjectPropertyKind::ObjectProperty(p) = field else {
                     known = None;
@@ -1198,7 +1226,7 @@ fn passkey_names<'a>(
                     known = None;
                     break;
                 }
-                if p.key.static_name().is_some_and(|key| key == "displayName") {
+                if p.key.static_name().is_some_and(|key| key == rule.field) {
                     let value = p.value.get_inner_expression();
                     let absent = value.is_null()
                         || value.is_void()
@@ -1215,7 +1243,7 @@ fn passkey_names<'a>(
                     break;
                 }
             }
-            if let Some(message) = known.and_then(|present| passkeys::name_refusal(host, present)) {
+            if let Some(message) = known.and_then(|present| (rule.refusal)(host, present)) {
                 return Some((message, call.span));
             }
         }

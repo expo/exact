@@ -40,14 +40,31 @@ impl Scope {
         self
     }
     pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {
-        let frames = plan
-            .owner_frames(self.visible_frames(), owner, |f| f.3)
-            .ok_or("derive owner is outside its lexical scope")?;
         Ok(Self {
-            shift: (self.frames.len() - frames.len()) as u32,
+            shift: self.shift + self.owner_offset(plan, owner)?,
             timer_clock: false,
             ..self.clone()
         })
+    }
+    pub(crate) fn owner_offset(
+        &self,
+        plan: &Plan,
+        owner: Option<exact_plan::ArmsId>,
+    ) -> Checked<u32> {
+        let frames = plan
+            .owner_frames(self.visible_frames(), owner, |f| f.3)
+            .ok_or("derive owner is outside its lexical scope")?;
+        Ok((self.visible_frames().len() - frames.len()) as u32)
+    }
+    pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if let Some(row) = self.frame_region(depth) {
+            plan.facts.index_reads.borrow_mut().insert(row);
+        }
+        if self.uses_route_frames(plan) {
+            Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))
+        } else {
+            self.frame(depth)?.1.clone()
+        }
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
         if let Some(visit) = self
@@ -61,6 +78,12 @@ impl Scope {
             } else {
                 format!("routeLocal({index},k).value")
             }
+        } else if plan.instance_value(id) {
+            if let Some(capture) = &self.derive_callees {
+                capture.borrow_mut().mark_route_slot(index)
+            } else {
+                format!("s{index}")
+            }
         } else {
             format!("s{index}")
         }
@@ -68,15 +91,18 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
-    /// Every arm counts toward lexical depth. Only arms that bind a value
-    /// occupy a position in the route's `items` and `indices` arrays.
-    pub(crate) fn route_depth(&self, depth: u64) -> usize {
-        self.frames
+    /// Joined routes store the innermost frame first. Every arm counts toward
+    /// lexical depth, but only an arm that binds a value has a place in `items`.
+    /// If any row reads its index, the slot after each value holds it.
+    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> usize {
+        let bound = self
+            .frames
             .iter()
             .rev()
             .take(self.shift as usize + depth as usize)
             .filter(|frame| frame.0.is_some())
-            .count()
+            .count();
+        bound * if indexed(plan) { 2 } else { 1 }
     }
     pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
         if !self.uses_route_frames(plan) {
@@ -86,19 +112,29 @@ impl Scope {
                 .flat_map(|(value, index, ..)| value.iter().chain(index.iter()).cloned())
                 .collect();
         }
-        let mut values = Vec::new();
-        let end = self.route_depth(self.visible_frames().len() as u64);
-        for at in (self.route_depth(0)..end).rev() {
-            values.push(format!("items[{at}]"));
-            if crate::expr::indexed(plan) {
-                values.push(format!("indices[{at}]"));
+        let end = self.frame_offset(plan, self.visible_frames().len() as u64);
+        (self.frame_offset(plan, 0)..end)
+            .rev()
+            .map(|at| format!("items[{at}]"))
+            .collect()
+    }
+    /// A flat key receives the row separately from its parent's array.
+    /// A condition takes no position in it.
+    pub(crate) fn key_arguments(mut self, plan: &Plan, parent: &str) -> Self {
+        let width = if indexed(plan) { 2 } else { 1 };
+        self.named_frames = true;
+        let outer = self.frames.iter_mut().rev().skip(1);
+        for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
+            *value = Some(format!("{parent}[{}]", i * width));
+            if let Some(name) = index {
+                *name = format!("{parent}[{}]", i * width + 1);
             }
         }
-        values
+        self
     }
-    /// Component factories bind row arguments by name, including on a routed page.
+    /// Component factories, flat keys and proof scans bind row arguments by name.
     pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        self.component_def.is_none() && crate::routes::joined(plan)
+        !self.named_frames && self.component_def.is_none() && crate::routes::joined(plan)
     }
     pub(super) fn visible_frames(&self) -> &[Frame] {
         &self.frames[..self.frames.len() - self.shift as usize]

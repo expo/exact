@@ -10,7 +10,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
+#[cfg(all(
+    exact_core_product,
+    any(exact_android_keyframes, exact_exit_motion, exact_box_transforms)
+))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
@@ -158,6 +161,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
+        "-exact-video-start requires --cfg exact_video_start"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
@@ -166,10 +171,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "poster requires --cfg exact_canvas_images --cfg exact_video_poster"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek and currentTime on an audio require --cfg exact_media_seek"
-    } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
+    } else if !cfg!(exact_video_picture) && native_tables::android_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
+    } else if cfg!(target_os = "android") && !cfg!(exact_source_pictures) && plan.has_pictures() {
+        "a source that answers an Image requires --cfg exact_source_pictures"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
         "motion requires --cfg exact_motion_transaction"
+    } else if !(native && cfg!(exact_motion_results)) && exact_core_plan::uses_motion_results(plan)
+    {
+        "motion with then= requires --cfg exact_native --cfg exact_motion_results"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
@@ -208,7 +218,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_pointer_events))
-        && exact_core_plan::pointer_events(plan)
+        && link::android_pointer_events(plan)
     {
         "pointer events require --cfg exact_native --cfg exact_pointer_events"
     } else if cfg!(target_os = "android")
@@ -256,8 +266,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native && cfg!(exact_canvas_capture),
     ) {
         error
-    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
+    } else if !(native && cfg!(exact_key_routes)) && link::android_key_routes(plan) {
+        "keydown, keyup or keycapture for a field, canvas, box or keyboard group requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -272,8 +282,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_exits(plan)
     {
         "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
+    } else if !cfg!(exact_list_transitions)
+        && link::plan_uses_box_lists(plan)
+        && exact_core_plan::presentation::uses_list_transition(plan)
+    {
+        "Android transform transitions require --cfg exact_list_transitions"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
+    } else if !cfg!(exact_box_transforms) && link::plan_uses_box_lists(plan) {
+        "Android box transform lists require --cfg exact_box_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
     } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
@@ -404,7 +421,10 @@ fn from_plan(
         any(exact_native_views, exact_own_spinbutton, exact_key_routes)
     ))]
     engine.install_key_receiver();
-    #[cfg(all(exact_native, exact_native_views))]
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_pointer_events, not(target_os = "android"))
+    ))]
     engine.install_hover_receiver();
     Ok(engine)
 }
@@ -478,7 +498,7 @@ pub(crate) fn open_ibc_carrier(
         Some(bytes) if bytes.is_empty() => Err("empty app.ibc bytecode is not allowed".into()),
         Some(bytes) => {
             let carrier = engine.open_ibex_carrier(bytes, exact_js_api::EngineConfig::default());
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, exact_local_calls))]
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
@@ -488,7 +508,7 @@ pub(crate) fn open_ibc_carrier(
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))
         }
-        None if needs_ibc => {
+        None if needs_ibc && !cfg!(exact_app_library) => {
             Err("plan declares app sources but app.ibc bytecode was not provided".into())
         }
         None => Ok(None),
@@ -501,6 +521,7 @@ pub(crate) fn refuse_unlinked_ibc(
     ibc: Option<Vec<u8>>,
     #[cfg(exact_rust_sources)] rust_sources: &[&str],
 ) -> Result<(), String> {
+    let _ = engine;
     if ibc.is_some() {
         return Err("app.ibc requires exact-android built with --features ibex-carrier".into());
     }
@@ -508,7 +529,7 @@ pub(crate) fn refuse_unlinked_ibc(
     if !exact_core_plan::app_source_names(engine.plan()).eq(rust_sources.iter().copied()) {
         return Err("plan and linked Rust app sources differ. Register the plan's app sources in order with register_rust_sources!".into());
     }
-    #[cfg(not(exact_rust_sources))]
+    #[cfg(not(any(exact_rust_sources, exact_app_library)))]
     if exact_core_plan::has_app_sources(engine.plan()) {
         return Err(
             "plan declares app sources and requires exact-android built with --features ibex-carrier"
@@ -518,7 +539,11 @@ pub(crate) fn refuse_unlinked_ibc(
     Ok(())
 }
 
-#[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
+#[cfg(all(
+    feature = "ibex-carrier",
+    not(exact_local_calls),
+    not(exact_app_library)
+))]
 pub(crate) fn pump_loader_with_ibex<T: exact_loader::Transport>(
     engine: &mut CoreEngine,
     loader: &mut exact_loader::Loader<<CoreEngine as exact_engine_api::Engine>::Capability>,

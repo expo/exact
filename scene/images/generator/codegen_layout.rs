@@ -3,14 +3,21 @@ use serde_json::Value;
 use std::fmt::Write;
 
 pub(super) fn select_keyboard_text(table: &mut Value) {
-    for (cfg, key) in
-        [("MAC_TYPE_SELECT", "type_select_fields"), ("BACKGROUND_LAYERS", "layer_fields")]
-    {
+    for (cfg, key) in [
+        ("BOX_TRANSFORMS", "list_fields"),
+        ("MAC_TYPE_SELECT", "type_select_fields"),
+        ("BACKGROUND_LAYERS", "layer_fields"),
+    ] {
         if std::env::var_os(format!("CARGO_CFG_EXACT_{cfg}")).is_none() {
             continue;
         }
         for row in table["tables"].as_array_mut().unwrap() {
-            if let Value::Array(fields) = row[key].take() {
+            if let Value::Array(mut fields) = row[key].take() {
+                if key == "list_fields"
+                    && std::env::var_os("CARGO_CFG_EXACT_LIST_TRANSITIONS").is_some()
+                {
+                    fields.extend_from_slice(list(&row["list_transition_fields"]));
+                }
                 row["fields"].as_array_mut().unwrap().extend_from_slice(&fields);
                 row["default_fields"] = Value::Array(fields);
             }
@@ -23,6 +30,8 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
         ("EXACT_GEOMETRY_OBSERVERS", fields)
     } else if let Some(fields) = r["type_select_fields"].as_array() {
         ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["list_fields"].as_array() {
+        ("EXACT_BOX_TRANSFORMS", fields)
     } else if let Some(fields) = r["layer_fields"].as_array() {
         ("EXACT_BACKGROUND_LAYERS", fields)
     } else if let Some(fields) = r["popover_side_fields"].as_array() {
@@ -42,6 +51,13 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
         super::record(&mut String::new(), c, s(r), list(&r["fields"]), &both, &[]);
         w!(c, "#elif defined(EXACT_APPLE_BACKDROP)\n");
         super::record(&mut String::new(), c, s(r), list(&r["fields"]), backdrop, &[]);
+        w!(c, "#elif defined({flag})\n");
+    } else if let Some(text) =
+        r["list_transition_fields"].as_array().filter(|_| flag == "EXACT_BOX_TRANSFORMS")
+    {
+        w!(c, "#if defined(EXACT_LIST_TRANSITIONS) && defined({flag})\n");
+        let both = [extra, fields, text].concat();
+        super::record(&mut String::new(), c, s(r), list(&r["fields"]), &both, &[]);
         w!(c, "#elif defined({flag})\n");
     } else {
         w!(c, "#ifdef {flag}\n");

@@ -24,7 +24,7 @@ private func covers(_ layer: CALayer, _ point: CGPoint, _ window: UIWindow, _ wo
   }
   return CGFloat(alpha) * CGFloat(layer.opacity) > 250
 }
-private func inBoundsClipCutout<T: CALayer>(_: T, _: CGPoint) -> Bool { false }
+private func inBoundsClipCutout<T: UIView>(_: T, _: CGPoint) -> Bool { false }
 // Native clipping and the window's hit test share one visible centre for reads and input.
 func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
   guard let window = view.window else { return nil }
@@ -46,7 +46,7 @@ func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
     if let mask = layer.mask as? CAShapeLayer, let path = mask.path {
       let p = window.layer.convert(centre, to: mask)
       if !path.contains(p, using: mask.fillRule == .evenOdd ? .evenOdd : .winding) { return nil }
-    } else if inBoundsClipCutout(layer, window.convert(centre, to: v)) {
+    } else if inBoundsClipCutout(v, window.convert(centre, to: v)) {
       return nil
     }
   }

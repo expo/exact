@@ -54,13 +54,14 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
 - On Android, a button, a link or a heading that holds other elements is one stop. Its name is the text in it, with each `alt` and `aria-label`. A button or a link inside it is a stop of its own and stays out of the name.
 - Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
-- A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel that only closes it](interactions.md#dialogs-menus-and-sheets), can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
+- A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel](interactions.md#dialogs-menus-and-sheets) that only closes it or has `-exact-button-role="cancel"`, can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once, and write it without spaces: a space separates two ids. When two elements on the page have the same one, these hosts take no name from it, and `exact check` warns at each (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one: the control keeps the title that it can match, without a warning. Each arm and each `for` row has ids of its own. The web refuses a reference to an `id` with a space that it can read when it builds.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
-- These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
+- On iOS, macOS and Android, a control can include its own literal `id` in a literal `aria-labelledby` list. With `text "Draft" id="title"`, the name of `button "Remove" id="remove" aria-labelledby="remove title"` is "Remove Draft". A nonempty `aria-label` on the button takes the place of its text in that name. A field has no text of its own, so give it an `aria-label` to use its own `id` this way.
+- If `aria-labelledby` has an `id` that these hosts cannot match, or the `id` of another control, they ignore the whole list, without a message. A button then keeps its own `aria-label` or text. A field has no name unless it also has an `aria-label` or a `label` around it with a title. A description leaves out only that `id` and keeps the other texts.
 - `aria-description` adds a hint on the web, iOS, macOS and Android. Linux and Windows refuse it.
 - `aria-describedby` describes a control with the text of another element on every host. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. Write several `id`s with a space between them to join their texts.
 - On iOS, macOS and Android, the `text` of a description follows the rules for `aria-labelledby` above, and a description that finds a text wins over `aria-description`. On iOS, a description works on buttons, links, switches, text fields and images. On macOS, it takes the place that a `title` has in VoiceOver. The `title` still shows as the tooltip. On Android, it is the [tooltip text](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo) of the element for a screen reader, which leaves its name, its state and a field's placeholder as they are. Nothing shows on the screen.
@@ -195,7 +196,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Use plain layout rows inside a grid because iOS [refuses an explicit `role="row"`](controls.md#accessible-names-and-roles). An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
+On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
 On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, or with `worlds` or `surfaces` in `app.json`, cannot use tree roles or grid and table numbers on macOS.
 
@@ -263,11 +264,12 @@ component App:
 
 - **Give an empty region no height.** In a native app an empty `text` is still one line high. The `height` above takes that line away, and the region still speaks when its text changes. Padding, a background and the `gap` of the column around the region stay, so leave them out or make them depend on the text too.
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
-- **Put `role="status"` on the `text` that changes.** On iOS an ordinary status reads only its own text. An alert or a [banner](interactions.md#popovers) can group several texts.
+- **Put `role="status"` on the `text` that changes, or on a box around several texts.** On iOS, Android and macOS, a change to one text in the box reads all of its texts together, as in an alert or a [banner](interactions.md#popovers). They leave out hidden texts, fields and any element inside with its own `role="status"`, `role="alert"` or `aria-live="off"`. iOS also leaves out buttons, other controls and images. Linux, which needs `aria-live`, speaks only the texts in the box that are new or changed.
+- **A status box without readable text** speaks its `aria-label` on iOS and Android, as in `row role="status" aria-live="polite" aria-label=(saved ? "Saved." : "Saving.") height=16`. macOS and Linux do not announce that label, so put a `text` in the box there.
 - **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
-- **On Android, a region inside another region** is spoken by itself and left out of the outer one.
+- **A region inside another region** is spoken by itself and left out of the outer one on iOS, Android, Linux and macOS.
 
 ### Announce what other people change
 
@@ -327,16 +329,20 @@ The first answer after launch sets the state without a message, because it holds
 - a `canvas` (on iOS, only one that the app's Rust data crate, `data/Cargo.toml`, draws)
 - a box (on iOS, only one without `press` or `role="separator"`)
 
-On both hosts, it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
+On iOS, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
-- **iOS:** opening a sheet moves VoiceOver into it. Closing it returns to the element that opened it, and scrolls that row back into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
+- **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** closing a dialog returns focus to the control that opened it.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect. Linux refuses it.
+`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect.
+
+On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
+
+`exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
@@ -417,6 +423,34 @@ component App:
 - A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
 - The web, macOS, Android, Linux and Windows refuse the event. Keep the controls on screen there.
 
+### Let VoiceOver move between some rows of a list
+
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor. Here a person can move between missed answers while ordinary swipes still visit every answer.
+
+A virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B.
+
+```contract
+component App:
+  state rows: string[2000] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
+  state missedIds: string[3] = ["C", "A", "B"]
+  state picked = "none"
+  action choose(id: string):
+    picked = id
+  view:
+    column:
+      list id="answers" height=240 virtualized=true estimated-item-height=44 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+        for row in rows key=row:
+          button row press=choose(row) height=44
+      text picked
+```
+
+- Give `name` a nonempty string literal. Use stable string keys for the rows and put the keys you want in `keys`.
+- The rotor follows display order and skips hidden rows. If no key matches, VoiceOver omits the entry.
+- Moving to a row leaves the selection alone and never presses a button. In a row with several controls, VoiceOver goes to the first one.
+- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list. You can append a page of other answers without interrupting the search.
+- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row.
+- The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
+
 ## Actions beyond a press
 
 On iOS, let VoiceOver's two-finger double tap play or stop audio while
@@ -444,7 +478,67 @@ Only a single visible, enabled button in the front screen or dialog can
 handle each action. If no button qualifies or two compete, the system
 keeps handling the gesture. A confirmation gets the first scrub. Once
 it closes, the next scrub cancels selection and the one after can go Back.
-For a macOS build, omit the `magic-tap` attribute.
+
+macOS refuses `magic-tap`. The web, Android, Linux and Windows refuse both
+`magic-tap` and `escape`. Where a host refuses the action, leave out the
+attribute and keep the visible button. In an app that also runs on iOS, write
+the playback button twice: with `magic-tap` under `if page.platform == "ios":`,
+and without it in the `else:`. For `escape`, use
+`if page.platform == "ios" || page.platform == "macos":`. Here `page` comes from
+[`exactPage()`](../../@main/modules/BUILTINS.md).
+
+On iOS, give a reader's Next button `page-next` so Speak Screen and
+VoiceOver can turn the page during continuous reading. Keep the button
+on screen after the selectable paragraphs. Leave it out on the last page.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    article:
+      text `Page ${page}` user-select="text"
+      text `Last line of page ${page}` user-select="text"
+      if page < 3:
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+```
+
+Only the last visible selectable paragraph in the front page or sheet
+tells iOS to turn. This works with `user-select="text"` on the paragraph
+or its `article`, including paragraphs with inline links or symbols.
+Keep controls and clocks outside the selectable text.
+
+Have `press` replace the selectable paragraphs or change their text. If the
+next page takes time to load, keep the current paragraphs in place until
+the new ones are ready. iOS gets one notification when the new page
+appears. Put its first line first in reading order.
+
+If you mount pages ahead of time, set `aria-hidden=true` on each inactive
+page. Bind each page's position and `aria-hidden` to the same state so
+they change together. On a phone narrower than 600 points, this reader
+keeps page 3 off screen to the right. When it replaces page 2, both
+paragraphs on page 3 enter reading order. The other article and its Next
+button leave reading order.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    column padding=24:
+      article user-select="text" aria-hidden=(page == 3) position="absolute" left=(page == 3 ? -600 : 24) top=40 width=300:
+        text `Page ${page}`
+        text `Last line of page ${page}`
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+      article user-select="text" aria-hidden=(page < 3) position="absolute" left=(page < 3 ? 600 : 24) top=40 width=300:
+        text "Page 3"
+        text "Last line of page 3"
+```
+
+On macOS, Android, the web, Linux and Windows, omit
+`-exact-accessibility-action` and keep the button for manual turns.
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.
@@ -471,7 +565,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
-- A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, and `exact press ios` in the iOS simulator.
+- A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, `exact press ios` in the iOS simulator, and `exact press android` in [the app in front on an Android device](platforms/android.md#press-by-testid).
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
 ```contract-test
@@ -525,7 +619,7 @@ component App:
           text w.word
           text w.meaning
           if w.seen > 0:
-            dl id="history" margin=0 font-size=13:
+            dl id="history" margin=0 font-size="max(13px, 0.8125rem)":
               dt:
                 text "Seen"
               dd margin=0:
@@ -675,7 +769,7 @@ component App:
 
 On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` get an outline by themselves while Show Borders is on. No row moves, and a section with a transparent background gets none.
 
-**Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
+**Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. `font-size="max(16px, 1rem)"` does, and is never smaller than 16. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 
 **Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS, also on a native button with a `buttonStyle`. Where two targets overlap, the later element in the page takes the tap. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. An `input` refuses it too. Put the `input` and its title in a [`label`](controls.md#accessible-names-and-roles), which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only. On iOS a switch also takes the taps just above and below it, in an area 44 points high. A button or another control beside the switch keeps its own taps, but a row that holds the switch gives way. On Android a switch or a checkbox takes the taps in the 48 dp square around its middle. Nothing warns about a small target or low contrast between text and its background.
 
@@ -699,7 +793,7 @@ component App:
 
 - First try stacking the controls when `accessibilityTextSize` is true. Use a limit only when people can read the same words and use the same controls at full size elsewhere, as in the expanded player. Never limit body text or forms.
 - The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply the value. Setting it to `none` removes the local limit immediately.
-- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. A size in points stays fixed.
+- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. In an iOS source build, the checkbox, pop-up menu and single-date button also take their size from the group. A size in points stays fixed.
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.

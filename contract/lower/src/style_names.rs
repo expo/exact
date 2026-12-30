@@ -13,6 +13,7 @@ use exact_kernel_style::StyleId;
 
 macro_rules! define_style_names {
     ($(($name:literal, $prov:literal, $target:expr),)*) => {
+        const NAMES: &[&str] = &[$($name,)*];
         /// `(name, provenance, what it lowers to)`.
         #[rustfmt::skip]
         pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
@@ -21,44 +22,54 @@ macro_rules! define_style_names {
     };
 }
 
-// Every attribute asks for its style row, including names outside the table.
-// Keep the index below half full, with zero marking the end of a probe.
-const SLOTS: usize = (STYLE_NAMES.len() * 2 + 1).next_power_of_two();
+// Keep each index below half full, with zero marking the end of a probe.
+pub(crate) const fn slots(count: usize) -> usize {
+    (count * 2 + 1).next_power_of_two()
+}
 
-const fn bucket(name: &str) -> usize {
+const fn bucket(name: &str, size: usize) -> usize {
     let bytes = name.as_bytes();
     let n = bytes.len();
     if n == 0 {
         return 0;
     }
-    (n * 31 + bytes[0] as usize * 17 + bytes[n / 2] as usize * 7 + bytes[n - 1] as usize) % SLOTS
+    (n * 31 + bytes[0] as usize * 17 + bytes[n / 2] as usize * 7 + bytes[n - 1] as usize) % size
 }
 
-static BY_NAME: [u16; SLOTS] = {
-    let mut rows = [0; SLOTS];
+pub(crate) const fn index<const N: usize>(names: &[&str]) -> [u16; N] {
+    let mut rows = [0; N];
     let mut row = 0;
-    while row < STYLE_NAMES.len() {
-        let mut at = bucket(STYLE_NAMES[row].0);
+    while row < names.len() {
+        let mut at = bucket(names[row], N);
         while rows[at] != 0 {
-            at = (at + 1) % SLOTS;
+            at = (at + 1) % N;
         }
         rows[at] = (row + 1) as u16;
         row += 1;
     }
     rows
-};
+}
+
+pub(crate) fn find(name: &str, names: &[&str], rows: &[u16]) -> Option<usize> {
+    let mut at = bucket(name, rows.len());
+    while rows[at] != 0 {
+        let i = rows[at] as usize - 1;
+        if names[i] == name {
+            return Some(i);
+        }
+        at = (at + 1) % rows.len();
+    }
+    None
+}
+
+pub(crate) fn position(name: &str) -> Option<usize> {
+    static ROWS: [u16; slots(NAMES.len())] = index(NAMES);
+    find(name, NAMES, &ROWS)
+}
 
 /// The target of a style attribute, if `name` is one.
 pub fn lookup(name: &str) -> Option<AttrTarget> {
-    let mut at = bucket(name);
-    while BY_NAME[at] != 0 {
-        let row = &STYLE_NAMES[BY_NAME[at] as usize - 1];
-        if row.0 == name {
-            return Some(row.2.clone());
-        }
-        at = (at + 1) % SLOTS;
-    }
-    None
+    Some(STYLE_NAMES[position(name)?].2.clone())
 }
 
 #[rustfmt::skip]
@@ -156,6 +167,7 @@ define_style_names! {
     ("position-area", "css CSS Anchor Positioning 1", AttrTarget::Styles(&[StyleId::PositionArea])),
     ("text-decoration-line", "css CSS Text Decoration 3", AttrTarget::Styles(&[StyleId::TextDecorationLine])),
     ("text-decoration-color", "css CSS Text Decoration 3", AttrTarget::Styles(&[StyleId::TextDecorationColor])),
+    ("text-underline-offset", "css CSS Text Decoration 4", AttrTarget::Styles(&[StyleId::TextUnderlineOffset])),
     // @ref LLP 1064 D5
     ("text-transform", "css CSS Text 3", AttrTarget::Styles(&[StyleId::TextTransform])),
     ("font-size", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontSize])),
@@ -185,6 +197,7 @@ define_style_names! {
     ("-webkit-text-stroke", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeWidth, StyleId::TextStrokeColor])),
     ("-webkit-text-stroke-width", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeWidth])),
     ("-webkit-text-stroke-color", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::TextStrokeColor])),
+    ("-webkit-touch-callout", "browser webkit iOS-27.0-24A434", AttrTarget::Styles(&[StyleId::TouchCallout])),
     // @ref LLP 1019 D12
     ("-webkit-font-smoothing", "browser webkit bb06bdc9", AttrTarget::Styles(&[StyleId::FontSmoothing])),
     ("caret-color", "css CSS UI 4", AttrTarget::Styles(&[StyleId::CaretColor])),
@@ -366,6 +379,7 @@ define_style_names! {
     ("backface-visibility", "css CSS Transforms 2", AttrTarget::Styles(&[StyleId::BackfaceVisibility])),
     // @ref LLP 1077 §5 — declared rows CSS has no name for.
     ("-exact-symbol-rendering", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolRendering])),
+    ("-exact-symbol-scale", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolScale])),
     ("-exact-symbol-variant", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolVariant])),
     ("-exact-allows-tightening", "exact LLP 1077", AttrTarget::Styles(&[StyleId::AllowsTightening])),
     ("-exact-max-text-size", "exact LLP 1172.015", AttrTarget::Styles(&[StyleId::MaxTextSize])),
@@ -460,6 +474,7 @@ pub const RENAMED_TOKENS: &[(&str, &str)] = &[
     ("drag-timeline", "-exact-drag-timeline"),
     ("symbol-rendering", "-exact-symbol-rendering"),
     ("symbol-palette", "-exact-symbol-palette"),
+    ("symbol-scale", "-exact-symbol-scale"),
     ("symbol-variant", "-exact-symbol-variant"),
     ("symbol-value", "-exact-symbol-value"),
     ("symbol-effect", "-exact-symbol-effect"),
@@ -545,6 +560,13 @@ fn every_style_name_resolves_to_its_only_row() {
     for (name, _, target) in STYLE_NAMES {
         assert!(names.insert(name), "duplicate style {name}");
         assert_eq!(lookup(name).as_ref(), Some(target), "{name}");
+    }
+    for (name, target) in crate::vocab::attrs_ref() {
+        let style = matches!(
+            target,
+            AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand
+        );
+        assert_eq!(crate::tags::style(name), style, "{name}");
     }
     assert!(lookup("testId").is_none());
 }

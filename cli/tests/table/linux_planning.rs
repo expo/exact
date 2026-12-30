@@ -1,4 +1,84 @@
-use super::{run, Files};
+use super::{live_files, run, Files};
+
+#[test]
+fn linux_runs_live_rust_queries_beside_local_modules_and_the_clipboard() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let module = r#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let copy = r#"component App:
+  resource count = articles(1) as shape number
+  action copy:
+    copyText(count.toString())
+  view:
+    button "Copy" press=copy
+"#;
+    let check = |source: &str, more: &[(&'static str, &'static [u8])]| {
+        let mut files = live_files(source.as_bytes(), manifest);
+        files.push((
+            "modules/meter/module.contract",
+            b"module:\n  async read() -> string\n",
+        ));
+        files.push(("modules/meter/linux/lib.rs", b""));
+        files.extend(more);
+        let (out, _) = run("exact check linux", &files);
+        let messages: Vec<_> = out.findings.iter().map(|d| d.message.clone()).collect();
+        (out.exit_code, messages.join("\n"))
+    };
+    let both = copy.replace(
+        "    copyText(",
+        "    openURL(\"https://help.example/\")\n    copyText(",
+    );
+    for source in [module, copy, &*both] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
+    for source in [module, copy] {
+        let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
+        assert_eq!(kept, (0, String::new()), "{source}");
+    }
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    let opens = copy.replace(
+        "copyText(count.toString())",
+        "openURL(\"https://help.example/\")",
+    );
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    for (source, more, reason) in [
+        (&*sends, &[][..], "can only answer resource queries"),
+        // Without `openWindow` the app can open its address.
+        (&windows, &[], "Linux commands require"),
+        (
+            copy,
+            &[("rust/answers.json", &b"{}"[..])],
+            "in place of rust/answers.json",
+        ),
+        (copy, &[("app.json", uniform)], "uniform renderer draws no"),
+        (&*opens, &[], "openURL"),
+        (
+            module,
+            &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
+            "alongside a script",
+        ),
+    ] {
+        let (code, message) = check(source, more);
+        assert_ne!(code, 0, "{reason}");
+        assert!(message.contains(reason), "{reason}: {message}");
+    }
+}
 
 #[test]
 fn seeded_linux_service_planning_reads_declarations_without_running_rust() {
@@ -310,6 +390,45 @@ fn seeded_linux_theme_icons_require_the_svg_loader() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
+    let source = b"component App:\n  view:\n    text \"Ready\"\n";
+    for (renderer, mode) in [("platform", "local-stamp"), ("uniform", "local-cargo")] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.alike","name":"Alike"}},"renderer":"{renderer}"}}"#
+        );
+        let files: Files = &[("app.contract", source), ("app.json", manifest.as_bytes())];
+        let (answer, _) = run("exact build linux --plan", files);
+        assert_eq!(answer.result["build_mode"], mode, "{:?}", answer.findings);
+        let depends = answer.result["host"]["debian_depends"].as_str().unwrap();
+        let drivers = "libvulkan1, mesa-vulkan-drivers | vulkan-icd";
+        assert_eq!(depends.contains(drivers), renderer == "uniform");
+    }
+
+    // What the host does not draw this way yet is refused by name.
+    let app = include_bytes!("../../../host/linux/trials/gtk/departure/app.contract");
+    let placement = include_bytes!("../../../host/linux/trials/gtk/departure/activities.contract");
+    let json = include_str!("../../../host/linux/trials/gtk/departure/app.json");
+    let uniform = json.replacen('{', r#"{"renderer":"uniform","#, 1);
+    for command in ["exact check linux", "exact build linux --plan"] {
+        for (manifest, refused) in [(json, false), (&uniform, true)] {
+            let files: Files = &[
+                ("app.contract", app),
+                ("activities.contract", placement),
+                ("app.json", manifest.as_bytes()),
+            ];
+            let findings = run(command, files).0.findings;
+            let mut named = findings.iter().map(|finding| &finding.message);
+            assert_eq!(
+                named.any(|message| message.contains("uniform renderer draws no")),
+                refused,
+                "{findings:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn seeded_linux_checks_a_shared_rust_provider_without_running_rust() {
     let check = |declaration: &str, lock: bool| {
@@ -586,6 +705,52 @@ component Notes:
         "{message}"
     );
     assert!(!message.contains("http"), "{message}");
+}
+
+#[test]
+fn linux_opens_an_address_except_in_an_app_with_a_collection_or_reminders() {
+    let source = r#"COLLECTION
+component App:
+  action help:
+    openURL("https://help.example/")
+  view:
+    column:
+      button "Help" press=help
+      LIST
+"#;
+    let check = |head: &str, last: &str| {
+        let mut source = source.replace("COLLECTION", head).replace("LIST", last);
+        let mut app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#.as_slice();
+        if last.contains("press=clear") {
+            let clear = "  action clear:\n    cancelLocal(id=\"one\")\n  view:";
+            source = source.replace("  view:", clear);
+            app = br#"{"app":{"id":"org.example.help","name":"Help"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+        }
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        (source, out)
+    };
+    let (_, plain) = check("", r#"text "Ask""#);
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin";
+    let list = r#"list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          text n.title"#;
+    let reminder = "use cancelLocal from \"@exact/notifications\"";
+    let cancel = "button \"Clear\" press=clear";
+    for (head, last) in [(notes, list), (reminder, cancel)] {
+        let (source, out) = check(head, last);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(
+            source[range.start..range.end].contains("openURL"),
+            "{range:?}"
+        );
+        let repair = found.expected.as_deref().unwrap_or_default();
+        assert!(repair.contains("in `href`"), "{repair}");
+    }
 }
 
 #[test]

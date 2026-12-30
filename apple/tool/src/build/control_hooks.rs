@@ -112,26 +112,39 @@ const CONTEXT: &str = "  override var textInputContextIdentifier: String? {
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
         field_length: true,
+        keyboard_actions: true,
         field: true,
         search_field: true,
         padded_fields,
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false, false, false);
-    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
+    let hints = text_input_hints(true, false, false);
+    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n");
     hooks.emit_control_hooks(&mut out);
     out
 }
 
 impl SwiftHooks {
-    /// Link the field checks, and the reader that they name where the app does not link it itself.
-    pub(crate) fn add_field_checks(&self, sources: &mut Vec<std::path::PathBuf>, reader: bool) {
-        sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
-        sources.swift(
-            self.fields_acceptance && !reader,
-            "selection/SelectionResult",
-        );
+    /// Link the field checks, and what they name where the app does not link it itself: the
+    /// selection reader and a stand-in for the native events.
+    pub(crate) fn add_field_checks(
+        &self,
+        sources: &mut Vec<std::path::PathBuf>,
+        reader: bool,
+        native_input: bool,
+    ) {
+        if !self.fields_acceptance {
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/FieldChecks");
+        if !self.field {
+            sources.swift(true, "tool/tests/fields/Shaped");
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/Checks");
+        sources.swift(!reader, "selection/SelectionResult");
+        sources.swift(!native_input, "tool/tests/fields/NoNativeInput");
     }
 
     /// Link the typing settings that a field of the app names. Returns whether the core carries
@@ -190,7 +203,7 @@ impl SwiftHooks {
             ),
             (
                 self.search_field && !self.padded_fields,
-                "final class LimitedSearchField: UISearchTextField",
+                "class LimitedSearchField: UISearchTextField",
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
@@ -351,6 +364,7 @@ impl SwiftHooks {
             (self.stepper, "stepper", "Stepper", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
+            (self.checkbox, "checkbox", "Checkbox", system, Picker),
             (self.file_picker, "file", "FilePicker", None, Picker),
             (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
@@ -423,6 +437,17 @@ impl SwiftHooks {
             let base = swift(self.growing_textarea, "GrowingTextArea", "SceneTextArea");
             let base = if self.field_decorations && self.textarea {
                 let _ = writeln!(out, "typealias DecoratedTextAreaBase = {base}");
+                if self.custom_fonts && self.typography {
+                    out.push_str(r#"@MainActor func decoratedFieldFont(_ host: SessionView, _ id: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32?) -> UIFont? {
+  guard let row = host.textStyle(id) else { return nil }
+  return host.customFontsHost.resolveUIFont(
+    family: row.family, size: size, weight: weight == 0 ? row.weight : weight,
+    slant: slant ?? row.slant, numeric: row.numeric & 7)
+}
+"#);
+                } else {
+                    out.push_str("@inline(__always) func decoratedFieldFont(_: SessionView, _: UInt32, _: CGFloat, _: UInt32, _: UInt32?) -> UIFont? { nil }\n");
+                }
                 "DecoratedTextArea"
             } else {
                 base
@@ -443,6 +468,9 @@ impl SwiftHooks {
                 let _ = writeln!(out, "typealias PasteFieldBase = {base}");
             }
             if self.textarea && self.markdown {
+                use contract_types::url::{allowed_schemes, UrlSink};
+                let schemes = allowed_schemes(UrlSink::Href, &[]);
+                let _ = writeln!(out, "let markdownSchemes = {schemes:?}");
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
             if self.vertical_input {
@@ -523,6 +551,7 @@ pub(crate) fn link_markdown(
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
+        sources.push(crate::root().join("apple/selection/MarkdownStyle.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
         if moves {
             sources.push(crate::root().join("apple/selection/BlockMove.swift"));

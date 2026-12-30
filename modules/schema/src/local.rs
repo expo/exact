@@ -37,10 +37,11 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, mounts_routes, refused_background_modes,
-    requests_background_audio, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    LAUNCH, SPOTLIGHT,
+    alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
+    ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
+    mounts_routes, refused_background_modes, requests_background_audio,
+    requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
+    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -103,6 +104,8 @@ pub mod sensors;
 pub mod shader;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
+#[path = "../../packages/vision/src/schema.rs"]
+pub mod vision;
 pub use maps::PACKAGE_ID as MAPS;
 #[path = "../../packages/webview/src/schema.rs"]
 pub mod webview;
@@ -210,11 +213,12 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
         .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
+pub const PUSH_REGISTRATION: &str = "notifications.push";
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Only a Swift provider in a standalone iOS app can receive push registration events. Remove `requires notifications.push` on this host. For one registration result on Android or the web, call `subscribePush()` from `@exact/notifications`.";
 
 pub fn refuses_local_push(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "android")
+    target != "ios"
 }
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
@@ -262,10 +266,12 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == PROCESS_RUN {
         return programs(manifest).next().is_some();
     }
-    grant_lines(manifest).any(|line| {
-        line == name
-            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
-    })
+    // A grant line for files names a path, and a provider's picked files are in the app's `tmp`.
+    permits_temporary_files(manifest, name)
+        || grant_lines(manifest).any(|line| {
+            line == name
+                || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
+        })
 }
 
 /// The service types that the app may search for, as in `net.dns-sd _example._tcp`.
@@ -356,9 +362,8 @@ fn child(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(next)
 }
 
-// A versioned Mac framework exposes its current contents through a fixed set of
-// relative aliases. Walk the real version directories once and pin the alias
-// destinations separately, even when two versions have identical bytes.
+// Walk the physical version once. Pin each alias separately so a change
+// of version counts even when the bytes match.
 pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     let invalid = || format!("{}: invalid versioned framework alias", path.display());
     let dir = path.parent().ok_or_else(invalid)?;
@@ -394,12 +399,12 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     if current {
         return Ok(version);
     }
-    if name != stem && !matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules") {
-        return Err(invalid());
-    }
     let alias = path.read_link().map_err(|_| invalid())?;
+    let target = child(&physical, name)?;
+    let directory = matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules");
     if alias.as_os_str() != Path::new("Versions/Current").join(name).as_os_str()
-        || child(&physical, name)?.is_file() != (name == stem)
+        || (name == stem && !target.is_file())
+        || (directory && !target.is_dir())
     {
         return Err(invalid());
     }
@@ -408,6 +413,8 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
 
 mod provider_sources;
 use provider_sources::add_sources;
+mod providers;
+pub use providers::*;
 
 mod workspace;
 use workspace::Workspace;
@@ -445,6 +452,13 @@ fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
     install::document_declaration(&mut unit.schema);
+    // The plan holds a digest of this text. A new Swift file for macOS must not change the
+    // plan of a running iPhone app.
+    for slice in &mut unit.schema.slices {
+        slice
+            .contributions
+            .retain(|c| !matches!(c, BundleContribution::AdapterSources { .. }));
+    }
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
     if let Some(rows) = doc["operations"].as_array_mut() {
@@ -657,6 +671,8 @@ pub const WEB_VAPID: &str = "web.vapidPublicKey";
 pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
+pub const NOTIFICATION_SHOW: &str = "notificationshow";
+pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -689,12 +705,14 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
+            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
+            "show" => SHOW_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -751,8 +769,32 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const NOTIFICATION_CLICK: &str = "notificationclick";
+
+pub fn push_messages(plan: &exact_plan::Plan) -> bool {
+    notification_event(plan, "pushmessage")
+}
+
+pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
+    notification_event(plan, NOTIFICATION_CLICK)
+}
+
+fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
+    plan.module_events
+        .iter()
+        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
+}
+
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+/// Where the app hears that one of its reminders appeared.
+pub fn hears_reminders(plan: &exact_plan::Plan) -> Option<&exact_plan::ModuleEventsRow> {
+    plan.module_events.iter().find(|e| {
+        provider_interface(plan.str(e.package)) == NOTIFICATIONS
+            && plan.str(e.declared) == NOTIFICATION_SHOW
+    })
 }
 
 pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
@@ -766,6 +808,9 @@ pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
+pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
+pub const STATUS: &str = "notificationStatus";
+pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -794,6 +839,7 @@ pub fn provider_interface(id: &str) -> &str {
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
+            | vision::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -810,13 +856,58 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+pub const GOOGLE_IOS_CLIENT: &str = "google.iosClientId";
+pub const GOOGLE_ANDROID_LEGACY: &str = "google.androidLegacy";
+
+pub fn legacy_google(manifest: &serde_json::Value) -> Result<bool, String> {
+    match manifest["config"][SIGN_IN].get(GOOGLE_ANDROID_LEGACY) {
+        None => Ok(false),
+        Some(value) if value == "play-services" => Ok(true),
+        Some(_) => Err(format!(
+            "Set config[{SIGN_IN}][{GOOGLE_ANDROID_LEGACY}] to play-services or omit it."
+        )),
+    }
+}
+
+/// Only client IDs with a reversible scheme can receive the native callback.
+pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), String> {
+    let config = &manifest["config"][SIGN_IN];
+    let client = |key: &str| config[key].as_str().unwrap_or_default();
+    let server = client("google.serverClientId");
+    let ios = client(GOOGLE_IOS_CLIENT);
+    for (key, id) in [("google.serverClientId", server), (GOOGLE_IOS_CLIENT, ios)] {
+        if !id
+            .strip_suffix(".apps.googleusercontent.com")
+            .is_some_and(|prefix| {
+                !prefix.is_empty()
+                    && prefix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(format!("Set config[{SIGN_IN}][{key}] in app.json to a Google client ID ending in .apps.googleusercontent.com."));
+        }
+    }
+    if ios == server {
+        return Err(format!("Set {GOOGLE_IOS_CLIENT} to the iOS client ID for this bundle, distinct from google.serverClientId."));
+    }
+    Ok((server, ios))
+}
+
+pub fn uses_sign_in(plan: &exact_plan::Plan, slice: &str) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == SIGN_IN
+            && request_slice(plan.str(row.request)) == Some(slice)
+    })
+}
+
 /// Compare the token audience with the identifier selected for signing.
 pub fn check_apple_client(
     plan: &exact_plan::Plan,
     manifest: &serde_json::Value,
     bundle_id: &str,
 ) -> Result<bool, String> {
-    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+    if !uses_sign_in(plan, "apple") {
         return Ok(false);
     }
     let client = manifest["config"][SIGN_IN]["apple.clientId"]
@@ -848,12 +939,13 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
+            | vision::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
-            | translation::PACKAGE_ID => Some((name, id)),
-            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
+            | translation::PACKAGE_ID
+            | SIGN_IN => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
                     || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
@@ -928,23 +1020,26 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
             matches!(target, "ios" | "macos")
         }
+        (SIGN_IN, "google", "signInWithGoogle") => matches!(target, "android" | "ios" | "macos"),
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => matches!(target, "ios" | "macos"),
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
-        (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO) => {
+        (media::PACKAGE_ID, media::CAMERA, media::PHOTO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (vision::PACKAGE_ID, "faces", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -957,14 +1052,10 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
-            matches!(target, "ios" | "android")
-        }
-        (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
-        | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
+        (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -975,19 +1066,20 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
             matches!(target, "ios" | "macos" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux")
+        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
+            matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => target == "macos",
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
-        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+        (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
         (NOTIFICATIONS, "local", SCHEDULE) => {
@@ -996,9 +1088,13 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (NOTIFICATIONS, "dismiss", CANCEL) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
+            matches!(target, "ios" | "android")
+        }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
@@ -1045,430 +1141,4 @@ fn native_targets<'a>(
             }
         })
         .collect();
-}
-
-pub fn background_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(background::SYNC, background::CALLS)],
-        include_bytes!("../../registry/declarations/background.json"),
-    )
-}
-
-pub fn browser_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(browser::CORE, &[browser::OPEN])],
-        include_bytes!("../../registry/declarations/in-app-browser.json"),
-    )
-}
-
-/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
-/// native sanitizer. `writeImage` ends in `writePng`.
-pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
-    plan.modules.iter().any(|m| {
-        let id = plan.str(m.package);
-        id.starts_with("local/")
-            && provider_interface(id) == clipboard::PACKAGE_ID
-            && match plan.str(m.declared) {
-                clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
-                declared => declared == call,
-            }
-    })
-}
-
-/// The Swift files of `@exact/clipboard` that only some calls of a slice need, with those calls.
-const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
-    ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
-    (
-        "swift/Sanitizer.swift",
-        &[clipboard::WRITE_HTML, clipboard::WRITE_PNG],
-    ),
-    ("swift/WritePng.swift", &[clipboard::WRITE_PNG]),
-    (
-        "swift/Write.swift",
-        &[
-            clipboard::WRITE_TEXT,
-            clipboard::WRITE_HTML,
-            clipboard::WRITE_URL,
-            clipboard::WRITE_ITEMS,
-        ],
-    ),
-    ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),
-    ("swift/WriteText.swift", &[clipboard::WRITE_TEXT]),
-];
-
-/// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
-/// need different ones.
-pub fn clipboard_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-    target: Target,
-) -> Result<ModuleSchema, String> {
-    use clipboard::*;
-    let calls = [
-        (ITEMS, WRITE_ITEMS),
-        (CORE, READ_TEXT),
-        (CORE, WRITE_TEXT),
-        (CORE, WRITE_HTML),
-        (CORE, WRITE_PNG),
-        (LINK, WRITE_URL),
-        (KINDS, CHANGES),
-        (DETECT, HAS_WEB_URL),
-        (IMAGE, WRITE_IMAGE),
-    ];
-    let rows = || plan.modules.iter().filter(|m| plan.str(m.package) == id);
-    let called = |slice| -> Vec<&str> {
-        let linked = calls.into_iter().filter(|(of, name)| {
-            *of == slice
-                && links_call(PACKAGE_ID, slice, name, target.as_str())
-                && rows().any(|m| plan.str(m.declared) == *name)
-        });
-        linked.map(|(_, name)| name).collect()
-    };
-    let (core, link, kinds) = (called(CORE), called(LINK), called(KINDS));
-    let detect = called(DETECT);
-    let mut schema = linked_slice(
-        plan,
-        id,
-        schema,
-        &[
-            (ITEMS, &called(ITEMS)),
-            (CORE, &core),
-            (LINK, &link),
-            (KINDS, &kinds),
-            (DETECT, &detect),
-            (IMAGE, &called(IMAGE)),
-        ],
-        include_bytes!("../../registry/declarations/clipboard.json"),
-    )?;
-    let items = schema.slices.iter().any(|s| s.name == ITEMS);
-    for slice in &mut schema.slices {
-        let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);
-        let grants: BTreeSet<_> = calls().flat_map(|op| op.grants.iter().cloned()).collect();
-        slice.grants = grants.into_iter().collect();
-        for part in &mut slice.contributions {
-            if let BundleContribution::AdapterSources { paths, .. } = part {
-                paths.retain(|path| {
-                    if items && path == "swift/Module.swift" {
-                        return false;
-                    }
-                    let only = CLIPBOARD_FILES.iter().find(|(file, _)| file == path);
-                    only.is_none_or(|(_, only)| calls().any(|op| only.contains(&op.name.as_str())))
-                });
-            }
-        }
-    }
-    // Each call reads or replaces the whole clipboard at once, so none waits for another. Android's
-    // calls run on a pool, so its writes do.
-    for op in &mut schema.operations {
-        if target != Target::Android || op.name == READ_TEXT {
-            op.resources.clear();
-        }
-    }
-    Ok(schema)
-}
-
-pub fn contacts_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(contacts::CORE, &[contacts::SELECT])],
-        include_bytes!("../../registry/declarations/contacts.json"),
-    )
-}
-
-pub fn photos_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[
-            (photos::PICKER, &[photos::PICK_MEDIA]),
-            (
-                photos::LIBRARY,
-                &[photos::QUERY_LIBRARY, photos::OPEN_PHOTO],
-            ),
-        ],
-        include_bytes!("../../registry/declarations/photos.json"),
-    )
-}
-
-pub fn device_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[
-            (device::CORE, device::CALLS),
-            (device::EXITS, &[device::EXIT_REASONS]),
-            (device::PIN, &[device::REQUEST_PIN_WIDGET]),
-        ],
-        include_bytes!("../../registry/declarations/device.json"),
-    )
-}
-
-pub fn app_icon_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        app_icon::schema(),
-        &[(app_icon::CORE, app_icon::CALLS)],
-        include_bytes!("../../registry/declarations/app-icon.json"),
-    )
-}
-
-pub fn dictionary_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        dictionary::schema(),
-        &[(dictionary::CORE, dictionary::CALLS)],
-        include_bytes!("../../registry/declarations/dictionary.json"),
-    )
-}
-
-pub fn local_auth_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(local_auth::CORE, local_auth::CALLS)],
-        include_bytes!("../../registry/declarations/local-auth.json"),
-    )
-}
-
-pub fn local_network_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(local_network::CORE, &[local_network::NEARBY])],
-        include_bytes!("../../registry/declarations/local-network.json"),
-    )
-}
-
-pub fn location_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[(location::CORE, &[location::POSITION, location::PERMISSION])],
-        include_bytes!("../../registry/declarations/location.json"),
-    )
-}
-
-pub fn immediate_passkeys(plan: &exact_plan::Plan) -> bool {
-    plan.modules.iter().any(|row| {
-        provider_interface(plan.str(row.package)) == passkeys::PACKAGE_ID
-            && plan.str(row.declared) == passkeys::GET
-            && passes(plan.str(row.substitute), passkeys::IMMEDIATE)
-    })
-}
-
-pub fn passkeys_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    let mut linked = linked_slice(
-        plan,
-        id,
-        schema,
-        &[
-            (passkeys::CORE, passkeys::CALLS),
-            (passkeys::SUPPORT, &[passkeys::SUPPORTED]),
-            (passkeys::DETAILS, &[passkeys::SIGNAL]),
-            (passkeys::CAPABILITIES, &[passkeys::PROBE]),
-        ],
-        include_bytes!("../../registry/declarations/passkeys.json"),
-    )?;
-    if !immediate_passkeys(plan) {
-        for part in linked.slices.iter_mut().flat_map(|s| &mut s.contributions) {
-            if let BundleContribution::AdapterSources { paths, .. } = part {
-                for path in paths {
-                    match path.as_str() {
-                        "swift/Immediate.swift" => *path = "swift/Standard.swift".into(),
-                        "android/Immediate.kt" => *path = "android/Standard.kt".into(),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    Ok(linked)
-}
-
-pub fn reminder_provider(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-) -> Result<ModuleSchema, String> {
-    linked_slice(
-        plan,
-        id,
-        schema,
-        &[
-            ("local", &[SCHEDULE]),
-            ("dismiss", &[CANCEL]),
-            BADGE,
-            ("settings", &[NOTIFICATION_SETTINGS]),
-            ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
-            ("events", &[PUSH_EVENTS]),
-        ],
-        include_bytes!("../../registry/declarations/notifications.json"),
-    )
-}
-
-pub fn recording_schema(
-    plan: &exact_plan::Plan,
-    id: &str,
-    schema: ModuleSchema,
-    target: Target,
-) -> Result<ModuleSchema, String> {
-    let mut allowed: Vec<(&str, &[&str])> =
-        vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
-    match target {
-        Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
-        Target::Android => {
-            allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO]));
-            allowed.push((media::STILL, &[media::STILL_PHOTO]));
-        }
-        _ => {}
-    }
-    if matches!(target, Target::Ios | Target::Macos | Target::Android) {
-        allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
-    }
-    if matches!(target, Target::Ios | Target::Android) {
-        allowed.push((media::CAMERA, &[media::PHOTO]));
-    }
-    let mut schema = linked_slice(
-        plan,
-        id,
-        schema,
-        &allowed,
-        include_bytes!("../../registry/declarations/media.json"),
-    )?;
-    for view in &mut schema.views {
-        view.props
-            .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
-    }
-    Ok(schema)
-}
-
-/// Verify the declaration before generating a decoder. A stored plan can only
-/// link operations from the selected slice of the installed package.
-fn linked_slice(
-    plan: &exact_plan::Plan,
-    id: &str,
-    mut schema: ModuleSchema,
-    allowed: &[(&str, &[&str])],
-    declaration: &[u8],
-) -> Result<ModuleSchema, String> {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(declaration);
-    let mut selected = BTreeSet::new();
-    let mut streams = BTreeSet::new();
-    for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
-        let Some(&(slice, _)) = allowed
-            .iter()
-            .find(|(_, names)| names.contains(&plan.str(row.declared)))
-        else {
-            return Err(format!(
-                "{id} has no provider for {}",
-                plan.str(row.declared)
-            ));
-        };
-        let name = plan.str(row.declared);
-        let live = schema
-            .streams
-            .iter()
-            .any(|s| s.slice == slice && s.name == name);
-        if live {
-            streams.insert(name);
-        }
-        // A resource reads an operation without sending it.
-        let reads = schema
-            .operations
-            .iter()
-            .any(|op| op.slice == slice && op.name == name && op.read_only);
-        if row.live != live
-            || row.send == (live || reads)
-            || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
-        {
-            return Err(format!("Recompile {id} with the installed {slice} schema"));
-        }
-        selected.insert(slice);
-    }
-    if plan.views.iter().any(|v| plan.str(v.package) == id) {
-        let view = standard_view(id).ok_or_else(|| format!("Unexpected view for {id}"))?;
-        if !allowed.iter().any(|(slice, _)| *slice == view.slice)
-            || !view.matches_view(plan, &view.request(&format!("{digest:x}")))
-        {
-            return Err(format!(
-                "Recompile {id} with the installed {} schema",
-                view.slice
-            ));
-        }
-        selected.insert(view.slice);
-        schema.views.retain(|v| v.name == view.name);
-    } else {
-        if id == MEDIA_PROVIDER && selected.contains(media::STILL) {
-            return Err("Place a Viewfinder from @exact/media to call takeStillPhoto.".into());
-        }
-        if id == MEDIA_PROVIDER && selected.contains(media::CAMERA) {
-            return Err("Place a Viewfinder from @exact/media to call takePhoto.".into());
-        }
-        schema.views.clear();
-    }
-    schema.slices.retain(|s| selected.contains(s.name.as_str()));
-    schema.operations.retain(|op| {
-        selected.contains(op.slice.as_str())
-            && allowed
-                .iter()
-                .any(|(slice, names)| *slice == op.slice && names.contains(&op.name.as_str()))
-    });
-    if schema.slices.is_empty() {
-        return Err(format!("No linked operations in {id}"));
-    }
-    schema.streams.retain(|s| streams.contains(s.name.as_str()));
-    Ok(schema)
 }

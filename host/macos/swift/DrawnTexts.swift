@@ -24,12 +24,13 @@ extension Snapshot {
   guard node.kind == SceneKind.text.rawValue, !host.textMounts.all,
     node.flags & ~(SceneFlag.layoutRtl | SceneFlag.authoredInert) == 0,
     hasGlyphLinesRow(scene, id), scene.firstChild(id) == nil,
-    exact_snapshot_node_table_mask(scene.raw, id) & ~plainTables == 0,
+    exact_snapshot_node_table_mask(scene.raw, id, ~plainTables) == 0,
     scene.row(id, .paragraphlinks) as ExactSceneParagraphLinks? == nil,
     !host.textMounts.nodes.contains(id)
   else { return false }
   // AppKit asks the window of a dialog or a sheet for its elements without asking the app's window.
   let modal = scene.entries.filter { $0.presentation != ScenePresentation.push.rawValue }
+  guard !modal.isEmpty || scene.hasTable(.dialog) else { return true }
   return !scene.pathUp(id).contains { above in
     modal.contains { $0.node == above } || scene.row(above, .dialog) as ExactSceneDialog? != nil
   }

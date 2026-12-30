@@ -91,7 +91,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
                     portScale = scale
                     portScaleY = scaleY
                 }
-                x -= (node.scrollX * density).roundToInt() / density
+                x -= (scene.shownScrollX(node) * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
                 intersect(0f, 0f, node.shownWidth, node.shownHeight)
             } else if (node.clipEnabled) {
@@ -277,6 +277,11 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
         invalidate()
     }
 
+    /** Asks for a whole frame of the page, if one shows it. */
+    fun redraw() {
+        for (i in 0 until childCount) (getChildAt(i) as? ExactCanvasView)?.let { it.scene.uniform.redraws(it) }
+    }
+
     override fun onViewRemoved(child: View) {
         if (child is ExactEditText) assignPort(child, 0)
         super.onViewRemoved(child)
@@ -289,7 +294,25 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
         return super.drawChild(canvas, child, drawingTime)
     }
 
-    fun drawFields(canvas: Canvas, port: Int) {
+    /** Whether [edit] is drawn over another editor. A scroller draws its own editors, and this view the others. */
+    fun isOverAnother(edit: ExactEditText): Boolean {
+        val group = if (edit.drawInPort) fields?.get(edit.port) else null
+        val upper = edit.drawnBounds
+        for (i in 0 until (group?.size ?: childCount)) {
+            val other = if (group == null) getChildAt(i) else group[i]
+            if (other === edit) return false
+            if (other !is ExactEditText || other.drawInPort != edit.drawInPort || other.visibility != VISIBLE) continue
+            val lower = other.drawnBounds
+            // Rounding the origin and size separately can make adjacent fields share one pixel.
+            if (lower.left < upper.right - 1 && lower.right > upper.left + 1 &&
+                lower.top < upper.bottom - 1 && lower.bottom > upper.top + 1
+            ) return true
+        }
+        return false
+    }
+
+    /** Draws the fields of a scroller. The uniform renderer has each on whole pixels, [partX] and [partY] from its own place. */
+    fun drawFields(canvas: Canvas, port: Int, partX: Float = 0f, partY: Float = 0f) {
         val group = fields?.get(port) ?: return
         for (i in group.indices) {
             val edit = group[i]
@@ -299,7 +322,12 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
             if (NODE_TRANSFORMS && (edit.portScale != edit.scaleX || edit.portScaleY != edit.scaleY)) {
                 canvas.scale(edit.portScale / edit.scaleX, edit.portScaleY / edit.scaleY, edit.portX, edit.portY)
             }
-            canvas.translate(edit.portX - edit.left, edit.portY - edit.top)
+            var (x, y) = edit.portX to edit.portY
+            if (UNIFORM) {
+                x = (x + partX).roundToInt().toFloat()
+                y = (y + partY).roundToInt().toFloat()
+            }
+            canvas.translate(x - edit.left, y - edit.top)
             super.drawChild(canvas, edit, drawingTime)
             canvas.restoreToCount(save)
         }
@@ -375,6 +403,9 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
             for (i in 0 until childCount) if ((getChildAt(i) as? ExactCanvasView)?.oldPageTakes(event) == true) return true
         }
         val action = event.actionMasked
+        if (UNIFORM && action == MotionEvent.ACTION_DOWN) {
+            for (i in 0 until childCount) (getChildAt(i) as? ExactCanvasView)?.fieldHost?.settle()
+        }
         if (action == MotionEvent.ACTION_DOWN) contact = null
         val c = contact ?: return super.dispatchTouchEvent(event)
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) contact = null

@@ -26,6 +26,8 @@ pub(crate) struct OwnerPolicy {
     pub accessory_environment: bool,
     pub document_regions: bool,
     pub inspector: bool,
+    pub split_sidebar: bool,
+    pub split_detail_bar: bool,
     pub search_detail: bool,
     pub search_controls: bool,
     pub search_tokens: bool,
@@ -48,6 +50,7 @@ pub(crate) struct OwnerPolicy {
     pub status_bar_ports: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
+    pub list_strip: bool,
     pub scroll_completion: bool,
 }
 
@@ -108,6 +111,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     };
     let arrangement = hatch("arranged-panes");
     let inspector = selection::attached_inspectors(plan);
+    let split_sidebar = !plan.route_splits.is_empty()
+        && exact_apple_stamp::classify::unlinked_sidebar(plan).is_some();
+    let split_detail_bar = selection::split_detail_bar(plan);
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
@@ -149,6 +155,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || bar_width
             || vertical_bar
             || sidebar
+            || split_sidebar
+            || split_detail_bar
+            || exact_core_link::plan_uses_sidebar_content(plan)
             || arrangement
             || widget.is_some()
             || insets.controller
@@ -163,6 +172,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
+        split_sidebar,
+        split_detail_bar,
         search_controls: selection::search_controls(plan),
         search_tokens: exact_core_plan::search_tokens(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
@@ -175,6 +186,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         status_bar_ports: arrangement || super::super::multiple_ports(plan),
         sibling_scrolls: super::super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
+        list_strip: exact_core_plan::lists::uses_strip(plan),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan),

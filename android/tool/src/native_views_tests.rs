@@ -32,6 +32,84 @@ fn compile_app(
 }
 
 #[test]
+fn target_sdk_stages_a_plain_manifest_and_guards_discovery() {
+    let config = serde_json::json!({
+        "app":{"id":"com.exact.test","name":"Test"},
+        "host":{"android":{"targetSdkVersion":37}}
+    });
+    let (dir, plan, _) = compile_app(
+        &config.to_string(),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    let app = dir.path().join("app");
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains(r#"android:targetSdkVersion="37""#), "{xml}");
+
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.clone()),
+        unstripped_android: Some("android.so".into()),
+        ..Default::default()
+    };
+    let expected = crate::hybrid_verify::resolve_expectations(&opts).unwrap();
+    let apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            (
+                "classes.dex",
+                &minimal_dex("Lexact/android/ExactActivity;"),
+                0,
+            ),
+            (
+                "assets/app.plan",
+                crate::hybrid_verify_tests::minimal_plan_bytes(),
+                0,
+            ),
+            ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
+        ],
+        true,
+    );
+    let mut tools = MockTools::plain(&expected.package, false);
+    let error = verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap_err();
+    assert!(error.contains("targetSdk must be 37"), "{error}");
+    tools.badge = tools
+        .badge
+        .replace("targetSdkVersion:'36'", "targetSdkVersion:'37'");
+    verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
+
+    let mut invalid = config;
+    for packages in [
+        serde_json::json!(["@exact/local-network"]),
+        serde_json::json!({"@exact/local-network":{}}),
+    ] {
+        invalid["packages"] = packages;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        let why = contract::Manifest::read(&app).unwrap_err();
+        assert!(
+            why.contains("host.android.targetSdkVersion")
+                && why.contains("@exact/local-network")
+                && why.contains("36"),
+            "{why}"
+        );
+    }
+    invalid["packages"] = serde_json::json!([]);
+    for value in [
+        serde_json::json!(35),
+        serde_json::json!(38),
+        serde_json::json!("37"),
+        serde_json::json!(37.0),
+    ] {
+        invalid["host"]["android"]["targetSdkVersion"] = value;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        assert!(contract::Manifest::read(&app)
+            .unwrap_err()
+            .contains("targetSdkVersion"));
+    }
+}
+
+#[test]
 fn source_link_stages_the_custom_tab_only_when_reached() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("staged");
@@ -238,9 +316,147 @@ component App:
 mod manifest_tests;
 #[path = "native_views/protocol_tests.rs"]
 mod protocol;
+mod view_reach_tests;
 
 #[test]
-fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
+fn android_bearer_skips_launch_even_without_an_account_gate() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = r#"type Account = { state: string }
+source profile() -> string:
+  url "https://example.org/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+source news() -> string:
+  url "https://example.org/news"
+component App:
+  resource account = exactAccount() as shape Account
+  resource me = profile() as shape string
+  resource headline = news() as shape string
+  view:
+    text (account.state + me + headline)
+"#;
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    let plan = android_plan(&root);
+    let bytes = plan.encode();
+    let launch = exact_loader::exls::encode_for_plan(&bytes).unwrap();
+    let rows = exact_loader::exls::decode(&launch, Some(&bytes), false)
+        .unwrap()
+        .pre_url_rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].url, "https://example.org/news");
+    assert!(!rows[0]
+        .headers
+        .iter()
+        .any(|(_, value)| value.contains("{secret:")));
+    assert!(exact_plan::launch_set::LaunchSet::<String>::derive(&plan)
+        .refused
+        .iter()
+        .any(|(name, why, _)| name == "me" && *why == "names a secret"));
+}
+
+#[test]
+fn android_bearer_hosts_must_work_on_the_phone() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    let path = root.join("app.contract");
+    for (host, api, allowed) in [
+        ("xn--bcher-kva.example", "xn--bcher-kva.example:443", true),
+        ("[2001:db8::1]", "[2001:DB8::1]", true),
+        ("127.0.0.1:8080", "127.0.0.1:8080", true),
+        ("bücher.example", "xn--bcher-kva.example", false),
+        ("xn--bcher-kva.example", "bücher.example", false),
+        ("[2001:db8::1]", "[2001:0db8:0:0:0:0:0:1]", false),
+        ("api_example.org", "api_example.org", false),
+        ("example.org", "%65xample.org", false),
+        ("a.123b", "a.123b", false),
+    ] {
+        std::fs::write(root.join("app.json"), app.replace("example.org", host)).unwrap();
+        std::fs::write(&path, source.replace("example.org", api)).unwrap();
+        let result = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0;
+        if allowed {
+            result.unwrap();
+        } else {
+            assert!(
+                result.is_err_and(|errors| errors.iter().any(|e| e.id == "target-secret-header")),
+                "{host} -> {api}"
+            );
+        }
+    }
+}
+
+#[test]
+fn android_bearer_requires_the_declared_origin_and_header() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    android_plan(&root);
+    let path = root.join("app.contract");
+    for (from, to) in [
+        ("example.org/me", "example.org:444/me"),
+        ("example.org/me", "example.org.other.test/me"),
+        ("Authorization", "X-Other"),
+        ("Bearer ", "Basic "),
+    ] {
+        std::fs::write(&path, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0
+            .err()
+            .expect("refuse the header");
+        assert!(
+            errors.iter().any(|e| e.id == "target-secret-header"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn android_bearer_refuses_a_source_shared_with_a_stream() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json").replacen(
+        '{',
+        r#"{"event_streams":{"event":{"on_event":"record"}},"#,
+        1,
+    );
+    let source = r#"
+type Account = { subject: string, state: string }
+source changes(reader: string) -> string:
+  url "https://example.org/{reader}"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+component App:
+  resource account = exactAccount() as shape Account
+  resource event = changes(account.subject) when account.state == "signed-in" as shape string else empty()
+  resource current = changes("today") as shape string
+  state last = ""
+  action record:
+    last = event
+  view:
+    text (last + current)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(dir.path().join("app.json"), app).unwrap();
+    std::fs::write(&path, source).unwrap();
+    let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .err()
+        .expect("refuse the shared header");
+    assert!(
+        errors.iter().any(|e| e.id == "target-secret-header"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn account_plan_stages_a_browser_session_and_checks_the_provider() {
     let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
     let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
     let (dir, plan, _) = compile_app(app, source);
@@ -250,8 +466,31 @@ fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls.contains("exactSignIn") && calls.contains("exactAccount"));
     assert!(calls.contains("resource=https%3A%2F%2Fexample.org%2Fbooks"));
+    // Only an app with `restore` states tells the session whose they are.
+    let subject = "\"exactAccount\" -> {\n                out.text(result.subject)\n";
+    assert!(!calls.contains(subject));
+    let restores = source.replacen(
+        "component App:\n",
+        "component App:\n  state tab = 0 restore\n",
+        1,
+    );
+    let (kept, plan, _) = compile_app(app, &restores);
+    let staged = kept.path().join("out");
+    stage_android_native_views(&plan, &kept.path().join("app"), &staged).unwrap();
+    let calls_kept = std::fs::read_to_string(staged.join("calls.kt")).unwrap();
+    assert!(calls_kept.contains(subject), "{calls_kept}");
     let provider = std::fs::read_to_string(out.join("Account.kt")).unwrap();
     assert!(provider.contains("invalid_userinfo") && provider.contains("userinfo_unavailable"));
+    std::fs::write(
+        root.join("app.json"),
+        app.replace("https://example.org/books", "http://127.0.0.1:8080/api"),
+    )
+    .unwrap();
+    let error = stage_android_native_views(&plan, &root, &dir.path().join("loopback")).unwrap_err();
+    assert!(
+        error.contains("auth.resource") && error.contains("HTTPS"),
+        "{error}"
+    );
     let mut missing: serde_json::Value = serde_json::from_str(app).unwrap();
     missing["auth"]
         .as_object_mut()
@@ -651,6 +890,21 @@ fn clipboard_pictures_through_generated_calls() {
     for (app, main, doubles) in [
         ("picture", "exact.android.WritePngTestKt", &png[..]),
         (
+            "paste-picture",
+            "exact.android.ReadImageTestKt",
+            &[
+                "android-paste",
+                "android-image/Graphics.kt",
+                "android-png/Activity.kt",
+                "android-png/Assets.kt",
+                "android-png/Content.kt",
+                "android-png/Cursor.kt",
+                "android-png/Files.kt",
+                "android-png/Uri.kt",
+                png[1],
+            ],
+        ),
+        (
             "image",
             "exact.android.WriteImageTestKt",
             &["android-image", png[0], png[1]],
@@ -684,8 +938,13 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
+#[path = "native_views/sign_in_tests.rs"]
+mod sign_in;
+
 #[path = "native_views/language_model_tests.rs"]
 mod language_model;
+#[path = "native_views/push_answer_tests.rs"]
+mod push_answers;
 
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {
@@ -1015,6 +1274,55 @@ fn compile_generated_calls(
 
 #[test]
 #[ignore = "requires Android SDK and Kotlin"]
+fn the_account_of_an_app_with_restore_states_compiles() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let source = source.replacen("App:\n", "App:\n  state tab = 0 restore\n", 1);
+    let (dir, plan, _) = compile_app(app, &source);
+    let staged = dir.path().join("staged");
+    stage_android_native_views(&plan, &dir.path().join("app"), &staged).unwrap();
+    let test = dir.path().join("Authorization.kt");
+    std::fs::write(
+        &test,
+        r#"package exact.android.app
+fun main() {
+    val entry = Class.forName("exact.android.app.GeneratedLocalCalls")
+        .getDeclaredConstructor().newInstance() as exact.android.ExactOperationEntry
+    val account = entry.javaClass.getDeclaredField("account").apply { isAccessible = true }.get(entry)
+    val field = Account::class.java.getDeclaredField("login").apply { isAccessible = true }
+    field.set(account, Login("reader", "test"))
+    val url = "https://example.org/me"
+    check(entry.authorization("auth.access_token", url)?.value() == "Bearer test")
+    check(entry.authorization("other", url) == null)
+    check(entry.authorization("auth.access_token", "https://other.example/me") == null)
+    val login = Login("reader", "test", 100)
+    val resource = "https://example.org/books"
+    check(login.allows(resource, "https://EXAMPLE.org:443/me"))
+    check(login.value(99) == "Bearer test")
+    check(login.value(100) == null)
+    check(Login().value(1) == null)
+    for (url in listOf("https://example.org:444/", "http://example.org/",
+        "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
+        check(!login.allows(resource, url))
+    }
+}
+"#,
+    )
+    .unwrap();
+    run_staged(
+        &staged,
+        "exact.android.app.AuthorizationKt",
+        &[
+            activity_types(dir.path()),
+            test,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../hybrid/tests/jvm/streams/SystemClock.kt"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires Android SDK and Kotlin"]
 fn fit_caption_keeps_whole_lines() {
     let dir = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1119,4 +1427,67 @@ fn bluetooth_location_explanation_follows_the_minimum_sdk() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "requires Gradle and the Android SDK"]
+fn only_a_face_reader_links_the_detector() {
+    if ran_with_kotlin("native_views_tests::only_a_face_reader_links_the_detector") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, reads) in [
+        ("modules/packages/vision/tests/visitor", true),
+        ("apps/hello", false),
+    ] {
+        let out = dir.path().join(if reads { "visitor" } else { "hello" });
+        crate::native_views::stage_or_check(
+            &android_plan(&root.join(app)),
+            &root.join(app),
+            Some(&out),
+            None,
+            true,
+        )
+        .unwrap();
+        if reads {
+            let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+            assert!(manifest.contains("face.internal.FaceRegistrar"));
+            assert!(!manifest.contains("android.permission.INTERNET"));
+            let source = std::fs::read_to_string(out.join("Faces.kt")).unwrap();
+            assert!(source.contains(r#"listOf<String>("app:/data")"#));
+        }
+        assert_eq!(out.join("Faces.kt").is_file(), reads);
+        assert_eq!(out.join("jni/libface_detector_v2_jni.so").is_file(), reads);
+    }
+}
+
+#[test]
+fn face_reader_pins_only_the_folders_it_can_read() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/vision/tests/visitor");
+    let plan = android_plan(&fixture);
+    let app = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("app.json")).unwrap();
+    let record = |grant: &str| {
+        std::fs::write(
+            app.path().join("app.json"),
+            manifest.replace("fs.read app:/data", grant),
+        )
+        .unwrap();
+        crate::native_views::push::record(app.path(), &plan)
+            .unwrap()
+            .unwrap()
+    };
+    let installed = record("fs.read app:/data");
+    assert_ne!(installed, record("fs.read app:/tmp"));
+    for (grant, prefix) in [
+        ("app:/", "app:"),
+        ("app:/data/visitor.jpg", "app:/data/visitor.jpg"),
+    ] {
+        assert_ne!(installed, record(&format!("fs.read {grant}")));
+        let grants = exact_module_schema::local::vision::folders(app.path()).unwrap();
+        assert_eq!(grants, [prefix.to_owned()].into());
+    }
+    assert_eq!(record("fs.write app:/tmp"), record("fs.write app:/data"));
 }

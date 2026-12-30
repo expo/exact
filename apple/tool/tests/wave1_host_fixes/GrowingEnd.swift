@@ -254,7 +254,13 @@ private final class Page: UIScrollView {
 
     for recycle in [true, false] {
       func reset() {
-        if recycle { host.resetRecycledScroll(1, scroll) } else { discardRevealTravel(scroll) }
+        if recycle {
+          scroll.reportAxis = 1
+          host.resetRecycledScroll(1, scroll)
+          precondition(!mainAxis(scroll).across, "recycled scroll kept the strip axis")
+        } else {
+          discardRevealTravel(scroll)
+        }
       }
       scroll.frame.size.height = 222
       reset()

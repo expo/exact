@@ -30,10 +30,12 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             "scrollBy(\"port\", 0, -20.5)",
         )
         .replace("scroll height=120", "scroll id=\"port\" height=120");
+    let page = relative.replace(r#""port", "#, "");
     for (src, selected) in [
         (source, true),
         (&spaced, true),
         (&relative, true),
+        (&page, true),
         (&plain, false),
     ] {
         let plan = contract::compile(src).unwrap();
@@ -56,6 +58,7 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             .unwrap();
         assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, selected);
         assert_eq!(exact_core_link::plan_uses_element_scroll(&plan), selected);
+        assert_eq!(exact_core_link::plan_uses_page_scroll(&plan), src == page);
         assert!(!exact_core_link::plan_uses_field_commands(&plan));
     }
 }
@@ -325,9 +328,9 @@ fn auto_promoted_tier2_builds_without_stress_lab() {
 }
 
 #[test]
-fn select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time() {
+fn select_and_checkbox_have_native_presenters() {
     let select_plan = contract::compile(
-        "component App:\n  state sort = \"a\"\n  action setSort(v: string):\n    sort = v\n  view:\n    select value=sort change=setSort aria-label=\"Sort\":\n      option \"A\" value=\"a\"\n      option \"B\" value=\"b\"\n",
+        "component App:\n  state sort = \"a\"\n  action setSort(v: string):\n    sort = v\n  view:\n    select appearance=\"auto\" value=sort change=setSort aria-label=\"Sort\":\n      option \"A\" value=\"a\"\n      option \"B\" value=\"b\"\n",
     )
     .unwrap();
     use crate::selection::{kind_refusals, native};
@@ -337,16 +340,15 @@ fn select_is_admitted_and_unpresented_form_controls_are_refused_at_build_time() 
     assert!(kind_refusals(&select_plan, false).is_empty());
 
     let checkbox_plan = contract::compile(
-        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=toggle aria-label=\"Agree\"\n",
+        "component App:\n  state on = false\n  action toggle(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" appearance=\"auto\" checked=on change=toggle aria-label=\"Agree\"\n",
     )
     .unwrap();
     assert!(native(&checkbox_plan, "Checkbox"));
     assert!(!native(&checkbox_plan, "Button"));
-    let refusals = kind_refusals(&checkbox_plan, false);
-    assert!(
-        refusals.iter().any(|r| r.description.contains("Checkbox")),
-        "unpresented Checkbox must fail closed at build time (P13): {refusals:?}"
-    );
+    assert!(kind_refusals(&checkbox_plan, false).is_empty());
+    for plan in [&select_plan, &checkbox_plan] {
+        exact_core_link::admit_ios(plan, false).unwrap();
+    }
 }
 
 #[test]

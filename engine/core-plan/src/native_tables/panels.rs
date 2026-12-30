@@ -2,7 +2,7 @@
 use super::is_popover_hide_action;
 use crate::sites::{node_bindings, BindingKey};
 use exact_plan::{BindingsRow, NodesRow, Opcode, Plan, StrId};
-use exact_schema::PropId;
+use exact_schema::{NodeType, PropId};
 
 /// Whether a popover stands beside a box that `position-anchor` names.
 pub fn popover_anchor(plan: &Plan) -> bool {
@@ -24,10 +24,18 @@ fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     })
 }
 
+pub fn popover_range(plan: &Plan) -> bool {
+    crate::code::any_instruction(plan, |ins| {
+        ins.op == Opcode::Command
+            && ins.args[1] == 4
+            && plan.str(StrId(ins.args[0] as u32)) == "showPopover"
+    })
+}
+
 pub fn popover_rect(plan: &Plan) -> bool {
     crate::code::any_instruction(plan, |ins| {
         ins.op == Opcode::Command
-            && ins.args[1] == 3
+            && matches!(ins.args[1], 3 | 4)
             && matches!(
                 plan.str(StrId(ins.args[0] as u32)),
                 "showPopover" | "togglePopover"
@@ -65,6 +73,13 @@ fn button_opens_anchored(plan: &Plan) -> bool {
     })
 }
 
+/// The boxes a panel can be. One that scrolls is a `ScrollView` or a `List`.
+pub fn uikit_panel_box(node: &NodesRow) -> bool {
+    [NodeType::View, NodeType::ScrollView, NodeType::List]
+        .iter()
+        .any(|&kind| node.node_type == kind as u8)
+}
+
 pub fn uikit_panel_role(role: &str) -> bool {
     matches!(role, "dialog" | "group" | "generic" | "alert" | "status")
 }
@@ -77,6 +92,7 @@ pub struct PanelCommand<'a> {
     pub target: &'a str,
     pub source: Option<&'a str>,
     pub opens: bool,
+    pub range: bool,
 }
 
 /// Collect literal modal targets for source checks or panel calls for UIKit admission.
@@ -85,6 +101,42 @@ pub fn panel_commands(
     plan: &Plan,
     #[cfg(not(exact_core_product))] modals: bool,
 ) -> Option<alloc::vec::Vec<PanelCommand<'_>>> {
+    collect_commands(
+        plan,
+        #[cfg(not(exact_core_product))]
+        modals,
+        false,
+        |opens, count, args| {
+            let (target, source) = match (opens, count) {
+                (true, 2) => (args[0]?, args[1]),
+                (true, 3 | 4) => (args[0]?, Some(args[1]?)),
+                (false, 1) => (args[1]?, None),
+                _ => return None,
+            };
+            Some(PanelCommand {
+                target,
+                source,
+                opens,
+                range: count == 4,
+            })
+        },
+    )
+}
+
+/// AppKit only needs to prove the identities of range anchors.
+#[cfg(not(exact_core_product))]
+pub fn range_sources(plan: &Plan) -> Option<alloc::vec::Vec<&str>> {
+    collect_commands(plan, false, true, |opens, _, [target, source]| {
+        source.filter(|_| opens && target != source)
+    })
+}
+
+fn collect_commands<'a, T>(
+    plan: &'a Plan,
+    #[cfg(not(exact_core_product))] modals: bool,
+    ranges_only: bool,
+    command: impl Fn(bool, u64, [Option<&'a str>; 2]) -> Option<T>,
+) -> Option<alloc::vec::Vec<T>> {
     let mut commands = alloc::vec::Vec::new();
     let candidate = |name: &str| matches!(name, "showPopover" | "togglePopover" | "hidePopover");
     #[cfg(not(exact_core_product))]
@@ -109,23 +161,13 @@ pub fn panel_commands(
                 Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     joins.insert(ins.args[0] as usize);
                 }
-                Opcode::Command if candidate(word()) => {
+                Opcode::Command if (!ranges_only || ins.args[1] == 4) && candidate(word()) => {
                     #[cfg(not(exact_core_product))]
                     if modals && args[1].is_none() {
                         continue;
                     }
                     let opens = matches!(word(), "showPopover" | "togglePopover");
-                    let (target, source) = match (opens, ins.args[1]) {
-                        (true, 2) => (args[0]?, args[1]),
-                        (true, 3) => (args[0]?, Some(args[1]?)),
-                        (false, 1) => (args[1]?, None),
-                        _ => return None,
-                    };
-                    commands.push(PanelCommand {
-                        target,
-                        source,
-                        opens,
-                    });
+                    commands.push(command(opens, ins.args[1], args)?);
                 }
                 _ => {}
             }

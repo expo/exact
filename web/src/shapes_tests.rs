@@ -34,6 +34,33 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 }
 
 #[test]
+fn live_choices_share_their_colours_across_different_conditions() {
+    let mut source = String::from(
+        r#"component App:
+  state query = ""
+  action edit(next: string):
+    query = next
+  view:
+    column:
+      input type="text" value=query input=edit aria-label="Filter"
+      for i in range(1) key=i:
+        text query
+"#,
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      text \"Row {i}\" color=(query == \"k{i}\" ? \"#113355\" : \"#bbccdd\")\n"
+        ));
+    }
+    let page = document(&app(&source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("color:#113355").count(), 1);
+    assert_eq!(js.matches("color:#bbccdd").count(), 1);
+    assert!(js.contains("\"k47\""));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
 fn shared_action_captures_the_event_and_argument_but_not_names_in_text() {
     let source = r#"component App:
   state label = ""
@@ -132,7 +159,14 @@ fn seeded_shared_inputs_repaint_when_the_site_and_key_stay_fixed() {
         let scoped_form = if scoped { "scoped" } else { "" };
         let bindings = form(
             crate::bindings::RUNTIME,
-            &["shaped", scoped_form, "region", "region-cache", "derives"],
+            &[
+                "shaped",
+                "frame",
+                scoped_form,
+                "region",
+                "region-cache",
+                "derives",
+            ],
         );
         let scopes = form(include_str!("binding-scopes.js"), &["shaped", "locals"]);
         let leaf = form(include_str!("leaf-updates.js"), &["shaped"]);
@@ -153,6 +187,7 @@ for(const retained of [8,64]){
   bindingCache.clear();
   leafClear();
   for(let i=0;i<retained;i++)kept('retained'+i,key,[i],compute,site);
+  check(frame=>kept('row',key,[slot,frame],(items,k)=>({value:[items?.[0],k]})),['Before',key],['After',key]);
   slot=1;
   calls=comparisons=0;
   const start=performance.now();
@@ -355,6 +390,65 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
 }
 
 #[test]
+fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
+    let body = format!(
+        r#"var $0=routeLocal(7,k).value+1;
+           (()=>{{const $1=4;routeWrite(7,k,finite($0,"count#1")+$1+$$0);routeWrite(9,k,$0);}})();
+           /*{}*/"#,
+        "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
+    );
+    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"], true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"const k='item',$$0=3,writes=[];
+const routeLocal=slot=>({{value:slot}}),finite=(v,label)=>label==='count#1'?v:0;
+const routeWrite=(...write)=>writes.push(write);
+function action({params}){{{run}}}
+action({args});
+const wrote=JSON.stringify(writes);
+if(wrote!=='[[7,"item",15],[9,"item",8]]')throw Error(wrote);"#
+    ));
+    // A local, a nested local and a captured name are taken. `$2` is free.
+    assert_eq!(params, "$$0,k,$$$0,$$1,$2");
+}
+
+#[test]
+fn routed_handlers_share_code_without_sharing_state() {
+    let padding = "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
+    let page = document(
+        &app(&format!(
+            r#"routes nav:
+  home "/":
+    detail "/studio/:id"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        First()
+        Second()
+{counters}"#,
+            counters = ["First", "Second"]
+                .map(|name| format!(
+                    r#"component {name}:
+  state label = "Ready"
+  state count = 0
+  action mark:
+    count = count + 1
+    label = label == "Ready" ? "routeWrite(42,k,{padding}" : "Ready"
+  view:
+    button label press=mark
+"#
+                ))
+                .concat()
+        )),
+        false,
+    );
+    assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
+    assert!(page.contains(r#"(k,1,"count#1",0);"#) && page.contains(r#"(k,3,"count#2",2);"#));
+}
+
+#[test]
 fn buttons_on_a_page_without_regions_share_the_action_but_keep_their_arguments() {
     let source = r#"type Saved = { name: string }
 source save(name: string) -> Saved:
@@ -386,4 +480,87 @@ component App:
         assert_eq!(page.matches("(p0);})(1);").count(), 1);
         assert_eq!(page.matches("(p0);})(2);").count(), 1);
     }
+}
+
+#[test]
+fn version_runs_keep_their_positions_and_read_the_current_snapshot() {
+    let compiled = exact_plan::Plan::default();
+    let plan = Plan::new(&compiled);
+    let scope = crate::expr::Scope::default();
+    let deps = [
+        "s0", "$bv[0]", "$bv[1]", "$bv[2]", "$bv[3]", "$bv[7]", "$bv[10]", "$bv[11]", "$bv[12]",
+        "$bv[13]", "k",
+    ];
+    let encoded = inputs(&plan, &scope, deps.map(String::from).into());
+    let runtime = crate::bindings::scope_runtime(&plan, "", Some(14));
+    assert!(!runtime.contains("$br"));
+    assert!(encoded.len() < deps.join(",").len());
+    let range = inputs(
+        &plan,
+        &scope,
+        deps[6..10].iter().map(|s| s.to_string()).collect(),
+    );
+    assert_eq!(range, "$bv.slice(10,14)");
+    let short = ["$bv[9]", "$bv[10]", "$bv[11]"];
+    assert_eq!(
+        inputs(&plan, &scope, short.map(String::from).into()),
+        format!("[{}]", short.join(","))
+    );
+    crate::tests::run_js(&format!(
+        r#"{runtime}
+        const s0=99,k="row",read=()=>{encoded};
+        for (let shift of [1,2]) {{
+            $bv=$bv.map((_,i)=>10*i+shift);
+            const values=read(), expected=[{}];
+            if (JSON.stringify(values)!==JSON.stringify(expected)) throw Error(values);
+        }}"#,
+        deps.join(",")
+    ));
+}
+
+#[test]
+fn only_development_pages_with_multiple_derives_share_the_counter() {
+    let source = r#"component App:
+  state n = 0
+  derive doubled = n * 2
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      text `${doubled}`
+"#;
+    let single = document(&app(source), true);
+    assert!(single.contains("$work.derives[0]") && !single.contains("$wd"));
+    let pair = app(&source
+        .replace(
+            "  action bump:",
+            "  derive label = doubled + 1\n  action bump:",
+        )
+        .replace("${doubled}", "${label}"));
+    let dev = document(&pair, true);
+    assert_eq!(dev.matches("const $wd=").count(), 1);
+    assert!(dev.contains("$wd(0)") && dev.contains("$wd(1)"));
+    assert!(!document(&pair, false).contains("$wd"));
+}
+
+#[test]
+fn inline_lists_share_the_builder_and_keep_their_own_keys() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/routed-items/app.contract"
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut census = Census::default();
+    let view = crate::resource::view(&plan, None, None, &mut census, true).unwrap();
+    let helpers = census.view_functions.take();
+    let (before, _) = helpers.split_once("(p,r,k)").expect("shared key builder");
+    let name = before.rsplit_once("function ").unwrap().1;
+    assert_eq!(view.matches(&format!("{name}(parentKey,")).count(), 2);
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+        const key={name}, p=key("",1,'a"b');
+        if (key(p,3,'c')!==JSON.stringify([[1,'a"b'],[3,'c']])) throw Error("nested key");
+        "#
+    ));
 }

@@ -34,7 +34,7 @@ pub(super) fn provider(
 }
 
 /// The worker gives the module nothing, so a module that asks for something cannot start.
-fn check(module: &[u8]) -> Result<(), String> {
+pub(crate) fn check(module: &[u8]) -> Result<(), String> {
     Validator::new()
         .validate_all(module)
         .map_err(|e| format!("Rust built an invalid WebAssembly module: {e}"))?;

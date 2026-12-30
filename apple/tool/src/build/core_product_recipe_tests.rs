@@ -158,146 +158,14 @@ fn every_actor_source_reaches_the_worker() {
     assert!(socket(&recipe(&selected)));
 }
 
-#[test]
-fn seeded_intersection_follows_the_uikit_plan() {
-    let source = r#"component App:
-  state last = -1
-  action seen(i: number, e: IntersectionObserverEntry):
-    if e.isIntersecting:
-      last = i
-  action sized(width: number, height: number):
-    last = width
-  action clipped(truncated: bool):
-    last = truncated ? 1 : 0
-  view:
-    scroll height=200:
-      for i in range(40) key=i:
-        text `Row ${i}` height=44 intersect=seen(i)
-"#;
-    let dir = tempfile::tempdir().unwrap();
-    for (binding, listens) in [
-        (" intersect=seen(i)", true),
-        (" resize=sized", true),
-        (" truncationchange=clipped", true),
-        ("", false),
-    ] {
-        let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
-        let [selected, collection] = [false, true].map(|origin| {
-            crate::admit::admit_ios_plan(&plan, dir.path(), origin).unwrap();
-            let mut selected = Selected::of(&BuildAction::Link);
-            selected
-                .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, origin))
-                .unwrap();
-            assert_eq!(selected.config.geometry_observers, listens);
-            selected
-        });
-        // An app with a collection keeps the archive of its collection.
-        assert_eq!([selected.is_core(), collection.is_core()], [listens, false]);
-        // Scrolling moves an element without a change of its size.
-        assert_eq!(
-            crate::selection::reports(&plan),
-            binding.contains("intersect")
-        );
-        let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
-        assert_eq!(inputs.shown, listens);
-        let mut swift = String::new();
-        selected.link_intersections(&mut swift, false);
-        assert_eq!(swift.contains("final class GeometryObservers"), listens);
-        assert_eq!(swift.contains("EXACT_GEOMETRY_INTERSECT"), listens);
-        let mut header = String::new();
-        inputs.emit(
-            &mut header,
-            &mut swift,
-            LinkSelection {
-                worker: true,
-                native: selected.native_inputs(true, true),
-                ..Default::default()
-            },
-        );
-        assert_eq!(header.contains("bool exact_worker_native("), listens);
-        assert_eq!(
-            swift.contains("let exact_session_native = exact_worker_native"),
-            listens
-        );
-        let archive =
-            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
-        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter()
-                .any(|arg| arg.contains("exact_geometry_observers")),
-            listens
-        );
-        let mut shared = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
-        assert_eq!(
-            shared
-                .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
-                .is_err(),
-            listens
-        );
-    }
-}
-
-#[test]
-fn shared_canvas_and_game_hosts_refuse_intersect_at_check_and_build() {
-    for canvas in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let element = if canvas {
-            fs::create_dir(root.join("data")).unwrap();
-            fs::write(root.join("data/Cargo.toml"), "").unwrap();
-            "canvas"
-        } else {
-            fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.rows","name":"Rows"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
-            "column"
-        };
-        let plan = contract::compile(&format!(
-            "component App:\n  state inside = false\n  action see(e: IntersectionObserverEntry):\n    inside = e.isIntersecting\n  view:\n    {element} intersect=see\n"
-        )).unwrap();
-        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
-        let message = errors
-            .iter()
-            .find(|e| e.key.as_deref() == Some("handlers.event.intersect"))
-            .unwrap();
-        assert!(message.message.contains("standalone UIKit"));
-        let mut selected = Selected::of(&BuildAction::Link);
-        selected.set_worlds(!canvas);
-        let failure = selected
-            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, false))
-            .unwrap_err();
-        assert!(failure.to_string().contains(&message.message), "{failure}");
-    }
-}
-
-#[test]
-fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
-    let take = include_str!("../../../swift/ApplierTake.swift");
-    let host = include_str!("../../../swift/Applier.swift");
-    let reports = include_str!("../../../swift/Reports.swift");
-    let link = include_str!("swift_link.rs");
-    let product = include_str!("swift_link/product.rs");
-    let broken: Vec<_> = [
-        (take, "pendingIntersections(self, revision)"),
-        (take, "intersections.apply(self, accepted)"),
-        (take, "intersections.apply(self, false)"),
-        (host, "moveIntersections(self, nil)"),
-        (host, "closeIntersections(self)"),
-        (reports, "moveIntersections(self, id)"),
-        (link, "-DEXACT_GEOMETRY_OBSERVERS"),
-        (product, r#"=> ["GeometryObservers"]"#),
-    ]
-    .into_iter()
-    .filter_map(|(source, call)| (source.matches(call).count() != 1).then_some(call))
-    .collect();
-    assert!(
-        broken.is_empty(),
-        "missing or repeated UIKit hooks {broken:?}"
-    );
-}
+#[path = "intersection_tests.rs"]
+mod intersection;
 
 #[test]
 fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
-        (r#"button "Share" title="Send""#, false),
+        (r#"button "Share""#, false),
+        (r#"button "Share" title="Send""#, true),
         (r#"button "Share" aria-description="Send""#, true),
         (
             r#"input aria-label="Name" aria-description="Full name""#,
@@ -328,14 +196,14 @@ fn described_controls_select_the_hint_publisher() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::json!({}), true)
             .unwrap();
+        let titled = element.contains("title=");
         for catalogue in ["rust", "rust-native", "rust-admission"] {
             let archive = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), true);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_advisory")),
-                enabled,
-                "{element} in {catalogue}"
-            );
+            let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+            let case = format!("{element} in {catalogue}");
+            assert_eq!(has("exact_pointer_titles"), titled, "{case}");
+            assert_eq!(has("exact_advisory"), enabled, "{case}");
         }
     }
 }
@@ -601,12 +469,18 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
     for listener in [
         "",
         "cancel=reset",
+        "accept=kinds",
         "error=failed",
         "cancel=reset error=failed",
+        r#"accept="image/*""#,
+        r#"webkitdirectory=true accept=(count == 0 ? "video/*" : ".zip")"#,
+        r#"accept=(count == 0 ? "image/*" : ".zip")"#,
+        r#"accept=(count == 0 ? ".zip" : ".csv")"#,
     ] {
         let app = contract::compile(&format!(
             r#"component App:
   state count = 0
+  derive kinds = count == 0 ? "image/*" : ".zip"
   action reset:
     count = 0
   action failed(message: string):
@@ -622,13 +496,14 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
         .unwrap();
         for reload in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let mut sources = Vec::new();
             let hooks = swift_link::select_opt_in_hosts(
                 &app,
                 dir.path(),
                 false,
                 reload,
                 false,
-                &mut Vec::new(),
+                &mut sources,
                 &own,
             )
             .unwrap();
@@ -638,6 +513,23 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            let photos = reload || listener.contains(r#"? "image/*""#);
+            let folders = reload || listener.contains("webkitdirectory");
+            for (flag, source, expected) in [
+                ("exact_file_photos", "FilePhotos.swift", photos),
+                ("exact_file_folders", "FileFolders.swift", folders),
+            ] {
+                assert_eq!(
+                    args.iter().any(|a| a.contains(flag)),
+                    expected,
+                    "{listener} {flag}"
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with(source)),
+                    expected,
+                    "{listener} {source}"
+                );
+            }
             for event in ["Cancel", "Error"] {
                 let name = event.to_lowercase();
                 let expected = reload || listener.contains(&name);
@@ -659,12 +551,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let fonts = dir.path().join("assets/fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
-    for (style, named) in [
-        (r#"font-style="italic""#, false),
-        (r#"font-family="ui-serif""#, false),
-        (r#"font-family="Georgia, serif""#, true),
+    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
+    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
+    let both = format!("column:\n      {area}\n      {reader}");
+    let generic = r#"text "Title" font-family="ui-serif""#;
+    let generic_reader = format!(r#"{generic} user-select="text""#);
+    let generic_area = area.replace("Poppins", "ui-serif");
+    let named_label = r#"text "Title" font-family="Georgia, serif""#;
+    for (view, named, editor, selection) in [
+        (area, true, true, false),
+        (reader, true, false, true),
+        (both.as_str(), true, true, true),
+        (named_label, true, false, false),
+        (generic, false, false, false),
+        (generic_reader.as_str(), false, false, false),
+        (generic_area.as_str(), false, false, false),
+        (r#"text "Title" font-style="italic""#, false, false, false),
     ] {
-        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        let source = format!("component App:\n  view:\n    {view}\n");
         let app = contract::compile(&source).unwrap();
         for reload in [false, true] {
             let mut sources = Vec::new();
@@ -678,16 +582,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
                 &Selected::of(&BuildAction::Link),
             )
             .unwrap();
-            let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
-            assert!(links("fonts/FontsHost.swift"));
-            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
-                assert_eq!(links(rule), reload || named, "{style}");
+            hooks.growing_textarea = reload || crate::selection::growing_textarea(&app);
+            hooks.select_editors(false, false, &mut sources);
+            for (file, expected) in [
+                ("fonts/FontsHost.swift", true),
+                ("fonts/NormalBox.swift", named),
+                ("fonts/NormalLine.swift", named),
+                ("fonts/EditorLines.swift", editor),
+                ("fonts/ReaderLayout.swift", selection),
+                ("fonts/LayoutLines.swift", editor || selection),
+            ] {
+                let linked = sources.iter().any(|path| path.ends_with(file));
+                assert_eq!(linked, reload || expected, "{view} {file}");
             }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);
             let worker = swift.contains("func workerNormalLine");
-            assert_eq!(worker, reload || named, "{style}");
+            assert_eq!(worker, reload || named, "{view}");
         }
     }
 }
@@ -1367,6 +1279,11 @@ fn popovers_link_text_layout_and_modal_state_independently() {
         (r#"text "More""#, false, false),
         (r#"text "More" id="tip" popover="auto""#, true, false),
         (r#"column id="tip" popover="auto""#, false, false),
+        (
+            r#"column id="tip" popover=("x" == "y" ? "auto" : "manual")"#,
+            true,
+            false,
+        ),
         (r#"dialog id="tip""#, false, false),
         (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
@@ -1414,22 +1331,5 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
     assert!(resident.rust_flags(true, None).contains(flag));
 }
 
-#[test]
-fn resource_usage_links_for_its_field_or_reload() {
-    for field in ["prefersReducedResourceUsage", "prefersReducedMotion"] {
-        let plan = contract::compile(&format!(
-            "type Media = {{ {field}: bool }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
-        )).unwrap();
-        for resident in [false, true] {
-            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
-                .unwrap();
-            let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
-            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_resource_usage")),
-                resident || field == "prefersReducedResourceUsage"
-            );
-        }
-    }
-}
+#[path = "viewport_recipe_tests.rs"]
+mod viewport;

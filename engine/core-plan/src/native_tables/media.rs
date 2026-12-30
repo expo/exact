@@ -102,10 +102,10 @@ pub(crate) fn check_video(
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
             Some(StartTime | EndTime) => continue,
-            Some(Alpha | Poster) if host == AndroidCanvas => continue,
+            Some(Alpha) if host == AndroidCanvas => continue,
+            Some(CanStartPictureInPictureAutomaticallyFromInline) if host != AppKit => continue,
             Some(
-                Poster
-                | Preload
+                Preload
                 | Alpha
                 | Crossorigin
                 | Controlslist
@@ -135,12 +135,14 @@ pub(crate) fn check_video(
 #[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    let instead = if name == "poster" {
-        " Lay an `image` over it, and hide the image when `play` arrives."
-    } else {
-        ""
-    };
-    Some(alloc::format!("Remove `{name}` from the video.{instead}"))
+    if name == "canStartPictureInPictureAutomaticallyFromInline" {
+        return Some(alloc::format!("macOS has no automatic entry from inline video. Remove `{name}` and use the player's button or `requestPictureInPicture`."));
+    }
+    Some(alloc::format!("Remove `{name}` from the video."))
+}
+
+pub fn video_start(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::VideoStart)
 }
 
 /// Whether a video shows a picture before it plays.
@@ -213,6 +215,20 @@ pub fn drives_picture(plan: &Plan) -> bool {
         || crate::any_command(plan, |name, _| {
             matches!(name, "requestPictureInPicture" | "exitPictureInPicture")
         })
+}
+
+/// A video can float on Home, even without a command or handler.
+#[cfg(not(exact_core_no_std))]
+pub fn automatic_picture(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::CanStartPictureInPictureAutomaticallyFromInline)
+            && crate::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn android_picture(plan: &Plan) -> bool {
+    drives_picture(plan) || automatic_picture(plan)
 }
 
 /// Whether the system's controls of a video can float it. `named` asks for a video that names

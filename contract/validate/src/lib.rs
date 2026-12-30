@@ -352,6 +352,9 @@ fn eval_ast_stmts(
                 if source == exact_plan::SHARE_SEND {
                     return Err("share send outside Stage 2".into());
                 }
+                if source == exact_plan::PERMISSION_SEND {
+                    return Err("permission send outside Stage 2".into());
+                }
                 let &mid = ctx
                     .px
                     .mutations
@@ -442,21 +445,20 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
         }
         Expr::Binary(op, a, b, _) => {
             let (va, vb) = (eval_ast_expr(arena, ctx, a)?, eval_ast_expr(arena, ctx, b)?);
-            // The compiler keeps the left operand when it decides the result.
             Ok(match op {
-                BinOp::And => arena.mk_ternary(va, vb, va),
-                BinOp::Or => {
-                    let negated = arena.mk(DagNode::Unary(1, va));
-                    arena.mk_ternary(negated, vb, va)
+                BinOp::And | BinOp::Or => {
+                    let or = matches!(op, BinOp::Or);
+                    let lit = arena.mk(DagNode::Bool(or));
+                    let (yes, no) = if or { (lit, vb) } else { (vb, lit) };
+                    arena.mk_ternary(va, yes, no)
                 }
                 BinOp::Add if ctx.is_str(arena, va) || ctx.is_str(arena, vb) => {
                     arena.mk(DagNode::Concat(va, vb))
                 }
-                _ => arena.mk(DagNode::Binary(
-                    bin_code(*op).ok_or("unsupported op")?,
-                    va,
-                    vb,
-                )),
+                _ => {
+                    let code = bin_code(*op).ok_or("unsupported op")?;
+                    arena.mk(DagNode::Binary(code, va, vb))
+                }
             })
         }
         Expr::Ternary(c, t, e, _) => {

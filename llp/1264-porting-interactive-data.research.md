@@ -36,7 +36,7 @@ Use `95db8eff9` as the base, then combine `ce4f63f71` and `44df1ce8d` in that or
 | --- | --- | --- |
 | `exact-core-engine --test declarative_scene_1209 visit_owned_route_resources` | 1 failed at the nested placement diagnostic before completing the visit checks | 1 passed |
 | `exact-static-web --test declarative_routing_1209 visit_owned_route_resources` | 1 failed to publish the subsection | 1 passed |
-| `exact-cli --test process -- strict_check_reports_preview_refusals host_fact_refusals_locate` | 2 failed, including exit zero on incompatible declarations | 2 passed |
+| `exact-cli --test all -- process::strict_check_reports_preview_refusals process::host_fact_refusals_locate` | 2 failed, including exit zero on incompatible declarations | 2 passed |
 
 All four surrounding test binaries passed on the combined tree (8 scene, 3 routing, 10 process and 19 table tests). Those counts include the four selected tests. The failure at admission on the control cannot by itself prove correct behavior after admission.
 

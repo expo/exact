@@ -166,6 +166,69 @@ fn fieldbook_app_declares_the_workspace_and_receives_storage_calls() {
 }
 
 #[test]
+fn fieldbook_workspace_save_requires_one_button_and_an_observable_write() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
+    let mut config = exact_macos::MacosAppConfig::load(&app).unwrap();
+    let plan = &FIELDBOOK.0;
+    let header = |config: &_| emit_links(&select_for_plan(plan, config, true)).0;
+    assert!(header(&config).contains("exact_mac_calls_begin_save"));
+    let binding = config.workspace.as_mut().unwrap();
+    assert_eq!(binding.save_button.as_deref(), Some("save-note"));
+    for button in ["missing", "timer-display", "preview-btn"] {
+        config.workspace.as_mut().unwrap().save_button = Some(button.into());
+        let why = config.validate_workspace(plan).unwrap_err();
+        assert!(why.contains("saveButton") && why.contains("press"), "{why}");
+    }
+    let binding = config.workspace.as_mut().unwrap();
+    binding.save_button = None;
+    assert!(!header(&config).contains("exact_mac_calls_begin_save"));
+    let binding = config.workspace.as_mut().unwrap();
+    binding.save_button = Some("save-note".into());
+    binding.unsaved_indicator = None;
+    assert!(config
+        .validate_workspace(plan)
+        .unwrap_err()
+        .contains("unsavedIndicator"));
+}
+
+#[path = "../../../apple/src/mac_calls/save.rs"]
+mod review;
+
+#[test]
+fn fieldbook_workspace_save_waits_for_its_own_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = Window::open(&fieldbook(), dir.path(), 1);
+    window.event("new-note-btn", None);
+    window.event("sheet-create", None);
+    window.event("editor-body", Some("Last edit"));
+    let save = window.press_holding("save-note", "saveNote");
+    let write =
+        exact_core_plan::workspace_save(&FIELDBOOK.0, "save-note", "unsaved-indicator").unwrap();
+    let mut review = review::Save::Armed(write.join("\0"));
+    review.issue(&save, save.capability.info().ticket);
+    let checkpoint = window.press_holding("pin-btn", "checkpointDraft");
+    review.issue(&checkpoint, checkpoint.capability.info().ticket);
+    for (call, saved) in [(checkpoint, false), (save, true)] {
+        let reply = window.store.call(&call.source, &call.args);
+        assert!(matches!(reply, Reply::Called(Ok(_))));
+        review.answer(call.capability.info().ticket, &reply);
+        assert_eq!(
+            window.engine.deliver(&call.capability, reply),
+            Verdict::Accepted
+        );
+        assert_eq!(matches!(review, review::Save::Finished(true)), saved);
+        if !saved {
+            window.drain();
+            assert!(matches!(review, review::Save::Pending(_)));
+            assert_eq!(window.label("unsaved-indicator"), "Saving…");
+        }
+    }
+    window.drain();
+    assert_eq!(window.label("unsaved-indicator"), "Unsaved changes");
+}
+
+#[test]
 fn the_typescript_source_is_admitted_with_the_pinned_tools() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
     let plan = FIELDBOOK.0.as_ref();
@@ -939,6 +1002,27 @@ component App:
         selected.origin = true;
         let (header, links) = exact_macos::links::emit_links(&selected);
         assert!(!header.contains("window_page(") && links.contains("struct MacWindowPage"));
+    }
+}
+
+#[test]
+fn reminder_show_alone_links_window_visibility() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Reminder");
+    let entry =
+        std::path::Path::new("../../modules/packages/notifications/tests/shows/app.contract");
+    let mut plan = contract::compile_path(entry).unwrap();
+    for expected in [true, false] {
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            expected
+        );
+        plan.module_events.clear();
     }
 }
 

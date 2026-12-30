@@ -155,18 +155,29 @@ actor WatchDriver {
   private let clock: @convention(c) () -> Double
   private let date: @Sendable () -> Date
   private var session: Session?
+  /// The first frame, when `size` let the driver open its session at creation.
+  nonisolated let initial: WatchFrame?
 
   /// `date` is the device's clock. It can be corrected at any time, so the session takes it
   /// before it opens and before each turn that can run a timer.
+  ///
+  /// With a `size`, the session opens now, so the first frame is ready before the first layout.
+  /// If that fails, the session opens on the first `.size` event and reports the error there.
   init(
     plan: URL, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double = { watchClock() },
-    date: @escaping @Sendable () -> Date = { Date() }
+    date: @escaping @Sendable () -> Date = { Date() },
+    size: WatchSize? = nil
   ) {
     self.plan = plan
     self.measure = measure
     self.clock = clock
     self.date = date
+    let opened = size.flatMap { size in
+      try? Self.open(plan: plan, size: size, measure: measure, clock: clock, date: date)
+    }
+    session = opened?.session
+    initial = opened?.frame
   }
 
   func due() -> WatchDue { session?.due() ?? WatchDue() }
@@ -183,13 +194,21 @@ actor WatchDriver {
     guard case .size(let size) = event else {
       throw WatchRefusal("Supply the watch viewport before input.")
     }
-    let opened = try Session(
+    let opened = try Self.open(plan: plan, size: size, measure: measure, clock: clock, date: date)
+    session = opened.session
+    return opened.frame
+  }
+
+  private static func open(
+    plan: URL, size: WatchSize, measure: @escaping ExactStyledMeasure,
+    clock: @escaping @convention(c) () -> Double, date: @escaping @Sendable () -> Date
+  ) throws -> (session: Session, frame: WatchFrame) {
+    let session = try Session(
       data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date)
-    guard let frame = try opened.take() else {
+    guard let frame = try session.take() else {
       throw WatchRefusal("Missing initial scene. Supply a compiled entry with a root view.")
     }
-    session = opened
-    return frame
+    return (session, frame)
   }
 }
 
@@ -353,7 +372,7 @@ private final class Session {
     var items = [WatchItem]()
     for id in UnsafeBufferPointer(start: all, count: count) {
       let node = exact_snapshot_node(snapshot, id).pointee
-      guard exact_snapshot_node_table_mask(snapshot, id) & ~supported == 0 else {
+      guard exact_snapshot_node_table_mask(snapshot, id, ~supported) == 0 else {
         throw WatchRefusal(
           "Unsupported watch styling at node \(id). Check the entry with exact check ios.")
       }

@@ -73,6 +73,7 @@ final class MotionHost: NSObject {
     case translate
     case scale
     case rotate
+    case list
     case background
   }
 
@@ -191,6 +192,12 @@ final class MotionHost: NSObject {
         let hadTransform = anim.committedPose.hasTransform
         let size = targetBoundsSize(for: id, view: session.views[id], on: session)
         let rest = authoredTransform(for: id, size: size, on: session)
+        if anim.lastRestingTransform != rest,
+          anim.enterSpecs.contains(where: { !$0.transforms.isEmpty })
+        {
+          syncKeyframes(id, on: session)
+          continue
+        }
         updateRestingTransform(rest, in: &anim)
         animStates[id] = anim
         if anim.committedPose.hasTransform {
@@ -693,6 +700,7 @@ final class MotionHost: NSObject {
   ) {
     guard row.flags != 0, let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
+    hoverPress(session, view, pressed ? row.flags : 0)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
     let animate = animated && !isReduceMotionEnabled
@@ -759,7 +767,13 @@ final class MotionHost: NSObject {
         for layer in outerShadowLayers(session, id) { scale(layer) }
       }
 
-      if row.flags & MotionPressFlag.hasBg != 0 {
+      #if UNIFORM
+        turnUniform(id, on: session, pressed: pressed ? row : nil, releaseAt: releaseAt)
+        let hasBg = false
+      #else
+        let hasBg = row.flags & MotionPressFlag.hasBg != 0
+      #endif
+      if hasBg {
         let bgLayer = paintLayer ?? view.layer
         let oldBg = source(bgLayer).backgroundColor
         let targetBg: CGColor?
@@ -779,6 +793,25 @@ final class MotionHost: NSObject {
     }
   }
 
+  #if UNIFORM
+    /// The renderer shows the colours and the opacity of a press.
+    private func turnUniform(
+      _ id: UInt32, on session: SessionView, pressed row: ExactScenePressFeedback?,
+      releaseAt: CFTimeInterval?
+    ) {
+      guard let releaseAt else {
+        let scales = (row?.flags ?? 0) & MotionPressFlag.hasScale != 0
+        UniformPages.of(session)?.state(.held, id, row != nil, scales: scales)
+        return
+      }
+      let left = max(0, releaseAt - CACurrentMediaTime())
+      DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self, weak session] in
+        guard let self, let session, pressStates[id]?.isPressed != true else { return }
+        UniformPages.of(session)?.state(.held, id, false, scales: false)
+      }
+    }
+  #endif
+
   private func clearPress(
     _ id: UInt32, _ view: CALayer?, _ paint: CALayer?, on session: SessionView
   ) {
@@ -792,6 +825,11 @@ final class MotionHost: NSObject {
     guard let old = pressStates.removeValue(forKey: id) else { return }
     unhook(old.control)
     if old.isPressed { SharedPress.refresh(self, on: session, animated: false) }
+    #if UNIFORM
+      if departing && old.isPressed {
+        UniformPages.of(session)?.state(.held, id, false, scales: false)
+      }
+    #endif
     if departing { return }
     clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)
     if old.isPressed {
@@ -834,6 +872,7 @@ final class MotionHost: NSObject {
     if state.superseded.contains(.translate) { pose.translate = nil }
     if state.superseded.contains(.scale) { pose.scale = nil }
     if state.superseded.contains(.rotate) { pose.rotateDeg = nil }
+    if state.superseded.contains(.list) { pose.list = MotionList() }
     if state.superseded.contains(.background) { pose.background = nil }
     return pose
   }
@@ -845,6 +884,7 @@ final class MotionHost: NSObject {
       case .translate: return stop.translate != nil
       case .scale: return stop.scale != nil
       case .rotate: return stop.rotate != nil
+      case .list: return !spec.transforms.isEmpty
       case .background: return stop.background != nil
       }
     }
@@ -899,6 +939,10 @@ final class MotionHost: NSObject {
     {
       state.superseded.insert(.translate)
       state.committedPose.translate = nil
+    }
+    if old.list != rest.list && isHeldByCompletedPose(state, channel: .list) {
+      state.superseded.insert(.list)
+      state.committedPose.list = MotionList()
     }
     if old.scale != rest.scale && isHeldByCompletedPose(state, channel: .scale) {
       state.superseded.insert(.scale)
@@ -1133,7 +1177,11 @@ final class MotionHost: NSObject {
       if existing.generation == gen, existing.lastViewLayerId == viewLayerId,
         view != nil || paintUnchanged, sameSpecsModuloPaused, existing.reducedMotion == reduced
       {
-        let reattachRunning = !paintUnchanged || !sizeUnchanged || !schemeUnchanged
+        // A list track includes the box's own transform in every sample.
+        let recompose =
+          (!wireUnchanged || existing.lastRestingTransform != resting)
+          && enterSpecs.contains { !$0.transforms.isEmpty }
+        let reattachRunning = recompose || !paintUnchanged || !sizeUnchanged || !schemeUnchanged
         existing.lastPaintLayerId = paintLayerId
         existing.lastSize = size
         existing.isDark = isDark
@@ -1377,3 +1425,5 @@ extension SessionView {
 }
 
 @inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }
+
+@MainActor private func hoverPress<T>(_: T, _: UIView, _: UInt32) {}

@@ -103,7 +103,12 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         );
         for pictures in [false, true] {
             selected.source_pictures = pictures;
-            let readers = super::host_sources(&selected, dir, false)
+            let sources = super::host_sources(&selected, dir, false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("VideoResolution.swift")),
+                element.starts_with("video")
+            );
+            let readers = sources
                 .iter()
                 .filter(|p| p.ends_with("ExactAppFiles.swift"))
                 .count();
@@ -114,6 +119,11 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
+    let cache = include_str!("build_dev.rs")
+        .split_once("pub fn dev_host_cache_key(")
+        .unwrap()
+        .1;
+    assert!(cache.contains("video/VideoResolution.swift"));
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Clips");
@@ -354,10 +364,9 @@ component App:
     assert_eq!(sites("host.macos.file-drops"), 1);
 }
 
-fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
+fn image_events_release(sizes: bool) -> (super::MacosAppConfig, super::SelectedPlan) {
     let config = super::MacosAppConfig::defaults_for("Images");
-    let plan = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state status = ""
   action loaded:
     status = "loaded"
@@ -367,9 +376,14 @@ fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     column:
       image "assets/sample.png" alt="" load=loaded error=failed
       text status
-"#,
-    )
-    .unwrap();
+"#;
+    let typed = source
+        .replace("loaded:", "loaded(e: ImageLoadEvent):")
+        .replace(
+            "alt=",
+            "placeholder=\"assets/small.png\" fadeDuration=250 alt=",
+        );
+    let plan = contract::compile(if sizes { &typed } else { source }).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     (config, selected)
 }
@@ -397,7 +411,7 @@ fn small_releases_typecheck_with_the_scene_header_they_select() {
 
 #[test]
 fn releases_select_image_events_and_a_router_without_native_header() {
-    let events = image_events_release().1.image_events;
+    let events = image_events_release(false).1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
     assert!(routed.router && !routed.native_hints);
@@ -446,6 +460,24 @@ fn only_the_sized_control_samples_its_bezel() {
             "Select",
         ),
         (r#"button "Save" -exact-control-size="small""#, "Button"),
+        (r#"input type="checkbox" aria-label="Repeat""#, ""),
+        (r#"input type="checkbox" switch aria-label="Sound""#, ""),
+        (
+            r#"input type="checkbox" aria-label="Repeat" -exact-control-size="small""#,
+            "Checkbox",
+        ),
+        (
+            r#"input type="checkbox" switch aria-label="Sound" -exact-control-size="small""#,
+            "SizedSwitch",
+        ),
+        (
+            r#"list listStyle="inset-grouped":
+      section:
+        row:
+          text "Sound"
+          input type="checkbox" switch checked=true aria-label="Sound""#,
+            "SizedSwitch",
+        ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         let selected = super::select_for_plan(&plan, &config, true);
@@ -457,7 +489,7 @@ fn only_the_sized_control_samples_its_bezel() {
             "{view}"
         );
         assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
-        for kind in ["Field", "Select", "Button"] {
+        for kind in ["Field", "Select", "Button", "Checkbox", "SizedSwitch"] {
             assert_eq!(
                 links.contains(&format!("_ = mac{kind}Samples")),
                 kind == sample,
@@ -534,8 +566,10 @@ fn moving_dashes_typecheck_and_reach_the_view() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_events_links_typecheck_with_host_sources() {
-    let (config, selected) = image_events_release();
-    typecheck_host(&config, selected);
+    for sizes in [false, true] {
+        let (config, selected) = image_events_release(sizes);
+        typecheck_host(&config, selected);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1156,24 +1190,46 @@ component App:
 }
 
 #[test]
-fn the_store_profile_refuses_a_process_grant() {
+fn only_a_canvas_capture_links_the_png_writer() {
     let dir = tempfile::tempdir().unwrap();
-    for grant in ["process.run git", "process.run"] {
-        fs::write(
-            dir.path().join("app.json"),
-            format!(r#"{{"app":{{"id":"org.example.site","name":"Site"}},"grants":["{grant}"]}}"#),
-        )
+    let config = super::MacosAppConfig::defaults_for("Ink");
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  view:
+    column:
+      canvas surface=board(level=level) id="ink" width=40 height=20
+      button "Draw" press=draw
+"#
+        ))
         .unwrap();
-        let mut options = crate::MacosBuildOptions::default();
-        super::configured(dir.path(), &options).unwrap();
-        options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
-        let reason = super::configured(dir.path(), &options)
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(
-            reason.contains("process.run") && reason.contains("direct"),
-            "{reason}"
-        );
+        for release in [false, true] {
+            let selected = super::select_for_plan(&plan, &config, release);
+            assert_eq!(
+                super::frameworks(&selected).iter().any(|f| f == "ImageIO"),
+                save
+            );
+            let sources = super::host_sources(&selected, dir.path(), false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("CanvasCapture.swift")),
+                save
+            );
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_canvas_capture"),
+                save
+            );
+        }
     }
 }

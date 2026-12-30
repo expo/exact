@@ -1,0 +1,50 @@
+keyframes swing:
+  from transform="skewX(-3deg) scaleY(1.06)"
+  to transform="skewX(2deg) scaleY(1)"
+keyframes settle:
+  to transform="skewX(2deg) scaleY(1)"
+component App:
+  state offset = ""
+  state pair = -1
+  action point(e: PointerEvent):
+    offset = `${round(e.offsetX)},${round(e.offsetY)}`
+  state big = false
+  state tall = false
+  state result = ""
+  action done:
+    result = result + "done"
+  action grow:
+    tall = true
+  action instant:
+    motion(transition="none")
+    big = true
+  action reset:
+    big = false
+  action resize:
+    big = true
+    pair = 2
+    motion("centre", then=done)
+  view:
+    column:
+      button "Resize" testId="resize" press=resize
+      box testId="rest" width=200 height=40 transform="skewX(-3deg) scaleY(1.06)" animation="settle 1s linear both paused"
+      box testId="scale" width=200 height=40 scale=(big ? "2 1" : "1 0.5") animation="swing 1s linear both paused"
+      box testId="card" width=200 height=40 gesture="swipe(both)" -exact-drag-timeline="--grade x":
+        box testId="drag" width=200 height=40 animation="swing 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+      box testId="delay" width=200 height=40 animation="swing 0s 500ms both"
+      box testId="steps" width=200 height=40 animation="swing 1s steps(3) -334ms both paused"
+      box testId="jump" width=200 height=40 animation="swing 1s steps(1) both"
+      box testId="reverse" width=200 height=40 animation="swing 1s steps(4) reverse both"
+      box testId="pad" width=100 height=40 transform="skewX(45deg)" transform-origin="0 0" pointerdown=point
+      text offset testId="offset"
+      box testId="flip" width=100 height=40 scale=`${pair} 2` animation="swing 1s linear both paused"
+      box testId="none" width=100 height=40 scale=2 transform-origin="0 0" transform=(big ? "skewX(45deg)" : "none")
+      button "Reset" testId="reset" press=reset
+      box testId="moving" box-shadow="0 2px 6px black" width=100 height=40 transform-origin="50% 0" transform=(big ? "skewX(60deg) scaleY(2)" : "none") transition="transform 300ms linear"
+      box id="centre" testId="centre" width=100 height=(tall ? 80 : 40) transform=(big ? "skewX(60deg)" : "none") transition="transform 300ms linear"
+      button "Grow" testId="grow" press=grow
+      button "Instant" testId="instant" press=instant
+      text result testId="result"
+      box testId="late" width=(big ? 100 : 50) height=10 transform=(tall ? "skewX(30deg)" : none) transition="transform 300ms linear"
+      box testId="reflected" width=100 height=10 scale=-1 transform=(big ? "skewX(30deg)" : "none") transition="transform 300ms linear"
+      box testId="hidden" width=100 height=10 scale=(big ? 0 : 1) transform=(tall ? "skewX(30deg)" : "none") transition="transform 300ms linear"

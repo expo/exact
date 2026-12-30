@@ -10,8 +10,11 @@ use gtk4::{
 use std::cell::LazyCell;
 use std::fmt::Write;
 
+mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
+use css::{push_fill, push_insets};
+pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
 fn turn(widget: &Widget, direction: gtk4::TextDirection) {
@@ -26,12 +29,91 @@ fn turn(widget: &Widget, direction: gtk4::TextDirection) {
 pub(super) struct DialogSlot {
     root: gtk4::Overlay,
     widgets: std::cell::OnceCell<DialogWidgets>,
+    /// The dialog of the last frame.
+    pub shown: Cell<Option<Target>>,
 }
 
 pub(super) struct DialogWidgets {
     pub card: gtk4::Frame,
     pub content: gtk4::Overlay,
+    /// The dialog's `::backdrop`, whose events belong to the dialog. GTK draws the page's text and
+    /// controls as widgets, over the painted frame, so its colour needs a widget above them.
+    pub backdrop: gtk4::Box,
     popup: Fixed,
+    heard: Cell<Option<Heard>>,
+}
+
+/// The dialog whose events the widgets report.
+struct Heard {
+    target: Target,
+    ignored: bool,
+    widgets: Vec<(Widget, Option<glib::SignalHandlerId>)>,
+}
+
+impl DialogWidgets {
+    /// Report what the dialog itself hears. All dialogs share these widgets.
+    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+        let (target, meta) = (modal.target, &modal.meta);
+        let ignored = meta.pointer_ignored;
+        let last = self.heard.take();
+        let same = |last: &Heard| last.target == target && last.ignored == ignored;
+        if last.as_ref().is_some_and(same) {
+            return self.heard.set(last);
+        }
+        for (widget, unmap) in last.into_iter().flat_map(|last| last.widgets) {
+            let old = widget.observe_controllers();
+            let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
+            for controller in old {
+                let controller = controller.downcast::<gtk4::EventController>().unwrap();
+                // This ends a press.
+                controller.reset();
+                widget.remove_controller(&controller);
+            }
+            unmap.map(|unmap| widget.disconnect(unmap));
+        }
+        let hovered = Rc::<crossing::Crossing>::default();
+        #[cfg(feature = "commands")]
+        let trail = Rc::<contacts::Trail>::default();
+        // With `pointer-events="none"`, the pointer is only over what the dialog holds.
+        let widgets: Vec<Widget> = match ignored {
+            true => vec![self.content.clone().upcast()],
+            false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
+        };
+        let attach = |widget: &Widget| {
+            if meta.has_hover {
+                let content = self.content.downgrade();
+                let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
+                let over = (target, layers::crosses(meta));
+                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+            }
+            #[cfg(feature = "context-menus")]
+            if layers::asks_context(meta) {
+                layers::watch_context(widget, target, false, tx);
+            }
+            #[cfg(feature = "commands")]
+            if meta.pointer.any() {
+                let over = contacts::Over::Dialog(self.content.upcast_ref());
+                return contacts::attach(
+                    widget,
+                    target,
+                    meta.pointer,
+                    over,
+                    trail.clone(),
+                    tx.clone(),
+                );
+            }
+            None
+        };
+        let attached = widgets.into_iter().map(|widget| {
+            let unmap = attach(&widget);
+            (widget, unmap)
+        });
+        self.heard.set(Some(Heard {
+            target,
+            ignored,
+            widgets: attached.collect(),
+        }));
+    }
 }
 
 impl DialogSlot {
@@ -39,6 +121,7 @@ impl DialogSlot {
         Self {
             root: root.clone(),
             widgets: Default::default(),
+            shown: Default::default(),
         }
     }
 
@@ -63,13 +146,25 @@ impl DialogSlot {
                     .valign(gtk4::Align::Center)
                     .build();
                 card.add_css_class("background");
+                let backdrop = gtk4::Box::builder()
+                    .accessible_role(Ar::Presentation)
+                    .visible(false)
+                    .build();
+                self.root.add_overlay(&backdrop);
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                backdrop.insert_after(&self.root, Some(page));
+                let over = card.downgrade();
+                keep_unread(page.upcast_ref(), move || {
+                    over.upgrade().is_some_and(|card| card.get_visible())
+                });
                 DialogWidgets {
                     card,
                     content,
+                    backdrop,
                     popup,
+                    heard: Cell::default(),
                 }
             })
         } else {
@@ -78,6 +173,7 @@ impl DialogSlot {
         // A hidden parent must not prevent dismissal.
         if dialog.card.get_visible() != visible {
             dialog.card.set_visible(visible);
+            dialog.backdrop.set_visible(visible);
             page.set_sensitive(!visible);
             page.update_state(&[State::Hidden(visible)]);
         }
@@ -105,108 +201,9 @@ pub(super) fn wheel_step(
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
 }
 
-#[derive(Default)]
-pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
-
-impl Background {
-    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    /// Style the widget over what `apply` gives it.
-    pub fn cover(&mut self, w: &Widget, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    }
-
-    // Keep the provider local to the widget and its session.
-    fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
-        let sheet = if properties.is_empty() {
-            properties
-        } else {
-            format!("* {{{properties}}}")
-        };
-        self.load(w, sheet, priority);
-    }
-
-    /// Replace what `apply` gave the widget with a whole style sheet.
-    fn style(&mut self, w: &impl IsA<Widget>, sheet: String) {
-        self.load(w, sheet, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    #[allow(deprecated)]
-    fn load(&mut self, w: &impl IsA<Widget>, sheet: String, priority: u32) {
-        if sheet.is_empty() && self.0.is_none() {
-            return;
-        }
-        let (css, old) = self.0.get_or_insert_with(|| {
-            let css = gtk4::CssProvider::new();
-            w.style_context().add_provider(&css, priority);
-            (css, String::new())
-        });
-        if sheet != *old {
-            css.load_from_string(&sheet);
-            // Clearing the last declaration can leave a cached background
-            // in the next child snapshot, even after the style is empty.
-            if sheet.is_empty() {
-                w.queue_draw();
-            }
-            *old = sheet;
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/native.rs"]
 mod tests;
-
-fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
-    write!(css, "background: #{rgba:08x};").unwrap();
-    if kind == Kind::Pressable {
-        // The scene owns the fill, including any intermediate colors.
-        css.push_str(" transition: none;");
-    }
-}
-
-// A percentage of a box that is not square, and a corner that follows the box around it, can have
-// another radius down than across.
-pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
-    write!(
-        css,
-        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
-        p.top_left_x,
-        p.top_right_x,
-        p.bottom_right_x,
-        p.bottom_left_x,
-        p.top_left_y,
-        p.top_right_y,
-        p.bottom_right_y,
-        p.bottom_left_y
-    )
-    .unwrap();
-}
-
-// Insets keep GTK from adding border widths to the engine's allocation.
-fn push_insets(css: &mut String, p: &exact_scene::Paint) {
-    let start = css.len();
-    for (x, y, colour) in [
-        (0., p.top, p.top_light),
-        (-p.right, 0., p.right_light),
-        (0., -p.bottom, p.bottom_light),
-        (p.left, 0., p.left_light),
-    ] {
-        if (x != 0. || y != 0.) && colour & 255 != 0 {
-            let prefix = if css.len() == start {
-                "box-shadow: "
-            } else {
-                ", "
-            };
-            write!(css, "{prefix}inset {x}px {y}px 0 #{colour:08x}").unwrap();
-        }
-    }
-    if css.len() != start {
-        css.push(';');
-    }
-}
 
 pub(super) struct Native {
     #[cfg(feature = "providers")]
@@ -234,17 +231,58 @@ pub(super) struct Native {
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
     pub kind: Kind,
-    role: Role,
+    pub role: Role,
+    /// The role that the author wrote.
+    pub written: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// What the player shows of its `visibility` hides it.
+    pub unseen: bool,
+    /// Whether the app hides it from a screen reader, from the first time that it does.
+    unread: Option<Rc<Cell<bool>>>,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
+}
+
+/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// and the editor of a text area, which is in a scroller.
+pub(super) fn spoken(widget: &Widget) -> Widget {
+    let text = || Some(inline::label(widget)?.clone().upcast());
+    let field = editor(widget).map(|field| field.upcast());
+    field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
+/// label of a paragraph, or the first link in a text that the uniform renderer draws.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
+    let holds = widget.is::<gtk4::DropDown>();
+    #[cfg(feature = "uniform")]
+    let holds = holds || widget.is::<uniform::Words>();
+    let inner = || widget.first_child().filter(|_| holds);
+    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
+}
+
+/// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
+/// the frame is drawn.
+pub(super) fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+    let unread = Rc::new(unread);
+    widget.connect_map(move |widget| {
+        let (widget, unread) = (widget.downgrade(), unread.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(widget) = widget.upgrade().filter(|_| unread()) {
+                spoken(&widget).update_state(&[State::Hidden(true)]);
+            }
+            glib::ControlFlow::Break
+        });
+    });
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -314,6 +352,8 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    /// Its `visibility` hides it, and something in it still shows.
+    hollow: Cell<bool>,
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
@@ -337,13 +377,20 @@ unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        if glass::snapshot(&self.obj(), frame).is_none() {
+        if self.hollow.get() || glass::snapshot(&self.obj(), frame).is_none() {
             self.parent_snapshot(frame);
         }
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
-        !self.passive.get() && self.parent_contains(x, y)
+        // A `Fixed` grows around a child that sticks out, and the box does not.
+        let (wide, high) = self.obj().size_request();
+        let boxed = |at: f64, size: i32| size < 0 || at < size.into();
+        !self.passive.get()
+            && !self.hollow.get()
+            && boxed(x, wide)
+            && boxed(y, high)
+            && self.parent_contains(x, y)
     }
 }
 
@@ -497,9 +544,13 @@ pub(super) fn restack<'a>(
 }
 
 pub(super) mod content;
+pub(super) mod crossing;
 mod fading;
 mod fields;
 mod hints;
+mod hollow;
+#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
+mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -507,11 +558,13 @@ pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
-pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, focused_node, keep_language, Editors};
+use crossing::watch_hover;
+pub(super) use fields::named;
+pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
+pub(super) use hollow::{concealed, hollow, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
@@ -522,12 +575,29 @@ pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
 impl Native {
+    pub(super) fn hidden(&self) -> bool {
+        self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()
             .map(|scroll| &scroll.content)
             .or(self.content.as_ref())
             .unwrap_or_else(|| self.widget.downcast_ref().unwrap())
+    }
+
+    fn is_picture(&self) -> bool {
+        #[cfg(feature = "uniform")]
+        if self.widget.is::<uniform::Quiet>() {
+            return true;
+        }
+        self.widget.is::<DrawingArea>()
+    }
+
+    /// Whether the app hides it from a screen reader now.
+    pub fn unread(&self) -> bool {
+        self.unread.as_ref().is_some_and(|unread| unread.get())
     }
 
     pub fn holds_text(&self) -> bool {
@@ -560,8 +630,10 @@ impl Native {
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
-            && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
-            && self.parent == c.parent
+            && self.written == c.written
+            && (!canvas && standalone_image(c)) == self.is_picture()
+            // A field holds a selection and its undo steps, so it moves to its new parent.
+            && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
@@ -619,6 +691,8 @@ impl Native {
                 content = Some(view.clone().upcast());
                 view.upcast()
             }
+            #[cfg(feature = "videos")]
+            Kind::Video => video::View::new(tx.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();
@@ -652,6 +726,8 @@ impl Native {
             Kind::Checkbox | Kind::Switch => forms::input(c, tx.clone(), applying.clone())?,
             #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
+            #[cfg(feature = "uniform")]
+            _ if uniform::draws(c) && standalone_image(c) => uniform::quiet(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
             Kind::Scroll => scroll.as_ref().unwrap().window.clone().upcast(),
             Kind::Field if c.multiline => {
@@ -707,13 +783,15 @@ impl Native {
                     let _ = submit.send(Action::Submit(target, editor.focus_serial.get()));
                     if editor.advance.get() {
                         if let Some(root) = entry.root().and_then(|r| r.downcast::<Window>().ok()) {
-                            root.child_focus(gtk4::DirectionType::TabForward);
+                            root.emit_move_focus(gtk4::DirectionType::TabForward);
                         }
                     }
                 });
 
                 field.upcast()
             }
+            #[cfg(feature = "uniform")]
+            Kind::Text if !inline::needs_paragraph(c) => uniform::Words::new().upcast(),
             Kind::Text => {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
@@ -783,29 +861,35 @@ impl Native {
         if c.meta.semantic_tag.as_deref() == Some("label") {
             forms::label_click(&widget);
         }
-        if c.meta.has_hover {
-            let controller = gtk4::EventControllerMotion::new();
-            let enter = motion.clone();
-            controller.connect_enter(move |controller, _, _| {
-                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-                    let _ = enter.send(Action::Hover(
-                        target,
-                        Some([r.x(), r.y(), r.width(), r.height()]),
-                    ));
-                }
-            });
-            controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, None));
-            });
-            widget.add_controller(controller);
+        let pointer = || mounts.pointer.get_or_init(Box::default);
+        let own = c.meta.has_hover.then(|| (target, layers::crosses(&c.meta)));
+        let mut hovered: Vec<_> = own.into_iter().collect();
+        hovered.extend(c.around.iter().flat_map(|around| &around.hovers));
+        if !hovered.is_empty() {
+            let hovers = &pointer().hovers;
+            let hovered = hovered.into_iter().map(|over| (over, hovers.of(over.0)));
+            let hovered = hovered.collect();
+            // A fixed box is not in the widget of an element that it is written in.
+            let shown = move |widget: &Widget, over| match over == target {
+                true => Some(widget.clone()),
+                false => named(widget.root()?.upcast_ref(), over),
+            };
+            watch_hover(&widget, hovered, shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let slider = match &kept {
-                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
-                _ => None,
+            let (over, trail) = match &kept {
+                Some(forms::Kept::Range(slide)) => (contacts::Over::Slider, slide.trail.clone()),
+                _ => (contacts::Over::Own, pointer().trails.of(target)),
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+            contacts::attach(
+                &widget,
+                target,
+                c.meta.pointer,
+                over,
+                trail,
+                contacts.clone(),
+            );
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
@@ -816,6 +900,23 @@ impl Native {
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
+        #[cfg(feature = "context-menus")]
+        if let Some(around) = &c.around {
+            #[cfg(feature = "commands")]
+            if let Some((owner, hears)) = around.pointer {
+                contacts::attach(
+                    &widget,
+                    owner,
+                    hears,
+                    contacts::Over::Fixed,
+                    pointer().trails.of(owner),
+                    context.clone(),
+                );
+            }
+            if let Some(owner) = around.context {
+                layers::watch_context(&widget, owner, false, &context);
+            }
         }
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
             mounts.focus_ring(&widget);
@@ -870,9 +971,12 @@ impl Native {
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),
             role: c.role,
+            written: c.written,
             pressed_state: false,
             expanded_state: None,
             described: false,
+            unseen: false,
+            unread: None,
             widget_facts: None,
             applying,
             edit,
@@ -898,8 +1002,11 @@ impl Native {
             if c.meta.tab_index == Some(0) {
                 group.set_focusable(!c.hidden);
             }
-            // What such an element holds can still tell it of the pointer.
-            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            // What such an element holds can still tell it, or the element around a fixed box, of
+            // the pointer.
+            let hears = layers::hears_pointer(&c.meta);
+            let hears = hears || c.around.is_some();
+            let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
@@ -954,6 +1061,15 @@ impl Native {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
             text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
+            if let Some(inner) = c.inner.as_ref().filter(|_| !c.multiline) {
+                let [top, right, bottom, left] = inner.text.map(|edge| edge.round() as i32);
+                // Layout has the padding in the height, so the theme's least height goes.
+                write!(
+                    properties,
+                    "padding: {top}px {right}px {bottom}px {left}px; min-height: 0;"
+                )
+                .unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
@@ -1004,12 +1120,17 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        let solid = pressable.is_some_and(|button| button.update_face(c));
-        if let Some(p) = c.background.filter(|_| !solid) {
+        #[cfg(feature = "uniform")]
+        let drawn = uniform::draws(c);
+        #[cfg(not(feature = "uniform"))]
+        let drawn = false;
+        let solid = !drawn && pressable.is_some_and(|button| button.update_face(c));
+        if let Some(p) = c.background.filter(|_| !solid && !drawn) {
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
+                || c.kind == Kind::Video
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
@@ -1017,7 +1138,14 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        hover::apply(&mut self.background, w, c, properties, tinted);
+        if !drawn {
+            hover::apply(&mut self.background, w, c, properties, tinted);
+        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+            // The ring around the focus has the box's corners.
+            let mut corners = String::new();
+            push_radii(&mut corners, &p);
+            self.background.apply(w, corners);
+        }
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -1028,7 +1156,7 @@ impl Native {
                 w.remove_css_class(name)
             }
         };
-        class("background", c.sticky.is_some());
+        class("background", c.sticky.is_some() && !drawn);
         w.set_size_request(c.rect.w, c.rect.h);
         #[cfg(feature = "reader")]
         if let Some(reader) = &mut self.reader {
@@ -1038,18 +1166,31 @@ impl Native {
         if let Some(view) = w.downcast_ref::<surface::View>() {
             view.apply(c);
         }
-        w.set_opacity(hover::widget_opacity(c));
+        #[cfg(feature = "videos")]
+        if let Some(view) = w.downcast_ref::<video::View>() {
+            view.apply(c);
+        }
+        #[cfg(feature = "uniform")]
+        class(uniform::DRAWN, drawn);
+        w.set_opacity(match drawn {
+            // A paragraph with links has them in what it draws.
+            true if w.is::<inline::Paragraph>() => 0.,
+            true => 1.,
+            false => hover::widget_opacity(c),
+        });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        // A screen reader reads the label of a paragraph, whose own text has its spacers.
-        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
-        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
-        content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        if let Some(unread) = &self.unread {
+            unread.set(c.hidden);
+        } else if c.hidden {
+            let unread = Rc::new(Cell::new(true));
+            self.unread = Some(unread.clone());
+            keep_unread(w, move || unread.get());
+        }
+        let hidden = c.hidden || self.unseen;
+        let spoken = &spoken(w);
+        content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
-        // A text area is an editor in a scroller. A screen reader reads the editor.
-        let area = editor(w);
-        let field = area.as_ref().map(|field| field.upcast_ref());
-        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1074,6 +1215,13 @@ impl Native {
         }
         if described {
             spoken.update_property(&[Property::Description(&c.description)]);
+        }
+        if c.role == Role::Toolbar {
+            let along = match c.state & state::VERTICAL != 0 {
+                true => gtk4::Orientation::Vertical,
+                false => gtk4::Orientation::Horizontal,
+            };
+            w.update_property(&[Property::Orientation(along)]);
         }
         sets::apply(spoken, &mut self.widget_facts, c.meta.widget.as_deref());
         let selected = c.state & state::SELECTED != 0;
@@ -1130,7 +1278,13 @@ impl Native {
             forms::apply(w, form, c.rect.w, self.kept.as_ref());
             self.applying.set(false);
         }
-        if pressable.is_some_and(|button| button.update_caption(c, sources)) {
+        if drawn && !w.is::<inline::Paragraph>() {
+            // The renderer shows its text and pictures.
+            #[cfg(feature = "uniform")]
+            if let Some(words) = w.downcast_ref::<uniform::Words>() {
+                words.update(&c.words, text::links(c));
+            }
+        } else if pressable.is_some_and(|button| button.update_caption(c, sources)) {
             // The button draws this caption itself. It still needs its name below.
         } else if c.kind == Kind::Button
             && !c.title.is_empty()
@@ -1148,7 +1302,6 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
-            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1162,12 +1315,24 @@ impl Native {
                     .and_then(|p| p.enter_key.as_deref())
                     == Some("next"),
             );
+            if !edit.ink.borrow().any(c) {
+                fields::speak_entry(field, c.language);
+            }
+            let inks = edit.ink.borrow().differs(c);
             let differs = || field.text().as_str() != c.title;
-            if edit.ready(ack, differs) && differs() {
-                self.applying.set(true);
-                history::invalidate(edit);
-                replace_entry(field, &c.title);
-                self.applying.set(false);
+            if edit.ready(ack, || inks || differs()) {
+                // Without its ranges, the field does not paint them in each step of the write.
+                let ink = inks.then(|| edit.ink.take());
+                if differs() {
+                    self.applying.set(true);
+                    history::invalidate(edit);
+                    replace_entry(field, &c.title);
+                    self.applying.set(false);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Entry(field), c, edit);
+                    edit.ink.replace(ink);
+                }
             }
             if let Some(text) = field
                 .first_child()
@@ -1191,12 +1356,12 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = &area {
+        } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
-            field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
+            field.update_property(&[Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
             edit.limit.set(c.meta.maxlength());
             #[cfg(feature = "commands")]
@@ -1212,8 +1377,10 @@ impl Native {
             let markdown = c.meta.markup_markdown || self.markdown.is_some();
             #[cfg(not(feature = "commands"))]
             let markdown = false;
-            if edit.ready(ack, || markdown || differs()) {
+            let inks = !markdown && edit.ink.borrow().differs(c);
+            if edit.ready(ack, || markdown || inks || differs()) {
                 self.applying.set(true);
+                let ink = inks.then(|| edit.ink.take());
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
@@ -1224,6 +1391,10 @@ impl Native {
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Area(&buffer), c, edit);
+                    edit.ink.replace(ink);
                 }
                 self.applying.set(false);
             }
@@ -1250,6 +1421,6 @@ impl Native {
             }
         }
         // Setting a label's text can replace its accessible name.
-        content::set_name(accessible, name);
+        content::set_name(spoken.upcast_ref(), name);
     }
 }

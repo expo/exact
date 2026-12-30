@@ -51,6 +51,17 @@ extension ExactSceneTransitionTiming {
 }
 
 extension CABasicAnimation {
+  func motionProgress(at time: CFTimeInterval) -> Double {
+    guard let spring = self as? CASpringAnimation else { return progress(at: time) }
+    let t = time - spring.beginTime
+    guard t > 0, t < spring.duration else { return t > 0 ? 1 : 0 }
+    // Core Animation damps a stiffer spring critically (CASpringAnimation.allowsOverdamping).
+    let natural = (spring.stiffness / spring.mass).squareRoot()
+    let decay = min(spring.damping / (2 * spring.mass), natural)
+    let wave = (natural * natural - decay * decay).squareRoot()
+    return 1 - exp(-decay * t) * (cos(wave * t) + decay * (wave > 0 ? sin(wave * t) / wave : t))
+  }
+
   func reverses(to target: Any) -> Bool {
     let start = value(forKey: "exactStart") ?? fromValue
     return (start as? NSObject)?.isEqual(target) == true
@@ -203,4 +214,4 @@ func crossingRows(
   return moved
 }
 
-@inline(__always) private func transferMotion<T>(_: T) {}
+@inline(__always) func transferMotion<T>(_: T) {}

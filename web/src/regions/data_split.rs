@@ -310,13 +310,12 @@ pub(crate) fn tab_panel_active_expr(
     plan: &Plan,
     region_id: exact_plan::RegionsId,
     scope: &crate::expr::Scope,
-    joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
     if !in_tab_panel(plan, region_id) {
         return None;
     }
-    let tab = scope.item(depth, joined)?;
+    let tab = scope.item(plan, depth)?;
     Some(format!(
         "typeof globalThis.__exactLoaded==='undefined'||nav[0]==={tab}[0]||{tab}[1].some(e=>globalThis.__exactLoaded.has(e[1]))"
     ))
@@ -358,7 +357,7 @@ fn boot(
 /// long each time up to 32 seconds. The boot declares `t` and `w`, half of the first wait, and its
 /// `go` starts the wait over when an event calls it. The boot also listens for the browser to be
 /// back online. No `<` stands here, because an inline script escapes it.
-pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=3e4>w?2:1),";
+pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=w>3e4||2),";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -382,7 +381,7 @@ fn capture(
             _ => continue,
         };
     }
-    let named = media || !setup.is_empty() || !fields.is_empty();
+    let named = media || cold.deferred || !setup.is_empty() || !fields.is_empty();
     let values = if fields.is_empty() {
         "[]".to_owned()
     } else {
@@ -394,20 +393,21 @@ fn capture(
             "<script>{{{setup}let s=document.currentScript,{named}w,o,t,d=e=>{{",
             "if(e){{if({closed})return;",
             "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
-            "o||={open}.catch(e=>{{{refuse};console.error(e);s.isConnected&&(o=0,{retry}",
-            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}})))}})}},",
-            "go=e=>{{w=e?250:w;d()}};",
+            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected)o=0,{retry}",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}},",
+            "go=e=>{{if(e)w=250;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];{root}.addEventListener('click',d,1);go(1)}}",
             "</script>"
         ),
         named = pick(named, "r=s.parentNode,"),
         root = choose(named, "r", "s.parentNode"),
-        // Activation removes a form that is not the app's, and a press held on it. The publisher
-        // writes no `method`.
+        // Activation removes a control that is not the app's, and a press held on it. Leave the press
+        // to the browser, which may send a form. Each control of the app has a key.
+        // The browser presses a label's control too, and that press comes here again.
         closed = cold.inert.closest(
             "e.target",
-            "a[href],[inert],:disabled:not(fieldset),[method]",
+            ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
         ),
         refuse = if media {
             "d.held&&=d.held.filter(x=>x[2]?.call)"
@@ -417,7 +417,8 @@ fn capture(
         retry = RETRY,
         snapshot = pick(logged, "Object.assign("),
         end = pick(logged, ",{end:r._log.length})"),
-        defer = pick(cold.deferred_media, "d.defer=true;"),
+        // The activation finds its delivery on `r._boot`, which holds the media events too.
+        defer = pick(cold.deferred, choose(media, "d.defer=true;", "d.defer=r._boot={};")),
         take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
         icon = pick(
             drawings.fallback,
@@ -623,7 +624,11 @@ fn select_parts<'a>(
     moved: bool,
     media: &[(&str, bool)],
 ) -> Result<std::borrow::Cow<'a, str>, String> {
-    let rest = [("split-blur", moved), ("split-reads", false)];
+    let rest = [
+        ("split-blur", moved),
+        ("split-reads", false),
+        ("split-start", false),
+    ];
     let parts = || media.iter().copied().chain(rest);
     if !parts().any(|(name, _)| source.contains(&format!("/*{name}{{*/"))) {
         return Ok(source.into());
@@ -766,7 +771,7 @@ pub(crate) fn split(
         if modules.contains_key(plan.str(plan.routes[*index].name)) {
             if let Some(cold) = census.cold_documents.get(file) {
                 media |= cold.media;
-                deferred |= cold.deferred_media;
+                deferred |= cold.deferred;
                 sources |= cold.early.sources;
             }
         }
@@ -775,7 +780,7 @@ pub(crate) fn split(
     let mut texts = library.iter().chain(modules.values());
     let reads = moved && texts.any(|text| text.contains(crate::routes::requests::EARLY_READ));
     let mut early = crate::media::parts(media, false, sources).to_vec();
-    early.push(("split-reads", reads));
+    early.extend([("split-reads", reads), ("split-start", true)]);
     let mut library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))

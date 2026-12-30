@@ -43,6 +43,11 @@ pub(super) fn emit_media_and_vector_links(
         swift,
     );
     let events = selected.image_events;
+    if events.any() {
+        let sizes = selected.archive_plan.load_sizes;
+        swift.push_str(exact_apple_tool::build::images::load_size_swift(sizes));
+        swift_sources!(swift; sizes => [include_str!("../../swift/ImageLoadSVG.swift")]);
+    }
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
   @inline(__always) static func begin(_ host: SessionView) {}
@@ -74,6 +79,11 @@ pub(super) fn emit_media_and_vector_links(
 }"#];
     }
     if selected.archive_plan.images {
+        if selected.archive_plan.image_fade {
+            exact_apple_tool::build::images::emit_image_fade(false, header, swift);
+        } else {
+            *swift += "@inline(__always) func prepareImageArrival(_: SceneImageView, _: Snapshot, _: UInt32, _: String, _: UInt32) {}\n";
+        }
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&exact_apple_tool::build::images::image_readers(
             selected.image_data,
@@ -82,6 +92,10 @@ pub(super) fn emit_media_and_vector_links(
         ));
         swift.push_str(include_str!("../../swift/ImageReports.swift"));
 
+        let image_scale = optional(
+            selected.share_template,
+            "macTemplateImageScale(snapshot, id) ?? ",
+        );
         let replacement = optional(
             selected.symbol_replace,
             "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
@@ -106,7 +120,7 @@ pub(super) fn emit_media_and_vector_links(
         ] {
             if enabled {
                 outcome += &format!(
-                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, event: .{event}) }}\n"
+                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, result: ImageLoadResult(.{event}, size)) }}\n"
                 );
             }
         }
@@ -153,11 +167,12 @@ pub(super) fn emit_media_and_vector_links(
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
+  prepareImageArrival(imgView, snapshot, id, source, row?.kind ?? 0)
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    symbolValue: symbolValue(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
+    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: {image_scale}host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

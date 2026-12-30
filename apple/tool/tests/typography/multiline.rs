@@ -64,12 +64,16 @@ fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
 
 #[path = "face_options.rs"]
 mod face_options;
+#[path = "grouped_labels.rs"]
+mod grouped_labels;
 #[path = "line_gap.rs"]
 mod line_gap;
 #[path = "middle_ellipsis.rs"]
 mod middle_ellipsis;
 #[path = "pills.rs"]
 mod pills;
+#[path = "scene_surface.rs"]
+mod scene_surface;
 
 const HARNESS: &str = concat!(
     include_str!("../../../fonts/FaceOptionsStub.swift"),
@@ -136,8 +140,18 @@ enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
 enum SceneKernelHyphens: UInt32 { case none, manual, auto }
 enum SceneKernelWhiteSpace: UInt32 { case normal = 0, prewrap = 1, nowrap = 2, preline = 3, pre = 4 }
 enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
-func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
-func textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] { [:] }
+func textAlignment(_ raw: UInt32) -> NSTextAlignment {
+  switch raw {
+  case 0: return .left
+  case 1: return .center
+  case 2: return .right
+  default: return .natural
+  }
+}
+func textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] {
+  precondition(raw < 4, "only the two decoration bits reach textDecoration")
+  return [:]
+}
 func clampBaseline(_ baseline: CGFloat, height: Float) -> Float {
   let b = Float(baseline)
   guard b.isFinite, height.isFinite, height > 0 else { return 0 }
@@ -147,7 +161,11 @@ enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
 enum SceneKernelTextBoxEdge: UInt32 {
   case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
 }
-enum SceneTable: UInt32 { case textstyle, font, fieldinsets, cliprect }
+enum SceneTable: UInt32 { case text, textselection, textcolour, textstyle, font, fieldinsets, cliprect, fieldhints, markdownruns, menucommand }
+struct ExactSceneFieldHints {
+  var content_sizing = 1
+  var markdown = 0
+}
 struct ExactSceneClipRect {}
 struct ExactSceneFieldInsets {
   var node: UInt32 = 1
@@ -160,20 +178,37 @@ struct SceneRevision {
   var removals: [(table: UInt32, key: UInt32)] = []
 }
 enum SceneKind: UInt32 { case box = 0, text = 1, button = 2, field = 3, select = 4 }
-struct ExactSceneNode { var kind: UInt32 = 0 }
+struct ExactSceneNode {
+  var node: UInt32 = 1
+  var kind: UInt32 = 0
+  var generation: UInt32 = 1
+  var flags: UInt32 = 0
+}
+struct ExactSceneTextSelection { var enabled: UInt32 }
+struct ExactSceneText { var selectable: UInt32 = 3 }
+struct ExactSceneTextColour {}
+struct ExactSceneMenuCommand { let flags: UInt32 = 0 }
 final class Snapshot {
+  var menuButton: ExactSceneMenuCommand?
+  var acknowledge: (() -> Void)?
+  var words = ""
+  var hints = ExactSceneFieldHints()
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
   var clip: ExactSceneClipRect?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .menucommand where id == 3: return menuButton as? T
+    case .text: return ExactSceneText() as? T
+    case .textselection: return ExactSceneTextSelection(enabled: 1) as? T
+    case .fieldhints: return hints as? T
     case .cliprect: return clip as? T
     case .fieldinsets: return insets as? T
     default: return style as? T
     }
   }
-  func text(_ id: UInt32) -> String { "" }
-  func parent(_ id: UInt32) -> Int32 { -1 }
+  func text(_ id: UInt32) -> String { words }
+  func parent(_ id: UInt32) -> Int32 { menuButton != nil && id == 1 ? 0 : -1 }
   func parent(_ id: Int32) -> Int32 { -1 }
   func node(_ id: Int32) -> ExactSceneNode? { nil }
 }
@@ -186,6 +221,7 @@ final class SessionView: UIView {
 }
 struct ExactSceneTextStyle {
   var node: UInt32 = 1
+  var family: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
   var hyphens: UInt32 = 1

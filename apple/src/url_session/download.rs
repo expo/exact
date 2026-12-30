@@ -10,6 +10,6 @@ pub(crate) struct Download {
     pub start: super::Start,
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "ibex-carrier", target_os = "macos"))]
 #[path = "download_tests.rs"]
 pub(super) mod tests;

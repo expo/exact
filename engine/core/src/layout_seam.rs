@@ -22,10 +22,10 @@ mod kind;
 pub use crate::style_ir::modes::Modes;
 pub use kind::{
     form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
-    LayoutKind,
+    LayoutKind, CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE,
 };
 mod output;
-pub use output::{Extended, LayoutOutput, ScrollPort};
+pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
@@ -55,6 +55,10 @@ pub use driver::{
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds, BASELINE_NOT_KNOWN,
 };
 pub use session::SessionInputs;
+
+/// Supplied by the embedded host so the layout driver's vtable need not retain sizing code.
+pub type RootMargins = fn(&dyn LayoutDriver, SlotId, i32) -> Result<[i32; 4], CoreFault>;
+pub type RefreshFonts = fn(&mut dyn LayoutDriver) -> Result<(), CoreFault>;
 #[cfg(exact_tier2_text)]
 pub use session::ShaperAttachHook;
 pub use session::TextSource;
@@ -406,7 +410,8 @@ pub(crate) struct LayoutRow {
     /// Flips when button captions change direction or scroll spacing changes.
     #[cfg(exact_native)]
     respaced: bool,
-    /// Moves on with each change of [`ComputedStyle::line_inks`].
+    /// Moves on with each change of [`ComputedStyle::line_inks`] or
+    /// [`ComputedStyle::underline_offset`].
     #[cfg(exact_decoration_ink)]
     line_inks: u8,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
@@ -738,7 +743,7 @@ impl LayoutSeam {
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
         let kind = self.row(id)?.kind;
-        if kind.is_leaf() && !kind.holds_unlaid() {
+        if !kind.accepts_child(LayoutKind::Container) {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
@@ -1147,7 +1152,11 @@ impl LayoutSeam {
             #[cfg(exact_native)]
             let respaced = new.respaced(&row.style.get(), row.kind);
             #[cfg(exact_decoration_ink)]
-            let inked = new.line_inks() != row.style.get().line_inks();
+            let inked = {
+                let old = row.style.get();
+                new.line_inks() != old.line_inks()
+                    || new.underline_offset() != old.underline_offset()
+            };
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {

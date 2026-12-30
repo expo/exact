@@ -7,15 +7,21 @@
 //! proxies, the sender uses the relay's address in the URL and the original authority in Host.
 //! App Transport Security admits loopback, so a request to a device on the local network needs
 //! no exception that would also open the app's other requests (LLP 1133.036 D5).
-use exact_js_ibex::capsec_carriers::{
+use crate::http_cookies::split_cookies;
+use exact_service_http::{
     CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
 };
 use std::ffi::c_void;
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::{fd::AsRawFd, unix::net::UnixStream};
+use std::io::Read;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::Duration;
+#[cfg(all(test, feature = "ibex-carrier"))]
+use std::{
+    io::Write,
+    net::{Ipv4Addr, TcpListener, TcpStream},
+};
 
 #[cfg(any(exact_app_download, test))]
 pub(crate) mod download;
@@ -48,7 +54,7 @@ pub(crate) struct Sender<C> {
     pub(crate) download: Option<download::Download>,
 }
 
-#[cfg(feature = "data-actor")]
+#[cfg(any(feature = "data-actor", exact_app_library))]
 impl<C> Sender<C> {
     /// The same callbacks for another cancellation table.
     pub(crate) fn owned_by<D>(&self, owner: std::sync::Weak<HttpCalls<D>>) -> Sender<D> {
@@ -125,26 +131,6 @@ unsafe extern "C" fn event(
     sent
 }
 
-/// `HTTPURLResponse` joins repeated `Set-Cookie` fields with commas. A comma separates two
-/// cookies when a name and `=` follow it. The comma of an `Expires` date has a day after it.
-fn split_cookies(joined: &str) -> impl Iterator<Item = &str> {
-    let starts_cookie = |text: &str| {
-        let text = text.trim_start();
-        text.find([',', ';', '=']).is_some_and(|end| {
-            end > 0 && text[end..].starts_with('=') && !text[..end].contains(char::is_whitespace)
-        })
-    };
-    let mut rest = Some(joined);
-    std::iter::from_fn(move || {
-        let text = rest?;
-        let comma = text
-            .match_indices(',')
-            .find(|(at, _)| starts_cookie(&text[at + 1..]));
-        rest = comma.map(|(at, _)| text[at + 1..].trim_start());
-        Some(comma.map_or(text, |(at, _)| &text[..at]))
-    })
-}
-
 #[test]
 fn joined_cookies_arrive_as_the_fields_the_server_sent() {
     let sent = [
@@ -197,33 +183,19 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             .map_err(|e| e.to_string())
     }
 
-    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
-        #[cfg(any(exact_app_upload, test))]
-        return Ok(exact_js_ibex::upload::read);
-        #[cfg(not(any(exact_app_upload, test)))]
-        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
-    }
-
     #[cfg(any(exact_app_upload, test))]
-    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
+    fn open_file(&self, path: &str) -> Result<exact_service_http::upload::AppFile, String> {
         let upload = self.upload.ok_or(NO_WAKE_FILES)?;
-        exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
-    }
-
-    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
-        #[cfg(any(exact_app_download, test))]
-        return Ok(exact_js_ibex::download::read);
-        #[cfg(not(any(exact_app_download, test)))]
-        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+        exact_service_http::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
     #[cfg(any(exact_app_download, test))]
     fn stage_file(
         &self,
         path: &str,
-    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+    ) -> Result<Box<dyn exact_service_http::download::StagedFile>, String> {
         let to = (self.download.as_ref()).ok_or(NO_WAKE_FILES)?;
-        exact_js_ibex::download::stage(&to.folder, path)
+        exact_service_http::download::stage(&to.folder, path)
     }
 
     fn send_hop(
@@ -234,25 +206,9 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let error = |msg: &str| CarrierError::Transport(msg.into());
         let target = SocketAddr::new(ip, req.origin.port);
-        let host = req.origin.host.trim_end_matches('.');
-        let plain = req.origin.scheme == "http";
-        if !plain && cfg!(target_os = "macos") && host == "localhost" {
-            return Err(error(
-                "For HTTPS to localhost on macOS, grant and use a loopback IP",
-            ));
-        }
-        // URLSession bypasses proxies on loopback. For an HTTPS literal only the port
-        // changes, preserving the certificate identity. Names use SOCKS to preserve SNI.
-        let direct =
-            plain || (ip.is_loopback() && host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok());
         let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
-        // Nothing outside this device may connect to the relay.
-        let bind = if direct && ip.is_loopback() {
-            ip
-        } else {
-            Ipv4Addr::LOCALHOST.into()
-        };
-        let listener = TcpListener::bind((bind, 0)).map_err(io_error)?;
+        let (listener, direct) =
+            relay::listen(&req.origin.scheme, &req.origin.host, ip).map_err(io_error)?;
         let address = listener.local_addr().map_err(io_error)?;
         let (cancel, stop) = UnixStream::pair().map_err(io_error)?;
         let method = req.method.as_str();
@@ -330,103 +286,28 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
     }
 }
 
-fn wait(socket: &impl AsRawFd, events: i16, stop: &UnixStream) -> std::io::Result<()> {
-    let poll = |fd, events| libc::pollfd {
-        fd,
-        events,
-        revents: 0,
-    };
-    let mut fds = [
-        poll(socket.as_raw_fd(), events),
-        poll(stop.as_raw_fd(), libc::POLLIN),
-    ];
-    // Both descriptors stay borrowed until poll returns. Cancellation wins a tie.
-    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 30_000) };
-    if ready > 0 && fds[1].revents == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("HTTP relay interrupted"))
+#[cfg(any(feature = "ibex-carrier", test))]
+impl<C: Send + 'static> exact_js_ibex::JsHttpTransport for Sender<C> {
+    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
+        #[cfg(any(exact_app_upload, test))]
+        return Ok(exact_js_ibex::upload::read);
+        #[cfg(not(any(exact_app_upload, test)))]
+        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
+    }
+
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
     }
 }
 
-fn forward(
-    listener: TcpListener,
-    target: SocketAddr,
-    direct: bool,
-    stop: UnixStream,
-) -> std::io::Result<()> {
-    use socket2::{Domain, Socket, Type};
-    listener.set_nonblocking(true)?;
-    wait(&listener, libc::POLLIN, &stop)?;
-    let (mut client, _) = listener.accept()?;
-    drop(listener);
-    client.set_nonblocking(false)?;
-    if !direct {
-        handshake(&mut client, &stop)?;
-    }
-    let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
-    socket.set_nonblocking(true)?;
-    if let Err(error) = socket.connect(&target.into()) {
-        if error.raw_os_error() != Some(libc::EINPROGRESS) {
-            return Err(error);
-        }
-        wait(&socket, libc::POLLOUT, &stop)?;
-        if let Some(error) = socket.take_error()? {
-            return Err(error);
-        }
-    }
-    socket.set_nonblocking(false)?;
-    let upstream: TcpStream = socket.into();
-    if !direct {
-        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
-    }
-    let (from, to) = (client.try_clone()?, upstream.try_clone()?);
-    std::thread::Builder::new().spawn(move || copy_then_close(from, to))?;
-    copy_then_close(upstream, client);
-    Ok(())
-}
+mod relay;
+use relay::forward;
+#[cfg(all(test, feature = "ibex-carrier"))]
+use relay::wait;
 
-// Consume the SOCKS5 destination (RFC 1928). Only the carrier chooses the peer.
-fn handshake(client: &mut TcpStream, stop: &UnixStream) -> std::io::Result<()> {
-    let byte = || {
-        wait(client, libc::POLLIN, stop)?;
-        let mut b = [0];
-        (&*client).read_exact(&mut b)?;
-        Ok::<_, std::io::Error>(b[0])
-    };
-    if byte()? != 5 {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let mut anonymous = false;
-    for _ in 0..byte()? {
-        anonymous |= byte()? == 0;
-    }
-    if !anonymous {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    (&*client).write_all(&[5, 0])?;
-    if [byte()?, byte()?, byte()?] != [5, 1, 0] {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let address: usize = match byte()? {
-        1 => 4,
-        4 => 16,
-        3 => byte()?.into(),
-        _ => return Err(std::io::ErrorKind::InvalidData.into()),
-    };
-    for _ in 0..address + 2 {
-        byte()?;
-    }
-    Ok(())
-}
-
-/// Either direction ending ends the hop: URLSession closes its side when the task ends.
-fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
-    let _ = std::io::copy(&mut from, &mut to);
-    let _ = from.shutdown(Shutdown::Both);
-    let _ = to.shutdown(Shutdown::Both);
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "ibex-carrier"))]
 #[path = "url_session_tests.rs"]
 mod tests;

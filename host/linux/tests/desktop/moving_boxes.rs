@@ -455,3 +455,219 @@ component App:
     );
     admit(&still).unwrap();
 }
+
+#[test]
+fn seeded_visible_element_inside_a_hidden_scroller_is_refused_with_its_repair() {
+    let source = r##"keyframes blink:
+  from visibility="hidden"
+
+keyframes spin:
+  to rotate="360deg"
+
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      column OUTER:
+        box width=20 height=20 animation="spin 1s infinite"
+        Part(open=open)
+
+component Part:
+  props:
+    open: bool
+  view:
+    button "Save" visibility=(open ? "INNER" : "hidden")
+"##;
+    let outer = |style: &str| source.replace("OUTER", style);
+    let bound =
+        outer(r#"visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms""#);
+    for hidden in [
+        &bound,
+        &outer("visibility=\"hidden\""),
+        &outer("animation=\"blink 1s\""),
+        &outer("-exact-exit-animation=\"blink 1s\""),
+    ] {
+        for inner in ["visible", "unset"] {
+            let source = hidden.replace("INNER", inner);
+            let plan = contract::compile(&source).unwrap();
+            assert_eq!(admit(&source).unwrap().provider(&plan), Provider::Motion);
+        }
+        // A scroller hides all of its content.
+        let inside = hidden.replace(
+            "        Part(open=open)",
+            "        scroll height=40:\n          Part(open=open)",
+        );
+        let why = admit(&inside.replace("INNER", "visible")).unwrap_err();
+        assert!(
+            why.contains("only where plain boxes are around it"),
+            "{why}"
+        );
+        assert!(why.contains("\"unset\""), "{why}");
+        admit(&inside.replace("INNER", "unset")).unwrap();
+    }
+    let beside = outer("visibility=\"visible\"").replace("INNER", "visible");
+    admit(&beside).unwrap();
+    // These keyframes only hide.
+    let blinks = bound
+        .replace("spin 1s", "blink 1s")
+        .replace("INNER", "unset");
+    admit(&blinks).unwrap();
+}
+
+/// Only a scroller between a visible element and the hidden box around it counts, at each use of a
+/// shared component.
+#[test]
+fn a_scroller_beside_the_hidden_box_leaves_a_shared_element_visible() {
+    let admits = |uses: [&str; 2]| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+{}{}
+component Part:
+  view:
+    row visibility="visible":
+      text "Save"
+"#,
+            uses[0], uses[1]
+        );
+        assert_eq!(contract::compile(&source).unwrap().component_uses.len(), 2);
+        admit(&source)
+    };
+    let hidden = "      column visibility=\"hidden\":\n        Part()\n";
+    let beside = "      scroll height=40:\n        column:\n          Part()\n";
+    let inside = "      column visibility=\"hidden\":\n        scroll height=40:\n          column:\n            Part()\n";
+    for [one, other] in [[0, 1], [1, 0]] {
+        let order = |uses: [&'static str; 2]| [uses[one], uses[other]];
+        admits(order([hidden, beside])).unwrap();
+        assert!(admits(order([hidden, inside])).is_err());
+    }
+}
+
+#[test]
+fn seeded_hidden_dialog_is_refused_and_a_hidden_sample_keeps_its_room() {
+    let source = r#"component App:
+  view:
+    column id="card" width=200:
+      text "888" visibility="hidden"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host =
+        exact_linux::Host::<(), ()>::boot_product(plan, "/", (), (), (400, 300), links).unwrap();
+    host.frame().unwrap();
+    let card = host.find("card").unwrap();
+    assert!(host.snapshot().item(card).unwrap().node.height > 10.);
+    admit(source).unwrap();
+    let dialog = "component App:\n  view:\n    dialog id=\"card\" visibility=\"hidden\":\n      text \"Hi\"\n";
+    let why = admit(dialog).unwrap_err();
+    assert!(why.contains("A dialog only fades on Linux"), "{why}");
+}
+
+/// Each of these refuses `visibility`, and takes what its message says to write instead.
+#[test]
+fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
+    let source = r##"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=200 height=200:
+      button "Toggle" press=toggle
+"##;
+    let kinds = [
+        (
+            "      svg width=20 height=20 viewBox=\"0 0 20 20\":\n        rect width=20 height=20 LOOK\n",
+            "visibility on <rect>. Set its `fill` and its `stroke` to `none`",
+            "fill=(open ? \"#ff0000\" : \"none\")",
+        ),
+        (
+            "      text:\n        text \"Read \"\n        text \"this\" LOOK\n",
+            "Text inside a paragraph takes no visibility on Linux",
+            "color=(open ? \"#ff0000\" : \"transparent\")",
+        ),
+    ];
+    for (view, expected, instead) in kinds {
+        let with = |look: &str| admit(&(source.to_owned() + &view.replace("LOOK", look)));
+        with(instead).unwrap();
+        for value in ["\"hidden\"", "(open ? \"visible\" : \"hidden\")"] {
+            let why = with(&format!("visibility={value}")).unwrap_err();
+            assert!(why.contains(expected), "{value}: {why}");
+        }
+    }
+    // A shape in a group can have a paint of its own.
+    let group = "      svg width=20 height=20 viewBox=\"0 0 20 20\":\n        g visibility=\"hidden\":\n          rect width=20 height=20 fill=\"#ff0000\"\n";
+    let why = admit(&(source.to_owned() + group)).unwrap_err();
+    assert!(
+        why.contains("`stroke` of each shape in it to `none`"),
+        "{why}"
+    );
+}
+
+/// The window places a popover, so it shows and hides and does nothing else.
+#[test]
+fn seeded_popover_takes_its_visibility_and_no_other_motion() {
+    let source = r##"keyframes late:
+  from visibility="hidden"
+  to visibility="hidden"
+
+keyframes fade:
+  from opacity=0
+
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=200 height=200:
+      button "Menu" popovertarget="menu" interestfor="tip"
+      column id="menu" popover="auto" role="menu" position="absolute" MENU:
+        button "Save" press=toggle ITEM
+      column id="tip" popover="hint" role="tooltip" position-area="bottom" TIP:
+        text "Opens the menu" WORDS
+"##;
+    let admits = |source: &str, slots: &[(&str, &str)]| {
+        let mut source = source.to_owned();
+        for slot in ["MENU", "ITEM", "TIP", "WORDS"] {
+            let look = slots.iter().find(|(name, _)| *name == slot);
+            source = source.replace(slot, look.map_or("", |(_, look)| look));
+        }
+        admit(&source)
+    };
+    let hides = "visibility=(open ? \"visible\" : \"hidden\")";
+    let shows = "visibility=\"visible\"";
+    let delayed = format!("{hides} transition=\"visibility 0s 300ms\"");
+    for slot in ["MENU", "TIP"] {
+        for look in [hides, &delayed, "animation=\"late 600ms\""] {
+            admits(source, &[(slot, look)]).unwrap();
+        }
+        for (look, expected) in [
+            ("scale=2", "A popover only shows and hides on Linux"),
+            (
+                "-exact-exit-animation=\"late 1s\"",
+                "A popover only shows and hides on Linux",
+            ),
+            (
+                "transition=\"opacity 1s\"",
+                "no transition of opacity on a popover. Name only visibility",
+            ),
+            (
+                "animation=\"fade 1s\"",
+                "no keyframes of opacity on a popover",
+            ),
+        ] {
+            let why = admits(source, &[(slot, look)]).unwrap_err();
+            assert!(why.contains(expected), "{slot} {look}: {why}");
+        }
+    }
+    admits(source, &[("MENU", hides), ("ITEM", shows)]).unwrap();
+    // The platform draws the surface around a hint, so nothing stays in a hidden one.
+    for kind in ["hint", "manual"] {
+        let source = source.replace("popover=\"hint\"", &format!("popover=\"{kind}\""));
+        let why = admits(&source, &[("TIP", hides), ("WORDS", shows)]).unwrap_err();
+        assert!(why.contains("or a hint hides all"), "{kind}: {why}");
+    }
+}

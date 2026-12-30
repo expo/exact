@@ -21,6 +21,7 @@ pub struct LinkSelection {
     pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
+    pub slot_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -44,9 +45,10 @@ impl CapturedInputs {
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan)
             || super::sharing::uses_share(plan)
+            || exact_core_plan::show_file_required(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Color", "Field", "Range", "Stepper", "Switch"]
+            || ["Checkbox", "Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)
@@ -65,9 +67,7 @@ impl CapturedInputs {
     pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
         if surfaces {
-            *header += &format!(
-                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
-            );
+            *header += &super::surface_args_header(prefix);
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }
         *header += &format!(
@@ -99,19 +99,20 @@ impl CapturedInputs {
     }
 
     pub fn emit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
-        self.emit_for_host(header, swift, links, false);
+        self.emit_for_host(header, swift, links, false, false);
     }
 
     pub fn emit_appkit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
-        self.emit_for_host(header, swift, links, true);
+        self.emit_for_host(header, swift, links, true, false);
     }
 
-    fn emit_for_host(
+    pub(super) fn emit_for_host(
         self,
         header: &mut String,
         swift: &mut String,
         links: LinkSelection,
         appkit: bool,
+        state_only_scene: bool,
     ) {
         // Each entry pairs its Swift namespace with the C prefix that implements it.
         let session = ("session", Self::session_prefix(Some(self), links.worker));
@@ -119,6 +120,7 @@ impl CapturedInputs {
         let publishes_images = links.companion && !links.worker;
         let publisher = ("session", link_or(publishes_images, images.1, session.1));
         let navigation = links.navigation;
+        let record = navigation || state_only_scene;
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
@@ -165,8 +167,8 @@ impl CapturedInputs {
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
             (navigation && links.restoration_lookup, session, "restoration_ticket", "uint64_t", "void *"),
-            (navigation, session, "export_nav", "const uint8_t *", length_out),
-            (navigation, session, "restore_nav", "bool", bytes_in),
+            (record, session, "export_nav", "const uint8_t *", length_out),
+            (record, session, "restore_nav", "bool", bytes_in),
             (links.core_in_app, session, create, "void *", &create_args),
             (true, publisher, "run", "bool", "void *"),
             (true, publisher, "take", "void *", "void *"),
@@ -217,10 +219,13 @@ impl CapturedInputs {
         if self.shown && links.motion && !links.worker {
             *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
-        super::measured::bind(header, swift, |kind, _| {
+        super::measured::bind(header, swift, |kind, name| {
             use super::measured::Measured::*;
             let (selected, (_, prefix)) = match kind {
-                Page => (controller, publisher),
+                Page => (
+                    controller || links.slot_owner && name == "update_owner",
+                    publisher,
+                ),
                 PageKeyboard => (navigation, publisher),
                 PageBars => (controller && links.native, publisher),
                 Window => (direct, publisher),
@@ -300,6 +305,7 @@ pub(super) struct FieldEntries {
     pub submit: bool,
     /// A number pad has no Next key, so its toolbar carries one.
     pub next: bool,
+    pub number: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -369,7 +375,12 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
+            self.window_host
+                && (self.owner.inspector
+                    || self.owner.split_sidebar
+                    || self.owner.split_detail_bar
+                    || resize
+                    || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
@@ -392,7 +403,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/FieldSpans");
-        sources.swift(self.field_decorations, "controls/DecoratedField");
+        sources.swift(
+            self.field_decorations && self.field,
+            "controls/DecoratedField",
+        );
         sources.swift(
             self.field_decorations && self.textarea,
             "controls/DecoratedTextArea",
@@ -402,6 +416,14 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
+        if self.font_lines {
+            let reader = sources
+                .iter()
+                .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
+            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
+            sources.swift(self.growing_textarea, "fonts/EditorLines");
+            sources.swift(reader, "fonts/ReaderLayout");
+        }
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");
@@ -433,6 +455,8 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    sources.swift(fields.submit || fields.number, "keyboard/FieldAccessory");
+    sources.swift(fields.number, "keyboard/NumberSign");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
         sources.focus(true);
@@ -479,6 +503,9 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
+        if fields.number {
+            *swift += "let nextFieldTitle: String? = nil\n";
+        }
         *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;

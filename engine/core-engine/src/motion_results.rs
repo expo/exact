@@ -191,6 +191,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let node = self.view.numbers.held(slot);
             let motions = self.window.motions.iter_mut();
             for motion in motions.filter(|m| Some(m.node) == node && m.exit.is_none()) {
+                // This revision is the one that starts the motion.
+                #[cfg(feature = "motion-results")]
+                if motion.awaited == Some(Update::Still) {
+                    continue;
+                }
                 motion.changed = revision;
             }
         }

@@ -4,6 +4,7 @@ import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fontTools.otlLib.builder import buildStatTable
+from fontTools.otlLib.optimize.gpos import compact
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables.ttProgram import Program
 K = Path(__file__).resolve().parent; WEIGHTS = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
@@ -26,6 +27,7 @@ def finish(path, w, it):
         f["fvar"].axes[0].axisNameID = n.addMultilingualName({"en": "Weight"}, minNameID=255)
         for i in f["fvar"].instances: s = style(round(i.coordinates["wght"]), it); i.subfamilyNameID = 2 if s == st else n.addMultilingualName({"en": s}, minNameID=255); i.postscriptNameID = 0xFFFF
         buildStatTable(f, [dict(tag="wght", name="Weight", values=[dict(value=v, name=s, **({"flags": 2, "linkedValue": 700} if v == 400 else {})) for v, s in WEIGHTS.items()]), dict(tag="ital", name="Italic", values=[dict(value=1, name="Italic") if it else dict(value=0, name="Roman", flags=2, linkedValue=1)])], elidedFallbackName=2)
+    compact(f, 9)
     h.created = h.modified = 3870633600; f.recalcTimestamp = False; f.save(path)
 def main(out=K.parent):
     out = Path(out); out.mkdir(parents=True, exist_ok=True); ends = {0: (K / "regular", K / "bold"), 1: (K / "italic", K / "bold_italic")}

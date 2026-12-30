@@ -179,6 +179,99 @@ finger. A new touch starts a new contact.
 To give the game itself every finger, each as a contact it can follow, see
 [multi-touch input](TWO-FINGER.md#every-finger-on-ios-android-and-the-web).
 
+## Read a shake of the phone
+
+A page can let a shake press an action. On a page with `devices: true`, add
+the export beside the device rules, then name `Shake` in the bindings:
+
+```rust
+exact_game_web::export_devices!(bindings());
+exact_game_web::export_shake!();
+```
+
+```rust
+bindings.bind_action(Player(0), "roll", "Space")?;
+bindings.bind_action(Player(0), "roll", "Shake")?;
+```
+
+One shake presses `roll` once, however many swings it has. The next counts
+after the phone has been still for half a second. A page without the export
+refuses bindings that name `Shake`.
+
+Safari gives a page no motion until the player allows it, and it asks only
+during a press. Call `allowShake()` first thing in a button's click handler:
+
+```js
+shakeButton.onclick = async () => {
+  const answer = await game.allowShake();
+  shakeButton.hidden = answer === 'granted';
+  if (answer !== 'granted') showMessage('Use the Roll button instead.');
+};
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `'granted'` | The page may read motion, and shakes count from now on |
+| `'denied'` | The player refused, or closed the question without an answer |
+| `'unavailable'` | The device has no motion sensor, or the page is not secure |
+
+A browser that does not ask also gives an answer, so the same button works
+everywhere. You may call it from a settings screen, before a binding names
+`Shake` or while the game is suspended. The answer can take a second, while
+the page looks for a sensor. Keep a key or a button for the action, because
+the player may refuse and most computers have no sensor.
+
+Apart from that look, the page reads motion only while a binding names `Shake`
+and the game is in front. A game in an `<iframe>` of another origin also needs
+`allow="accelerometer; gyroscope"` on that frame.
+
+### Ask from an app written in Contract
+
+An app that [mounts the built game](../../web/AUTHORING.md#mount-a-built-game)
+asks with a mutation. Name the sensor and the game's canvas as literals, and
+send first thing in the action of a press:
+
+```contract
+component App:
+  mutation answer as shape string
+  action allow:
+    send answer = requestPermission("accelerometer", "world")
+  view:
+    column:
+      canvas surface=world() width=320 height=180 aria-label="Dice"
+      button "Shake to roll" press=allow disabled=pending(answer)
+      if failed(answer) || (answer ?? "granted") != "granted":
+        text "Use the Roll button instead."
+```
+
+`answer` takes one of the words in the table above. The mutation fails if the
+game is not ready, and if its canvas leaves the page before the player answers.
+A canvas that leaves also stops the sensor. If `app.ts` exports a function
+named `requestPermission`, rename it: a `send` whose first argument is
+`"accelerometer"` is always this question.
+
+Grant the sensor in `app.json`, and say in `strings/en.json` why the app reads
+it (`{"purpose.motion": "Shake the phone to roll the dice."}`):
+
+```json
+{
+  "app": {"id": "com.example.dice", "name": "Dice"},
+  "web_worlds": {"world": {"dir": "worlds/dice"}},
+  "grants": ["device.motion purpose.motion"]
+}
+```
+
+With the grant, the page's
+[`Permissions-Policy`](https://www.w3.org/TR/permissions-policy/) lets the page
+and frames of its own origin read motion. Without it, the policy turns motion
+off, and `exact check web` names the line to add. `web/serve/serve.mjs` sends
+the policy. On another server, send the `permissions_policy` that the build
+reports with each HTML page.
+
+iOS and Android ask nothing before a game takes a shake, and `exact check`
+refuses the call there. In an app for those hosts as well, put the `send` and
+its button under `if page.platform == "web":`, where `page` is `exactPage()`.
+
 ## Include extra files
 
 The build writes the game's HTML as `index.html` and does not follow links or

@@ -13,6 +13,8 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 
 #[derive(Default)]
 pub(crate) struct Features {
+    // A staged host already contains its selected Kotlin sources.
+    development: bool,
     localized: bool,
     stub_inputs: bool,
     field_length: bool,
@@ -32,6 +34,7 @@ pub(crate) struct Features {
     pinch: bool,
     pointer_events: bool,
     key_routes: bool,
+    focus_groups: bool,
     focus_stops: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -52,6 +55,7 @@ pub(crate) struct Features {
     pull_refresh: bool,
     scroll_zoom: bool,
     image_fade: bool,
+    source_pictures: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -78,6 +82,7 @@ pub(crate) struct Features {
     image_blur: bool,
     hit_slop: bool,
     hit_test: bool,
+    box_lists: bool,
     transforms: bool,
     clock: bool,
     keyframes: bool,
@@ -118,7 +123,7 @@ impl Features {
         let atoms = exact_core_plan::atom_faces(plan);
         let markdown = atoms || exact_core_plan::shows_markdown(plan);
         // An icon can be a picture that only the running app names.
-        let images = atoms || link::plan_uses_images(plan);
+        let images = atoms || plan.has_pictures() || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_android_palette(plan);
@@ -149,6 +154,10 @@ impl Features {
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
+        flags.extend(
+            exact_core_plan::calls_command(plan, exact_plan::FORGET)
+                .then_some("--cfg=exact_forget"),
+        );
         let restores = plan.has_restoration_state();
         flags.extend(restores.then_some("--cfg=exact_restoration_state"));
         let localized = plan.locale.is_some();
@@ -181,6 +190,11 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let box_lists = link::plan_uses_box_lists(plan);
+        flags.extend(box_lists.then_some("--cfg=exact_box_transforms"));
+        if box_lists && exact_core_plan::presentation::uses_list_transition(plan) {
+            flags.push("--cfg=exact_list_transitions");
+        }
         let transforms = link::plan_uses_android_transforms(plan);
         flags.extend(transforms.then_some("--cfg=exact_transforms"));
         // A sound has a time on the session's clock.
@@ -202,15 +216,18 @@ impl Features {
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let pinch = exact_core_plan::pinches(plan);
         flags.extend(pinch.then_some("--cfg=exact_pinch"));
-        let pointer_events = exact_core_plan::pointer_events(plan);
+        let pointer_events = link::android_pointer_events(plan);
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
-        let key_routes = exact_core_plan::routes_keys(plan);
+        let focus_groups = link::plan_uses_focus_groups(plan);
+        flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));
+        let key_routes = link::android_key_routes(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
         flags.extend(field_sizing.then_some("--cfg=exact_field_sizing"));
         let vertical_input = link::plan_uses_vertical_input(plan);
         flags.extend(vertical_input.then_some("--cfg=exact_vertical_input"));
         Self {
+            development: true,
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
@@ -224,6 +241,7 @@ impl Features {
             snap_changes,
             pinch,
             pointer_events,
+            focus_groups,
             key_routes,
             focus_stops: exact_core_plan::has_focus_stops(plan),
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
@@ -255,6 +273,7 @@ impl Features {
             pull_refresh: link::plan_uses_refresh(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
             image_fade: exact_core_plan::image_fade(plan),
+            source_pictures: plan.has_pictures(),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -275,6 +294,7 @@ impl Features {
             hit_slop: link::plan_uses_hit_slop(plan),
             // This development host always has the gesture controller, which moves boxes.
             hit_test: true,
+            box_lists,
             transforms,
             clock,
             keyframes,
@@ -358,6 +378,9 @@ impl Features {
         if self.set_scheme {
             map.push_str(" Java_exact_android_SchemeNative_take;");
         }
+        if self.focus_groups {
+            map.push_str(" Java_exact_android_FocusNative_order;");
+        }
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
         }
@@ -372,6 +395,9 @@ impl Features {
         }
         if self.image_sizes {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
+        }
+        if self.link_flags.contains(&"--cfg=exact_list_transitions") {
+            map.push_str(" Java_exact_android_ListNative_*;");
         }
         if self.keyframes {
             map.push_str(" Java_exact_android_KeyframesNative_*;");
@@ -417,6 +443,7 @@ impl Features {
             sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
         for (selected, directory, name) in [
+            (self.development, "dump", "ScreenDump"),
             (self.clock, "clock", "DeadlineWake"),
             (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
@@ -440,6 +467,7 @@ impl Features {
             (self.status_bar, "window", "StatusBar"),
             (self.image_blur, "paint", "ImageBlur"),
             (self.image_fade, "paint", "ImageFade"),
+            (self.source_pictures, "images", "SourcePictures"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
             (self.exits, "motion", "ExitMotion"),
@@ -478,6 +506,12 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (self.hit_test, "geometry", "VirtualHitTest"),
+            (
+                self.link_flags.contains(&"--cfg=exact_list_transitions"),
+                "transforms",
+                "ListTransitions",
+            ),
+            (self.box_lists, "transforms", "BoxLists"),
             (self.transforms, "transforms", "ExactTransforms"),
             (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
@@ -490,6 +524,7 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.focus_groups, "keyboard", "FocusGroups"),
             (self.focus_stops, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
@@ -787,6 +822,7 @@ pub(crate) fn compile_rust(
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.image_fade, "--cfg=exact_image_fade"),
+        (features.source_pictures, "--cfg=exact_source_pictures"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

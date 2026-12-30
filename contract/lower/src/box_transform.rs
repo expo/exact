@@ -15,6 +15,7 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Span};
+use exact_kernel_style::style::offset::Offset;
 use exact_kernel_style::svg::TransformList;
 use exact_motion::{TransitionProperty, Transitions};
 use std::fmt::Write as _;
@@ -60,8 +61,7 @@ pub(crate) fn lower(
             message: format!("{}; here {clause}", crate::vocab::BOX_TRANSFORM_REFUSAL),
             span: transform.span,
         })?;
-        let moves = transitions(attrs, TransitionProperty::Transform)
-            || transitions(attrs, TransitionProperty::All);
+        let moves = transitions(attrs, TransitionProperty::All);
         lists.retain(|l| !l.0.is_empty());
         if moves && lists.iter().any(|l| !l.matches(&lists[0])) {
             return err(
@@ -113,23 +113,29 @@ impl Lowerer<'_> {
             Ok(())
         })
         .expect("the visit refuses nothing");
-        self.note_lists(&lists);
+        self.note_lists(&lists, false);
     }
 
-    /// Record a `transform` that only the web draws: the first of the app with
-    /// a function that has no row, or else its first list.
-    pub(crate) fn note_lists(&mut self, lists: &[(String, Span)]) {
-        let named = |found: &Option<(Span, Option<String>)>| matches!(found, Some((_, Some(_))));
-        let Some(sites) = self.sites.as_mut().filter(|s| !named(&s.transform)) else {
+    /// Prefer a list with a function the diagnostic can name.
+    pub(crate) fn note_lists(&mut self, lists: &[(String, Span)], animated: bool) {
+        let Some(sites) = self.sites.as_mut() else {
             return;
         };
+        let site = if animated {
+            &mut sites.animated_transform
+        } else {
+            &mut sites.transform
+        };
+        if matches!(site, Some((_, Some(_)))) {
+            return;
+        }
         let odd = lists.iter().find_map(|(text, span)| {
             let mut names = text.split([' ', '(']);
             let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
             Some((*span, Some(name.to_owned())))
         });
         let first = lists.first().map(|(_, span)| (*span, None));
-        sites.transform = odd.or(sites.transform.take()).or(first);
+        *site = odd.or(site.take()).or(first);
     }
 }
 
@@ -177,9 +183,27 @@ fn list(value: &Expr, lists: &mut Vec<TransformList>) -> Result<Expr, String> {
 
 const UNREADABLE: &str = "the value is a string the compiler cannot read; choose between literals, or bind `translate`, `rotate` or `scale` instead";
 
+const CALCULATED: &str = "a keyframe moves a box by lengths in `px` and percentages. Use a percentage of the box, or bind a state";
+
 /// A keyframe's value for `name`, and why it is refused: a `transform` is read
 /// as a box's list, and any other property's value is left as it is.
 pub(crate) fn keyframe(name: &str, value: String) -> (String, Option<String>) {
+    let calculates = |text: &str| Offset::read(text).is_some();
+    let calculated = match name {
+        "translate" => calculates(&value),
+        "transform" => {
+            let mut any = false;
+            let _ = each(&value, |_, text| {
+                any |= arguments(text).into_iter().any(calculates);
+                Ok(())
+            });
+            any
+        }
+        _ => false,
+    };
+    if calculated {
+        return (value, Some(CALCULATED.into()));
+    }
     match (name == "transform").then(|| css(&value)) {
         Some(Ok(css)) => (css, None),
         Some(Err(why)) => (value, Some(why)),
@@ -201,7 +225,7 @@ pub(crate) fn css(text: &str) -> Result<String, String> {
             "matrix" => ("six numbers", is_number),
             // The rows' reader checks the count and the factors.
             _ => match function(name, text, Span::default())?.0 {
-                0 => ("lengths in `px`. For a percentage, put the `translate` property before the list, as `translate=\"50% 0\"`", is_length),
+                0 => ("lengths in `px`. For a percentage, a viewport length or a calculation, put the `translate` property before the list, as `translate=\"50% 0\"`", is_length),
                 1 => ("one angle", is_angle),
                 _ => ("numbers or percentages", |_| true),
             },
@@ -366,7 +390,12 @@ fn each(text: &str, mut visit: impl FnMut(&str, &str) -> Result<(), String>) -> 
             return Err(format!("`{rest}` is not a transform function"));
         };
         let name = rest[..open].trim();
-        let Some(close) = rest[open..].find(')').map(|c| c + open) else {
+        let mut depth = 0i32;
+        let close = rest[open..].find(|c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            depth == 0
+        });
+        let Some(close) = close.map(|c| c + open) else {
             return Err(format!("`{}(` has no closing parenthesis", name));
         };
         visit(name, &rest[open + 1..close])?;
@@ -377,10 +406,21 @@ fn each(text: &str, mut visit: impl FnMut(&str, &str) -> Result<(), String>) -> 
 
 /// A function's arguments. Commas separate them, and an empty one or one that
 /// holds white space leaves none: `translateX(10px 5px)` would move the box
-/// on both axes if it reached the row, which separates values with spaces.
+/// on both axes if it reached the row, which separates values with spaces. A calculation keeps
+/// its own commas and white space.
 fn arguments(text: &str) -> Vec<&str> {
-    let args: Vec<_> = text.split(',').map(str::trim_ascii).collect();
-    let single = |s: &&str| !s.is_empty() && !s.contains(char::is_whitespace);
+    let mut depth = 0i32;
+    let outside = move |c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    };
+    let mut separates = outside;
+    let args = text.split(|c| separates(c) && c == ',');
+    let args: Vec<_> = args.map(str::trim_ascii).collect();
+    let single = |s: &&str| {
+        let mut outside = outside;
+        !s.is_empty() && !s.contains(|c: char| outside(c) && c.is_whitespace())
+    };
     if args.iter().all(single) {
         args
     } else {

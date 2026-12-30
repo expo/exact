@@ -29,6 +29,7 @@ impl SwiftHooks {
             || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
                 |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
             );
+        sources.swift(self.paragraph_selection, "selection/ParagraphRange");
         sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
         sources.swift(
             self.paragraph_selection && (reloadable || selection::selection_actions(plan)),
@@ -43,15 +44,21 @@ impl SwiftHooks {
         registry: &mut String,
     ) {
         let prefix = if companion { "exact_images_" } else { "exact_" };
+        if self.route_motion {
+            let changed = format!("{prefix}revision_route_motion_changed");
+            *header += &format!("_Bool {changed}(const void *);\n");
+            *registry += &format!("func routeMotionChanged(_ revision: Revision) -> Bool {{ {changed}(revision.raw) }}\n");
+        }
+        if self.list_rotors {
+            CoreArchivePlan::emit_list_rotor(companion, header, registry);
+        }
         for (selected, symbol, function) in [
-            (self.list_rotors, "list_rotor", "listRotorName"),
+            (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {
             if selected {
-                let read = format!("{prefix}snapshot_{symbol}");
-                *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
-                *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
+                emit_string(prefix, symbol, function, header, registry);
             }
         }
     }
@@ -83,7 +90,15 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
+        if config.editor_find {
+            sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+        }
         self.field_decorations = config.field_decorations;
+        sources.swift(
+            self.field_decorations && selection::text_decorations(plan),
+            "controls/DecoratedLabel",
+        );
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);
@@ -92,6 +107,9 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.inline_cancel = self.field && enabled(selection::inline_cancel);
+        sources.swift(config.uikit.inline_cancel, "search/InlineSearch");
+        config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
             "keyboard/TextAreaAccessory",
@@ -124,7 +142,9 @@ impl SwiftHooks {
         let paste = reloadable && !canvas && !origin;
         self.textarea = textarea;
         self.select_paste(plan, paste, sources);
-        (config.paste, config.paste_html) = (self.paste, self.paste_html);
+        config.paste = self.paste || exact_core_plan::lists::uses_paste(plan);
+        config.paste_html = config.paste && (paste || exact_core_plan::paste_html_required(plan));
+        config.paste_items = config.paste && (paste || exact_core_plan::paste_items_required(plan));
         textarea
     }
 }
@@ -160,6 +180,77 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn inline_search_links_cancel_only_for_a_handler_or_reload() {
+    let header = contract::compile(include_str!(
+        "../../tests/navigation/header_search.contract"
+    ))
+    .unwrap();
+    assert!(!selection::inline_cancel(&header));
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("cancel=clear", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state query = ""
+  action clear:
+    query = ""
+  view:
+    scroll height=300:
+      column:
+        input type="search" bind=query {attribute} aria-label="Find a word"
+        text query
+"#
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        assert_eq!(config.uikit.inline_cancel, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("InlineSearch.swift")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn editor_find_links_only_for_the_opt_in_or_reload() {
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("-exact-find=false", false, false),
+        ("-exact-find=true", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("TextAreaFind.swift"));
+        assert_eq!(config.editor_find, expected);
+        assert_eq!(linked(&sources), expected);
+        let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
+        assert_eq!(escape(&sources), expected);
+        if !reloadable {
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .command_drain()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), expected);
+            assert!(!escape(&host.required_sources));
+            assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
+        }
+    }
 }
 
 #[test]
@@ -330,5 +421,51 @@ fn paragraphs_select_reports_without_editors() {
             .iter()
             .any(|p| p.ends_with("SelectionActions.swift")));
         assert!(!hooks.field_selection);
+    }
+}
+
+impl CoreArchivePlan {
+    /// Sparse table numbers vary with the linked features. Both hosts use the named reader.
+    pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+}
+
+fn emit_string(
+    prefix: &str,
+    symbol: &str,
+    function: &str,
+    header: &mut String,
+    registry: &mut String,
+) {
+    let read = format!("{prefix}snapshot_{symbol}");
+    *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
+    *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
+}
+
+#[test]
+fn a_list_can_paste_without_an_editor_or_private_data() {
+    for (value, items) in [
+        ("e.text", false),
+        ("e.items.map(i => i.type).join(\",\")", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state selected: string[] = []
+  state log = ""
+  action pasteCards(e: ClipboardEvent):
+    log = {value}
+  view:
+    list virtualized=true bind=selected paste=pasteCards height=120 estimated-item-height=40:
+      for key in ["A"] key=key:
+        button key height=40
+"#
+        ))
+        .unwrap();
+        let (config, sources, hooks) = field_sources(&plan, false, false);
+        assert!(config.paste && !config.paste_html && !hooks.paste);
+        assert_eq!(config.paste_items, items);
+        assert!(!sources.iter().any(|p| p.ends_with("PasteReport.swift")));
     }
 }

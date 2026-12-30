@@ -38,7 +38,8 @@ miss() {{
 miss cold
 host_product classes save
 mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro android/hybrid/app/proguard-widgets.pro
+touch android/hybrid/app/proguard-app-code-kotlin.pro android/hybrid/app/proguard-app-code-kotlin-dev.pro
+touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-app-code.pro android/hybrid/app/proguard-app-code-dev.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro android/hybrid/app/proguard-widgets.pro
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
@@ -112,8 +113,9 @@ miss concurrent
 printf '%s' '{omissions}' > "$omissions"
 classes="$stage/classes/exact/android"
 mkdir -p "$classes"
-touch "$classes/SurfaceKeyboardStubKt.class" "$classes/SurfaceCanvas.class"
+touch "$classes/VideoStartStubKt.class" "$classes/SurfaceKeyboardStubKt.class" "$classes/SurfaceCanvas.class"
 has_image_sizes=0 has_frames=0 has_field_commands=0 has_list_reveals=0 has_placement=0 has_native_views=0 omit_compile_only
+test ! -e "$classes/VideoStartStubKt.class"
 test ! -e "$classes/SurfaceKeyboardStubKt.class"
 test -e "$classes/SurfaceCanvas.class"
 "#

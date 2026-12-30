@@ -3,7 +3,8 @@
 // app/game reload crates, and non-allowlisted `dlopen` / native hot-patching hooks in non-test
 // sources under `host/`, `data/`, `cli/`, and `game/`.
 // Three files may load a library: two take one that the build made for the installed app, with its
-// provider or its surfaces, and the third takes a library of the system.
+// provider or its surfaces, and the third takes a library of the system. One more file unpacks the
+// libraries that a single-file program holds.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
@@ -25,9 +26,9 @@ const PROVIDER_LIBRARY_RULES = [
       /if self\.module\.is_none\(\) \{\s*let entry = entry\(&self\.path\)/.test(code);
   }],
   ['library-unload', 'unloads a library, so another build could take its place', code => !/\b(?:dlclose|FreeLibrary\w*)\b/.test(code)],
-  ['library-path', 'takes the library from another place than the folder of the program', code =>
+  ['library-path', 'takes a library that is neither in the folder of the program nor the file its caller has checked', code =>
     (code.match(/\bLibrary::new\(/g) ?? []).length === 1 &&
-      /let program = std::env::current_exe\(\)[^;]*;\s*let path = program\.with_file_name\(file\);\s*Self::linked\(bytes, move \|\| Box::new\(Library::new\(path, build, window\)\)\)/.test(code)],
+      /let file = file\.as_ref\(\);\s*let path = if file\.is_absolute\(\) \{\s*file\.to_owned\(\)\s*\} else \{\s*std::env::current_exe\(\)[^;{}]*\.with_file_name\(file\)\s*\};\s*Self::linked\(bytes, move \|\| Box::new\(Library::new\(path, build, window\)\)\)/.test(code)],
 ];
 
 /** Opens the system's WebKitGTK for an `iframe`, while the file holds `SYSTEM_LIBRARY_RULES`. */
@@ -58,10 +59,20 @@ const SURFACE_LIBRARY_RULES = [
       /#\[cfg\(not\(windows\)\)\]\s*fn open\(file: &Path\)[^{]*\{\s*let path = CString::new\(file\.[^;]*;[\s\S]*\bdlopen\(path\.as_ptr\(\)/.test(code) &&
       /pub fn open\(file: &Path, [^)]*\)[^{]*\{\s*let library = Library::open\(file\)/.test(code)],
 ];
+
+/** Unpacks the libraries that a single-file program holds, while it keeps `UNPACKED_LIBRARY_RULES`. */
+export const UNPACKED_LIBRARY = 'host/windows/app/src/modules.rs';
+const UNPACKED_LIBRARY_RULES = [
+  ['library-path', 'hands over a library whose bytes the program does not hold or has not checked', code =>
+    /fn unpack\([\s\S]*?\) -> [^{]*\{\s*use [^;]*;\s*use [^;]*;\s*if Sha256::digest\(bytes\)\[\.\.\] != digest \{\s*return Err\(/.test(code) &&
+      /verify_library\(&path, digest\)\.map_err\([^;]*\)\s*\};\s*let held = cached\(\)/.test(code) &&
+      /pub fn library\(name: &str, digest: \[u8; 32\], bytes: &\[u8\]\) -> Result<PathBuf, String> \{\s*let \(path, held\) = embedded_library\(name, digest, bytes\)\?;\s*std::mem::forget\(held\);\s*Ok\(path\)\s*\}/.test(code)],
+];
 const LOADED_LIBRARIES = new Map([
   [PROVIDER_LIBRARY, PROVIDER_LIBRARY_RULES],
   [SYSTEM_LIBRARY, SYSTEM_LIBRARY_RULES],
   [SURFACE_LIBRARY, SURFACE_LIBRARY_RULES],
+  [UNPACKED_LIBRARY, UNPACKED_LIBRARY_RULES],
 ]);
 
 const ALLOWED_OS_LIBC_NAMES = /(?:libSystem\.B\.dylib|libc\.so\.6|kernel32\.dll|process\.platform)/;

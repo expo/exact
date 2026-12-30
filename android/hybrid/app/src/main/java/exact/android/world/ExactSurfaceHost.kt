@@ -104,7 +104,7 @@ abstract class SurfaceCanvas(context: android.content.Context) : SurfaceKeyboard
         when (event.actionMasked) {
             MotionEvent.ACTION_SCROLL -> if (surfaces.any { it.input.wheel(event) }) return true
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT ->
-                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_STYLUS)) {
                     // The previous pane must hear the exit even if the new pane comes first.
                     val over = surfaces.count { it.input.hover(event) } > 0
                     return super.dispatchGenericMotionEvent(event) || over
@@ -588,13 +588,24 @@ internal class SurfaceInput(
     private val row: ShownSurface,
     private val surface: ExactAppSurface,
 ) {
-    private class Finger(val id: Int, var x: Float, var y: Float)
+    private class Finger(event: MotionEvent, index: Int, var x: Float, var y: Float, val buttons: Int) {
+        val id = event.getPointerId(index)
+        val tool = event.getToolType(index)
+        var meta = event.metaState
+    }
+
+    private fun Finger.send(action: Int, slot: Int) {
+        surface.pointer(action, slot, x, y, tool, buttons, meta)
+    }
 
     private val fingers = arrayOfNulls<Finger>(16)
     private val path = longArrayOf(row.node.toLong())
+    private class Held(val device: Int, val number: Int, val code: String, val key: String)
+
     /** The keys whose press the surface heard. */
-    private val held = ArrayList<KeyEvent>()
-    private var hovered: FloatArray? = null
+    private val held = ArrayList<Held>()
+    private val reader = KeyReader()
+    private var hovered: Finger? = null
     private var captured = false
     private var watching = false
     private var focused = false
@@ -615,14 +626,37 @@ internal class SurfaceInput(
 
     /** A press goes to the surface that has the focus. Its release follows it, once. */
     fun key(event: KeyEvent): Boolean {
-        val at = held.indexOfFirst { it.keyCode == event.keyCode && it.deviceId == event.deviceId }
-        if (event.action != KeyEvent.ACTION_DOWN) {
-            if (at < 0) return false
-            held.removeAt(at)
-            return surface.dispatchKeyEvent(event)
+        val old = held.find { it.number == event.keyCode && it.device == event.deviceId }
+        // With AltGr the layout has a character of its own, and Alt has done its work.
+        val meta = if (event.unicodeChar != 0) event.metaState and KeyEvent.META_ALT_ON.inv() else event.metaState
+        // Chords with Meta are Android's too.
+        val claims = !event.isMetaPressed
+        if (old != null && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0)) {
+            held.remove(old)
+            surface.key(old.code, old.key, meta, false)
         }
-        if (!focused || !page.isFocused || !live() || !surface.dispatchKeyEvent(event)) return false
-        if (at < 0) held.add(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return old != null && claims
+        if (!focused || !page.isFocused || !live()) return false
+        if (event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed) return leaves(event)
+        // Back, the volume keys and the like have no code, and stay Android's.
+        val code = codeOf(event.keyCode)
+        val accent = reader.accent
+        val key = (if (code.isEmpty()) null else reader.keyOf(event)) ?: return false
+        if (!surface.key(code, key, meta, true)) {
+            reader.accent = accent
+            return false
+        }
+        if (old == null || old !in held) held.add(Held(event.deviceId, event.keyCode, code, key))
+        return claims
+    }
+
+    /** Tab belongs to the surface, so Control+Tab moves the focus out of it. */
+    private fun leaves(event: KeyEvent): Boolean {
+        val direction = if (event.isShiftPressed) View.FOCUS_BACKWARD else View.FOCUS_FORWARD
+        val next = page.focusSearch(direction)?.takeIf { it !== page } ?: return false
+        if (!next.requestFocus(direction)) return false
+        // An element of the page can take the focus while the page keeps Android's.
+        if (page.isFocused) blur(0)
         return true
     }
 
@@ -636,11 +670,9 @@ internal class SurfaceInput(
     /** Something else takes the keys now. */
     fun releaseKeys(pressing: Boolean = false) {
         if (SURFACE_KEYBOARD) page.leaveEditor(surface, pressing)
-        val now = SystemClock.uptimeMillis()
-        for (key in held) {
-            surface.dispatchKeyEvent(KeyEvent.changeAction(KeyEvent.changeTimeRepeat(key, now, 0), KeyEvent.ACTION_UP))
-        }
+        for (key in held) surface.key(key.code, key.key, 0, false)
         held.clear()
+        reader.accent = 0
     }
 
     /** The page changed, and can cover the canvas. */
@@ -657,18 +689,20 @@ internal class SurfaceInput(
         val at = if (event.actionMasked != MotionEvent.ACTION_HOVER_EXIT && live() && hits(event).topId == row.node)
             local(event.x, event.y) else null
         if (at == null) {
-            leave()
+            leave(event)
             return false
         }
-        hovered = at
-        surface.pointer(event.actionMasked, 0, at[0], at[1])
+        val finger = Finger(event, 0, at[0], at[1], buttons = 0)
+        hovered = finger
+        finger.send(event.actionMasked, 0)
         return true
     }
 
-    private fun leave() {
-        val at = hovered ?: return
+    private fun leave(event: MotionEvent? = null) {
+        val finger = hovered ?: return
         hovered = null
-        surface.pointer(MotionEvent.ACTION_HOVER_EXIT, 0, at[0], at[1])
+        if (event != null) finger.meta = event.metaState
+        finger.send(MotionEvent.ACTION_HOVER_EXIT, 0)
     }
 
     fun wheel(event: MotionEvent): Boolean {
@@ -679,7 +713,7 @@ internal class SurfaceInput(
         val x = event.getAxisValue(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor
         val y = -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * config.scaledVerticalScrollFactor
         val turn = event.metaState and KeyEvent.META_SHIFT_ON != 0 && y != 0f
-        surface.wheel(at[0], at[1], (if (turn) y else x) / page.density, (if (turn) 0f else y) / page.density)
+        surface.wheel(at[0], at[1], (if (turn) y else x) / page.density, (if (turn) 0f else y) / page.density, event.metaState)
         return true
     }
 
@@ -701,6 +735,7 @@ internal class SurfaceInput(
             if (watching) page.handleTouch(event, hit.scrolling())
         }
         if (!captured) return false
+        for (finger in fingers) if (finger != null) finger.meta = event.metaState
         if (action == MotionEvent.ACTION_CANCEL || !live()) cancel()
         if (watching && action != MotionEvent.ACTION_DOWN) {
             page.handleTouch(event, null)
@@ -745,8 +780,10 @@ internal class SurfaceInput(
         val slot = fingers.indexOfFirst { it == null }
         if (slot < 0 || pinching) return
         val at = local(event.getX(index), event.getY(index)) ?: return
-        fingers[slot] = Finger(event.getPointerId(index), at[0], at[1])
-        surface.pointer(MotionEvent.ACTION_DOWN, slot, at[0], at[1])
+        // Android clears buttonState on release. Keep the button that began the drag.
+        val finger = Finger(event, index, at[0], at[1], event.buttonState)
+        fingers[slot] = finger
+        finger.send(MotionEvent.ACTION_DOWN, slot)
         span = distance()
     }
 
@@ -791,7 +828,7 @@ internal class SurfaceInput(
 
     private fun pointers(action: Int) {
         fingers.forEachIndexed { slot, finger ->
-            if (finger != null) surface.pointer(action, slot, finger.x, finger.y)
+            finger?.send(action, slot)
         }
     }
 
@@ -808,7 +845,10 @@ internal class SurfaceInput(
             return
         }
         val at = local(event.getX(index), event.getY(index)) ?: return cancel()
-        surface.pointer(MotionEvent.ACTION_UP, slot, at[0], at[1])
+        val finger = fingers[slot] ?: return
+        finger.x = at[0]
+        finger.y = at[1]
+        finger.send(MotionEvent.ACTION_UP, slot)
         fingers[slot] = null
         span = distance()
     }

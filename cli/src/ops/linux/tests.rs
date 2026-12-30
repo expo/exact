@@ -161,6 +161,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
+        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -224,7 +225,7 @@ fn an_action_that_awaits_a_motion_requires_presenter_verification() {
 
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
-fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
+fn seeded_a_read_with_a_header_asks_the_presenter_whether_it_can_open_the_app() {
     let verified = |header: &str| {
         let plan = contract::compile(&format!(
             "source count() -> number:\n  url \"http://127.0.0.1:1/count\"\n{header}component App:\n  resource n = count() as shape number\n  view:\n    text n.toString()\n"
@@ -233,9 +234,9 @@ fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
         super::plan_needs_verification(&plan)
     };
     assert!(!verified(""));
-    assert!(verified(
-        "  header \"X-Exact-Loopback-Client\" \"mail-reader\"\n"
-    ));
+    for name in ["X-Exact-Loopback-Client", "X-Key"] {
+        assert!(verified(&format!("  header \"{name}\" \"mail-reader\"\n")));
+    }
 }
 
 #[test]
@@ -503,10 +504,10 @@ component App:
     write(r#","event_streams":{"event":{"on_event":"record","idle_ms":1}}"#);
     let refused = super::compile(dir.path(), false, None).err().unwrap();
     assert!(refused.contains("event/idle_ms"), "{refused}");
-    // Without the declaration no reader sends the header.
+    // Without the declaration the source answers once, and its header leaves with the read.
     write("");
-    let refused = super::compile(dir.path(), false, None).err().unwrap();
-    assert!(refused.contains("custom headers"), "{refused}");
+    let (app, ..) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.streams, "");
 }
 
 /// app.ts reads a stream through the declared source, and sends its other requests itself.
@@ -582,6 +583,17 @@ fn an_account_app_streams_with_its_own_credential() {
         let refused = build(url, secret).err().unwrap();
         assert!(refused.contains("auth.secret"), "{refused}");
     }
+    let copies = std::fs::read_to_string(dir.path().join("app.contract")).unwrap();
+    let copies = copies
+        .replacen("{secret:other}", "{secret:auth.access_token}", 1)
+        .replacen("  action add:\n", "  action add:\n    copyText(draft)\n", 1);
+    manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("app.contract"), copies).unwrap();
+    let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+    assert_eq!(app.streams, "event record - - 60000 0 0");
+    open(&app, &plan, dir.path()).unwrap();
 
     manifest["grants"] = serde_json::json!(["net.websocket wss://notes.example"]);
     std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
@@ -800,6 +812,15 @@ fn with(source: &str, extra: &str) -> String {
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
         "translation" => ("", "text t(\"probe\")\n"),
+        "frame counts" => {
+            let shape = "type Frames = { late: number }\ncomponent ";
+            let source = source.replacen("component ", shape, 1);
+            return shown_with(
+                &source,
+                "  resource frames = exactFrames() as shape Frames\n",
+                "text `Late ${frames.late}`\n",
+            );
+        }
         "fade" => (
             count,
             "box opacity=(probes > 0 ? 1 : 0.5) transition=\"opacity 1s\":\n@  text \"Fade\"\n",
@@ -814,6 +835,11 @@ fn with(source: &str, extra: &str) -> String {
         ),
         _ => return source.to_owned(),
     };
+    shown_with(source, declared, shown)
+}
+
+/// `source` with `declared` before its view and `shown` first inside the root container.
+fn shown_with(source: &str, declared: &str, shown: &str) -> String {
     let (before, view) = source.split_once("  view:\n").unwrap();
     // The opening tag of the root container ends with the first colon at the end of a line.
     let (root, rest) = view.split_once(":\n").unwrap();
@@ -844,9 +870,8 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
+        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
+        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -862,6 +887,9 @@ pub(super) fn open(
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
+        Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
+            api::account::decode(&bytes).map(drop)
+        }
         Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
         Activities => api::activity::decode(&bytes).map(drop),
         ActivityQueries => api::activity::decode_queries(&bytes, worker).map(drop),
@@ -940,6 +968,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
+        (
+            "exact-linux-picture-cache",
+            format!(
+                "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
+                app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
+            ),
+            "",
+            "",
+        ),
         ("exact-linux-sends", loads("  method POST\n"), "", ""),
         (
             "exact-linux-local",
@@ -1048,6 +1085,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "swipe and a text command",
             "translation",
             "fade",
+            "frame counts",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -1056,10 +1094,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                if runner == "exact-linux-provider" {
-                    MODULE
-                } else {
-                    NAMED
+                match runner {
+                    "exact-linux-provider" => MODULE,
+                    "exact-linux-picture-cache" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    _ => NAMED,
                 },
             );
             write(api::live::FILE, "worker");
@@ -1119,11 +1159,23 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Ok(made) => made,
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
+                    if extra == "frame counts" {
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
+                    }
                     if extra == "fade" {
-                        assert!(
-                            reason.contains("The Linux window of an app with"),
-                            "{runner}: {reason}"
-                        );
+                        let cause = if runner == "exact-linux-picture-cache" {
+                            "host.linux.pictureCache"
+                        } else {
+                            "The Linux window of an app with"
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
                 }
@@ -1307,8 +1359,9 @@ export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#
             format!("use writeUrl from \"@exact/clipboard\"\n{copies}"),
         )
         .unwrap();
-        let reason = build().err().unwrap();
-        assert_eq!(reason, "Use the clipboard with a device-local collection on Linux. Omit the account partition.");
+        let (linked, plan, _) = build().unwrap();
+        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
+        open(&linked, &plan, root).unwrap();
     }
 }
 
@@ -1328,7 +1381,8 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 fn seeded_the_debian_package_has_the_rust_providers() {
     let made = tempfile::tempdir().unwrap();
     let library = "exact_module_meter.so";
-    for file in ["app", "app.exact", library] {
+    let worker = exact_linux_api::live::FILE;
+    for file in ["app", "app.exact", library, worker] {
         std::fs::write(made.path().join(file), file).unwrap();
     }
     let app = exact_linux_api::App {
@@ -1342,7 +1396,12 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         regions: None,
         workspace: None,
         binding: None,
-        payload: None,
+        payload: Some(exact_linux_api::Payload::Providers(
+            exact_linux_api::providers::Linked {
+                queries: Some(exact_linux_api::live::Receipt::new("meter-logic", None)),
+                ..Default::default()
+            },
+        )),
         images: Default::default(),
         vectors: Default::default(),
         hint_delays: Default::default(),
@@ -1359,4 +1418,34 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         list.contains(&format!("/example.meter/{library}")),
         "{list}"
     );
+    let mut lines = list.lines();
+    let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
+    assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
+}
+
+#[test]
+fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    for (action, wanted) in [
+        ("openURL(\"https://help.example/\")", true),
+        ("asked = true", false),
+    ] {
+        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        assert_eq!(
+            app.provider(&plan),
+            exact_linux_api::Provider::Commands,
+            "{action}"
+        );
+        let mut parts = super::parts(&app, &plan).into_iter();
+        assert_eq!(
+            parts.any(|(part, _)| part == exact_linux_api::LINKS),
+            wanted,
+            "{action}"
+        );
+    }
 }

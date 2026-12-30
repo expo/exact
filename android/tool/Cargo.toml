@@ -17,17 +17,18 @@ exact-pkg-location = { path = "../../modules/packages/location" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-photos = { path = "../../modules/packages/photos" }
+exact-pkg-sign-in = { path = "../../modules/packages/sign-in" }
 exact-toolchain-api = { path = "../../toolchain/api" }
-exact-shader-build = { path = "../../toolchain/shader" }
+exact-shader-build = { path = "../../toolchain/shader", features = ["vulkan"] }
 exact-surface-build = { path = "../../toolchain/surfaces" }
-exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
-exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../../js/native-cache" }
-exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
