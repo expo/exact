@@ -3,7 +3,7 @@ check = '''
 set -e
 export EXACT_VECTOR_SITES="${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}/apple-vector-sites.log"
 mkdir -p "$EXACT_HOURLY_PRODUCTS"
-EXACT_VECTOR_APP="$PWD/apps/apple-vectors" cargo test --locked -p exact-vector --test lowering -- --ignored --exact dump_app_vector_sites --nocapture > "$EXACT_VECTOR_SITES"
+EXACT_VECTOR_APP="$PWD/apps/apple-vectors" cargo test --locked -p exact-vector --test all -- --ignored --exact lowering::dump_app_vector_sites --nocapture > "$EXACT_VECTOR_SITES"
 bun apple/tool/tests/vectors/pixels.mjs
 '''
 

@@ -370,6 +370,27 @@ fn seeded_sources(
         "recycled editor kept its measured height",
     );
     seed(
+        "caret-reveal",
+        "GrowingTextArea.swift",
+        "if (request != nil || wasVisible)",
+        "if !$active && (request != nil || wasVisible)",
+        "caret outside composer",
+    );
+    seed(
+        "inset-room",
+        "GrowingTextArea.swift",
+        "height - room > pixel",
+        "height - ($active ? bounds.height : room) > pixel",
+        "insets clipped a fitting composer",
+    );
+    seed(
+        "reading-position",
+        "GrowingTextArea.swift",
+        "visible.contains(caret, at: contentOffset.y) ?",
+        "($active || visible.contains(caret, at: contentOffset.y)) ?",
+        "assignment interrupted reading",
+    );
+    seed(
         "queued-line",
         "GrowingTextArea.swift",
         "guard postedRuns == 0,",
@@ -782,6 +803,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
+        "FormatMarkdown.swift",
         "BlockMoves.swift",
         "InsetTextField.swift",
         "FieldSpacing.swift",
@@ -791,6 +813,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("../keyboard/TextAreaFind.swift"));
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../keyboard/FieldAccessory.swift"));
     sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
@@ -806,6 +829,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
+    sources.push(manifest.join("../selection/WaitingFormats.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(manifest.join("../selection/MarkdownStyle.swift"));
     sources.push(manifest.join("../selection/BlockMove.swift"));

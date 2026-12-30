@@ -1,7 +1,5 @@
 //! Scroll geometry across the registered solvers.
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 fn rect(x: i32, y: i32, width: i32, height: i32) -> LayoutRect {

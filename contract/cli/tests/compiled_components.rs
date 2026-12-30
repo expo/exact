@@ -10,6 +10,7 @@
 
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
+use crate::folder::Folder;
 use exact_kernel_style::{PropId, PropValue};
 use exact_plan::{EventKind, Plan, FORMAT_DIGEST};
 use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, Value};
@@ -798,8 +799,7 @@ fn component_def_matches_inline_expansion() {
 
 #[test]
 fn local_module_comparison_keeps_front_end_and_lowering_refusals_distinct() {
-    let dir = std::env::temp_dir().join(format!("contract-module-parity-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::create_dir(dir.join("modules")).unwrap();
     let path = dir.join("app.contract");
     let check = |attr| {
@@ -811,7 +811,6 @@ fn local_module_comparison_keeps_front_end_and_lowering_refusals_distinct() {
     };
     let front = check("color=");
     let lower = check("animation=\"missing 1s\"");
-    std::fs::remove_dir_all(dir).unwrap();
     assert!(front.unwrap_err().contains("syntax-expected-expression"));
     assert_both_refused(lower.unwrap(), "lower-animation-name");
 }
@@ -1163,6 +1162,263 @@ component Field(id: string):
             );
         }
     }
+}
+
+#[test]
+fn shared_zero_arg_blur_matches_inline_across_submit_dismiss_and_modal() {
+    let source = r#"component App:
+  state submitted = ""
+  action record(name: string):
+    submitted = `${submitted}${name},`
+  action present:
+    showModal("confirm")
+  view:
+    column:
+      text submitted testId="log"
+      dialog id="confirm" aria-label="Confirm":
+        text "Confirm"
+      Field(id="a", open=present, done=record("a"))
+      Field(id="b", open=present, done=record("b"))
+component Field(id: string, open: action(), done: action()):
+  state focused = false
+  action focusIn:
+    focused = true
+  action focusOut:
+    focused = false
+  action submit:
+    blur()
+    done()
+  action openModal:
+    blur()
+    open()
+  view:
+    row:
+      input id=id aria-label=id focus=focusIn blur=focusOut submit=submit testId=`${id}-input`
+      button appearance="none" testId=`${id}-dismiss` press=submit:
+        text "dismiss"
+      button appearance="none" testId=`${id}-modal` press=openModal:
+        text "modal"
+"#;
+    let (framed, inline) = accepted(source);
+    assert_eq!(
+        framed.component_defs.len(),
+        1,
+        "Field with zero-arg blur() should compile as a shared frame"
+    );
+    assert_eq!(framed.component_uses.len(), 2);
+    for col in [
+        exact_core_plan::StyleColumn::Web,
+        exact_core_plan::StyleColumn::Ios,
+    ] {
+        let mut links = exact_core_link::dynamic(col);
+        if matches!(col, exact_core_plan::StyleColumn::Ios) {
+            links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        }
+        let mut runs = Vec::new();
+        for plan in [&framed, &inline] {
+            let mut session = exact_core_plan::boot_selected(
+                plan.redecode().unwrap(),
+                1,
+                Default::default(),
+                "/",
+                0.,
+                links.clone(),
+            )
+            .unwrap();
+            if matches!(col, exact_core_plan::StyleColumn::Ios) {
+                session.select_dialog_commands(&links);
+            }
+            let mut trace = Vec::new();
+            for (target, event) in [
+                ("b-input", EventKind::Submit),
+                ("a-dismiss", EventKind::Press),
+                ("b-modal", EventKind::Press),
+                ("a-modal", EventKind::Press),
+            ] {
+                let id = session.target(target).unwrap();
+                session.dispatch(id, event, None).unwrap();
+                trace.push(session.drain_commands());
+            }
+            runs.push(trace);
+        }
+        assert_eq!(runs[0], runs[1], "framed vs inline mismatch on {col:?}");
+        let modal_blur = if matches!(col, exact_core_plan::StyleColumn::Ios) {
+            ("blurBeforeModal".into(), vec![Value::str("confirm")])
+        } else {
+            ("blur".into(), vec![])
+        };
+        assert_eq!(
+            runs[0],
+            vec![
+                vec![("blur".into(), vec![])],
+                vec![("blur".into(), vec![])],
+                vec![
+                    modal_blur.clone(),
+                    ("showModal".into(), vec![Value::str("confirm")])
+                ],
+                vec![
+                    modal_blur,
+                    ("showModal".into(), vec![Value::str("confirm")])
+                ],
+            ],
+            "unexpected commands on {col:?}"
+        );
+    }
+    // Preserve rejection of invalid arities and unchanged focus()/selectText() admission.
+    for cmd in [
+        "blur(id, id)",
+        "focus()",
+        "selectText()",
+        "focus(id, id)",
+        "selectText(id, id)",
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      F(id="a")
+      F(id="b")
+component F(id: string):
+  action act:
+    {cmd}
+  view:
+    row:
+      input id=id aria-label=id
+      button appearance="none" press=act:
+        text id
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let Ok(checked) = contract_types::check(&file, contract_lower::is_module_tag) else {
+            continue;
+        };
+        let Ok(analysis) = contract_analyze::check(&checked) else {
+            continue;
+        };
+        let mut options = contract_lower::LowerOptions::default();
+        options.capture_framing_census = true;
+        let mut captured = contract_lower::LowerCapture::default();
+        if let Ok((plan, _)) = contract_lower::lower_all_with_options(
+            &checked,
+            &analysis,
+            None,
+            false,
+            contract_lower::Profile::default(),
+            None,
+            contract_lower::ComponentTier::Frames,
+            options,
+            Some(&mut captured),
+        ) {
+            assert_eq!(plan.component_defs.len(), 0, "{cmd} must not be framed");
+            let census = captured.framing_census.unwrap();
+            let f = census.components.iter().find(|c| c.name == "F").unwrap();
+            assert_eq!(
+                f.rejection_reason.as_deref(),
+                Some("incomplete-types-or-impure-action"),
+                "{cmd}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verification_code_shape_with_zero_arg_blur_is_retained_or_attributed() {
+    // Exact shape of frontend-base VerificationCode: zero-arg blur() + setSelectionRange + exactPage().
+    let source = r##"type TintPage = { platform: string }
+keyframes blink:
+  50% opacity=0
+style WebTransparentCaret:
+  caret-color="transparent"
+component App:
+  state a = ""
+  state b = ""
+  action setA(v: string):
+    a = v
+  action setB(v: string):
+    b = v
+  view:
+    column:
+      CodeField(label="Code A", value=a, helperText="", required=false, disabled=false, error=false, autoFocus=false, change=setA, testId="a")
+      CodeField(label="Code B", value=b, helperText="", required=false, disabled=false, error=false, autoFocus=false, change=setB, testId="b")
+component CodeField:
+  props:
+    label: string
+    value: string
+    length: number = 6
+    helperText: string
+    required: bool
+    disabled: bool
+    error: bool
+    autoFocus: bool
+    change: action(string)
+    testId: string
+  resource page = exactPage() as shape TintPage
+  state focused = false
+  action focusIn:
+    focused = true
+    pinEnd()
+  action pinEnd:
+    if testId != "":
+      setSelectionRange(`${testId}-input`, value.length, value.length)
+  action focusOut:
+    focused = false
+  action dismiss:
+    blur()
+  action edit(text: string):
+    change(text.slice(0, length))
+  derive active = min(value.length, length - 1)
+  view:
+    column width="100%":
+      text (required ? `${label} *` : label) color=(error ? "#ff0000" : focused ? "#0000ff" : "#666666")
+      row position="relative" display="flex" gap=8 opacity=(disabled ? 0.38 : 1):
+        for i in range(length) key=i:
+          view height=56 border-radius=(focused && i == active ? 16 : 12) aria-hidden=true:
+            if i < value.length:
+              text value.slice(i, i + 1)
+        input id=(testId != "" ? `${testId}-input` : "")
+          value=value
+          input=edit
+          submit=dismiss
+          focus=focusIn
+          press=pinEnd
+          blur=focusOut
+          autofocus=autoFocus
+          disabled=disabled
+          aria-label=label
+          aria-invalid=error
+          appearance="none"
+          testId=testId
+          class=(page.platform == "web" ? WebTransparentCaret : none)
+      if helperText != "":
+        text helperText
+"##;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let mut options = contract_lower::LowerOptions::default();
+    options.capture_framing_census = true;
+    let mut captured = contract_lower::LowerCapture::default();
+    let (plan, _) = contract_lower::lower_all_with_options(
+        &checked,
+        &analysis,
+        None,
+        false,
+        contract_lower::Profile::default(),
+        None,
+        contract_lower::ComponentTier::Frames,
+        options,
+        Some(&mut captured),
+    )
+    .unwrap();
+    let census = captured.framing_census.unwrap();
+    let entry = census
+        .components
+        .iter()
+        .find(|c| c.name == "CodeField")
+        .unwrap();
+    assert_eq!(entry.rejection_reason, None);
+    assert_eq!(entry.final_defs, vec!["CodeField"]);
+    assert_eq!(plan.component_uses.len(), 2);
 }
 
 #[test]

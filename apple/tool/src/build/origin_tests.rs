@@ -197,6 +197,36 @@ fn frame_health_requires_the_app_window_delegate() {
 }
 
 #[test]
+fn an_account_collection_links_the_text_fallback_without_the_file_reader() {
+    let source = include_str!("../../../../contract/tests/fixtures/account/app.contract")
+        .replace(
+            "type Note",
+            "type Page = { canShareFiles: bool }\ntype Note",
+        )
+        .replace(
+            "  view:",
+            r#"  resource page = exactPage() as shape Page
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Words")
+  view:"#,
+        )
+        .replace(
+            "    column:",
+            "    column:\n      button \"Share\" press=send",
+        );
+    let app = App::new("account-share", &source).with_sign_in();
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    let plan = compiled.plan.plan();
+    let commands = sharing::select(plan, false, true, false).unwrap();
+    assert!(commands.share);
+    assert!(!commands.share_files);
+    assert!(!delivery::ios_needs(plan).contains("host.ios.v1.share_files"));
+}
+
+#[test]
 fn standalone_ios_selects_local_rows_without_account_links() {
     use crate::selection::OriginCollection::{Flat, Projected};
     let source = include_str!("../../tests/origin/outbox.contract");
@@ -697,21 +727,29 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 fn local_archives_with_and_without_native_controls_build_separately() -> Result<()> {
     let (app, compiled) = ordered("local-controls", "  order (id desc)\n");
     let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
-    let command = |catalogue| {
+    let command = |catalogue, app_modules| {
         let (_, args) = origin_product::command(
             &app.0,
             (catalogue::target(true), true),
             (catalogue, "shown"),
-            (false, archive, &swift_hooks::SwiftHooks::default()),
+            (
+                false,
+                archive,
+                &swift_hooks::SwiftHooks {
+                    app_modules,
+                    ..Default::default()
+                },
+            ),
         )
         .unwrap();
         args
     };
-    let plain = command("rust");
-    let fields = command("rust-native");
+    let plain = command("rust", false);
+    let fields = command("rust-native", false);
     let directory =
         |args: &[String]| args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone();
     assert_ne!(directory(&plain), directory(&fields));
+    assert_ne!(directory(&plain), directory(&command("rust", true)));
     for flag in ["exact_native", "exact_typography"] {
         assert!(!plain.iter().any(|s| s.contains(flag)));
         assert!(fields.iter().any(|s| s.contains(flag)));
@@ -1354,6 +1392,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
+            hover_pointer: bound,
             link_moves: bound,
             drag_results: bound,
             access_focus: bound,
@@ -1393,6 +1432,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archives.push(origin);
         }
         for args in archives {
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_hover_pointer")),
+                bound
+            );
             // Without this choice the engine keeps every resolver, also that of `aria-actions`.
             assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();

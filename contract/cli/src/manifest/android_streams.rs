@@ -26,9 +26,9 @@ impl From<StreamRefusal> for String {
 }
 
 impl Manifest {
-    /// [`Self::native_streams`] for an Android app, which can also have a sign-in. Its host keeps
-    /// only the subject of the account, so each stream names the subject in its request and
-    /// waits for a sign-in. A new account then replaces the connection (D7).
+    /// [`Self::native_streams`] for an Android app, which can also have a sign-in. Each
+    /// stream names the subject in its request and waits for sign-in. A new account
+    /// then replaces the connection (D7).
     pub fn android_streams(&self, plan: &Plan, standalone: bool) -> Result<String, StreamRefusal> {
         let streams = self.json["event_streams"].is_object();
         if streams && (!standalone || self.draws_in_rust()) {

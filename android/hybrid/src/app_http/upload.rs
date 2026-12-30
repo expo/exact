@@ -1,11 +1,12 @@
 //! A request body that is an app file, or a part of it (LLP 1185.002 D4).
 use super::{HttpClient, Step, PART};
-use exact_js_ibex::upload::{self, AppFile, FilePart};
+use exact_js_ibex::upload as js_upload;
+use exact_service_http::upload::{self, AppFile, FilePart};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::{ffi::OsStrExt, fs::FileExt};
 
-pub(super) const READ: upload::Read = upload::read;
+pub(super) const READ: js_upload::Read = js_upload::read;
 
 /// The host finds the file inside the app's own folders.
 pub(super) fn open(client: &HttpClient, path: &str) -> Result<AppFile, String> {

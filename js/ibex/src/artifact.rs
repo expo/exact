@@ -31,6 +31,7 @@ pub(super) struct VerifiedModule<'a> {
     /// The `net.websocket` lines, for a session actor that names `WebSocket`.
     pub(super) sockets: Vec<String>,
     pub(super) secrets: Vec<String>,
+    pub(super) direct: Vec<u8>,
 }
 
 pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -58,6 +59,7 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
         fetch,
         sockets,
         secrets: trailer.secrets,
+        direct: trailer.direct,
     })
 }
 
@@ -128,6 +130,21 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
     verified_module(bytes).map(drop)
 }
 
+/// The grants carried by the selected app module, including its stateless capabilities.
+pub fn grant_lines(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
+    let module = verified_module(bytes)?;
+    let mut lines = module.fetch;
+    lines.extend(module.sockets);
+    lines.extend(module.secrets);
+    if module.grants.clock {
+        lines.push("clock".into());
+    }
+    if module.grants.crypto_random {
+        lines.push("crypto.random".into());
+    }
+    Ok(lines)
+}
+
 /// The `net.fetch` grant lines a verified module carries for its HTTP capability.
 pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
@@ -141,6 +158,11 @@ pub fn socket_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
 /// The `secret.keep` grant lines a verified module carries for `exact:secrets`.
 pub fn secret_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.secrets)
+}
+
+/// Whether a verified module carries an `XD01` direct-function/table trailer (`exact:app`).
+pub fn has_direct_trailer(bytes: &[u8]) -> Result<bool, RuntimeFault> {
+    verified_module(bytes).map(|module| !module.direct.is_empty())
 }
 
 /// Whether the grants of a module let it send plain HTTP, to this device or to one on the local
@@ -158,6 +180,26 @@ mod tests {
     use crate::IbexEngine;
     use exact_js_api::JsEngine;
     use exact_js_ibex_compile::compile_module;
+
+    #[test]
+    fn the_grant_list_includes_flags_and_each_bytecode_section() {
+        let module = compile_module("app.js", "export function load() { return 1 }").unwrap();
+        let origins = [
+            "net.fetch https://api.example.test",
+            "net.websocket wss://ws.example.test",
+        ];
+        let secret = "secret.keep totp.entries user-presence";
+        let bytes = module
+            .with_grants(StatelessGrants::BOTH)
+            .with_fetch_grants(&origins.map(String::from))
+            .with_secret_grants(&[secret.into()])
+            .bytes;
+        assert_eq!(
+            grant_lines(&bytes).unwrap(),
+            [origins[0], origins[1], secret, "clock", "crypto.random"]
+        );
+        assert!(grant_lines(&bytes[..bytes.len() - 1]).is_err());
+    }
 
     #[cfg(exact_ibex_raw_only)]
     #[test]

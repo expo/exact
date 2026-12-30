@@ -191,6 +191,12 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(all(feature = "places", feature = "poses"))]
+    Place(usize),
+    #[cfg(feature = "toggles")]
+    Label(usize),
+    #[cfg(feature = "pointing")]
+    Hover(usize),
     #[cfg(feature = "pointer-events")]
     Pointer(usize),
 }
@@ -267,6 +273,16 @@ struct RowRun {
 }
 
 impl Painted {
+    /// Opposite turns can have the same bounds and different hit areas.
+    #[cfg(feature = "poses")]
+    pub fn same_target_poses(&self, other: &Self) -> bool {
+        self.posed == other.posed
+    }
+
+    pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {
+        self.controls[at].covers(x, y) && self.shows(Target::Control(at), x, y)
+    }
+
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()
@@ -439,6 +455,8 @@ struct Inherited {
     palette: Palette,
     surface: Option<Surface>,
     moving: bool,
+    #[cfg(feature = "poses")]
+    posed: bool,
     origin: (f32, f32),
     /// The top of the nearest scroll port, and the bottom of the parent box.
     #[cfg(feature = "pointing")]
@@ -597,26 +615,26 @@ pub struct Effect {
     /// Red in the high byte and alpha in the low byte.
     pub background: Option<u32>,
     /// The node's own opacity, in place of the one in its revision.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     pub opacity: Option<f32>,
     /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
     #[cfg(feature = "poses")]
     pub pose: Option<Pose>,
 }
 
-#[cfg(feature = "frames")]
+#[cfg(feature = "motion")]
 impl Effect {
     /// `alpha`, unless this effect gives the node an opacity over its `parent`.
     fn alpha(
         self,
+        palette: Palette,
         alpha: u32,
         parent: u32,
         node: &exact_scene::Node,
         meta: Option<&TerminalNodeMeta>,
     ) -> u32 {
-        let styled = meta.is_some_and(|m| m.disabled_styled);
         self.opacity.map_or(alpha, |own| {
-            (parent as f32 * node.drawn_opacity(own, styled).clamp(0., 1.)).round() as u32
+            palette.faded(parent, node, meta.is_some_and(|m| m.disabled_styled), own)
         })
     }
 }
@@ -624,18 +642,10 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
-/// The dialog with this `id`. Another element can have the same text as its `testId`.
-pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
-    companion.nodes.iter().find_map(|(&node, m)| {
-        let dialog = m.semantic_tag.as_deref() == Some("dialog");
-        (dialog && m.id.as_deref() == Some(id)).then_some(node)
-    })
-}
-
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
     let open = companion.open_modals.iter();
-    open.filter_map(|id| dialog(companion, id))
+    open.filter_map(|id| companion.dialog(id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -648,6 +658,7 @@ fn node<'scene, const HARDWARE: bool>(
     navigation: &Navigation,
     native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
+    index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
     previous: Option<&Painted>,
 ) {
@@ -655,7 +666,8 @@ fn node<'scene, const HARDWARE: bool>(
     let Some(item) = snapshot.item(id) else {
         return;
     };
-    let meta = view.companion.node(id);
+    let row = index.get().and_then(|rows| rows.get(id));
+    let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
     // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
@@ -664,7 +676,8 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         navigation.hidden.contains(&id)
     };
-    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
+    let absent = row.is_none_or(|r| r.authored) && snapshot.display_none(id);
+    if absent || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
@@ -677,10 +690,10 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::open(pose, &record, &mut from, out, native)
     });
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     let fill = fill.or(change.background.map(|_| &blank));
     let (x, y) = (
         from.origin.0 + record.x + f32::from(change.dx),
@@ -703,9 +716,14 @@ fn node<'scene, const HARDWARE: bool>(
         _ => palette,
     };
     let alpha = palette.opacity(from.alpha, &record, meta);
-    #[cfg(feature = "frames")]
-    let alpha = change.alpha(alpha, from.alpha, &record, meta);
-    let ink = || palette.text_ink(snapshot, id).or(from.ink);
+    #[cfg(feature = "motion")]
+    let alpha = change.alpha(palette, alpha, from.alpha, &record, meta);
+    let ink = || {
+        if row.is_some_and(|r| !r.ink) && snapshot.rows::<exact_scene::ColourRoles>().is_empty() {
+            return from.ink;
+        }
+        palette.text_ink(snapshot, id).or(from.ink)
+    };
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
@@ -807,12 +825,10 @@ fn node<'scene, const HARDWARE: bool>(
         let fit = meta.map_or(0, |m| m.object_fit);
         #[cfg_attr(not(feature = "artwork"), expect(unused_mut))]
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
-        // These two compare the box with the file, which can have more pixels.
+        // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if matches!(fit, 4 | 5) {
-            let artist = view.artwork.map(|all| all.artist.borrow_mut());
-            let outcome = artist.zip(source).and_then(|(mut a, s)| a.outcome(s));
-            if let Some(Ok((w, h))) = outcome {
+        if let Some((artwork, source)) = view.artwork.zip(source) {
+            if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }
         }
@@ -852,7 +868,11 @@ fn node<'scene, const HARDWARE: bool>(
         && (source.is_some()
             || kind.drawn_by_role()
             || matches!(kind, Kind::Text | Kind::Svg)
-            || fill.is_some_and(|p| shows(&palette.resolve(snapshot, id, *p))))
+            || fill.is_some_and(|p| {
+                let mut paint = palette.resolve(snapshot, id, *p);
+                paint.background_light = change.background.unwrap_or(paint.background_light);
+                shows(&paint)
+            }))
     {
         let drawn = rect.intersect(from.clip.rect);
         #[cfg(feature = "native-fields")]
@@ -892,7 +912,7 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {
-        let (clip, _) = snapshot.row::<ClipRect>(id)?;
+        let clip = row.map_or_else(|| snapshot.row::<ClipRect>(id).map(|r| &r.0), |r| r.clip)?;
         let port = Rect::snap(x + clip.x, y + clip.y, clip.width, clip.height);
         let mut clip = from.clip.within(port);
         let padding = inner(rect, radii, widths);
@@ -971,7 +991,11 @@ fn node<'scene, const HARDWARE: bool>(
             .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if hovers && !navigation.inert(snapshot, view.companion, id) {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.
@@ -1177,13 +1201,29 @@ fn node<'scene, const HARDWARE: bool>(
         #[cfg(feature = "pointing")]
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
+        #[cfg(feature = "poses")]
+        let rounded =
+            (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
+                .then(|| posed::Targets::start(out));
         for &child in &children[range] {
-            let Some(from) = fixed::inherit(view, navigation, child, below) else {
+            let from = fixed::inherit(
+                view,
+                navigation,
+                child,
+                below,
+                #[cfg(feature = "motion")]
+                &mut |id| sample(id).0,
+            );
+            let Some(from) = from else {
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, sample, None,
+                view, out, child, from, false, navigation, native, batch, index, sample, None,
             );
+        }
+        #[cfg(feature = "poses")]
+        if let Some(targets) = rounded {
+            targets.rounded(out, below.clip);
         }
         #[cfg(feature = "pointing")]
         if let Some(port) = port {
@@ -1256,7 +1296,7 @@ fn caption<const HARDWARE: bool>(
             if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
                 return;
             }
-            for ch in line.chars() {
+            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
                 if cell.x >= clip.rect.x + clip.rect.w {
                     break;
                 }

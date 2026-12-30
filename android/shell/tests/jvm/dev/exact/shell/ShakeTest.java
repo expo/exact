@@ -111,11 +111,16 @@ public final class ShakeTest {
             public void onFailure(String message) {}
             public void onRecord(String json) {}
         });
+        check(world.accelerometerAvailable() == null, "answered before ready");
+        reportReady(world);
+        activity.runMainCallbacks();
+        check(Boolean.TRUE.equals(world.accelerometerAvailable()), "missed the sensor");
         world.onResume();
         world.onWindowFocusChanged(true);
         activity.runMainCallbacks();
         check(sensors.registrations == 0, "read the sensor for a world with no shake");
         sensors.missing = true;
+        check(Boolean.FALSE.equals(world.accelerometerAvailable()), "invented a sensor");
         wantShake(world, true);
         activity.runMainCallbacks();
         check(sensors.registrations == 0, "read a missing sensor");
@@ -134,6 +139,7 @@ public final class ShakeTest {
         world.onWindowFocusChanged(true);
         SensorEventListener late = sensors.listener;
         world.onDestroy();
+        check(world.accelerometerAvailable() == null, "answered after close");
         check(sensors.listener == null, "leaked the listener");
         play(late, 0, shake.size());
         check(shakes(42) == 1, "a destroyed world was shaken");

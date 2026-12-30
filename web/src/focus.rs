@@ -248,6 +248,8 @@ pub(crate) fn runtime(
     let keyed = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     target = crate::routes::select_template(&target, "keyed", keyed);
     if keyed {
+        // The template ships its comments. A qualified row key is a JSON array of [site, key] pairs;
+        // `focusRowTargets` compares whole serialized pairs in place.
         let blocked = if covers || crate::plan::has_prop(plan.bindings.iter(), PropId::Inert) {
             inert.blocks("node")
         } else {

@@ -17,6 +17,8 @@ private let sourceNames = [
   "addThenCrash",
   "signOut",
   "reading",
+  "fanOut",
+  "spawnWork",
 ]
 
 /// A Swift trap ends the process rather than failing only the library, so `crash` and
@@ -160,6 +162,32 @@ private final class Notes: App {
     case ("signOut", 0, 0):
       try ExactApp.reopen()
       return .unit
+
+    case ("fanOut", 1, 0):
+      guard case .number(let n) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      let count = Int(n)
+      let ok = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<count {
+          group.addTask {
+            let reply = try await HTTP.get(notesURL).timeout(milliseconds: 2500).send()
+            return reply.status == 200 ? 1 : 0
+          }
+        }
+        var sum = 0
+        for try await one in group {
+          sum += one
+        }
+        return sum
+      }
+      return .number(Double(ok))
+
+    case ("spawnWork", 0, 0):
+      try ExactApp.spawn {
+        _ = try? await HTTP.get("https://notes.test/bg").noTimeout().send()
+      }
+      return try answer(try await HTTP.get("https://notes.test/fg").send())
 
     default:
       throw ExactError.code("E_ARGUMENTS", source)

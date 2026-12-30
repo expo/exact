@@ -28,6 +28,7 @@ fn counts_every_chapter(total: usize) -> bool {
         include_str!("../src/lib.rs"),
         include_str!("../src/lending_tests.rs"),
         include_str!("../src/physics.rs"),
+        include_str!("../src/rig.rs"),
     ];
     total >= named.iter().map(|chapter| chapter.lines().count()).sum()
 }
@@ -38,8 +39,8 @@ fn every_chapter_counts_toward_the_source_ceiling() {
     let total = source_lines(&src, None);
     assert!(counts_every_chapter(total));
     assert!(
-        total <= 1300,
-        "{total} guide source lines exceed 1,300. A chapter that needs more raises the ceiling in the same change."
+        total <= 1380,
+        "{total} guide source lines exceed 1,380. A chapter that needs more raises the ceiling in the same change."
     );
 }
 
@@ -47,7 +48,7 @@ fn every_chapter_counts_toward_the_source_ceiling() {
 #[cfg(debug_assertions)]
 fn seeded_a_walk_that_omits_a_chapter_is_refused() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for chapter in ["lib.rs", "lending_tests.rs", "physics.rs"] {
+    for chapter in ["lib.rs", "lending_tests.rs", "physics.rs", "rig.rs"] {
         let short = source_lines(&src, Some(chapter));
         assert!(!counts_every_chapter(short), "{chapter}");
     }

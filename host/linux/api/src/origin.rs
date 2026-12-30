@@ -125,6 +125,9 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange
                     if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
+                // `videos::admit` checks the video.
+                Play | Playing | Pause | Ended | Error | Timeupdate | Durationchange
+                    if NodeType::from_wire(node.node_type) == Some(NodeType::Video) => {}
                 // `surfaces::admit` checks the canvas.
                 Message | Error if canvas => {}
                 Cancel | Error

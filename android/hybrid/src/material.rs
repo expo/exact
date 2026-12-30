@@ -435,6 +435,14 @@ impl crate::Session {
                 if !button && self.snapshot.row::<TabBarItem>(node.node).is_none() {
                     return;
                 }
+                // `appearance="none"` on the tab or its `tablist` leaves the drawing to the app.
+                let custom = |id| {
+                    let row = self.snapshot.row::<Authored>(id);
+                    row.is_some_and(|(row, _)| row.state & state::CUSTOMSEGMENTS != 0)
+                };
+                if custom(node.node) || self.snapshot.parent(node.node).is_some_and(custom) {
+                    return;
+                }
                 let ink = if dark { 0xD0BC_FFFF } else { 0x6750_A4FF };
                 #[cfg(exact_dynamic_colours)]
                 let ink = color(MaterialRole::Primary).unwrap_or(ink);

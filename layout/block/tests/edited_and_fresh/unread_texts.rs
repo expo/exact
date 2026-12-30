@@ -340,14 +340,14 @@ fn a_text_moves_to_where_it_is_read() {
 }
 
 /// A box as a host sees it: its place, size, scroll range, and first and last baseline.
-type Seen = (
+pub(super) type Seen = (
     LayoutPoint,
     LayoutSize,
     Option<LayoutRect>,
     [Option<LayoutUnit>; 2],
 );
 
-fn job(root: &Node, flex: SolverFactory) -> (LayoutSession, Vec<NodeKey>) {
+pub(super) fn job(root: &Node, flex: SolverFactory) -> (LayoutSession, Vec<NodeKey>) {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
     registry.flex = flex;
     exact_layout_grid::register_grid(&mut registry);
@@ -364,7 +364,7 @@ fn job(root: &Node, flex: SolverFactory) -> (LayoutSession, Vec<NodeKey>) {
 
 /// Lays `root` out after the edit. The boxes in it in tree order, and how often hosts were asked.
 /// None if no solver lays such boxes out.
-fn lay(
+pub(super) fn lay(
     job: &mut LayoutSession,
     root: NodeKey,
     edit: impl FnOnce(&mut LayoutSession),
@@ -417,7 +417,7 @@ fn begin(
 }
 
 /// The boxes of a first layout of `root`, and how often hosts were asked.
-fn seen(root: &Node, flex: SolverFactory) -> Option<(Vec<(NodeKey, Seen)>, u32)> {
+pub(super) fn seen(root: &Node, flex: SolverFactory) -> Option<(Vec<(NodeKey, Seen)>, u32)> {
     let (mut job, all) = job(root, flex);
     lay(&mut job, all[0], |_| ())
 }

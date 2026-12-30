@@ -1,19 +1,44 @@
 component App:
   state rows = range(80)
+  state result = ""
+  state other = ""
   state ready = false
+  action answer(value: string):
+    result = value
+  action query(link: string):
+    canOpenURL(link, "link")
+  action follow(link: string):
+    openURL(link, "link")
+  action second(value: string):
+    other = value
+  action both:
+    canOpenURL("reader://book/3", "link")
+    canOpenURL("reader://book/1", "link")
+    canOpenURL("reader://book/2", "other")
+  action hide:
+    ready = false
   action show(link: string):
     ready = true
     openURL(link)
     openURL("mailto:inbox@example.test")
+    openURL("reader://book/1")
   action again(link: string):
     openURL(link)
   view:
-    column width="100%" height="100%":
+    column id="link" change=answer width="100%" height="100%":
       button press=show("https://example.test/山") testId="show":
         text "Open"
       if ready:
         button press=again("tel:1234") testId="again":
           text "Again"
+        button "Check both" id="other" press=both change=second testId="both"
+        button "Remove" press=hide testId="remove"
+      text other testId="second"
+      text result testId="result"
+      button "Check" press=query("reader://book/1") testId="check"
+      button "Open reader" press=follow("reader://book/1") testId="read"
+      button "Undeclared" press=query("https://example.test/") testId="undeclared"
+      button "Blocked" press=follow("file:///tmp") testId="blocked"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

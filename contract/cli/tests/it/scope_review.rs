@@ -1,28 +1,7 @@
 //! LLP 1091: cases that compiled wrongly or was refused
 //! wrongly.
 
-use std::path::PathBuf;
-
-struct Dir(PathBuf);
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exact-scope-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::folder::Folder;
 
 fn plan(root: &std::path::Path) -> String {
     format!("{:?}", contract::compile_path(root).unwrap())
@@ -30,7 +9,7 @@ fn plan(root: &std::path::Path) -> String {
 
 #[test]
 fn route_errors_name_the_declared_component_and_all_required_slots() {
-    let dir = Dir::new("route-slots");
+    let dir = Folder::new();
     dir.write(
         "page.contract",
         "component Home(@head: view, @footer: view):\n  view:\n    column:\n      @head\n      @footer\n",
@@ -60,7 +39,7 @@ component Home:
 
 #[test]
 fn animation_keywords_are_never_keyframes_names() {
-    let dir = Dir::new("keywords");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes infinite\n  to opacity=0\nkeyframes spin\n  to opacity=0\ncomponent Spinner\n  view\n    view animation=\"spin 1s linear infinite\"\n",
@@ -79,7 +58,7 @@ fn animation_keywords_are_never_keyframes_names() {
 
 #[test]
 fn a_timeline_literal_in_a_match_is_rewritten_too() {
-    let dir = Dir::new("match-clock");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         "use Activity as Shared from \"exact:motion\"\ntimeline Activity\nkeyframes p\n  to opacity=0\ncomponent App\n  state opt = some(1)\n  view\n    column\n      view animation=\"p 1s\" animation-timeline=\"-exact-clock(Shared)\"\n      view animation=\"p 1s\" animation-timeline=(match opt { case some(x) => \"-exact-clock(Shared)\", case none => \"auto\" })\n",
@@ -90,7 +69,7 @@ fn a_timeline_literal_in_a_match_is_rewritten_too() {
 
 #[test]
 fn bindings_primitives_and_the_roster_are_never_another_files_names() {
-    let dir = Dir::new("bindings");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn pick(x: number) -> number = x\ntype length = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text \"card\"\n",
@@ -104,7 +83,7 @@ fn bindings_primitives_and_the_roster_are_never_another_files_names() {
 
 #[test]
 fn alike_fonts_in_two_files_are_one() {
-    let dir = Dir::new("fonts");
+    let dir = Folder::new();
     dir.write("assets/Inter.ttf", "");
     dir.write(
         "ui.contract",
@@ -123,7 +102,7 @@ fn alike_fonts_in_two_files_are_one() {
 
 #[test]
 fn a_generated_name_is_no_way_around_a_use() {
-    let dir = Dir::new("generated");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn helper() -> number = 2\ncomponent Card:\n  view:\n    text `${helper()}`\n",
@@ -136,7 +115,7 @@ fn a_generated_name_is_no_way_around_a_use() {
     assert_eq!(e.id, "contract-use-missing", "{e}");
 }
 
-fn ui_package(dir: &Dir, at: &str, manifest: &str) {
+fn ui_package(dir: &Folder, at: &str, manifest: &str) {
     dir.write(&format!("{at}/package.json"), manifest);
     dir.write(
         &format!("{at}/styles.contract"),
@@ -150,7 +129,7 @@ fn ui_package(dir: &Dir, at: &str, manifest: &str) {
 
 #[test]
 fn the_package_is_the_manifest_whose_exports_were_read() {
-    let dir = Dir::new("nested-manifest");
+    let dir = Folder::new();
     ui_package(
         &dir,
         "app/node_modules/ui",
@@ -169,23 +148,23 @@ fn the_package_is_the_manifest_whose_exports_were_read() {
     assert_eq!(graph.packages.len(), 1);
     assert_eq!(
         graph.packages[0].manifest,
-        dir.0.join("app/node_modules/ui/package.json")
+        dir.join("app/node_modules/ui/package.json")
     );
 }
 
 #[test]
 #[cfg(unix)]
 fn one_library_under_two_names_is_both_in_the_graph() {
-    let dir = Dir::new("aliases");
+    let dir = Folder::new();
     ui_package(
         &dir,
         "lib",
         r#"{"name":"lib","version":"1.0.0","exports":"./src/card.contract"}"#,
     );
     for name in ["a", "b"] {
-        std::fs::create_dir_all(dir.0.join("app/node_modules")).unwrap();
+        std::fs::create_dir_all(dir.join("app/node_modules")).unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(dir.0.join("lib"), dir.0.join("app/node_modules").join(name))
+        std::os::unix::fs::symlink(dir.join("lib"), dir.join("app/node_modules").join(name))
             .unwrap();
     }
     let root = dir.write(
@@ -203,7 +182,7 @@ fn one_library_under_two_names_is_both_in_the_graph() {
 
 #[test]
 fn a_refused_manifest_is_still_watched() {
-    let dir = Dir::new("consulted");
+    let dir = Folder::new();
     dir.write(
         "app/node_modules/ui/package.json",
         r#"{"name":"ui","exports":"./missing.contract"}"#,
@@ -216,13 +195,13 @@ fn a_refused_manifest_is_still_watched() {
     assert_eq!(graph.errors.len(), 1);
     assert_eq!(
         graph.consulted[0],
-        dir.0.join("app/node_modules/ui/package.json")
+        dir.join("app/node_modules/ui/package.json")
     );
 }
 
 #[test]
 fn a_fn_in_scope_is_called_before_a_binding_of_its_name() {
-    let dir = Dir::new("fn-before-binding");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn length(s: string) -> number = 7\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -240,7 +219,7 @@ fn a_fn_in_scope_is_called_before_a_binding_of_its_name() {
 
 #[test]
 fn a_binding_never_reaches_another_files_fn() {
-    let dir = Dir::new("binding-leak");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn pick(x: number) -> number = 5\ncomponent Card:\n  view:\n    text `${pick(1)}`\n",
@@ -265,7 +244,7 @@ fn a_binding_never_reaches_another_files_fn() {
 fn a_computed_token_does_not_hide_the_literal_name_and_keywords_match_in_any_case() {
     // a keyword in any case is the keyword, as `motion` reads it
     // (CSS Values 4 §2.1); a name keeps its case.
-    let dir = Dir::new("computed-token");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes pulse\n  to opacity=0\nkeyframes Linear\n  to opacity=0\nkeyframes Spin\n  to opacity=0\ncomponent Card\n  props\n    ease: string\n  view\n    column\n      view animation=`1s ${ease} pulse`\n      view animation=\"Linear 1s\"\n      view animation=\"ease Linear 1s\"\n      view animation=\"Spin 1S EASE INFINITE\"\n",
@@ -284,7 +263,7 @@ fn a_computed_token_does_not_hide_the_literal_name_and_keywords_match_in_any_cas
 
 #[test]
 fn alike_fonts_merge_whatever_the_order_of_their_faces() {
-    let dir = Dir::new("font-order");
+    let dir = Folder::new();
     dir.write("assets/A.ttf", "");
     dir.write("assets/B.ttf", "");
     dir.write(
@@ -304,14 +283,14 @@ fn alike_fonts_merge_whatever_the_order_of_their_faces() {
 
 #[test]
 fn a_keyword_whose_slot_is_filled_is_the_name_and_quotes_name_too() {
-    let dir = Dir::new("slots");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes linear\n  to opacity=0\nkeyframes pulse\n  to opacity=0\ncomponent Card\n  props\n    n: number\n  view\n    column\n      view animation=\"linear 1s linear\"\n      view animation=`steps(${n}, jump-end) pulse 1s`\n      view animation-timeline=`-exact-clock(Shared)` animation=\"pulse 1s\"\n",
     );
     dir.write(
         "ui.contract",
-        &std::fs::read_to_string(dir.0.join("ui.contract"))
+        &std::fs::read_to_string(dir.join("ui.contract"))
             .unwrap()
             .replace(
                 "view animation-timeline=`-exact-clock(Shared)` animation=\"pulse 1s\"\n",
@@ -329,7 +308,7 @@ fn a_keyword_whose_slot_is_filled_is_the_name_and_quotes_name_too() {
 
 #[test]
 fn a_template_clock_literal_is_rewritten() {
-    let dir = Dir::new("template-clock");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         "use Activity as Shared from \"exact:motion\"\ntimeline Activity\nkeyframes p\n  to opacity=0\ncomponent App\n  view\n    column\n      view animation=\"p 1s\" animation-timeline=\"-exact-clock(Shared)\"\n      view animation=\"p 1s\" animation-timeline=`-exact-clock(Shared)`\n",
@@ -340,7 +319,7 @@ fn a_template_clock_literal_is_rewritten() {
 
 #[test]
 fn compiler_intrinsics_are_never_another_files_names() {
-    let dir = Dir::new("intrinsics");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn pending(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -358,7 +337,7 @@ fn compiler_intrinsics_are_never_another_files_names() {
 
 #[test]
 fn a_whole_attribute_call_resolves_as_the_type_checker_reads_it() {
-    let dir = Dir::new("attr-call");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn length(s: string) -> number = 7\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -380,7 +359,7 @@ fn a_whole_attribute_call_resolves_as_the_type_checker_reads_it() {
 
 #[test]
 fn a_number_fills_the_count_and_none_the_fill_mode() {
-    let dir = Dir::new("count-fill");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes infinite\n  to opacity=0\nkeyframes forwards\n  to opacity=0\ncomponent Card\n  view\n    column\n      view animation=\"2 1s infinite\"\n      view animation=\"none 1s forwards\"\n",
@@ -396,7 +375,7 @@ fn a_number_fills_the_count_and_none_the_fill_mode() {
 
 #[test]
 fn only_visible_array_declarations_shadow_the_scalar_count() {
-    let dir = Dir::new("array-scope");
+    let dir = Folder::new();
     for declaration in [
         "type Array = { n: number }",
         "enum Array = \"one\" | \"two\"",
@@ -430,7 +409,7 @@ fn only_visible_array_declarations_shadow_the_scalar_count() {
 
 #[test]
 fn a_root_shape_named_like_a_roster_function_does_not_capture_a_librarys_call() {
-    let dir = Dir::new("root-roster-shape");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "component Card\n  view\n    text `${floor(2.5)}`\n",
@@ -444,7 +423,7 @@ fn a_root_shape_named_like_a_roster_function_does_not_capture_a_librarys_call() 
 
 #[test]
 fn a_missing_target_is_watched_so_creating_it_builds_again() {
-    let dir = Dir::new("missing-target");
+    let dir = Folder::new();
     dir.write(
         "app/node_modules/ui/package.json",
         r#"{"name":"ui","exports":"./index.contract"}"#,
@@ -458,7 +437,7 @@ fn a_missing_target_is_watched_so_creating_it_builds_again() {
     assert!(
         graph
             .consulted
-            .contains(&dir.0.join("app/node_modules/ui/index.contract")),
+            .contains(&dir.join("app/node_modules/ui/index.contract")),
         "{:?}",
         graph.consulted
     );
@@ -466,7 +445,7 @@ fn a_missing_target_is_watched_so_creating_it_builds_again() {
 
 #[test]
 fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
-    let dir = Dir::new("round4-shorthand");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes linear\n  to opacity=0\nkeyframes pulse\n  to opacity=0\nkeyframes slide\n  to opacity=0\ncomponent Card\n  props\n    n: number\n  view\n    column\n      view animation=`steps(${n}, jump-end) linear 1s`\n      view animation=\"\tpulse 1s\"\n      view animation=\"INFINITE slide\"\n",
@@ -486,7 +465,7 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
 
 #[test]
 fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
-    let dir = Dir::new("rename-white-space");
+    let dir = Folder::new();
     // Each Contract literal and its decoded value in the plan.
     let cases = [
         (r"spin\t2s", "spin__ui\t2s"),
@@ -523,7 +502,7 @@ fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
 fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     // The checker calls a program's `fn t` before the strings intrinsic
     // (types/src/lib.rs); a `fn t` this file names is that `fn`, renamed or not.
-    let dir = Dir::new("t-state");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn t(k: string) -> string = \"from-fn\"\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -542,7 +521,7 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
 
 #[test]
 fn previews_check_and_render_translated_prop_defaults() {
-    let dir = Dir::new("preview-default");
+    let dir = Folder::new();
     dir.write("strings/en.json", r#"{"greeting":"Hello"}"#);
     let root = dir.write(
         "app.contract",
@@ -570,12 +549,12 @@ preview "Default":
 
 #[test]
 fn default_catalog_lowers_fixed_messages_as_literals() {
-    let dir = Dir::new("fixed-messages");
+    let dir = Folder::new();
     dir.write(
         "strings/en.json",
         r#"{"purpose.camera":"Camera","braces":"\\{name\\}","greeting":"Hi {name}"}"#,
     );
-    let root = dir.0.join("app.contract");
+    let root = dir.join("app.contract");
     let compile = |expr: &str| {
         let source = format!("component App:\n  view:\n    text {expr}\n");
         contract::compile_path_source(&root, &source).unwrap()
@@ -597,7 +576,7 @@ fn default_catalog_lowers_fixed_messages_as_literals() {
 
 #[test]
 fn default_catalog_depends_on_locale_consumers() {
-    let dir = Dir::new("locale-consumers");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"type Clock = { epochAtZero: number }
@@ -628,7 +607,7 @@ component App:
 
 #[test]
 fn a_used_style_of_a_roster_name_does_not_shield_a_root_shape() {
-    let dir = Dir::new("style-namespace");
+    let dir = Folder::new();
     dir.write("styles.contract", "style Pad\n  padding-top=1\n");
     dir.write(
         "ui.contract",
@@ -643,7 +622,7 @@ fn a_used_style_of_a_roster_name_does_not_shield_a_root_shape() {
 
 #[test]
 fn a_package_not_installed_is_watched_where_it_would_be() {
-    let dir = Dir::new("not-installed");
+    let dir = Folder::new();
     let root = dir.write(
         "app/app.contract",
         "use Card from \"ui\"\ncomponent App\n  view\n    Card()\n",
@@ -653,7 +632,7 @@ fn a_package_not_installed_is_watched_where_it_would_be() {
     assert!(
         graph
             .consulted
-            .contains(&dir.0.join("app/node_modules/ui/package.json")),
+            .contains(&dir.join("app/node_modules/ui/package.json")),
         "{:?}",
         graph.consulted
     );
@@ -661,7 +640,7 @@ fn a_package_not_installed_is_watched_where_it_would_be() {
 
 #[test]
 fn t_follows_its_innermost_binding() {
-    let dir = Dir::new("t-innermost");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn helper(k: string) -> string = \"wrong\"\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -679,7 +658,7 @@ fn t_follows_its_innermost_binding() {
 
 #[test]
 fn a_shorthand_motion_refuses_is_not_rewritten_into_one_it_plays() {
-    let dir = Dir::new("third-time");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes infs\n  to opacity=0\ncomponent Card\n  props\n    a: string\n  view\n    view animation=a\n",
@@ -699,7 +678,7 @@ fn a_shorthand_motion_refuses_is_not_rewritten_into_one_it_plays() {
 
 #[test]
 fn a_missing_package_is_watched_at_every_ancestor() {
-    let dir = Dir::new("hoisted");
+    let dir = Folder::new();
     let root = dir.write(
         "repo/a/b/c/d/app.contract",
         "use Card from \"ui\"\ncomponent App\n  view\n    Card()\n",
@@ -708,7 +687,7 @@ fn a_missing_package_is_watched_at_every_ancestor() {
     assert!(
         graph
             .consulted
-            .contains(&dir.0.join("repo/node_modules/ui/package.json")),
+            .contains(&dir.join("repo/node_modules/ui/package.json")),
         "{:?}",
         graph.consulted
     );
@@ -716,7 +695,7 @@ fn a_missing_package_is_watched_at_every_ancestor() {
 
 #[test]
 fn a_surface_head_is_the_drawing_modules_not_a_function() {
-    let dir = Dir::new("surface-head");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn chart(n: number) -> number = n\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -734,7 +713,7 @@ fn a_surface_head_is_the_drawing_modules_not_a_function() {
 
 #[test]
 fn a_task_does_not_hide_a_prop_named_t() {
-    let dir = Dir::new("task-t");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn t(k: string) -> string = \"from-fn\"\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -759,7 +738,7 @@ fn a_task_does_not_hide_a_prop_named_t() {
 
 #[test]
 fn many_times_in_a_shorthand_do_not_overflow() {
-    let dir = Dir::new("many-times");
+    let dir = Folder::new();
     let times = vec!["1s"; 300].join(" ");
     dir.write(
         "ui.contract",
@@ -775,7 +754,7 @@ fn many_times_in_a_shorthand_do_not_overflow() {
 #[cfg(unix)]
 #[test]
 fn an_installs_own_path_is_watched_so_relinking_it_rebuilds() {
-    let dir = Dir::new("relink");
+    let dir = Folder::new();
     dir.write(
         "v1/package.json",
         r#"{"name":"ui","exports":"./index.contract"}"#,
@@ -784,8 +763,8 @@ fn an_installs_own_path_is_watched_so_relinking_it_rebuilds() {
         "v1/index.contract",
         "component Card\n  view\n    text \"v1\"\n",
     );
-    std::fs::create_dir_all(dir.0.join("app/node_modules")).unwrap();
-    std::os::unix::fs::symlink(dir.0.join("v1"), dir.0.join("app/node_modules/ui")).unwrap();
+    std::fs::create_dir_all(dir.join("app/node_modules")).unwrap();
+    std::os::unix::fs::symlink(dir.join("v1"), dir.join("app/node_modules/ui")).unwrap();
     let root = dir.write(
         "app/app.contract",
         "use Card from \"ui\"\ncomponent App\n  view\n    Card()\n",
@@ -794,7 +773,7 @@ fn an_installs_own_path_is_watched_so_relinking_it_rebuilds() {
     assert!(
         graph
             .consulted
-            .contains(&dir.0.join("app/node_modules/ui/package.json")),
+            .contains(&dir.join("app/node_modules/ui/package.json")),
         "{:?}",
         graph.consulted
     );
@@ -802,7 +781,7 @@ fn an_installs_own_path_is_watched_so_relinking_it_rebuilds() {
 
 #[test]
 fn a_component_argument_named_surface_is_a_call_like_any_other() {
-    let dir = Dir::new("surface-arg");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn val() -> number = 2\ncomponent Card:\n  view:\n    Label(surface=val())\ncomponent Label:\n  props:\n    surface: number\n  view:\n    text `${surface}`\n",
@@ -826,7 +805,7 @@ fn a_component_argument_named_surface_is_a_call_like_any_other() {
 
 #[test]
 fn a_nearer_install_and_the_offered_export_path_are_watched() {
-    let dir = Dir::new("nearer");
+    let dir = Folder::new();
     dir.write(
         "repo/node_modules/ui/package.json",
         r#"{"name":"ui","exports":"./index.contract"}"#,
@@ -847,7 +826,7 @@ fn a_nearer_install_and_the_offered_export_path_are_watched() {
         "repo/node_modules/ui/index.contract",
     ] {
         assert!(
-            graph.consulted.contains(&dir.0.join(path)),
+            graph.consulted.contains(&dir.join(path)),
             "{path}: {:?}",
             graph.consulted
         );
@@ -856,7 +835,7 @@ fn a_nearer_install_and_the_offered_export_path_are_watched() {
 
 #[test]
 fn a_component_argument_is_a_value_not_a_style_row() {
-    let dir = Dir::new("arg-value");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         "use Activity as Shared from \"exact:motion\"\ntimeline Activity\ncomponent App\n  view\n    Label(animationTimeline=\"-exact-clock(Shared)\")\ncomponent Label\n  props\n    animationTimeline: string\n  view\n    text animationTimeline\n",
@@ -867,7 +846,7 @@ fn a_component_argument_is_a_value_not_a_style_row() {
 
 #[test]
 fn a_generated_name_is_never_a_binding_of_its_own_file() {
-    let dir = Dir::new("generated-own");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn val(s: string) -> string = s\ncomponent Card:\n  state n = 0\n  action val__ui(x: number):\n    n = x\n  view:\n    button press=val__ui(1) testId=\"b\":\n      text `${val(\"x\")}`\n",
@@ -883,23 +862,20 @@ fn a_generated_name_is_never_a_binding_of_its_own_file() {
 #[cfg(unix)]
 #[test]
 fn a_relative_use_is_watched_by_the_path_written() {
-    let dir = Dir::new("relative-written");
+    let dir = Folder::new();
     dir.write(
         "lib/v1.contract",
         "component Card\n  view\n    text \"v1\"\n",
     );
-    std::os::unix::fs::symlink(
-        dir.0.join("lib/v1.contract"),
-        dir.0.join("lib/entry.contract"),
-    )
-    .unwrap();
+    std::os::unix::fs::symlink(dir.join("lib/v1.contract"), dir.join("lib/entry.contract"))
+        .unwrap();
     let root = dir.write(
         "app.contract",
         "use Card from \"./lib/entry.contract\"\ncomponent App\n  view\n    Card()\n",
     );
     let graph = contract::source_graph(&root);
     assert!(
-        graph.consulted.contains(&dir.0.join("lib/entry.contract")),
+        graph.consulted.contains(&dir.join("lib/entry.contract")),
         "{:?}",
         graph.consulted
     );
@@ -909,7 +885,7 @@ fn a_relative_use_is_watched_by_the_path_written() {
 fn a_keyword_beside_a_computed_value_that_is_also_renamed_keyframes_is_refused() {
     // `${easing} linear 1s`: `linear` is the easing if the value is a time, the name if it is
     // an easing. No rename is right for both.
-    let dir = Dir::new("computed-easing");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes linear\n  to opacity=0\ncomponent Card\n  state easing = \"ease\"\n  view\n    view animation=`${easing} linear 1s`\n",
@@ -924,7 +900,7 @@ fn a_keyword_beside_a_computed_value_that_is_also_renamed_keyframes_is_refused()
 
 #[test]
 fn a_compiler_declared_type_is_no_files_name() {
-    let dir = Dir::new("builtin-type");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn PointerEvent(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -942,7 +918,7 @@ fn a_compiler_declared_type_is_no_files_name() {
 
 #[test]
 fn a_shape_named_path_does_not_take_the_routers_call() {
-    let dir = Dir::new("shape-path");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "type path = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text path(\"home\")\n",
@@ -960,7 +936,7 @@ fn a_shape_named_path_does_not_take_the_routers_call() {
 
 #[test]
 fn a_computed_part_fills_no_slot_and_the_name_motion_reads_is_renamed() {
-    let dir = Dir::new("computed-slot");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes spin\n  to opacity=0\ncomponent Card\n  state dur = \"1s\"\n  view\n    view animation=`${dur} ease spin`\n",
@@ -975,7 +951,7 @@ fn a_computed_part_fills_no_slot_and_the_name_motion_reads_is_renamed() {
 
 #[test]
 fn a_type_is_a_shape_never_a_renamed_fn() {
-    let dir = Dir::new("type-not-fn");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn PointerEvent(x: number) -> number = x\ncomponent Card:\n  state x = 0\n  action point(e: PointerEvent):\n    x = e.offsetX\n  view:\n    view pointerdown=point width=10 height=10\n",
@@ -990,7 +966,7 @@ fn a_type_is_a_shape_never_a_renamed_fn() {
 
 #[test]
 fn a_route_pages_source_is_a_data_source_not_a_fn() {
-    let dir = Dir::new("route-pages");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn ids(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -1008,7 +984,7 @@ fn a_route_pages_source_is_a_data_source_not_a_fn() {
 
 #[test]
 fn a_keyword_whose_slot_is_settled_is_never_refused() {
-    let dir = Dir::new("settled-keyword");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes pulse\n  to opacity=0\ncomponent Card\n  state d = \"1s\"\n  view\n    view animation=`pulse ${d} linear`\n",
@@ -1024,7 +1000,7 @@ fn a_keyword_whose_slot_is_settled_is_never_refused() {
 
 #[test]
 fn a_type_never_reaches_another_files_shape_past_a_fn() {
-    let dir = Dir::new("type-foreign-shape");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn Info(x: number) -> number = x\ncomponent Card:\n  props:\n    value: Info\n  view:\n    text `${value.n}`\n",
@@ -1039,7 +1015,7 @@ fn a_type_never_reaches_another_files_shape_past_a_fn() {
 
 #[test]
 fn a_shape_named_action_never_takes_another_files_bare_action() {
-    let dir = Dir::new("shape-action");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "type action = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text \"c\"\n",
@@ -1053,7 +1029,7 @@ fn a_shape_named_action_never_takes_another_files_bare_action() {
 
 #[test]
 fn an_empty_value_fills_no_slot() {
-    let dir = Dir::new("empty-value");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes pulse\n  to opacity=0\ncomponent Card\n  state extra = \"\"\n  view\n    view animation=`pulse 1s 0s linear 1 normal both running ${extra}`\n",
@@ -1068,7 +1044,7 @@ fn an_empty_value_fills_no_slot() {
 
 #[test]
 fn many_computed_parts_are_read_exactly() {
-    let dir = Dir::new("many-computed");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes spin\n  to opacity=0\nkeyframes linear\n  to opacity=0\ncomponent Card\n  state a = \"1s\"\n  state b = \"0s\"\n  state c = \"ease\"\n  state d = \"infinite\"\n  view\n    column\n      view animation=`spin ${a} ${b} ${c} ${d}`\n      view animation=`'spin' ${a} ${b} ${c} ${d}`\n",
@@ -1084,7 +1060,7 @@ fn many_computed_parts_are_read_exactly() {
 
 #[test]
 fn a_dot_dot_path_is_watched_as_a_watcher_names_it() {
-    let dir = Dir::new("dotdot-watch");
+    let dir = Folder::new();
     dir.write("pages/keep.txt", "");
     dir.write(
         ".parts/entry.contract",
@@ -1096,9 +1072,7 @@ fn a_dot_dot_path_is_watched_as_a_watcher_names_it() {
     );
     let graph = contract::source_graph(&root);
     assert!(
-        graph
-            .consulted
-            .contains(&dir.0.join(".parts/entry.contract")),
+        graph.consulted.contains(&dir.join(".parts/entry.contract")),
         "{:?}",
         graph.consulted
     );
@@ -1106,7 +1080,7 @@ fn a_dot_dot_path_is_watched_as_a_watcher_names_it() {
 
 #[test]
 fn a_glued_computed_part_settles_nothing_and_a_quoted_one_is_a_name() {
-    let dir = Dir::new("glued");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes spin\n  to opacity=0\nkeyframes linear\n  to opacity=0\ncomponent Card\n  state x = \"\"\n  state name = \"spin\"\n  view\n    column\n      view animation=`1s 0s ${x}ease spin`\n      view animation=`'${name}' linear 1s`\n",
@@ -1121,7 +1095,7 @@ fn a_glued_computed_part_settles_nothing_and_a_quoted_one_is_a_name() {
 
 #[test]
 fn a_missing_type_joins_the_files_other_missing_names() {
-    let dir = Dir::new("type-batch");
+    let dir = Folder::new();
     dir.write("shapes.contract", "type Row = {\n  n: number,\n}\n");
     dir.write("icons.contract", "component Icon\n  view\n    text \"i\"\n");
     dir.write(
@@ -1140,7 +1114,7 @@ fn a_missing_type_joins_the_files_other_missing_names() {
 
 #[test]
 fn a_use_that_would_cycle_is_said_not_written() {
-    let dir = Dir::new("fix-cycle");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "component Card\n  view\n    text caption()\n",
@@ -1157,7 +1131,7 @@ fn a_use_that_would_cycle_is_said_not_written() {
 
 #[test]
 fn a_package_name_is_suggested_only_where_it_reaches_the_same_install() {
-    let dir = Dir::new("fix-version");
+    let dir = Folder::new();
     dir.write(
         "app/node_modules/ui/package.json",
         r#"{"name":"ui","version":"1.0.0","exports":"./index.contract"}"#,
@@ -1193,7 +1167,7 @@ fn a_package_name_is_suggested_only_where_it_reaches_the_same_install() {
 
 #[test]
 fn a_computed_comma_may_begin_another_animation() {
-    let dir = Dir::new("computed-comma");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes spin\n  to opacity=0\nkeyframes pulse\n  to opacity=0\ncomponent Card\n  state sep = \",\"\n  view\n    view animation=`spin 1s ${sep} pulse 1s`\n",
@@ -1209,7 +1183,7 @@ fn a_computed_comma_may_begin_another_animation() {
 
 #[test]
 fn an_alias_never_turns_a_call_into_an_intrinsic() {
-    let dir = Dir::new("alias-intrinsic");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "fn pending(n: number) -> number:\n  n\nfn hasMore(n: number) -> number:\n  n\n",
@@ -1227,7 +1201,7 @@ component App:
 
 #[test]
 fn two_fixes_that_would_cycle_together_are_said_not_written() {
-    let dir = Dir::new("fix-cycle-two");
+    let dir = Folder::new();
     dir.write(
         "a.contract",
         "fn fromA() -> string = \"A\"\ncomponent PartA:\n  view:\n    text fromB()\n",
@@ -1247,7 +1221,7 @@ fn two_fixes_that_would_cycle_together_are_said_not_written() {
 
 #[test]
 fn a_fix_that_would_bring_a_clashing_declaration_is_said_not_written() {
-    let dir = Dir::new("fix-clash");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "style Card\n  padding-top=1\ncomponent Card\n  view\n    text \"c\"\ncomponent Holder\n  view\n    text \"h\"\n",
@@ -1262,7 +1236,7 @@ fn a_fix_that_would_bring_a_clashing_declaration_is_said_not_written() {
 
 #[test]
 fn a_fn_beside_a_foreign_shape_does_not_stop_the_other_missing_names() {
-    let dir = Dir::new("fn-shape-batch");
+    let dir = Folder::new();
     dir.write(
         "shapes.contract",
         "type Note = {\n  n: number,\n}\ntype Row = {\n  n: number,\n}\n",
@@ -1284,7 +1258,7 @@ fn a_fn_beside_a_foreign_shape_does_not_stop_the_other_missing_names() {
 
 #[test]
 fn a_fn_t_stays_a_fn_beside_any_import() {
-    let dir = Dir::new("fn-t-import");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         "use Activity from \"exact:motion\"\nfn t(n: number) -> number = n\ncomponent App:\n  view:\n    text `${t(1)}`\n",
@@ -1294,7 +1268,7 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
 
 #[test]
 fn field_defaults_leave_a_handler_named_like_an_imported_shape() {
-    let dir = Dir::new("alias-handler");
+    let dir = Folder::new();
     dir.write("shape.contract", "type Item = { n: number = 7 }\n");
     let root = dir.write(
         "app.contract",
@@ -1313,7 +1287,7 @@ component App:
 
 #[test]
 fn an_aliased_shape_spelled_path_is_still_its_constructor() {
-    let dir = Dir::new("alias-path");
+    let dir = Folder::new();
     dir.write("ui.contract", "type path = {\n  n: number,\n}\n");
     let root = dir.write(
         "app.contract",
@@ -1324,7 +1298,7 @@ fn an_aliased_shape_spelled_path_is_still_its_constructor() {
 
 #[test]
 fn computed_commas_in_animation_name_and_values_after_a_comma() {
-    let dir = Dir::new("comma-more");
+    let dir = Folder::new();
     dir.write(
         "ui.contract",
         "keyframes spin\n  to opacity=0\nkeyframes pulse\n  to opacity=0\nkeyframes linear\n  to opacity=0\ncomponent Card\n  state sep = \",\"\n  state more = \", ease\"\n  view\n    column\n      view animation-name=`spin ${sep} pulse` animation-duration=\"1s\"\n",
@@ -1349,7 +1323,7 @@ fn computed_commas_in_animation_name_and_values_after_a_comma() {
 
 #[test]
 fn a_bare_timeline_name_joins_the_missing_names() {
-    let dir = Dir::new("bare-timeline");
+    let dir = Folder::new();
     dir.write("clock.contract", "timeline Pending\n");
     dir.write(
         "ui.contract",
@@ -1365,7 +1339,7 @@ fn a_bare_timeline_name_joins_the_missing_names() {
 
 #[test]
 fn resource_gate_respects_file_scope_aliases_and_isolation() {
-    let dir = Dir::new("resource-gate-scope");
+    let dir = Folder::new();
     // Colliding `fn ready` in `res.gate` binds to `panel.contract`'s `ready`,
     // not `app.contract`'s.
     dir.write(
@@ -1408,7 +1382,7 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
 #[test]
 fn standalone_labels_extend_only_the_plans_that_use_them() {
     use exact_plan::{table_id, Plan, PlanError};
-    let dir = Dir::new("weekday-data");
+    let dir = Folder::new();
     dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
     dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
     let compile = |style| {

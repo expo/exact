@@ -161,6 +161,10 @@ pub(super) fn accepts<T: AsRef<str>>(
         .any(|item| item == id.as_ref())
 }
 
+/// The type of files from another application, as in the DOM.
+#[cfg(any(exact_native, feature = "typed-drag"))]
+pub(super) const FILES: &str = "Files";
+
 #[cfg(any(exact_native, feature = "typed-drag"))]
 pub(super) fn payload(
     props: &Properties,
@@ -169,11 +173,24 @@ pub(super) fn payload(
     point: [f64; 4],
     event: exact_plan::EventKind,
     effect: DropEffect,
-    #[cfg_attr(not(all(exact_native, exact_mac_file_drops)), allow(unused_variables))]
+    #[cfg_attr(
+        not(any(
+            feature = "typed-drag",
+            all(exact_native, any(exact_mac_file_drops, exact_android_file_drops))
+        )),
+        allow(unused_variables)
+    )]
     plan: &exact_plan::Plan,
 ) -> Option<exact_plan::Value> {
     use exact_plan::{EventKind, Value};
-    let external = cfg!(all(exact_native, exact_mac_file_drops)) && kind == "Files";
+    let external = cfg!(any(
+        feature = "typed-drag",
+        all(
+            exact_native,
+            any(exact_mac_file_drops, exact_android_file_drops)
+        )
+    )) && (kind == FILES
+        || cfg!(exact_android_file_drops) && kind.starts_with("Files,"));
     if (!external && (!kind.starts_with("x-exact/") || kind.len() == 8))
         || !point.into_iter().all(f64::is_finite)
     {
@@ -202,7 +219,10 @@ pub(super) fn payload(
         }
     }
     let files = match (external, event) {
-        #[cfg(all(exact_native, exact_mac_file_drops))]
+        #[cfg(any(
+            feature = "typed-drag",
+            all(exact_native, any(exact_mac_file_drops, exact_android_file_drops))
+        ))]
         (true, EventKind::Drop) => {
             crate::input::controls::picked_files(data, true, exact_core_plan::relative_paths(plan))?
         }
@@ -231,7 +251,9 @@ pub(super) fn record(
 ) -> exact_plan::Value {
     use exact_plan::Value;
     let [x, y, dx, dy] = point.map(Value::Number);
-    let types = if kind.is_empty() {
+    let types = if cfg!(exact_android_file_drops) && kind.starts_with("Files,") {
+        kind.split(',').map(Value::str).collect()
+    } else if kind.is_empty() {
         Vec::new()
     } else {
         vec![Value::str(kind)]

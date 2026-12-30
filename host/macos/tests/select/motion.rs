@@ -15,6 +15,11 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     for (attrs, transform, hover) in [
         ("", false, false),
         (" transform=\"skewX(2deg)\"", true, false),
+        (
+            r#" transform="skewX(2deg)" transition="transform 300ms""#,
+            true,
+            false,
+        ),
         (" scale=0.5", true, false),
         (" hover=point", false, true),
         (
@@ -40,6 +45,10 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
         assert_eq!(
             links.contains("CATransform3DMakeAffineTransform"),
             attrs.contains("skewX")
+        );
+        assert_eq!(
+            links.contains(exact_apple_tool::build::appkit::LIST_TRANSITION),
+            attrs.contains("transition=")
         );
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(
@@ -279,5 +288,49 @@ fn a_press_links_only_the_look_and_cues_that_its_plan_has() {
             assert_eq!(swift.contains(part), linked, "{part} for {source}");
         }
         assert_eq!(header.contains("take_haptics("), action, "{source}");
+    }
+}
+
+#[test]
+fn a_focus_look_needs_no_pointer_tracking_or_focus_events() {
+    let config = MacosAppConfig::defaults_for("Keys");
+    for (look, paints) in [
+        ("", false),
+        (":hover:\n        opacity=0.5", false),
+        (":focus-visible:\n        outline=\"2px solid red\"", false),
+        (":focus-visible:\n        opacity=0.5", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view tabindex=0 width=40 height=40:\n      {look}\n      text \"Tile\"\n"
+        ))
+        .unwrap();
+        let (selected, args) =
+            exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, links) = emit_links(&selected);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_focus_look")),
+            paints,
+            "{look}"
+        );
+        assert_eq!(header.contains("exact_snapshot_focus_look"), paints);
+        assert_eq!(links.contains("exact_snapshot_focus_look"), paints);
+        let mask = links
+            .lines()
+            .find(|line| line.starts_with("let macInputEvents:"))
+            .unwrap();
+        assert_eq!(mask.contains(".otherMouseDown"), paints);
+        let hover = look.starts_with(":hover:");
+        assert_eq!(selected.hover, hover);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_look")),
+            hover,
+            "{look}"
+        );
+        assert_eq!(header.contains("exact_snapshot_hover_look"), hover);
+        assert_eq!(links.contains("exact_snapshot_hover_look"), hover);
+        assert!(!selected.focus_events);
+        if paints {
+            assert!(selected.native_hints);
+        }
     }
 }

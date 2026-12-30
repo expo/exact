@@ -8,7 +8,7 @@ function coveredVisits(){
     if(/*split{*/own==='push'/*}else{*/own!==undefined/*}split*/)return 0;
     /*}else{*//*}asks*//*declared{*/const kind=i&&routeRows.find(row=>row.name===name)?.presentation;
     /*split{*/return kind==='modalOnCompact'?routeSplitWidth()<600&&'sheet':kind;
-    /*}else{*/return kind==='fullscreen'/*sheets{*/||kind==='sheet'&&sheetShown.has(stack[i-1][0])/*}else{*//*}sheets*/?kind:0;
+    /*}else{*/return kind==='fullscreen'/*sheets{*/||(kind==='sheet'/*compact{*/||kind==='modalOnCompact'&&routeCompact()/*}else{*//*}compact*/)&&sheetShown.has(stack[i-1][0])/*}else{*//*}sheets*/?kind:0;
     /*}split*//*}else{*/return 0;/*}declared*/
   });
   /*split{*/const {cols}=routeSplitColumns(stack,routeSplitWidth(),routeSplitFold());

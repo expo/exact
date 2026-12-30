@@ -35,7 +35,7 @@ internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
             5, 6 -> check(FIELD_COMMANDS && id != 0 && buf.int >= 0 && buf.int >= 0 && buf.long == 0L)
             REVEAL_TICKET -> check(REVEAL_RESULTS && id != 0 && buf.int in 0..1 && buf.long == 0L && buf.int == 0)
             SCROLL_BY -> check(LIST_REVEALS && buf.float.isFinite() && buf.float.isFinite() && buf.long == 0L)
-            else -> check(MARKDOWN_FIELD && kind == 7 && id != 0 && buf.long >= 0L && buf.long == 0L) { "unknown EXRV command" }
+            else -> check(MARKDOWN_FIELD && kind == 7 && buf.long >= 0L && buf.long == 0L) { "unknown EXRV command" }
         }
     }
     if (MARKDOWN_FIELD) buf.skipFormats(rows)

@@ -101,36 +101,13 @@ fn tier2_block_frame(kind: &QuestionKind, slot: &LateShaperSlot) -> Box<dyn Solv
     )
 }
 
-pub(super) fn finish_tier2<const BUTTONS: bool>(mut reg: SolverRegistry) -> Box<dyn LayoutDriver> {
+pub(super) fn finish_tier2(reg: SolverRegistry) -> Box<dyn LayoutDriver> {
     let slot = LateShaperSlot::default();
     let shaper = slot.clone();
-    let buttons = if BUTTONS {
-        let buttons = ButtonMap::default();
-        let button_boxes = buttons.clone();
-        let flex = reg.flex;
-        let grid = reg.grid;
-        reg = reg.with_configured_factory(move |q| {
-            if let Some(&(fits, inner)) = button_boxes.borrow().get(&q.node) {
-                let node = q.node;
-                let slot = shaper.clone();
-                let frame =
-                    exact_layout_block::ButtonFrame::new(&q.kind, fits, move |k| match inner {
-                        Solver::Flex => flex(node, k),
-                        Solver::Grid => grid(node, k),
-                        _ => Ok(tier2_block_frame(k, &slot)),
-                    });
-                return Some(Ok(Box::new(frame.with_inline_labels())));
-            }
-            (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
-        });
-        Some(buttons)
-    } else {
-        reg = reg.with_configured_factory(move |q| {
-            (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
-        });
-        None
-    };
-    let mut driver = CoreLayoutDriver::new(reg, buttons);
+    let reg = reg.with_configured_factory(move |q| {
+        (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
+    });
+    let mut driver = CoreLayoutDriver::new(reg);
     driver.late_shaper = Some(slot);
     Box::new(driver)
 }
@@ -140,7 +117,7 @@ pub(super) fn finish_tier2<const BUTTONS: bool>(mut reg: SolverRegistry) -> Box<
 pub fn driver_block_with_inline() -> Box<dyn LayoutDriver> {
     let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
     reg.register_measured_leaves();
-    Box::new(CoreLayoutDriver::new(reg, None))
+    Box::new(CoreLayoutDriver::new(reg))
 }
 
 /// Attach a session-local host `Shaper` to a Tier-2 `CoreLayoutDriver` constructed by
@@ -177,8 +154,8 @@ pub fn attach_shaper_with_label_breaks(
     Ok(driver)
 }
 
-/// Full Tier-2 solver set (block + inline + flex + grid + `ButtonFrame` + measured leaves
-/// for controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
+/// Full Tier-2 solver set (block + inline + flex + grid + measured leaves for
+/// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
 pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
     attach_shaper(driver_all_tier2(), shaper).expect("driver_all_tier2 accepts attach_shaper")
 }
@@ -799,6 +776,8 @@ impl CoreLayoutDriver {
 
     pub(crate) fn set_inline_env_revision(&mut self, rev: u64) {
         if let Some(inline) = self.inline.as_mut() {
+            // Boxes can keep sizes of earlier environments, which an edit does not correct.
+            debug_assert!(rev >= inline.env_revision, "an environment comes back");
             inline.env_revision = rev;
         }
     }

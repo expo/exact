@@ -3,6 +3,7 @@ import UIKit
 // What the uniform renderer's pages ask of UIKit (LLP 1172.023.007 D11, D15).
 
 typealias PlatformView = UIView
+typealias PlatformColour = UIColor
 let uniformDepth = -CGFloat(1 << 20)
 /// Whether a link that is not paused always fires.
 let uniformLinkIsSteady = true
@@ -31,6 +32,11 @@ extension UniformPages {
     #endif
     return isPage
   }
+}
+
+/// Opens the GPU on another thread while the app makes its first window.
+@MainActor func prepareRenderer(_ app: UIApplication) {
+  if app.applicationState != .background { exact_uniform_prepare() }
 }
 
 extension UniformPages {
@@ -159,9 +165,16 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> UniformLook
 {
   let traits = view.traitCollection
+  var behind: [UIColor] = []
+  var at: UIView? = view
+  while let view = at {
+    if let colour = view.backgroundColor { behind.append(colour) }
+    at = view === host ? nil : view.superview
+  }
+  if let last, last.traits === traits, last.behind == behind { return last }
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,
-    ground: uniformGround(host, view))
+    ground: uniformGround(host, view), traits: traits, behind: behind)
 }
 
 @MainActor private func uniformGround(_ host: SessionView, _ view: UIView) -> UInt32 {

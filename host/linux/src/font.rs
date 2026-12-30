@@ -7,6 +7,7 @@
 pub use exact_core_engine::ParagraphFacts;
 use exact_engine_api::Metrics;
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace};
+use std::borrow::Cow;
 
 mod table {
     include!(concat!(env!("OUT_DIR"), "/glyphs.rs"));
@@ -36,6 +37,23 @@ pub fn scale(size: f32) -> u32 {
     pixels(size / SIZE).max(1)
 }
 
+/// A break inside a word. A line that ends in one shows a hyphen for it (CSS Text 3, section 6.1).
+pub(crate) const SOFT_HYPHEN: char = '\u{ad}';
+
+/// Whether a character shows nothing: a soft hyphen, and what stands for one under
+/// `hyphens="none"`.
+pub(crate) fn invisible(character: char) -> bool {
+    matches!(character, SOFT_HYPHEN | '\u{34f}')
+}
+
+/// The end of a line as it is shown, with the hyphen of the word that breaks there.
+pub(crate) fn hyphenated(line: &str) -> Cow<'_, str> {
+    match line.strip_suffix(SOFT_HYPHEN) {
+        Some(word) => format!("{word}-").into(),
+        None => line.into(),
+    }
+}
+
 /// Index into the shared strike, including the missing character fallback.
 pub fn glyph_index(character: char) -> usize {
     let index = (character as u32)
@@ -47,6 +65,9 @@ pub fn glyph_index(character: char) -> usize {
 
 /// A character's advance and rows. One the font lacks is drawn as `?`.
 pub fn glyph(character: char) -> (u32, &'static [u16]) {
+    if invisible(character) {
+        return (0, &[]);
+    }
     let (advance, rows) = &GLYPHS[glyph_index(character)];
     (u32::from(*advance), rows)
 }
@@ -61,6 +82,7 @@ pub fn width(text: &str) -> u32 {
 /// Send the painter and measurer the same line and its trimmed width.
 /// A following word makes any trailing spaces part of the interior.
 /// Stop at the first line for which the caller returns false.
+/// Only a line that breaks at a soft hyphen ends in one, and its width has the hyphen.
 pub(crate) fn each_line(
     text: &str,
     limit: Option<u32>,
@@ -80,10 +102,12 @@ pub(crate) fn each_line(
         // Each candidate keeps its byte offset, pen position and trimmed ink end.
         let mut word = (0, 0, 0);
         let mut cluster = word;
+        let (mut soft, mut hyphens) = (None, false);
         let span = |end: u32, from| end.saturating_sub(from).saturating_sub(1);
         for (i, c) in part.char_indices() {
             if c == '\n' {
-                if !emit(&part[start..i], span(ink, origin)) {
+                let line = part[start..i].trim_end_matches(SOFT_HYPHEN);
+                if !emit(line, span(ink, origin)) {
                     return false;
                 }
                 part = &part[i + 1..];
@@ -100,6 +124,16 @@ pub(crate) fn each_line(
                 cluster = (i, pen, ink);
             }
             after_space = boundary && c == ' ';
+            if c == SOFT_HYPHEN {
+                hyphens = true;
+                let end = ink + glyph('-').0;
+                // With no other break in the line, even a hyphen without room breaks the word.
+                let only = !break_words && word.0 <= start && soft.is_none();
+                if ink == pen && ink > origin && (only || span(end, origin) <= cap) {
+                    soft = Some((i + c.len_utf8(), pen, end));
+                }
+                continue;
+            }
             pen += glyph(c).0;
             if c != ' ' {
                 ink = pen;
@@ -111,20 +145,30 @@ pub(crate) fn each_line(
             }
             // Move the word to a fresh line before splitting it. A single
             // cluster can overflow even there and must stay intact.
-            for (end, next, last) in [word, cluster] {
+            let soft = soft.filter(|soft| soft.0 > word.0);
+            for (end, next, last) in [soft.unwrap_or(word), cluster] {
                 if end <= start || span(ink, origin) <= cap {
                     continue;
                 }
-                let line = &part[start..end];
-                let collapsed = line.strip_suffix(' ').filter(|_| !white_space.preserves());
-                if !emit(collapsed.unwrap_or(line), span(last, origin)) {
+                let mut line = &part[start..end];
+                if soft.is_none_or(|soft| soft.0 != end) {
+                    let collapsed = line.strip_suffix(' ').filter(|_| !white_space.preserves());
+                    line = collapsed.unwrap_or(line).trim_end_matches(SOFT_HYPHEN);
+                }
+                if !emit(line, span(last, origin)) {
                     return false;
+                }
+                // The next line can have room for a hyphen that this one had not.
+                if hyphens {
+                    part = &part[end..];
+                    continue 'lines;
                 }
                 start = end;
                 origin = next;
             }
         }
-        return emit(&part[start..], span(ink, origin));
+        let line = part[start..].trim_end_matches(SOFT_HYPHEN);
+        return emit(line, span(ink, origin));
     };
     // Finding the next hard break up front can scan far past the last visible line.
     if white_space.preserves() {

@@ -2,14 +2,10 @@
 //! `web_shortcuts`. The web compile warns once, and only where nothing else
 //! can answer the key.
 
+use crate::folder::Folder;
+
 fn warned(manifest: &str, attrs: &str, field: &str) -> Vec<(u32, String)> {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "contract-web-shortcuts-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(dir.join("app.json"), manifest).unwrap();
     std::fs::write(
@@ -20,7 +16,6 @@ fn warned(manifest: &str, attrs: &str, field: &str) -> Vec<(u32, String)> {
     )
     .unwrap();
     let (compiled, warnings) = contract::compile_web_source_captured(&path, None, true, None);
-    std::fs::remove_dir_all(dir).unwrap();
     assert!(compiled.is_ok(), "{:?}", compiled.err());
     warnings
         .into_iter()

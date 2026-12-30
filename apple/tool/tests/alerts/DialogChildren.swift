@@ -14,7 +14,6 @@ struct Revision {
 enum SceneRole { case none }
 extension Snapshot {
   var entries: [ExactSceneEntry] { [] }
-  func displayNone(_: UInt32) -> Bool { false }
   func role(_: UInt32) -> SceneRole { .none }
 }
 extension SessionView {

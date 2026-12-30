@@ -86,6 +86,7 @@ final class Snapshot {
   var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   var parents: [UInt32: Int64] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
@@ -832,4 +833,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor func layoutSearchPanes(_ host: SessionView) {}
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
+}
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
 }

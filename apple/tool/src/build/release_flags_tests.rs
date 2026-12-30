@@ -9,6 +9,12 @@ fn ios_release_provider_keeps_reflection_metadata_and_stripped_exports() {
     let pkg = app.join("modules/probe");
     fs::create_dir_all(pkg.join("ios")).unwrap();
     fs::create_dir_all(pkg.join("macos")).unwrap();
+    fs::create_dir(pkg.join("previews")).unwrap();
+    fs::write(
+        pkg.join("previews/seed.swift"),
+        r#"#error("A preview fixture entered the release build")"#,
+    )
+    .unwrap();
     fs::write(
         pkg.join("module.contract"),
         "module:\n  async describe() -> string\n",
@@ -38,7 +44,7 @@ public func inspectProbeFields() -> String {
 
 @MainActor public final class ProbeModule: ExactModule {
   public func describe(context: CallContext, args: LocalProbe_DescribeArgs) async throws -> String {
-    inspectProbeFields()
+    self.context.developmentDataDirectory?.path ?? inspectProbeFields()
   }
 }
 "#;
@@ -59,6 +65,9 @@ component App:
     send answer = describe()
   view:
     button "Go" press=run
+
+preview "Sample"(setup="probe/seed"):
+  App()
 "#,
     )
     .unwrap();
@@ -221,7 +230,7 @@ component App:
         ios_exe,
         "dev.exact.probe".into(),
         "<plist/>",
-        Some((entitlements, &Default::default(), false)),
+        publication::Signing::External((entitlements, &Default::default(), false)),
         &hooks,
         None,
     )

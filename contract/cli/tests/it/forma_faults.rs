@@ -1,9 +1,9 @@
 //! A design file with a fault is named first, without a refusal at each use of its tokens.
 
+use crate::folder::Folder;
 /// Each refusal of an app with `design`, as `file:line id`.
 fn refused(design: &str, value: &str) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!("exact3-forma-faults-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(dir.join("app.forma"), design).unwrap();
     let view = format!(
@@ -34,7 +34,6 @@ component App:
         format!("{}:{} {}", file.to_string_lossy(), e.span.line, e.id)
     };
     let lines = all.iter().map(line).collect();
-    std::fs::remove_dir_all(&dir).unwrap();
     lines
 }
 

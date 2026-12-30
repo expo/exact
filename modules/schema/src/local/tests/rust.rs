@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::rust::{
-    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
+    desktop, inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
 };
 
 const ID: &str = "local/barcode";
@@ -435,30 +435,40 @@ fn a_rust_provider_answers_calls_and_streams() {
         let error = generate(declaration, Target::Ios).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
-    for (declaration, expected, field) in [
+    for (declaration, field) in [
         (
             "  async decode(image: bytes) -> string\n",
-            "argument decode.image. Use bool, number, string or Id<T>",
             "pub image: Vec<u8>,",
         ),
-        (
-            "  read image() -> Image\n",
-            "field Image.data for image. Use bool, number, string, Id<T>",
-            "pub data: Vec<u8>,",
-        ),
+        ("  read image() -> Image\n", "pub data: Vec<u8>,"),
         (
             "  read images() -> bytes[]?\n",
-            "images. Return a scalar or a record",
             "-> Result<Option<Vec<Vec<u8>>>, String>",
         ),
     ] {
-        for target in [Target::Linux, Target::Windows] {
-            let error = generate(declaration, target).unwrap_err();
-            assert!(error.contains(expected), "{error}");
-        }
-        for target in [Target::Ios, Target::Macos, Target::Android, Target::Web] {
+        for target in [
+            Target::Ios,
+            Target::Macos,
+            Target::Android,
+            Target::Web,
+            Target::Linux,
+            Target::Windows,
+        ] {
             let api = generate(declaration, target).unwrap();
             assert!(api.contains(field), "{api}");
+        }
+    }
+    for (declaration, expected) in [(
+        "  async decode(image: bytes) -> string\n  value ready: boolean\n",
+        "refuses `value ready` of local/barcode. Declare",
+    )] {
+        for target in [Target::Linux, Target::Windows] {
+            let _ = generate(declaration, target);
+            let schema = load(&app, ID, target).unwrap();
+            let error = desktop::Library::select(&schema, target, "digest").err();
+            let error = error.unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("/lib.rs"), "{error}");
         }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);
@@ -478,6 +488,21 @@ fn a_rust_provider_answers_calls_and_streams() {
             "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
             "Operations::codes(self,context,args,context.sender()?).map(Json::from)",
             r#""codes" => &["from"],"#,
+        ] {
+            assert!(api.contains(part), "{api}");
+        }
+    }
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
+    ] {
+        let api = generate("  stream frames(key: bytes): Image lossless(3)\n", target).unwrap();
+        for part in [
+            "pub key: Vec<u8>,",
+            "args: FramesArgs, sender: Sender<Image>)",
         ] {
             assert!(api.contains(part), "{api}");
         }

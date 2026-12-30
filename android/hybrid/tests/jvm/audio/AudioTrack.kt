@@ -32,7 +32,7 @@ class AudioTimestamp {
     @JvmField var nanoTime = 0L
 }
 
-class AudioTrack {
+class AudioTrack(private val capacity: Int) {
     companion object {
         const val MODE_STATIC = 0
         const val WRITE_BLOCKING = 0
@@ -46,8 +46,9 @@ class AudioTrack {
         fun setAudioAttributes(value: AudioAttributes) = apply { attributes = value }
         fun setAudioFormat(format: AudioFormat) = this
         fun setTransferMode(mode: Int) = apply { check(mode == MODE_STATIC) }
-        fun setBufferSizeInBytes(bytes: Int) = apply { check(bytes == 4800 * 4) }
-        fun build() = AudioTrack().also {
+        private var capacity = 0
+        fun setBufferSizeInBytes(bytes: Int) = apply { capacity = bytes }
+        fun build() = AudioTrack(capacity).also {
             checkNotNull(attributes) { "Expected media playback attributes" }
             latest = it
         }
@@ -74,10 +75,20 @@ class AudioTrack {
         listener = value
     }
     fun setNotificationMarkerPosition(frames: Int) = if (frames == 4800) SUCCESS else -1
+    lateinit var frames: FloatArray
+        private set
+    private var loopStart = 0
+    private var loopEnd = 0
+    fun setLoopPoints(start: Int, end: Int, count: Int): Int {
+        check(!playing && count == -1 && start in 0 until end && end <= frames.size)
+        loopStart = start
+        loopEnd = end
+        return SUCCESS
+    }
+    fun frame(i: Int) = frames[if (i < loopEnd) i else loopStart + (i - loopEnd) % (loopEnd - loopStart)]
     fun write(data: FloatArray, offset: Int, size: Int, mode: Int): Int {
-        check(offset == 0 && size == 4800 && mode == WRITE_BLOCKING)
-        check(data[0] == 0f && data[1] == 0.119027704f)
-        check(data[59] == 0f && data[60] == 0.75f && data[61] == -0.75f)
+        check(offset == 0 && size == data.size && size * 4 == capacity && mode == WRITE_BLOCKING)
+        frames = data
         val action = onWrite
         onWrite = {}
         action()

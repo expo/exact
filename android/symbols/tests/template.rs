@@ -22,3 +22,38 @@ fn templates_observe_the_icon_size_limit() {
     text.push(' ');
     assert!(current_color_symbol(&text).is_err());
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn the_command_prints_templates_in_order_or_reports_the_bad_file() {
+    use std::{fs, process::Command};
+    let root = tempfile::tempdir().unwrap();
+    let svg = r#"<svg viewBox="0 0 8 8" fill="currentColor"><path d="M0 0H8V8Z"/></svg>"#;
+    let wide = svg.replace("H8", "H7");
+    fs::write(root.path().join("a.svg"), svg).unwrap();
+    fs::write(root.path().join("b.svg"), &wide).unwrap();
+    fs::write(
+        root.path().join("red.svg"),
+        svg.replace("currentColor", "red"),
+    )
+    .unwrap();
+    let run = |files: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_exact-android-symbols"))
+            .current_dir(&root)
+            .args(files)
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    let encode = |text| encode_symbol(&current_color_symbol(text).unwrap()).unwrap();
+    let (code, printed, _) = run(&["b.svg", "a.svg"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(printed, format!("{}\n{}\n", encode(&wide), encode(svg)));
+    for bad in ["red.svg", "missing.svg"] {
+        let (code, printed, error) = run(&["b.svg", bad]);
+        assert_eq!((code, printed.as_str()), (Some(1), ""), "{bad}");
+        assert!(error.starts_with(&format!("{bad}: ")), "{error}");
+    }
+    assert_eq!(run(&[]).0, Some(2));
+}

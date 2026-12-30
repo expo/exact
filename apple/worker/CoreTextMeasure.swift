@@ -210,7 +210,8 @@ final class WorkerCoreTextMeasurer {
     let offer: Float = unbounded ? .infinity : offer
 
     // Fast single-run cached path (covers >99.9% of list row text).
-    if !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1 {
+    let vertical = usesColumns(paragraph)
+    if !vertical && !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1 {
       let run = runs[0]
       let start = Int(run.text_offset)
       let len = Int(wordCount(run, bytes))
@@ -360,6 +361,10 @@ final class WorkerCoreTextMeasurer {
       return combined
     }
     var combined = combine(fixedLH)
+    if vertical {
+      let text = placeRooms(paragraphText(combined as NSAttributedString, paragraph.whitespace))
+      return measureColumns(paragraph, text, resolveFont(paragraph.strut), authored, offer)
+    }
     var sharedLH = fixedLH
     if fixedLH == nil,
       let line = workerNormalLine(self, &combined, resolveFont(paragraph.strut), field: false)
@@ -544,6 +549,12 @@ func measureWorkerCoreText(
 ) -> ExactSceneMetrics { metrics }
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
+
+@inline(__always) private func paragraphText<T>(_ text: T, _: UInt32) -> T { text }
+@inline(__always) private func usesColumns<T>(_: T) -> Bool { false }
+@inline(__always) private func measureColumns<T>(
+  _: T, _: NSAttributedString, _: CTFont, _: CGFloat?, _: Float
+) -> ExactSceneMetrics { ExactSceneMetrics() }
 @inline(__always) private func workerVertical<T>(
   _: T, _: UnsafeBufferPointer<ExactSceneMeasureRun>, _: ExactSceneMeasureParagraph,
   _: UnsafeBufferPointer<UInt8>, _: Float

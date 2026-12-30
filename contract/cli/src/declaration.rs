@@ -9,6 +9,7 @@ use crate::resolve::Origin;
 use contract_syntax::{
     Field, File, ModuleDecl, ModuleKind, PlatformWords, ShapeDecl, Span, TypeExpr, UseDecl, UseName,
 };
+use contract_types::native_view::list_suffix;
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -619,7 +620,7 @@ pub(crate) fn agent_words(words: &Value) -> Result<String, String> {
 }
 
 /// A declaration's type (LLP 1133.002 D13): `number`, `string`, `bool`,
-/// `option<T>`, `T[]`, `Id<T>`, `enum<a|b>`, a shape's name, `strings-key`, a key of
+/// `option<T>`, `T[]`, `T[N]`, `Id<T>`, `enum<a|b>`, a shape's name, `strings-key`, a key of
 /// the app's strings table, `handle<kind>`, the id of a native object the
 /// session holds (LLP 1133.009 D10 item 10), `surface`, a canvas's surface
 /// name (LLP 1133.013 D12 item 3), `color`, a CSS colour (LLP 1133.022 D10
@@ -628,8 +629,12 @@ pub(crate) fn agent_words(words: &Value) -> Result<String, String> {
 /// 1133.034 D5); each is a string here. `unit` answers nothing.
 fn type_expr(ty: &str, span: Span) -> Result<TypeExpr, String> {
     let ty = ty.trim();
-    if let Some(inner) = ty.strip_suffix("[]") {
-        return Ok(TypeExpr::List(Box::new(type_expr(inner, span)?), span));
+    if let Some((item, maximum)) = list_suffix(ty) {
+        let item = Box::new(type_expr(item, span)?);
+        return Ok(match maximum {
+            Some(n) => TypeExpr::BoundedList(item, n, span),
+            None => TypeExpr::List(item, span),
+        });
     }
     if let Some(inner) = ty.strip_prefix("option<").and_then(|t| t.strip_suffix('>')) {
         return Ok(TypeExpr::Option(Box::new(type_expr(inner, span)?), span));
@@ -690,6 +695,17 @@ fn type_expr(ty: &str, span: Span) -> Result<TypeExpr, String> {
     Ok(TypeExpr::Named(named.to_owned(), span))
 }
 
+#[test]
+fn list_limits_are_positive_and_do_not_hide_bytes() {
+    let interface = serde_json::json!({"shapes": {"Frame": {"data": "bytes"}}});
+    let ty = "option<Frame[4294967295][]>";
+    assert!(type_expr(ty, Span::default()).is_ok());
+    assert!(carries_bytes(&Value::from(ty), &interface, &mut Vec::new()));
+    for invalid in ["Frame[0]", "Frame[+1]", "Frame[4294967296]"] {
+        assert!(type_expr(invalid, Span::default()).is_err(), "{invalid}");
+    }
+}
+
 /// Whether a value of `ty` carries bytes in every form: `bytes` itself, or
 /// a record of the interface's shapes with such a field, at any depth.
 fn carries_bytes(ty: &Value, interface: &Value, seen: &mut Vec<String>) -> bool {
@@ -710,14 +726,14 @@ fn carries_bytes(ty: &Value, interface: &Value, seen: &mut Vec<String>) -> bool 
     fields.values().any(|t| carries_bytes(t, interface, seen))
 }
 
-/// `ty` without `option<…>` and a list's `[]`, and whether a list was there.
+/// The type beneath options and lists, and whether any wrapper was a list.
 fn bare(ty: &str) -> (&str, bool) {
     let mut ty = ty.trim();
     let mut list = false;
     loop {
         if let Some(inner) = ty.strip_prefix("option<").and_then(|t| t.strip_suffix('>')) {
             ty = inner.trim();
-        } else if let Some(inner) = ty.strip_suffix("[]") {
+        } else if let Some((inner, _)) = list_suffix(ty) {
             ty = inner.trim();
             list = true;
         } else {

@@ -69,8 +69,8 @@ fn host_inset(host: &crate::Links) -> Option<f64> {
     crate::vocab::list_row_inset(col).map(f64::from)
 }
 
-// The generated scroll takes the cell's place. Its first child takes the
-// inset so the content fills the closed viewport and Delete lies outside it.
+// Keep the default insets inside the content's width so the buttons sit
+// outside the closed viewport. Leading actions precede the content.
 fn cell(
     p: &Plan,
     node: &exact_plan::NodesRow,
@@ -79,13 +79,26 @@ fn cell(
     let owner = parent(node)?;
     let row = p.node(owner);
     let swipe = |n: &exact_plan::NodesRow| {
-        n.node_type == NodeType::ScrollView as u8 && crate::swipes::is_delete_row(p, n)
+        n.node_type == NodeType::ScrollView as u8
+            && (crate::swipes::is_delete_row(p, n)
+                || cfg!(exact_swipe_groups)
+                    && crate::sites::node_bindings(p, n)
+                        .any(|b| crate::swipes::swipe_group(p, &b).is_some()))
     };
     if row.node_type == NodeType::List as u8 {
         Some((owner, if swipe(node) { !PHYSICAL } else { u8::MAX }))
-    } else if node.order == 0 && swipe(&row) {
+    } else if (node.order == 0 || cfg!(exact_swipe_groups)) && swipe(&row) {
+        #[cfg(exact_swipe_groups)]
+        if crate::swipes::swipe_content(p, owner) != Some(node.order as usize) {
+            return None;
+        }
+        let keep = if cfg!(exact_swipe_groups) {
+            MASK_PAD_ALL
+        } else {
+            PHYSICAL
+        };
         let list = parent(&row)?;
-        (p.node(list).node_type == NodeType::List as u8).then_some((list, PHYSICAL))
+        (p.node(list).node_type == NodeType::List as u8).then_some((list, keep))
     } else {
         None
     }
@@ -406,6 +419,90 @@ pub(crate) fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_insets_belong_inside_the_swipe_content() {
+        let plan = contract::compile(
+            r#"component App:
+  state selected: string[] = []
+  action archive(e: ListActionEvent):
+    selected = e.keys
+  view:
+    column:
+      column id="menu" role="menu" popover="auto":
+        button "Archive" id="archive" press=archive
+      list virtualized=true bind=selected contextPopover="menu" height=120:
+        for item in ["A", "B"] key=item:
+          scroll swipeContent="body" swipeLeading=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" flex-shrink=0:
+              text item
+"#,
+        )
+        .unwrap();
+        let mut host = crate::tests::DYNAMIC;
+        host.style_column = Some(StyleColumn::Ios);
+        let mut padded = Vec::new();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let mut out = Vec::new();
+            rules(&plan, NodesId(i as u32), &host, &mut out);
+            if out.iter().any(|rule| rule.property == P::PAD_LEFT) {
+                assert!(out.iter().any(|rule| rule.property == P::PAD_RIGHT));
+                assert!(out.iter().any(|rule| rule.property == P::BOX_SIZING));
+                padded.push((node.node_type, node.order));
+            }
+        }
+        assert_eq!(padded, [(NodeType::View as u8, 1)]);
+    }
+
+    #[test]
+    fn sibling_actions_keep_the_scroll_padding_on_the_content() {
+        let source = r#"component App:
+  state saved = ""
+  action save(key: string):
+    saved = key
+  view:
+    list virtualized=true height=120:
+      for item in ["A", "B"] key=item:
+        scroll padding=0 swipeContent="body" swipeTrailing=SwipeActions(ids=["save"]):
+          row id="body" width="100%" flex-shrink=0:
+            text item
+          button "Save" id="save" press=save(item)
+"#;
+        let mut host = crate::tests::DYNAMIC;
+        host.style_column = Some(StyleColumn::Ios);
+        for padding in [0, 9] {
+            let app = source.replace("padding=0", &format!("padding={padding}"));
+            let plan = contract::compile(&app).unwrap();
+            let mut edges = Vec::new();
+            for (i, node) in plan.nodes.iter().enumerate() {
+                let id = NodesId(i as u32);
+                let mut out = Vec::new();
+                rules(&plan, id, &host, &mut out);
+                assert!(
+                    !out.iter()
+                        .any(|r| matches!(r.property, P::PAD_LEFT | P::PAD_RIGHT)),
+                    "unexpected default inset on node {i}"
+                );
+                for side in [StyleId::PaddingLeft, StyleId::PaddingRight] {
+                    if let Some(b) = style(&plan, id, side).filter(|b| b.written) {
+                        assert_eq!(
+                            crate::literal_value(&plan, &b),
+                            Some(Value::Number(padding as f64))
+                        );
+                        edges.push((node.node_type, side));
+                    }
+                }
+            }
+            let content = NodeType::View as u8;
+            assert_eq!(
+                edges,
+                [
+                    (content, StyleId::PaddingLeft),
+                    (content, StyleId::PaddingRight)
+                ]
+            );
+        }
+    }
 
     /// The fields that a section's place in its list makes a render visit, and their values.
     fn placed(space: SectionSpace, index: usize) -> (usize, Vec<f64>) {

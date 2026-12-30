@@ -1,7 +1,7 @@
 //! Packed device rows and contiguous writes from retained staging storage.
 use super::*;
 
-fn stage(p: &mut Palettes, slot: usize, model: usize, instance: Option<usize>) {
+fn stage<L: Layer>(p: &mut Palettes<L>, slot: usize, model: usize, instance: Option<usize>) {
     let m = &p.models[model];
     let Some(record) = &m.record else { return };
     let rows = instance.map_or(&m.rest, |i| {
@@ -28,7 +28,7 @@ fn stage(p: &mut Palettes, slot: usize, model: usize, instance: Option<usize>) {
     }
 }
 
-pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
+pub(super) fn frame<L: Layer>(p: &mut Palettes<L>, at: &FrameAt, out: &mut FrameData<'_>) {
     let time = (at.tick, at.phase);
     let n = p
         .views

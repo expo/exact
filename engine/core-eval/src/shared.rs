@@ -5,7 +5,7 @@
 use super::*;
 use exact_plan::bytecode::CheckedInputs;
 
-/// Only a body with its own call or callback warrants a lookup. Follow its
+/// A call, callback or record construction warrants a lookup. Follow the
 /// inputs through lazy component arguments, which can refuse navigation.
 fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
     use exact_plan::bytecode::instructions;
@@ -14,7 +14,7 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
         return false;
     };
     let code = plan.code_at(row.body);
-    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
+    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record))) {
         return false;
     }
     checked.check(plan, &code, |step| match step.op {

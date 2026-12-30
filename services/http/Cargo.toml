@@ -1,0 +1,27 @@
+[package]
+name = "exact-service-http"
+autotests = false
+description = "Grant, redirect, resolved-address, header, size, and app-file rules for HTTP requests of app code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[features]
+# `download::stage`, for a host that writes a reply to an app file.
+reply-files = ["dep:exact-fs"]
+
+[dependencies]
+exact-fs = { path = "../../fs", optional = true }
+exact-grants = { path = "../../grants" }
+exact-service-authority = { path = "../authority" }
+url = "2.5"

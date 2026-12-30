@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.os.Build
 import android.os.ext.SdkExtensions
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.ProtocolException
@@ -247,6 +246,23 @@ internal class DecodedHttpRequest(
     val picture: Boolean = false,
 )
 
+/** The body of a reply as it arrives. When [expected] is its length, it takes no array but one. */
+internal class ReplyBody(expected: Int) {
+    // A false length costs no more than this.
+    private var bytes = ByteArray(expected.coerceIn(16 * 1024, 4 * 1024 * 1024))
+    var size = 0
+        private set
+
+    fun add(from: ByteBuffer) {
+        val end = size + from.remaining()
+        if (end > bytes.size) bytes = bytes.copyOf(maxOf(end, bytes.size * 2))
+        from.get(bytes, size, end - size)
+        size = end
+    }
+
+    fun take(): ByteArray = if (size == bytes.size) bytes else bytes.copyOf(size)
+}
+
 class HttpReply(
     val status: Int,
     val headers: List<Pair<String, String>>,
@@ -475,7 +491,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
             if (stream == null) {
                 return HttpReply(code, respHeaders, ByteArray(0))
             }
-            val out = ByteArrayOutputStream(16 * 1024)
+            val out = ReplyBody(conn.contentLength)
             val tmp = ByteArray(16 * 1024)
             var total = 0
             stream.use { input ->
@@ -494,10 +510,10 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
                             HTTP_FAIL_CATEGORY_REFUSED,
                         )
                     }
-                    out.write(tmp, 0, n)
+                    out.add(ByteBuffer.wrap(tmp, 0, n))
                 }
             }
-            HttpReply(code, respHeaders, out.toByteArray())
+            HttpReply(code, respHeaders, out.take())
         } catch (t: SocketTimeoutException) {
             HttpReply(0, emptyList(), null, HTTP_FAIL_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT)
         } catch (t: Throwable) {

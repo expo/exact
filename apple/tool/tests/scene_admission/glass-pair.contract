@@ -1,0 +1,18 @@
+component App:
+  state at = 0
+  state mode = 0
+  derive direction = mode % 2 == 0 ? "row" : "column"
+  derive space = mode < 2 ? 8 : 12
+  action prev:
+    at = at - 1
+  action next:
+    at = at + 1
+  action more:
+    mode = (mode + 1) % 4
+  view:
+    column padding=24 align-items="flex-start":
+      row flex-direction=direction gap=space:
+        row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+          button "Previous" testId="prev" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
+          button "Next" testId="next" buttonStyle="plain" press=next width="5.5rem" height=44
+        button "More" testId="more" buttonStyle="glass" press=more width="5.5rem" height=44

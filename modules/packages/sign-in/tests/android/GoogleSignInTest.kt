@@ -6,6 +6,7 @@ import android.credentials.GetCredentialException
 import android.credentials.GetCredentialResponse
 import android.os.Build
 import android.os.Bundle
+import androidx.credentials.exceptions.*
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
@@ -40,7 +41,11 @@ private class Session(val android: Activity = Activity(), nonce: String = NONCE)
 
     fun answer(token: String?) = apply {
         val data = Bundle().apply { putString("$GOOGLE.BUNDLE_KEY_ID_TOKEN", token) }
-        manager.onGet.onResult(GetCredentialResponse(Credential(data)))
+        if (Build.VERSION.SDK_INT < 34) {
+            android.updates.reply.onResult(androidx.credentials.GetCredentialResponse(androidx.credentials.Credential(data)))
+        } else {
+            manager.onGet.onResult(GetCredentialResponse(Credential(data)))
+        }
     }
 
     fun code() = (replies.single().exceptionOrNull() as ExactCallFailure).code
@@ -109,9 +114,10 @@ private fun endings() {
 
 private fun closing() {
     val session = Session()
-    check(session.replies.isEmpty() && !session.manager.signal.isCanceled)
+    val signal = if (Build.VERSION.SDK_INT < 34) session.android.updates.signal else session.manager.signal
+    check(session.replies.isEmpty() && !signal.isCanceled)
     session.context.close()
-    check(session.manager.signal.isCanceled && session.code() == "Cancelled")
+    check(signal.isCanceled && session.code() == "Cancelled")
     session.answer(token("""{"sub":"1077","nonce":"$HASHED"}"""))
     check(session.code() == "Cancelled") { "a closed call replied twice" }
 }
@@ -131,4 +137,30 @@ fun main() {
     endings()
     closing()
     support()
+}
+
+object LegacyGoogleTest {
+    @JvmStatic fun main(args: Array<String>) {
+        request()
+        for (api in 29..33) {
+            Build.VERSION.SDK_INT = api
+            val session = Session()
+            check(session.replies.isEmpty()) { "API $api returned ${session.code()} before opening the sheet" }
+            check(session.manager.asked == null)
+            val option = session.android.updates.option
+            check(option.client == "1234-server.apps.googleusercontent.com" && option.nonce == HASHED)
+            answers()
+            closing()
+            for ((error, code) in listOf(
+                GetCredentialCancellationException() to "Cancelled",
+                NoCredentialException() to "AccountUnavailable",
+                GetCredentialProviderConfigurationException() to "Unavailable",
+                GetCredentialUnsupportedException() to "Unavailable",
+            )) {
+                val call = Session()
+                call.android.updates.reply.onError(error)
+                check(call.code() == code)
+            }
+        }
+    }
 }

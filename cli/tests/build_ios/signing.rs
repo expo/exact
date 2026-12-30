@@ -250,12 +250,35 @@ fn seeded_device_signing_is_explicit_and_private() {
         "linux --provisioning-profile private-path",
         "android --device private-phone",
         "macos --release --provisioning-profile private-path",
+        "macos --release --sign-identity me --provisioning-profile private-a --provisioning-profile private-b --provisioning-profile private-c",
     ] {
         let args = format!("build {args} --json");
         let args: Vec<_> = args.split_whitespace().map(String::from).collect();
         let env = exact_cli::run(&args, app.path());
         assert_eq!(env.exit_code, 2);
         assert!(!serde_json::to_string(&env).unwrap().contains("private-"));
+    }
+}
+
+#[test]
+fn mac_widget_plan_receives_both_profiles() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.shelf","name":"Shelf"},"host":{"macos":{"widgetBundle":"Widgets","appGroups":["group.org.example.shelf"]}}}"#).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Shelf\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("Widgets")).unwrap();
+    fs::write(root.join("Widgets/Shelf.swift"), "import WidgetKit").unwrap();
+    let mut args = "build macos --release --plan --sign-identity me --provisioning-profile private-a --provisioning-profile private-b"
+        .split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    for state in ["prepared", "blocked"] {
+        let result = exact_cli::run(&args, root);
+        assert_eq!(result.result["state"], state, "{result:?}");
+        assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        args.truncate(args.len() - 2);
     }
 }
 

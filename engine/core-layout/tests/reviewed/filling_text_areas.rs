@@ -1,5 +1,6 @@
 //! How often the host of a `textarea` is asked that has the height its column leaves.
 use super::*;
+use exact_core::layout_seam::SessionInputs;
 use exact_core::style_ir::literal::{value, Literal};
 
 /// The host of a `textarea` that fills the rest of a column has nothing to tell at another width.
@@ -7,9 +8,22 @@ use exact_core::style_ir::literal::{value, Literal};
 fn a_text_area_that_fills_a_column_is_resized_without_its_host() {
     let css = |property, text| value(property, Literal::Str(text)).unwrap();
     // The questions of a first layout and of two resizes.
-    let asked = |basis| {
+    let asked = |basis, platform| {
         let asked = Rc::new(Cell::new(0));
-        let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Counted(asked.clone()))));
+        let mut s = if platform {
+            let seen = asked.clone();
+            SessionInputs {
+                measure: Some(Rc::new(move |r| {
+                    assert!(r.field && r.width.is_infinite());
+                    seen.set(seen.get() + 1);
+                    [160., 32., 16.]
+                })),
+                ..SessionInputs::from(1)
+            }
+            .session()
+        } else {
+            CoreSession::with_text_measurer(1, Box::new(Grid(Counted(asked.clone()))))
+        };
         s.set_layout_factory(Some(driver_all_without_inline));
         let column = site(&[
             (StylePropId::DISPLAY, css(StylePropId::DISPLAY, "flex")),
@@ -44,6 +58,8 @@ fn a_text_area_that_fills_a_column_is_resized_without_its_host() {
             asked.take()
         })
     };
-    assert_eq!(asked(px(0)), [0, 0, 0]);
-    assert_eq!(asked(css(StylePropId::FLEX_BASIS, "auto")), [1, 1, 1]);
+    let auto = css(StylePropId::FLEX_BASIS, "auto");
+    assert_eq!(asked(px(0), false), [0, 0, 0]);
+    assert_eq!(asked(auto, false), [1, 1, 1]);
+    assert_eq!(asked(auto, true), [1, 0, 0]);
 }

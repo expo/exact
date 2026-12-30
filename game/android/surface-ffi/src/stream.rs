@@ -15,6 +15,7 @@ type AAudioDataCallbackResult = i32;
 const AAUDIO_OK: AAudioResult = 0;
 const AAUDIO_DIRECTION_OUTPUT: i32 = 0;
 const AAUDIO_FORMAT_PCM_FLOAT: i32 = 2;
+const AAUDIO_SHARING_MODE_EXCLUSIVE: i32 = 0;
 const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
 const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
 const AAUDIO_CONTENT_TYPE_SONIFICATION: i32 = 4;
@@ -40,7 +41,7 @@ type AAudioStreamDataCallback = unsafe extern "C" fn(
 type AAudioStreamErrorCallback =
     unsafe extern "C" fn(stream: *mut AAudioStream, user_data: *mut c_void, error: AAudioResult);
 
-#[link(name = "aaudio")]
+#[cfg_attr(target_os = "android", link(name = "aaudio"))]
 extern "C" {
     fn AAudio_createStreamBuilder(builder: *mut *mut AAudioStreamBuilder) -> AAudioResult;
     fn AAudioStreamBuilder_delete(builder: *mut AAudioStreamBuilder) -> AAudioResult;
@@ -77,6 +78,8 @@ extern "C" {
 
 /// What a stream plays. The audio thread has it from the start of the stream to its close.
 pub trait Output: Send + 'static {
+    const PREFER_EXCLUSIVE: bool = false;
+
     /// Fills `out` with interleaved stereo. False asks the owner for another stream.
     /// `stream` is live for the call, for reads that AAudio allows in a callback.
     fn render(&mut self, out: &mut [f32], sample_rate: u32, stream: *mut AAudioStream) -> bool;
@@ -177,13 +180,23 @@ impl<O: Output> Stream<O> {
             AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
             AAudioStreamBuilder_setChannelCount(builder, 2);
             AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-            AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
             AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
             AAudioStreamBuilder_setUsage(builder, usage);
             AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SONIFICATION);
             AAudioStreamBuilder_setDataCallback(builder, data_callback::<O>, state.cast());
             AAudioStreamBuilder_setErrorCallback(builder, error_callback::<O>, state.cast());
-            let rc = AAudioStreamBuilder_openStream(builder, &mut raw);
+            let mode = if O::PREFER_EXCLUSIVE {
+                AAUDIO_SHARING_MODE_EXCLUSIVE
+            } else {
+                AAUDIO_SHARING_MODE_SHARED
+            };
+            AAudioStreamBuilder_setSharingMode(builder, mode);
+            let mut rc = AAudioStreamBuilder_openStream(builder, &mut raw);
+            if O::PREFER_EXCLUSIVE && (rc != AAUDIO_OK || raw.is_null()) {
+                AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+                raw = std::ptr::null_mut();
+                rc = AAudioStreamBuilder_openStream(builder, &mut raw);
+            }
             let _ = AAudioStreamBuilder_delete(builder);
             rc
         };
@@ -208,6 +221,10 @@ impl<O: Output> Stream<O> {
         Ok(stream)
     }
 
+    pub fn raw(&self) -> *mut AAudioStream {
+        self.raw
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -222,7 +239,7 @@ impl<O: Output> Stream<O> {
     #[allow(unsafe_code)]
     pub fn start(&mut self) -> Result<(), String> {
         checked("requestStart", unsafe {
-            AAudioStream_requestStart(self.raw)
+            AAudioStream_requestStart(self.raw())
         })
     }
 

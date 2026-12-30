@@ -1,6 +1,7 @@
 //! The real mounted window after each input and each individual size report.
 use super::*;
-use exact_core::{layout_seam::Constraints, SlotId};
+use exact_core::layout_seam::{Constraints, BASELINE_NOT_KNOWN};
+use exact_core::SlotId;
 use exact_core_layout::CoreLayoutDriver;
 use exact_core_plan::Session;
 use exact_plan::{ActionsId, Value};
@@ -95,10 +96,12 @@ fn check(s: &Session, column: SlotId) -> (usize, Option<(FragmentId, u64, bool)>
             "slot {:?}",
             row.id
         );
-        assert_eq!(
-            layout.baseline,
+        let baseline = if job.tree().has_measured_leaf(keys[i].unwrap()) {
             record.geometry.baselines.first.unwrap_or(size.height).raw()
-        );
+        } else {
+            BASELINE_NOT_KNOWN
+        };
+        assert_eq!(layout.baseline, baseline);
         job.compare_observations(keys[i].unwrap(), &mut fresh.job, key)
             .unwrap();
     }

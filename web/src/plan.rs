@@ -284,6 +284,7 @@ pub(crate) struct ViewIndex {
     session_fieldset: OnceLock<bool>,
     /// Whether the window scrolls a page of the app, and whether one has a header.
     pub(crate) page_scroll: OnceLock<(bool, bool)>,
+    scroll_sites: OnceLock<ScrollSites>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -297,7 +298,7 @@ pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
-    pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) early_input: OnceCell<Arc<crate::control::admission::Admission>>,
     pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
@@ -347,6 +348,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// Lists whose lowered keys or rows read a position.
+    pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
     /// Fields read from each enclosing row. A whole-row read records None.
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
@@ -357,6 +360,7 @@ pub(crate) struct Facts {
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
+    pub(crate) viewport_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -387,13 +391,14 @@ pub(crate) struct Facts {
     pub(crate) keeps_records: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
-    pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    pub(crate) derive_functions: RefCell<BTreeMap<u32, crate::derive::DeriveEntry>>,
     pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
     /// The constant lists that a page prints once and names, each at its place.
     pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
+    pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -457,7 +462,7 @@ pub(crate) struct Facts {
     pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
-    pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
+    pub(crate) ink_boundaries: OnceCell<Result<Arc<Vec<crate::mode::Ink>>, String>>,
     pub(crate) local_actions: bool,
     pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
@@ -477,6 +482,7 @@ pub(crate) struct Facts {
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
+    pub(crate) keys_match: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) pane_frames: OnceCell<bool>,
@@ -515,7 +521,7 @@ pub(crate) struct Facts {
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
 #[derive(Clone, Default)]
 pub(crate) struct ConstantDerives {
-    map: Rc<BTreeMap<u32, String>>,
+    map: Arc<BTreeMap<u32, String>>,
     hash: [u8; 32],
 }
 
@@ -532,7 +538,7 @@ impl ConstantDerives {
             h.update(lit.as_bytes());
         }
         Self {
-            map: Rc::new(map),
+            map: Arc::new(map),
             hash: h.finalize().into(),
         }
     }
@@ -551,6 +557,17 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    pub(crate) fn append_actions(&self, js: &mut String) {
+        for body in self.action_functions.borrow().values() {
+            js.push_str(body);
+        }
+    }
+
+    /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+    }
+
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,
@@ -631,6 +648,81 @@ impl Facts {
     }
 }
 
+/// What the emission of one part of a view adds to the page's [`Facts`]. A fact that emission writes
+/// belongs in this list, and one that it reads belongs in [`Plan::view_worker`].
+macro_rules! view_worker_delta {
+    (flags: $($flag:ident),+; maps: $($map:ident: $ty:ty),+ $(,)?) => {
+        pub(crate) struct ViewWorkerDelta {
+            $($flag: bool,)+
+            $($map: $ty,)+
+            expr_helpers: crate::expr::Helpers,
+            fixed_buttons: Option<bool>,
+            local_insets: u32,
+            outer_item_reads: BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>,
+            live_rows: crate::projection::nodes::LiveRows,
+            commands: [bool; 3],
+        }
+
+        impl Facts {
+            /// Take what the last part added, so that the next one starts without it.
+            pub(crate) fn take_view_worker_delta(&self) -> ViewWorkerDelta {
+                self.shared_derives.borrow_mut().clear();
+                ViewWorkerDelta {
+                    $($flag: self.$flag.take(),)+
+                    $($map: self.$map.take(),)+
+                    expr_helpers: self.expr_helpers.take(),
+                    fixed_buttons: self.fixed_buttons.take(),
+                    local_insets: self.local_insets.take(),
+                    outer_item_reads: self.outer_item_reads.take(),
+                    live_rows: self.live_rows.take(),
+                    commands: (self.commands.get())
+                        .map_or_else(Default::default, crate::commands::Selection::take_lowered),
+                }
+            }
+
+            pub(crate) fn merge_view_worker_delta(&self, delta: ViewWorkerDelta) {
+                $(self.$flag.set(self.$flag.get() | delta.$flag);)+
+                $(self.$map.borrow_mut().extend(delta.$map);)+
+                self.expr_helpers
+                    .set(self.expr_helpers.get().union(delta.expr_helpers));
+                if let Some(live) = delta.fixed_buttons {
+                    let known = self.fixed_buttons.get().unwrap_or(false);
+                    self.fixed_buttons.set(Some(known || live));
+                }
+                self.local_insets
+                    .set(self.local_insets.get() | delta.local_insets);
+                let mut reads = self.outer_item_reads.borrow_mut();
+                for (lists, fields) in delta.outer_item_reads {
+                    reads.entry(lists).or_default().extend(fields);
+                }
+                self.live_rows.borrow_mut().include(delta.live_rows);
+                if let Some(commands) = self.commands.get() {
+                    commands.include_lowered(delta.commands);
+                }
+            }
+        }
+    };
+}
+
+view_worker_delta! {
+    flags:
+        expr_finite, list_maximum, view_each, covered_regions, member_collection, member_version,
+        visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
+        transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
+        range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
+        cache_journal, command_key, scalar_decoder, array_decoder;
+    maps:
+        compared_rows: BTreeMap<usize, Vec<usize>>,
+        display_rows: BTreeSet<usize>,
+        part_rules: BTreeSet<String>,
+        materials: BTreeSet<String>,
+        index_reads: BTreeSet<RegionsId>,
+        parent_keys: BTreeSet<RegionsId>,
+        derive_functions: BTreeMap<u32, crate::derive::DeriveEntry>,
+        printed_fns: crate::expr::fns::Printed,
+        action_functions: BTreeMap<u32, String>,
+}
+
 #[derive(Clone)]
 pub(crate) struct ColdRegion {
     pub(crate) prelude: String,
@@ -641,7 +733,42 @@ pub(crate) struct ColdRegion {
 
 pub(crate) use exact_plan_analysis::arguments::stack_effect;
 
+#[derive(Default)]
+pub(crate) struct ScrollSites {
+    pub(crate) automatic: Vec<usize>,
+    pub(crate) manual: Vec<usize>,
+}
+
 impl<'p> Plan<'p> {
+    /// Projection and the live patch use the same sites as route capture.
+    pub(crate) fn scroll_sites(&self) -> &ScrollSites {
+        self.facts.view.scroll_sites.get_or_init(|| {
+            let mut sites = ScrollSites::default();
+            for (site, node) in self.nodes.iter().enumerate() {
+                if crate::route_scroll::is_scroller(self, site, &node) {
+                    match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
+                        Some("manual") => sites.manual.push(site),
+                        _ => sites.automatic.push(site),
+                    }
+                }
+            }
+            sites
+        })
+    }
+
+    /// Whether a route session reads marks on the scroll boxes. A long selector tests each
+    /// mounted element against the sites of every page.
+    pub(crate) fn needs_scroll_marks(&self, development: bool) -> bool {
+        crate::routes::activated(self, development)
+            && !crate::routes::standalone(self)
+            && self.scroll_sites().automatic.len() >= 8
+    }
+
+    pub(crate) fn marked_scroller(&self, site: usize) -> bool {
+        self.facts.route_options.mark_scrollers
+            && self.scroll_sites().automatic.binary_search(&site).is_ok()
+    }
+
     pub(crate) fn route_entry_type(&self) -> Option<TypesId> {
         self.types
             .iter()
@@ -742,6 +869,100 @@ impl<'p> Plan<'p> {
             .publication_work
             .clone_from(&self.facts.publication_work);
         plan
+    }
+
+    /// Make the plan with which a worker thread emits a part of this page's view as this plan does.
+    /// A cache that is not copied here only costs the worker its own computation.
+    pub(crate) fn view_worker(&self) -> impl FnOnce() -> Plan<'p> + Send + use<'p> {
+        // Each of these scans the whole plan. The page needs them too, so it scans once for all.
+        crate::control::admission::for_plan(self);
+        crate::active::reached(self);
+        crate::commands::selected(self);
+        crate::routes::joined(self);
+        crate::visit_writes::finite_writes::prepare(self);
+        crate::resource_heading::outlet_key(self);
+        crate::bindings::dead_length_arms(self);
+        let page = &self.facts;
+        page.ink_boundaries
+            .get_or_init(|| crate::mode::ink_reach(self).map(Arc::new));
+
+        let base = page.worker();
+        let Self {
+            plan,
+            idref_sources,
+            places,
+            event_fields,
+            expansions,
+            moved,
+            timers,
+            ..
+        } = *self;
+        let early_input = page.early_input.clone();
+        let reached = page.reached.clone();
+        let commands = page.commands.clone();
+        let (joined, keyed_stack) = (page.joined.clone(), page.keyed_stack.clone());
+        let guarded = OnceCell::clone(&page.guarded);
+        let finite_writes = page.finite_writes.clone();
+        let outlet_key = page.outlet_key.clone();
+        let dead_length_arms = OnceCell::clone(&page.dead_length_arms);
+        let ink_boundaries = page.ink_boundaries.clone();
+        let (flat_view, each_prefix) = (page.flat_view.clone(), page.each_prefix.clone());
+        let (binding_graph, derive_cache) = (page.binding_graph.clone(), page.derive_cache.clone());
+        let embed_non_doc = page.embed_non_doc.clone();
+        let (local_actions, mounted_turn) = (page.local_actions, page.mounted_turn);
+        let (live_length, late_popovers) = (page.live_length, page.late_popovers);
+        let (variable_address, split_navigation) = (page.variable_address, page.split_navigation);
+        let route_inputs = page.route_inputs.clone();
+        let route_arms = (*page.route_arms).clone();
+        let undrawn_routes = page.undrawn_routes.clone();
+        let scroll_keys = page.scroll_keys.clone();
+        let tx_constant_derives = page.tx_constant_derives.clone();
+        let dialog_row_ids = page.dialog_row_ids.clone();
+        let dialog_row_handlers = page.dialog_row_handlers.clone();
+        let dialog_copies = page.dialog_copies.clone();
+        move || {
+            let facts = Facts {
+                early_input,
+                reached,
+                commands,
+                joined,
+                keyed_stack,
+                guarded: Rc::new(guarded),
+                finite_writes,
+                outlet_key,
+                dead_length_arms: Rc::new(dead_length_arms),
+                ink_boundaries,
+                flat_view,
+                each_prefix,
+                binding_graph,
+                derive_cache,
+                embed_non_doc,
+                local_actions,
+                mounted_turn,
+                live_length,
+                late_popovers,
+                variable_address,
+                split_navigation,
+                route_inputs,
+                route_arms: route_arms.into(),
+                undrawn_routes,
+                scroll_keys,
+                tx_constant_derives,
+                dialog_row_ids,
+                dialog_row_handlers,
+                dialog_copies,
+                ..base()
+            };
+            Plan {
+                idref_sources,
+                places,
+                event_fields,
+                expansions,
+                moved,
+                timers,
+                ..Plan::with_facts(plan, facts)
+            }
+        }
     }
 
     /// A route writer needs the app's capabilities as well as the selected view.
@@ -1129,13 +1350,15 @@ impl<'p> Plan<'p> {
             } else {
                 let body = self.action(action).body;
                 emit(Some(action), body);
-                if self.component_use_actions.is_empty() {
-                    continue;
+                let bytes = self.code(body);
+                if bytes.contains(&(Opcode::CallActionProp as u8)) {
+                    let calls = exact_plan::bytecode::instructions(bytes).map(Result::unwrap);
+                    pending.extend(
+                        calls
+                            .filter(|i| i.op == Opcode::CallActionProp)
+                            .map(|i| ActionsId(i.args[0] as u32)),
+                    );
                 }
-                crate::active::visit(self, vec![body], |ops, _| {
-                    let calls = ops.iter().filter(|i| i.op == Opcode::CallActionProp);
-                    pending.extend(calls.map(|i| ActionsId(i.args[0] as u32)));
-                });
             }
         }
     }

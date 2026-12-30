@@ -74,7 +74,8 @@ export function createPhotosSession({
   const boundedMax = Math.min(maxCount, MAX_SCHEMA_SELECTION);
   let destroyed = false;
   const objectUrls = new Set();
-  const staged = [];
+  let staged = 0;
+  /*crop{*/const pictures = new Map();/*}else{*//*}crop*/
 
   const ensureAlive = () => {
     if (destroyed) {
@@ -153,7 +154,7 @@ export function createPhotosSession({
         const url = createObjectURL(file);
         urls.push(url);
         items.push({
-          id: `web-${sessionId}-${generation}-${staged.length + items.length + 1}`,
+          id: `web-${sessionId}-${generation}-${staged + items.length + 1}`,
           kind,
           mimeType,
           byteLength: file.size,
@@ -169,7 +170,8 @@ export function createPhotosSession({
     for (const url of urls) {
       objectUrls.add(url);
     }
-    staged.push(...items);
+    staged += items.length;
+    /*crop{*/for (let i = 0; i < items.length; i++) pictures.set(items[i].id, files[i]);/*}else{*//*}crop*/
     return items;
   };
 
@@ -180,7 +182,8 @@ export function createPhotosSession({
       revokeObjectURL(url);
     }
     objectUrls.clear();
-    staged.length = 0;
+    staged = 0;
+    /*crop{*/pictures.clear();/*}else{*//*}crop*/
   };
 
   return {
@@ -190,7 +193,8 @@ export function createPhotosSession({
     generation,
     accept,
     pickMedia,
-    stagedCount: () => staged.length,
+    /*crop{*/photo: id => pictures.get(id),
+    /*}else{*//*}crop*/stagedCount: () => staged,
     isDestroyed: () => destroyed,
     destroy,
   };
@@ -234,7 +238,8 @@ export function implementation(context = {}) {
     ...(revokeObjectURL ? { revokeObjectURL } : {}),
   });
   return {
-    pickMedia: (args, signal) => session.pickMedia(args, signal),
+    /*crop{*/photo: session.photo,
+    /*}else{*//*}crop*/pickMedia: (args, signal) => session.pickMedia(args, signal),
     destroy: () => session.destroy(),
   };
 }

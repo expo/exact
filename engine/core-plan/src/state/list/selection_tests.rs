@@ -1313,3 +1313,33 @@ component App:
     send(&mut s, &["C", "B"]);
     assert_eq!(s.slot(SlotsId(0)), Some(&items(&["C"])));
 }
+
+#[test]
+fn a_bound_selection_changes_outside_the_active_keys() {
+    for (binding, next, expected) in [
+        ("number[] = []", "[2, 3]", [false, false, true, true]),
+        ("number? = some(0)", "some(2)", [false, false, true, false]),
+        ("number[]? = none", "some([])", [false; 4]),
+    ] {
+        let mut s = selection_session(&format!(
+            r#"component App:
+  state active = 0
+  state selected: {binding}
+  action pick:
+    active = 1
+    selected = {next}
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in range(4) key=i:
+        button (active == i ? "active" : "rest") height=20 testId=`row-${{i}}`
+"#
+        ));
+        s.action(ActionsId(0), &[]).unwrap();
+        let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+        for (i, value) in expected.into_iter().enumerate() {
+            let id = s.target(&format!("row-{i}")).unwrap();
+            let props = s.reader().get(id).unwrap().properties;
+            assert_eq!(props.flag(selected), Some(value), "{binding} row {i}");
+        }
+    }
+}

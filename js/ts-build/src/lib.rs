@@ -6,18 +6,18 @@ pub mod calls;
 pub mod check;
 mod collected;
 mod define;
+pub mod direct;
 mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
-    actor_product, native_product, native_product_with_map, stateless_product,
-    stateless_product_keeping_secrets,
+    actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
-pub use collected::check_collected;
+pub use collected::check_collected_with_direct;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
@@ -215,6 +215,9 @@ pub struct BuiltBundle {
     secrets: Option<Vec<String>>,
     /// The `net.websocket` lines, if the bundle opens a socket. They select the host's transport.
     sockets: Option<Vec<String>>,
+    direct_app: bool,
+    direct_table: bool,
+    direct_trailer: exact_js_api::direct::DirectTrailer,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -226,6 +229,8 @@ impl BuiltBundle {
         self.grants != GrantedCapabilities::default()
             || self.fetch.is_some()
             || self.secrets.is_some()
+            || self.direct_app
+            || self.direct_table
             || self.manifest.exports.iter().any(|name| name == local::PUMP)
     }
 }
@@ -354,6 +359,7 @@ pub fn app_bytecode(
         &PublicEnv::default(),
         native::Publication::Shared,
         None,
+        None,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
@@ -370,6 +376,7 @@ fn app_bytecode_with_env(
     env: &PublicEnv,
     publication: native::Publication,
     kept: Option<&secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<(Vec<u8>, String), BuildError> {
     let app = app.canonicalize()?;
     let request = BuildRequest {
@@ -381,7 +388,7 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    native::product(&request, env, publication, None, kept)
+    native::product(&request, env, publication, None, kept, direct)
         .map(|(_, manifest, bytes)| (bytes, manifest))
         .map_err(|mut e| {
             e.message = format!("app.ts [{}]: {}", e.code, e.message);
@@ -431,6 +438,7 @@ fn build_snapshot(
         roots.as_ref(),
         &snapshot,
         native::Publication::Shared,
+        None,
     )
 }
 
@@ -442,6 +450,7 @@ fn build_staged(
     roots: Option<&snapshot::PackageRoots>,
     snapshot: &snapshot::Snapshot,
     publication: native::Publication,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
@@ -513,12 +522,59 @@ fn build_staged(
             include_str!("exact-http.d.ts")
         )
     };
+    if snapshot.work.direct_wildcard {
+        return Err(BuildError::new(
+            "contract-ts-direct",
+            "Import direct functions from `exact:app` by name, as in `import { best } from \"exact:app\"`.",
+        ));
+    }
+    let direct_trailer = if snapshot.work.runtime_direct_app || snapshot.work.runtime_table {
+        if snapshot.work.runtime_table
+            && !snapshot.work.runtime_direct_app
+            && direct.is_none_or(|s| s.functions.is_empty())
+        {
+            return Err(BuildError::new(
+                "contract-ts-direct",
+                exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL,
+            ));
+        }
+        let Some(surface) = direct else {
+            return Err(BuildError::new(
+                "contract-ts-direct",
+                "This host or app does not offer direct functions in app.rs; remove imports from `exact:app` and `exact:table`.",
+            ));
+        };
+        direct::build_trailer(
+            surface,
+            &snapshot.work.direct_imports,
+            snapshot.work.runtime_table,
+        )
+        .map_err(|msg| BuildError::new("contract-ts-direct", msg))?
+    } else {
+        Default::default()
+    };
+    let table_dts = direct
+        .filter(|_| snapshot.work.table || snapshot.work.direct_app)
+        .map(|s| direct::render_table_dts(&s.tables));
+    let app_dts = direct
+        .filter(|_| snapshot.work.direct_app)
+        .map(|s| direct::render_app_dts(&s.functions));
     for (used, name, declarations) in [
         (snapshot.work.http, "exact-http.d.ts", http),
         (
             snapshot.work.secrets,
             "exact-secrets.d.ts",
             include_str!("exact-secrets.d.ts"),
+        ),
+        (
+            table_dts.is_some(),
+            "exact-table.d.ts",
+            table_dts.as_deref().unwrap_or(""),
+        ),
+        (
+            app_dts.is_some(),
+            "exact-app.d.ts",
+            app_dts.as_deref().unwrap_or(""),
         ),
     ] {
         if used && !skip {
@@ -560,6 +616,8 @@ fn build_staged(
             typed,
             output,
             publication,
+            direct.is_some(),
+            direct_trailer.clone(),
         );
         match built {
             Ok(built) if typed => return Ok(built),
@@ -629,13 +687,18 @@ pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, B
 
 /// Compile an admitted [`BuiltBundle`] into verified `ibex3` `.ibc` bytecode (`LLP 1208` S1).
 pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
-    if built.secrets.is_some() {
-        return Err(BuildError::new(
-            "contract-ts-admission",
-            "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
-        ));
-    }
+    refuse_secrets(built)?;
     compile_with_reservations(built, &Default::default())
+}
+
+fn refuse_secrets(built: &BuiltBundle) -> Result<(), BuildError> {
+    if built.secrets.is_none() {
+        return Ok(());
+    }
+    Err(BuildError::new(
+        "contract-ts-admission",
+        "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
+    ))
 }
 
 /// A caller with the full Contract and manifest must supply their reserved names.
@@ -690,6 +753,12 @@ fn compile_ibc(
         if built.secrets.is_some() {
             input = input.with_secrets();
         }
+        if built.direct_app {
+            input = input.with_direct_app();
+        }
+        if built.direct_table {
+            input = input.with_tables();
+        }
         exact_js_ibex_compile::compile_bundle(
             BUNDLE_FILENAME,
             &input,
@@ -705,8 +774,12 @@ fn compile_ibc(
             let module = module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
                 .with_fetch_grants(&requests)
-                .with_secret_grants(&kept);
-            if built.bundle_mjs.runtime_keys.is_empty() && built.secrets.is_none() {
+                .with_secret_grants(&kept)
+                .with_direct_trailer(&built.direct_trailer);
+            if built.bundle_mjs.runtime_keys.is_empty()
+                && built.secrets.is_none()
+                && built.direct_trailer.is_empty()
+            {
                 module.bytes
             } else if actor {
                 module.confined_actor().bytes
@@ -813,6 +886,7 @@ fn run_bundler(
     entry: &str,
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
+    allow_direct: bool,
 ) -> Result<(Metafile, Output), BuildError> {
     let stage = snapshot.path();
     let out = output(
@@ -834,6 +908,8 @@ fn run_bundler(
                 // Ibex binds virtual imports under the entry grants.
                 "--external:exact:http",
                 "--external:exact:secrets",
+                "--external:exact:app",
+                "--external:exact:table",
             ])
             .args(
                 snapshot
@@ -878,11 +954,14 @@ fn run_bundler(
     }
     let out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
-    if out
-        .imports
-        .iter()
-        .any(|import| !matches!(import.path.as_str(), HTTP_CAPABILITY | secrets::IMPORT))
-    {
+    if out.imports.iter().any(|import| {
+        !matches!(import.path.as_str(), HTTP_CAPABILITY | secrets::IMPORT)
+            && !(allow_direct
+                && matches!(
+                    import.path.as_str(),
+                    direct::APP_CAPABILITY | direct::TABLE_CAPABILITY
+                ))
+    }) {
         let paths: Vec<_> = out
             .imports
             .iter()
@@ -905,9 +984,21 @@ fn bundle(
     typed: bool,
     output: &ToolOutput<'_>,
     publication: native::Publication,
+    allow_direct: bool,
+    direct_trailer: exact_js_api::direct::DirectTrailer,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
-    let run = |entry| run_bundler(tools, snapshot, req, entry, public_env, output);
+    let run = |entry| {
+        run_bundler(
+            tools,
+            snapshot,
+            req,
+            entry,
+            public_env,
+            output,
+            allow_direct,
+        )
+    };
     let (mut meta, mut out) = run(req.entry_file)?;
     // An entry point retains all its exports, so another one names those that stay.
     let reexport = |names: &[String]| {
@@ -981,7 +1072,9 @@ fn bundle(
     let undeclared: Vec<_> = actual.difference(&expected).map(|n| n.as_str()).collect();
     if !undeclared.is_empty() {
         let hint = match req.entry_file {
-            "app.ts" => "remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract",
+            "app.ts" => {
+                "remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract"
+            }
             _ => "export only the declared functions",
         };
         let source = fs::read_to_string(snapshot::input(stage, req.entry_file)?)?;
@@ -1072,11 +1165,21 @@ fn bundle(
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| bundle_error(e.to_string()))?;
     let retains = |path: &str| out.imports.iter().any(|i| i.path == path);
+    let direct_app = retains(direct::APP_CAPABILITY);
+    let direct_table = retains(direct::TABLE_CAPABILITY);
+    let direct_trailer = if direct_app || direct_table {
+        direct_trailer
+    } else {
+        Default::default()
+    };
     Ok(BuiltBundle {
         grants,
         fetch: retains(HTTP_CAPABILITY).then(Vec::new),
         secrets: retains(secrets::IMPORT).then(Vec::new),
         sockets: bundle_mjs.contains(SOCKET).then(Vec::new),
+        direct_app,
+        direct_table,
+        direct_trailer,
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),

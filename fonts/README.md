@@ -84,14 +84,24 @@ In Exterm, `0` and `O` look alike. A terminal that can turn on OpenType features
 
 ## Changing a letter
 
-The drawings of Exchequer Mono and Exeter are in each family's `source/`. The numbers in its folders, such as `regular/` and `bold/`, are the outlines, so changing a letter means changing its numbers and building again. For Exeter:
+[LLP 1280](../llp/1280-typefaces-drawn-for-exact.rfc.md) says what these typefaces should be. Read it before changing a letter.
+
+| Drawings | Folder | Build |
+|---|---|---|
+| Exeter | `exeter/source/` | `python3 fonts/exeter/source/build.py` |
+| Exchequer Mono | `exchequer-mono/source/` | `python3 fonts/exchequer-mono/source/build.py` |
+| Explain Sans | `source/` | `python3 fonts/source/build.py` |
+| Extra | `source/extra/` | `python3 fonts/source/build_extra.py` |
+| Narrow, Skinny and Exterm | `source/widths/` | `bash fonts/source/widths/build.sh` |
+
+The numbers in folders such as `regular/` and `bold/` are the outlines, so changing a letter means changing its numbers and building again. Install the packages first, from the `requirements.txt` beside the drawings. For Exeter:
 
 ```sh
 pip install -r fonts/exeter/source/requirements.txt
 python3 fonts/exeter/source/build.py
 ```
 
-The build replaces the font files beside `source/`. Unchanged drawings give the same bytes with the versions in `requirements.txt`.
+Each build replaces the released font files. Unchanged drawings give the same bytes with the versions in `requirements.txt`.
 
 Exeter blends its other weights from Regular and Bold, and from Italic and Bold Italic. The two of a pair must therefore make the same drawing calls with the same points. This tests a pair, then compares the variable font with the fixed weights:
 
@@ -103,6 +113,6 @@ python3 variable.py regular bold /tmp/exeter.ttf --check
 
 The build slants the italics once, at the end, so draw them upright.
 
-The drawings of Explain Sans, Extra, Exterm and the narrower widths are kept in a repository of their own, Explain.
+Narrow is blended from the normal width and Skinny. After a change to a letter of the normal width, build that family first and then the narrower widths.
 
 All five families are under the SIL Open Font License 1.1, which lets an app bundle them. Each family's folder has the text in `OFL.txt`, and every font file carries the notice.

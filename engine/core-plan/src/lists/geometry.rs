@@ -3,7 +3,9 @@ use super::*;
 use exact_core::SmallSort;
 
 fn fixed_height(p: &Plan, id: NodesId) -> bool {
-    style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
+    style(p, id, StyleId::Height).is_some_and(|b| {
+        every_value(p, &b, |v| fixed(v).is_some()) || !crate::may_return_unit(p, &b, "")
+    })
 }
 
 fn matching_height_limit(p: &Plan, id: NodesId, limit: StyleId) -> bool {
@@ -83,6 +85,11 @@ fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<
 
 fn absolute(v: &Value) -> bool {
     v.as_str().is_none_or(|s| !s.contains('%'))
+}
+
+/// Whether a value can be a percentage. A computed number cannot.
+fn may_share(p: &Plan, b: &BindingsRow) -> bool {
+    !every_value(p, b, absolute) && crate::may_return_unit(p, b, "")
 }
 
 fn eager_height_value(v: &Value, bases: &[i32]) -> bool {
@@ -665,7 +672,7 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                 // automatic flex row before it gives the engines two answers.
                 Height | MinHeight | MaxHeight
                     if window
-                        && !every_value(p, &b, absolute)
+                        && may_share(p, &b)
                         && ancestors(p, id).take_while(|&n| n != port).find_map(|n| {
                             fixed_height(p, n)
                                 .then_some(false)
@@ -676,6 +683,7 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                 }
                 Height | MinHeight | MaxHeight
                     if !window
+                        && may_share(p, &b)
                         && !every_value(p, &b, |v| {
                             absolute(v)
                                 || key == Height

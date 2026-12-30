@@ -15,6 +15,8 @@ extension _ExactUnsafeInteger {
   view.pumpAppModules(activated: true)
 }
 
+@MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }
+
 extension SessionView {
   @MainActor func pumpAppModules(activated: Bool = false) {
     guard let session else { return }
@@ -114,7 +116,7 @@ extension SessionView {
             exact_app_modules_publish(
               session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &needsTake)
           }
-          if needsTake { self.take() }
+          if needsTake && !finishPendingModuleTurn(self) { self.take() }
           return accepted
         }
         success = true
@@ -150,7 +152,7 @@ extension SessionView {
         exact_app_modules_reply(
           session, id, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
-      if accepted { self.take() }
+      if accepted && !finishPendingModuleTurn(self) { self.take() }
     }
   }
 }

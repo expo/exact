@@ -61,8 +61,19 @@ fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()>
             window.shows(&format!("Pixel {x}, {y}"));
         }
 
-        // The last stills would look like new ones after a refusal.
         window.press("Done")?;
+        window.wait_visible(false);
+        until("Done to release both stills", || {
+            files().is_empty().then_some(())
+        });
+
+        chord(&window);
+        window.wait_visible(true);
+        window.shows("4 shown");
+        assert_eq!(files(), ["2-0.png", "2-1.png"]);
+
+        // A refused capture must also discard stills the page did not release.
+        window.press("Hide")?;
         window.wait_visible(false);
         chord(&window);
         window.wait_visible(true);
@@ -74,8 +85,8 @@ fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()>
         window.wait_visible(false);
         chord(&window);
         window.wait_visible(true);
-        window.shows("4 shown");
-        assert_eq!(files(), ["2-0.png", "2-1.png"]);
+        window.shows("6 shown");
+        assert_eq!(files(), ["3-0.png", "3-1.png"]);
         TerminateProcess(*window.process.0, 0)?;
         ended(&window.process)?;
         until("the files to go", || files().is_empty().then_some(()));
@@ -100,6 +111,14 @@ fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()>
     let source = std::fs::read_to_string(&provider).unwrap();
     let (source, _) = source.split_once("unsafe fn take(").unwrap();
     let source = source.replace("unsafe fn displays(", "unsafe fn connected(");
+    // Refuse the initial Done before the first shortcut.
+    let (before, after) = source.split_once("let held =").unwrap();
+    let source = format!(
+        r#"{before}if self.calls == 0 {{
+            return Err("Release refused".into());
+        }}
+        let held ={after}"#
+    );
     let double = include_str!("../fixtures/capture_double.rs");
     std::fs::write(&provider, source + double).unwrap();
     let page = include_str!("../fixtures/capture.contract")
@@ -108,6 +127,10 @@ fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()>
             "  action count:\n    loaded = loaded + 1\n  action leave:",
         )
         .replace("  resource keys", "  state loaded = 0\n  resource keys")
+        .replace(
+            "      button \"Done\"",
+            "      button \"Hide\" press=dismiss\n      button \"Done\"",
+        )
         .replace("alt=\"A display\"", "alt=\"A display\" load=count")
         .replace(
             "text picked",

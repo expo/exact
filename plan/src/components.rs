@@ -157,6 +157,13 @@ impl Plan {
         })
     }
 
+    /// The action that `op` calls by its own index, not through a component's action prop.
+    pub fn direct_call(&self, op: &super::bytecode::Instruction) -> Option<ActionsId> {
+        let action = ActionsId(op.args[0] as u32);
+        (op.op == super::Opcode::CallActionProp && self.component_action_prop(action).is_none())
+            .then_some(action)
+    }
+
     /// Arms that enclose a component timer, through nested calls and slot fills.
     /// Each row on these paths contributes its position to the mount order.
     pub fn timed_arms(&self) -> BTreeSet<ArmsId> {
@@ -347,6 +354,16 @@ impl Plan {
                     .iter()
                     .any(|f| self.str(self.field(f).name) == field)
         })
+    }
+
+    /// The second argument of hover selects either the element box or the pointer.
+    pub fn hover_pointer(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Hover
+            && self.takes_record(core::iter::once(handler), 1, |action| {
+                self.action(action).params.iter().last().is_some_and(|id| {
+                    self.str(self.type_(self.param(id).ty).name) == "PointerEvent"
+                })
+            })
     }
 
     /// Follow action props through component uses, counting the event's scalar arguments.

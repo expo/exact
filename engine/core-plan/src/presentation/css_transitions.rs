@@ -18,7 +18,7 @@ impl CssList {
         for &(bit, timing) in self.0.iter() {
             match bit {
                 64 => policy.background = timing,
-                128 => policy.rotate = timing,
+                128 | LIST_TRANSITION => policy.rotate = timing,
                 _ => policy.timing[bit.trailing_zeros() as usize] = timing,
             }
             policy.transitions |= bit;
@@ -33,6 +33,43 @@ pub(crate) fn transitions(text: &str) -> Option<Transitions> {
     Transitions::parse(text).ok()
 }
 
+/// A list owns the whole layer transform, so it can use the rotation clock.
+pub const LIST_TRANSITION: u32 = 256;
+
+pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
+    if !binding.is_style(StyleId::Transition) {
+        return 0;
+    }
+    let mut found = 0;
+    let _ = crate::binding_closed_values(plan, binding, |value| {
+        let list = transitions(transition_text(&value)?)?;
+        // The last transform declaration wins within one choice. Other properties
+        // reserve their clocks even when their duration is zero.
+        let mut moving = false;
+        for row in list.0 {
+            if row.property == TransitionProperty::Transform {
+                moving = row.starts();
+            } else {
+                found |= box_transition(row.property).unwrap_or(0);
+            }
+        }
+        if moving {
+            found |= LIST_TRANSITION;
+        }
+        Some(())
+    });
+    found
+}
+
+pub fn uses_list_transition(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::vocab::NodeType::from_wire(node.node_type).is_some_and(|ty| ty.svg_tag().is_none())
+            && node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform))
+            && node_bindings(plan, &node)
+                .any(|b| transition_properties(plan, &b) & LIST_TRANSITION != 0)
+    })
+}
+
 /// The flag of a property that a box can transition.
 fn box_transition(property: TransitionProperty) -> Option<u32> {
     use TransitionProperty::Property as Named;
@@ -43,6 +80,7 @@ fn box_transition(property: TransitionProperty) -> Option<u32> {
         Named(Property::Height) => 8,
         Named(Property::BackgroundColor) => 64,
         Named(Property::Rotate) => 128,
+        TransitionProperty::Transform => LIST_TRANSITION,
         _ => return None,
     })
 }

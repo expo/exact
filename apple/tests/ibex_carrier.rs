@@ -243,6 +243,7 @@ void exact_mac_calls_close(void *);\n",
         concat!(
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
+func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
 let hasAppCode = false\n\
 func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
@@ -1474,3 +1475,7 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
         .values()
         .any(|(_, text)| text == "gateVisitorHere{}"));
 }
+
+#[cfg(feature = "app-modules")]
+#[path = "ibex_carrier/push.rs"]
+mod push;

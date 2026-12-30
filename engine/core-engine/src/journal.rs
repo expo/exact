@@ -112,6 +112,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_engine_development)]
         let verdict = self.present_authored(verdict, &mut writes);
+        #[cfg(exact_engine_development)]
+        let verdict = self.record_sequence(verdict, &mut writes);
         #[cfg(any(exact_native, exact_engine_development))]
         self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.

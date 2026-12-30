@@ -1,5 +1,45 @@
 use super::*;
 
+#[cfg(feature = "app-code")]
+enum DrawingCalls {
+    Queries(crate::live::Queries),
+    AppCode(crate::app_code::AppCode),
+}
+
+#[cfg(feature = "app-code")]
+impl Calls for DrawingCalls {
+    fn cancellable() -> bool {
+        true
+    }
+
+    fn cancel(&mut self, key: u64) {
+        match self {
+            Self::Queries(q) => q.cancel(key),
+            Self::AppCode(c) => c.cancel(key),
+        }
+    }
+
+    fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
+        match self {
+            Self::Queries(_) => Some(answer),
+            Self::AppCode(c) => c.call_bytes(source, args, answer),
+        }
+    }
+
+    fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: Answer) {
+        match self {
+            Self::Queries(q) => q.call(source, args, answer),
+            Self::AppCode(c) => c.call(source, args, answer),
+        }
+    }
+
+    fn poll(&mut self) {
+        if let Self::AppCode(c) = self {
+            c.poll();
+        }
+    }
+}
+
 pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     ready: Ready,
     data: D,
@@ -21,6 +61,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         dev,
         name,
         plan,
+        hint_delays,
         file,
         drawers,
         providers,
@@ -31,6 +72,8 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         installed,
         #[cfg(feature = "drawing-activities")]
         commands,
+        #[cfg(feature = "app-code")]
+        app_code,
     } = ready;
     let exit = Rc::new(Cell::new(Exit::Closed));
     #[cfg(feature = "activity-queries")]
@@ -69,6 +112,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         ))]
         live_queries: active.as_ref().and(probe.clone()),
         entry,
+        hint_delays,
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         witness,
         dev,
@@ -80,6 +124,23 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         activities,
         ..Default::default()
     };
+    #[cfg(feature = "app-code")]
+    let (queries, supervisor) = if let Some((lib_path, digest, http)) = app_code {
+        let code = crate::app_code::AppCode::open_file(&lib_path, Some(digest), &plan, http)?;
+        (DrawingCalls::AppCode(code), None)
+    } else {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        let observed = probe
+            .clone()
+            .map(|p| crate::live::Queries::observed(file.clone(), p));
+        #[cfg(not(all(feature = "signed-network", feature = "vulkan-canvas")))]
+        let observed = None;
+        let (q, sup) = observed.unwrap_or_else(|| {
+            crate::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing))
+        })?;
+        (DrawingCalls::Queries(q), Some(sup))
+    };
+    #[cfg(not(feature = "app-code"))]
     let (queries, supervisor) = {
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         let observed = probe
@@ -87,9 +148,10 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             .map(|p| crate::live::Queries::observed(file.clone(), p));
         #[cfg(not(all(feature = "signed-network", feature = "vulkan-canvas")))]
         let observed = None;
-        observed.unwrap_or_else(|| {
+        let (q, sup) = observed.unwrap_or_else(|| {
             crate::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing))
-        })?
+        })?;
+        (q, Some(sup))
     };
     let result = window(name, options, move |font, channels| {
         let (size, scale) = match (scale, channels.events.recv()) {
@@ -200,6 +262,8 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             display: Default::default(),
             media,
             nav: Default::default(),
+            menus: Default::default(),
+            asked: None,
             fields: FieldEvents::default(),
             typed: HashMap::new(),
             scroll: HashMap::new(),
@@ -250,6 +314,8 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
     if let Some(stop) = cancel {
         stop();
     }
-    supervisor.join().map_err(|_| "query supervisor failed")?;
+    if let Some(supervisor) = supervisor {
+        supervisor.join().map_err(|_| "query supervisor failed")?;
+    }
     result.map(|()| exit.get())
 }

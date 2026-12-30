@@ -13,8 +13,15 @@ final class SpeechSynthesisModule: ExactModule {
   func speak(
     context: CallContext, args: LocalSpeechSynthesis_SpeakArgs
   ) async throws -> SpeechUtteranceInfo {
-    try await reader.speak(
-      args.text, lang: args.lang, rate: args.rate, queue: args.queue == true, uri: args.voice ?? "")
+    #if os(macOS)
+      if args.audioSession != nil {
+        throw ModuleCallError.invalidArgument(
+          field: "audioSession", detail: "Omit audioSession outside iOS.")
+      }
+    #endif
+    return try await reader.speak(
+      args.text, lang: args.lang, rate: args.rate, queue: args.queue == true, uri: args.voice ?? "",
+      audioSession: args.audioSession)
   }
 
   func enqueueSpeech(
@@ -43,7 +50,7 @@ final class SpeechSynthesisModule: ExactModule {
 
   func cancelSpeech(context: CallContext, args: LocalSpeechSynthesis_CancelSpeechArgs) async throws
   {
-    reader.stop()
+    reader.stop(id: args.id)
   }
 
   func speechSynthesisState(context: CallContext) -> AsyncStream<SpeechSynthesisState> {
@@ -65,12 +72,18 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private final class Request {
     let id = UUID().uuidString
     let words: AVSpeechUtterance
+    let audioSession: SpeechAudioSession?
+    #if os(iOS)
+      var hold: ExactAudioHold?
+    #endif
+    var sent = false
     var selected: AVSpeechSynthesisVoice?
     var began = false
     var cancellation: String { began ? "interrupted" : "canceled" }
     var waiting = [CheckedContinuation<SpeechSynthesisEnd, Never>]()
 
-    init(_ text: String, rate: Double?) {
+    init(_ text: String, rate: Double?, audioSession: SpeechAudioSession?) {
+      self.audioSession = audioSession
       words = AVSpeechUtterance(string: text)
       if let rate { words.rate = appleRate(rate) }
     }
@@ -169,7 +182,8 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func speak(
-    _ text: String, lang: String, rate: Double? = nil, queue: Bool = false, uri: String = ""
+    _ text: String, lang: String, rate: Double? = nil, queue: Bool = false, uri: String = "",
+    audioSession: SpeechAudioSession? = nil
   ) async throws
     -> SpeechUtteranceInfo
   {
@@ -181,7 +195,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     }
     try Task.checkCancellation()
     if !queue { cancelLookups() }
-    let request = Request(text, rate: rate)
+    let request = Request(text, rate: rate, audioSession: audioSession)
     let id = request.id
     // A stalled voice lookup must leave Stop and the next lookup free to run.
     return try await withTaskCancellationHandler {
@@ -232,13 +246,34 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     while let (request, reply, replace) = loading.first, let selected = request.selected {
       request.words.voice = selected
       loading.removeFirst()
-      if replace { stopSubmitted() }
-      submitted.append(request)
-      voice.delegate = self
-      voice.speak(request.words)
-      reply.resume(returning: SpeechUtteranceInfo(id: request.id))
+      // AVSpeechSynthesizer can start the next utterance before we get didFinish.
+      // Keep a change of session here until the preceding utterance gives up its hold.
+      let ready = submitted.last.map { $0.sent && $0.audioSession == request.audioSession } ?? true
+      do {
+        if replace || ready { try start(request, replacing: replace) }
+        submitted.append(request)
+        reply.resume(returning: SpeechUtteranceInfo(id: request.id))
+      } catch {
+        reply.resume(throwing: error)
+      }
     }
     clearIfIdle()
+  }
+
+  private func start(_ request: Request, replacing: Bool = false) throws {
+    #if os(iOS)
+      if let policy = request.audioSession {
+        // Only a conflicting hold of our own requires stopping before acquisition.
+        if replacing, let current = submitted.first?.audioSession, current != policy {
+          stopSubmitted()
+        }
+        request.hold = try ExactAudioHold(policy == .ambient ? .ambient : .voicePrompt)
+      }
+    #endif
+    if replacing { stopSubmitted() }
+    request.sent = true
+    voice.delegate = self
+    voice.speak(request.words)
   }
 
   func end(of id: String) async throws -> SpeechSynthesisEnd {
@@ -249,12 +284,17 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     return await withCheckedContinuation { request.waiting.append($0) }
   }
 
+  private func isCurrent(_ id: String) -> Bool {
+    state.utterance == id && submitted.first?.id == id
+  }
+
   func control(_ id: String, pause: Bool) -> Bool {
-    guard state.utterance == id, submitted.first?.id == id else { return false }
+    guard isCurrent(id) else { return false }
     return pause ? voice.pauseSpeaking(at: .immediate) : voice.continueSpeaking()
   }
 
-  func stop() {
+  func stop(id: String? = nil) {
+    if let id, !isCurrent(id) { return }
     cancelLookups()
     stopSubmitted()
     clearIfIdle()
@@ -267,9 +307,10 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
 
   private func stopSubmitted() {
     if !submitted.isEmpty {
-      for request in submitted { settle(request, request.cancellation) }
+      let stopped = submitted
       submitted.removeAll()
       voice.stopSpeaking(at: .immediate)
+      for request in stopped { settle(request, request.cancellation) }
       if voice.isPaused { _ = voice.continueSpeaking() }
       state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0, paused: false)
     }
@@ -294,10 +335,25 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private func finish(_ request: Request, _ error: String? = nil) {
     submitted.removeAll { $0 === request }
     settle(request, error)
+    while let next = submitted.first, !next.sent {
+      do {
+        try start(next)
+      } catch {
+        submitted.removeFirst()
+        if case ModuleCallError.busy = error {
+          settle(next, "audio-busy")
+        } else {
+          settle(next, "audio-hardware")
+        }
+      }
+    }
     clearIfIdle()
   }
 
   private func settle(_ request: Request, _ error: String?) {
+    #if os(iOS)
+      request.hold?.end()
+    #endif
     let end = SpeechSynthesisEnd(utterance: request.id, error: error)
     ends = ends.suffix(31) + [end]
     for caller in request.waiting { caller.resume(returning: end) }

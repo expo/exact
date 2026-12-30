@@ -191,6 +191,11 @@ impl Policy {
     }
 }
 
+/// Whether a command can answer this chord, also after an earlier one that has it.
+fn names(item: &Item, key: &Chord) -> bool {
+    item.keys.contains(key) || item.shared.contains(key)
+}
+
 /// The chords to show for a command. A controller button has no key label.
 fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
     item.keys.iter().filter(|key| !key.pad())
@@ -199,27 +204,51 @@ fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Bindings {
     visit: u64,
+    /// A dialog is open. The items are those in the top one, and the menu bar hides.
+    modal: bool,
     items: Vec<Item>,
 }
 
 impl Bindings {
     pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Self {
-        if !surface.view.companion.open_modals.is_empty() {
-            return Self::default();
-        }
         let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        // A dialog that is not open has no place in the window.
+        let closed = |node| {
+            let mut around = std::iter::successors(Some(node), |&n| scene.parent(n));
+            let dialog = around.find_map(|n| {
+                let meta = companion.node(n)?;
+                (meta.semantic_tag.as_deref() == Some("dialog")).then_some(meta)
+            });
+            let id = dialog.map(|d| d.id.as_ref());
+            id.is_some_and(|id| id.is_none_or(|id| !companion.open_modals.contains(id)))
+        };
         let mut items = surface.engine.desktop_commands(
             scene,
-            |node| !surface.inert(node) && !companion.unseen(scene, node),
+            |node| {
+                !closed(node)
+                    && !surface.inert(node)
+                    && !companion.behind_dialog(scene, node)
+                    && !companion.unseen(scene, node)
+            },
             Chord::authored,
         );
+        // The first owner of a chord keeps it alone, unless it can play away.
+        let mut kept = std::collections::BTreeSet::new();
         for item in &mut items {
+            item.shared.retain(|key| !kept.contains(key));
+            if !companion.can_play_away(scene, item.node) {
+                kept.extend(item.keys.iter().chain(&item.shared).cloned());
+            }
             let key = hints(item).next().filter(|_| item.help.ends_with(')'));
             if let Some(help) = key.map(|key| key.help(&item.help)) {
                 item.help = help;
             }
         }
-        Self { visit, items }
+        Self {
+            visit,
+            modal: !companion.open_modals.is_empty(),
+            items,
+        }
     }
 
     fn target(&self, item: &Item) -> Target {
@@ -235,7 +264,7 @@ impl Bindings {
             self.target(i) == target
                 && i.enabled
                 && match key {
-                    Some(k) => i.keys.contains(k),
+                    Some(k) => names(i, k),
                     None => placement(&i.placement).is_some(),
                 }
         })
@@ -284,7 +313,7 @@ impl Shown {
     fn press(&self, chord: &Chord) -> Option<Action> {
         let mut items = self.bindings.items.iter().zip(&self.buttons);
         let (item, _) = items.find(|(item, button)| {
-            item.keys.contains(chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
+            names(item, chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
         })?;
         Some(Action::Command(
             self.bindings.target(item),
@@ -411,8 +440,6 @@ impl Menus {
         column.append(root);
         window.set_child(Some(&column));
         let shown = Rc::new(RefCell::new(Shown::default()));
-        let controller = gtk4::EventControllerKey::new();
-        controller.set_propagation_phase(gtk4::PropagationPhase::Bubble);
         let tx = input.clone();
         let weak = window.downgrade();
         let current = shown.clone();
@@ -420,7 +447,7 @@ impl Menus {
         let actions = workspace.clone();
         let keys_editors = editors.clone();
         let focus = Chord::authored("Control+3").filter(|key| close.as_ref() != Some(key));
-        controller.connect_key_pressed(move |controller, key, code, mods| {
+        let pressed = move |controller: &gtk4::EventControllerKey, key, code, mods| {
             use glib::Propagation::{Proceed, Stop};
             let Some(window) = weak.upgrade() else {
                 return Proceed;
@@ -441,7 +468,14 @@ impl Menus {
             let Some(chord) = Chord::event(key, mods) else {
                 return Proceed;
             };
-            let editing = gtk4::prelude::GtkWindowExt::focus(&window).is_some_and(|w| editor(&w));
+            let focused = gtk4::prelude::GtkWindowExt::focus(&window);
+            // A text view breaks the line for Enter with any modifier, so the window hears it first.
+            let area = focused.as_ref().is_some_and(|w| w.is::<gtk4::TextView>());
+            let first = area && chord.key == "enter" && !chord.editing();
+            if first != (controller.propagation_phase() == gtk4::PropagationPhase::Capture) {
+                return Proceed;
+            }
+            let editing = focused.is_some_and(|w| editor(&w));
             if editing && (keys_editors.composing(&window) || chord.editing()) {
                 return Proceed;
             }
@@ -452,6 +486,9 @@ impl Menus {
             if let Some(action) = list.press(&chord) {
                 let _ = tx.send(action);
                 return Stop;
+            }
+            if list.bindings.modal {
+                return Proceed;
             }
             if focus.as_ref() == Some(&chord)
                 && actions.as_ref().is_some_and(workspace::Actions::focus)
@@ -464,8 +501,18 @@ impl Menus {
                 return Stop;
             }
             Proceed
-        });
-        window.add_controller(controller);
+        };
+        let pressed = Rc::new(pressed);
+        for phase in [
+            gtk4::PropagationPhase::Capture,
+            gtk4::PropagationPhase::Bubble,
+        ] {
+            let controller = gtk4::EventControllerKey::new();
+            controller.set_propagation_phase(phase);
+            let pressed = pressed.clone();
+            controller.connect_key_pressed(move |c, key, code, mods| pressed(c, key, code, mods));
+            window.add_controller(controller);
+        }
         Self {
             window: window.clone(),
             bar,
@@ -485,7 +532,7 @@ impl Menus {
         }
         self.slots.clear();
         let model = gio::Menu::new();
-        if next.visit == 0 {
+        if next.visit == 0 || next.modal {
             self.bar.set_visible(false);
             self.bar.set_menu_model(Some(&model));
             return;
@@ -570,9 +617,7 @@ impl Menus {
         self.bar.set_visible(model.n_items() != 0);
     }
 
-    pub fn update(&mut self, next: Bindings, widgets: &HashMap<Target, Native>, modal: bool) {
-        self.bar.set_sensitive(!modal);
-        let next = if modal { Bindings::default() } else { next };
+    pub fn update(&mut self, next: Bindings, widgets: &HashMap<Target, Native>) {
         let mut buttons = Vec::with_capacity(next.items.len());
         for item in &next.items {
             let native = widgets.get(&next.target(item));
@@ -611,7 +656,7 @@ impl Menus {
         }
         let previous = std::mem::replace(&mut shown.bindings, next.clone());
         drop(shown);
-        if previous.visit != next.visit
+        if (previous.visit, previous.modal) != (next.visit, next.modal)
             || previous.items.len() != next.items.len()
             || previous
                 .items
@@ -632,3 +677,6 @@ impl Menus {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

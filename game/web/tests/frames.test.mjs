@@ -125,7 +125,7 @@ test('the host forwards samples only to an active listener on a page that opts i
       terminate() {}
     }
     const env = {
-      MARKS: development, BRIDGE: false, LOOKS: false, SOUND: false, GAMEPAD: false, ASSETS: false, EMBED: false,
+      MARKS: development, BRIDGE: false, LOOKS: false, MODELS: false, SOUND: false, GAMEPAD: false, ASSETS: false, EMBED: false,
       Worker, performance, navigator: {}, window: new EventTarget(), document: Object.assign(new EventTarget(), { querySelector: () => null }),
       record: (type, data) => ({ type, ...data }), devicePixelRatio: 1, matchMedia: () => new EventTarget(),
       ResizeObserver: class { observe() {} disconnect() {} },

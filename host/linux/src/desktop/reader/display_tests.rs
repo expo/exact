@@ -1305,3 +1305,93 @@ fn seeded_a_document_reports_its_links_and_stays() {
         .unwrap();
     assert!(passed.get());
 }
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_document_with_scripts_reports_only_what_the_person_presses() {
+    // The scripts try each way out by themselves, before and after the host measures the document.
+    const PAGE: &str = r##"<style>body{margin:0}a,form,button{display:block;height:40px;margin:0}</style><meta http-equiv="refresh" content="0;url=HOME/refresh"><a href="HOME/link">Link</a><a href="HOME/window" target="_blank">Window</a><form action="HOME/form"><button>Send</button></form><button onclick="document.links[0].click()">Script</button><button onclick="window.open('HOME/open'); location = 'HOME/location'">Away</button><a href="#note">Note</a><div style="height:900px"></div><a id="note" href="HOME/end">End</a><script>
+let tries = 0;
+addEventListener("scroll", () => parent.postMessage("scrolled", "*"));
+const leave = () => {
+  document.links[0].click();
+  document.links[1].click();
+  document.forms[0].submit();
+  window.open("HOME/open");
+  location = "HOME/location";
+  if (++tries < 10) setTimeout(leave, 100); else parent.postMessage("tried", "*");
+};
+leave();
+</script>"##;
+    // Without a `message` handler.
+    const NOTES: &str = r#"<style>body{margin:0}a{display:block;height:40px}</style><a href="HOME/notes">Notes</a><script>document.links[0].click()</script>"#;
+    const APP: &str = r#"component App:
+  state links = 0
+  state link = "none"
+  state said = "nothing"
+  state loads = 0
+  action follow(e: FrameNavigation):
+    links = links + 1
+    link = `${e.destination} from ${e.url}`
+  action heard(text: string):
+    said = text
+  action loaded:
+    loads = loads + 1
+  view:
+    column width="100%" height="100%":
+      text `Pressed ${links} ${link}`
+      text `Said ${said}`
+      text `Loads ${loads}`
+      iframe "/chapter.html" sandbox="allow-scripts" message=heard navigate=follow load=loaded width=400 height=300
+      iframe "/notes.html" sandbox="allow-scripts" navigate=follow width=400 height=40
+"#;
+    let (home, asked) = server();
+    let root = tempfile::tempdir().unwrap();
+    for (name, page) in [("chapter.html", PAGE), ("notes.html", NOTES)] {
+        std::fs::write(root.path().join(name), page.replace("HOME", &home)).unwrap();
+    }
+    let plan = contract::compile(APP).unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let (app, plan) = api::decode(&bytes).unwrap();
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    glib::spawn_future_local(async move {
+        says("Loads 1").await;
+        says("Said tried").await;
+        assert_eq!(text("Pressed").as_deref(), Some("Pressed 0 none"));
+        let window = window().unwrap();
+        let [chapter, notes] = readers(&window).try_into().unwrap();
+        until("the frame", || chapter.height() == 300).await;
+        until("the notes", || notes.height() == 40).await;
+        let press_in = async |frame: &Widget, row: f32| {
+            let place = Some((frame, 15., row * 40. + 10.));
+            input(&window, place, &["click", "1"]).await;
+        };
+        let press = async |row| press_in(&chapter, row).await;
+        press(0.).await;
+        says(&format!("Pressed 1 {home}/link from about:blank")).await;
+        press(1.).await;
+        says(&format!("Pressed 2 {home}/window from about:blank")).await;
+        // A form reports nothing, nor does a script that answers a press without a link. It can
+        // press a link then.
+        press(2.).await;
+        press(4.).await;
+        press(3.).await;
+        says(&format!("Pressed 3 {home}/link from about:blank")).await;
+        // A place scrolls, and the last link takes the place of this one.
+        press(5.5).await;
+        says("Said scrolled").await;
+        press(6.5).await;
+        says(&format!("Pressed 4 {home}/end from about:blank")).await;
+        press_in(&notes, 0.).await;
+        says(&format!("Pressed 5 {home}/notes from about:blank")).await;
+        assert_eq!(text("Loads").as_deref(), Some("Loads 1"));
+        assert!(asked.lock().unwrap().is_empty(), "the server had a request");
+        done.set(true);
+        window.close();
+    });
+    super::super::super::start::show::<false, ()>(app, plan, Default::default(), false, |_| Ok(()))
+        .unwrap();
+    assert!(passed.get());
+}

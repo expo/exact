@@ -4,6 +4,7 @@
 
 use super::forma_package_params::reading;
 use super::forma_serve::{digest, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -37,7 +38,6 @@ pub(super) fn same_words(dir: &Path, design: &str, contract: &str, op: Value, wr
     assert_eq!(d["line"], built.span.line, "{refused}");
     assert_eq!(d["col"], built.span.col, "{refused}");
     assert_eq!(d["file"], "app.contract");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A server for `dir` whose background whole build waits until `release`,
@@ -45,11 +45,8 @@ pub(super) fn same_words(dir: &Path, design: &str, contract: &str, op: Value, wr
 /// with the answer to a `probe` that passes: writes before are checked
 /// under a build not yet verified, writes after under one known to pass.
 pub(super) fn held(dir: &Path) -> (Serve, impl Fn(&mut Serve, Value)) {
-    let name = dir.file_name().unwrap().to_string_lossy().to_string();
-    let gate = std::env::temp_dir().join(format!("{name}.gate"));
-    let log = std::env::temp_dir().join(format!("{name}.log"));
-    let _ = std::fs::remove_file(&gate);
-    let _ = std::fs::remove_file(&log);
+    let aside = Folder::new();
+    let (gate, log) = (aside.join("gate"), aside.join("log"));
     let s = Serve::start(
         dir,
         &[
@@ -58,7 +55,7 @@ pub(super) fn held(dir: &Path) -> (Serve, impl Fn(&mut Serve, Value)) {
         ],
     );
     let release = move |s: &mut Serve, probe: Value| {
-        std::fs::write(&gate, "").unwrap();
+        aside.write("gate", "");
         let began = std::time::Instant::now();
         while !std::fs::read_to_string(&log).is_ok_and(|l| l.contains("passed")) {
             assert!(began.elapsed().as_secs() < 120, "the whole build's verdict");
@@ -77,7 +74,7 @@ const CONTRACT: &str = "use Card from \"@acme/reading\"\ncomponent App\n  view\n
 #[test]
 fn a_kind_change_is_refused_in_the_compilers_words() {
     same_words(
-        &reading("rows-kind"),
+        &reading(),
         DESIGN,
         CONTRACT,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -92,14 +89,14 @@ const ACTIVE: &str = "use Card from \"@acme/reading\"\ncomponent App\n  view\n  
 #[test]
 fn a_press_scale_through_an_alias_and_by_a_value_is_refused() {
     same_words(
-        &reading("rows-alias"),
+        &reading(),
         DESIGN,
         ACTIVE,
         json!({"op": "set-token", "name": "scale", "value": "ink"}),
         &DESIGN.replace("scale = one", "scale = ink"),
     );
     same_words(
-        &reading("rows-value"),
+        &reading(),
         DESIGN,
         ACTIVE,
         json!({"op": "set-token", "name": "one", "value": "0"}),
@@ -110,7 +107,7 @@ fn a_press_scale_through_an_alias_and_by_a_value_is_refused() {
 #[test]
 fn a_removed_token_a_row_names_is_refused() {
     same_words(
-        &reading("rows-removed"),
+        &reading(),
         DESIGN,
         CONTRACT,
         json!({"op": "remove-token", "name": "mute"}),
@@ -128,7 +125,7 @@ fn a_write_reaches_a_row_through_references() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n  step = one\n  scale = step\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      button \"Go\"\n        :active\n          scale=\"scale\"\n      Card()\n";
     same_words(
-        &reading("rows-reach"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "one", "value": "0"}),
@@ -143,7 +140,7 @@ fn a_write_reaches_a_row_through_a_base_name() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  pad = calc(space.md * 2)\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column padding=\"pad\"\n      Card()\n";
     same_words(
-        &reading("rows-base"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "space.md", "value": "-4px"}),
@@ -156,7 +153,7 @@ fn a_write_reaches_a_row_through_a_base_name() {
 /// (the build accepts the first).
 #[test]
 fn an_unused_style_and_a_shorthand_are_not_judged() {
-    let dir = reading("rows-unused");
+    let dir = reading();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n",
@@ -176,14 +173,13 @@ fn an_unused_style_and_a_shorthand_are_not_judged() {
     );
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Rows alike (one name, one value) are judged once; the refusal is at
 /// the first place the build refuses.
 #[test]
 fn rows_alike_are_refused_at_the_builds_first_place() {
-    let dir = reading("rows-alike");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column color=\"mute\"\n      text \"a\" color=\"mute\"\n      Card()\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
@@ -222,7 +218,6 @@ fn rows_alike_are_refused_at_the_builds_first_place() {
             .collect();
     built.sort();
     assert_eq!(got, built);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An arm of a choice is refused at its own literal, as the build refuses it.
@@ -231,7 +226,7 @@ fn an_arm_of_a_choice_is_refused_at_its_literal() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state on = false\n  view\n    column color=(on ? \"mute\" : \"#000000\")\n      Card()\n";
     same_words(
-        &reading("rows-arm"),
+        &reading(),
         design,
         contract,
         json!({"op": "remove-token", "name": "mute"}),
@@ -243,7 +238,7 @@ fn an_arm_of_a_choice_is_refused_at_its_literal() {
 /// row passed or it didn't). Not refused.
 #[test]
 fn rows_the_build_judges_otherwise_are_left_to_it() {
-    let dir = reading("rows-left");
+    let dir = reading();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  good = 8px\n  bad = #222222\n  one = 1\n  pos = 8px\n",
@@ -268,14 +263,13 @@ fn rows_the_build_judges_otherwise_are_left_to_it() {
     assert!(refused.is_empty(), "{w}");
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A plain row and an arm alike (one name, one literal) are refused at
 /// the first place the build refuses, keeping its column.
 #[test]
 fn a_plain_row_and_an_arm_alike_keep_their_places() {
-    let dir = reading("rows-plain-arm");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state on = false\n  view\n    column box-shadow=(on ? \"0 0 2px mute\" : \"none\")\n      text \"a\" box-shadow=\"0 0 2px mute\"\n      Card()\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
@@ -313,14 +307,13 @@ fn a_plain_row_and_an_arm_alike_keep_their_places() {
             .collect();
     built.sort();
     assert_eq!(got, built);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A literal a `derive` binds is checked where it is bound, not as the row's: removing the
 /// token it names is the build's (which accepts it here), never a refusal.
 #[test]
 fn a_bound_literal_is_not_judged_as_the_rows() {
-    let dir = reading("rows-bound");
+    let dir = reading();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n",
@@ -337,14 +330,13 @@ fn a_bound_literal_is_not_judged_as_the_rows() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A row that already fails is the build's: a write touching its token, turning one failure
 /// into another, isn't refused.
 #[test]
 fn a_row_already_failing_does_not_block_a_write() {
-    let dir = reading("rows-already");
+    let dir = reading();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  gap = #222222\n",
@@ -364,14 +356,13 @@ fn a_row_already_failing_does_not_block_a_write() {
     );
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The map is the Contract's: a reused retention build's is a fresh one's
 /// (the retention oracle's way).
 #[test]
 fn the_row_map_of_a_reused_build_is_a_fresh_ones() {
-    let dir = reading("rows-oracle");
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     std::fs::write(dir.join("app.contract"), CONTRACT).unwrap();
     let root = dir.join("app.contract");
@@ -387,7 +378,6 @@ fn the_row_map_of_a_reused_build_is_a_fresh_ones() {
     let fresh = contract::retention_build(&root, None);
     assert_eq!(reused.rows, fresh.rows);
     assert_eq!(reused.paths, fresh.paths);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The row trigger's budget (the planned design's fold included): 102
@@ -485,14 +475,10 @@ fn a_worst_case_write_is_checked_within_the_budget() {
 #[test]
 fn a_computed_number_row_is_judged_against_every_number_token() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n";
-    for (tag, row) in [
-        ("rows-computed-name", "pick"),
-        ("rows-computed-template", "`${pick}`"),
-        ("rows-computed-choice", "(on ? \"one\" : pick)"),
-    ] {
+    for row in ["pick", "`${pick}`", "(on ? \"one\" : pick)"] {
         let contract = format!("use Card from \"@acme/reading\"\ncomponent App\n  state on = false\n  state pick = \"0.5\"\n  view\n    column\n      button \"Go\" -exact-press-opacity={row}\n      Card()\n");
         same_words(
-            &reading(tag),
+            &reading(),
             design,
             &contract,
             json!({"op": "set-token", "name": "one", "value": "2"}),
@@ -508,7 +494,7 @@ fn a_literal_arm_beside_a_computed_one_is_judged() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state on = false\n  state c = \"#000000\"\n  view\n    column color=(on ? \"mute\" : c)\n      Card()\n";
     same_words(
-        &reading("rows-computed-arm"),
+        &reading(),
         design,
         contract,
         json!({"op": "remove-token", "name": "mute"}),
@@ -521,7 +507,7 @@ fn a_literal_arm_beside_a_computed_one_is_judged() {
 /// and a length row's computed string, which the kernel reads at run time.
 #[test]
 fn a_computed_row_the_build_accepts_is_accepted() {
-    let dir = reading("rows-computed-ok");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n  gap = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state pick = \"0.5\"\n  state c = \"#000000\"\n  state g = \"gap\"\n  view\n    column color=c padding=g\n      button \"Go\" -exact-press-opacity=pick\n      Card()\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
@@ -538,7 +524,6 @@ fn a_computed_row_the_build_accepts_is_accepted() {
     }
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A `font` choice is judged whole, as `tokens_named` judges it: a write making one arm's
@@ -550,7 +535,7 @@ fn a_font_choice_is_judged_whole() {
         "forma t\n\ntheme\n  ink = #111111\n  one = 400 1rem Georgia\n  two = 400 1rem Georgia\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state on = false\n  view\n    column\n      text \"x\" font=(on ? \"one\" : \"two\")\n      Card()\n";
     same_words(
-        &reading("rows-font-choice"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "one", "value": "italic 400 1rem Georgia"}),
@@ -566,13 +551,13 @@ fn a_type_token_made_to_vary_on_a_container_is_refused() {
     let design = "forma t\n\naxes\n  density = regular | roomy\n\ntheme\n  ink = #111111\n  vary = 400 1rem Georgia\n    when density=roomy: 400 1.25rem Georgia\n  body = 400 1rem Georgia\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column font=\"body\"\n      text \"x\"\n      Card()\n";
     same_words(
-        &reading("rows-font-axis"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "body", "value": "vary"}),
         &design.replace("body = 400 1rem Georgia", "body = vary"),
     );
-    let dir = reading("rows-font-axis-ok");
+    let dir = reading();
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
         dir.join("app.contract"),
@@ -589,7 +574,6 @@ fn a_type_token_made_to_vary_on_a_container_is_refused() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A computed row whose type its scope doesn't give (the item of a `for`
@@ -598,7 +582,7 @@ fn a_type_token_made_to_vary_on_a_container_is_refused() {
 /// refuses it.
 #[test]
 fn a_computed_row_the_check_cannot_type_is_the_builds() {
-    let dir = reading("rows-computed-local");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -617,7 +601,6 @@ fn a_computed_row_the_check_cannot_type_is_the_builds() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     assert!(contract::compile_path(&dir.join("app.contract")).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stage 13 D3: an `svg` subtree's rows are judged as lowering lowers
@@ -628,7 +611,7 @@ fn an_svg_elements_row_is_judged() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  pos = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      svg width=10 height=10 viewBox=\"0 0 10 10\"\n        rect x=\"pos\" y=\"2\" width=10 height=10\n      Card()\n";
     same_words(
-        &reading("rows-svg"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "pos", "value": "#123456"}),
@@ -644,14 +627,14 @@ fn a_write_taking_the_last_number_token_is_judged() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state pick = \"0.5\"\n  view\n    column\n      button \"Go\" -exact-press-opacity=pick\n      Card()\n";
     same_words(
-        &reading("rows-computed-removed"),
+        &reading(),
         design,
         contract,
         json!({"op": "remove-token", "name": "one"}),
         &design.replace("  one = 1\n", ""),
     );
     same_words(
-        &reading("rows-computed-retyped"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "one", "value": "#123456"}),
@@ -664,7 +647,7 @@ fn a_write_taking_the_last_number_token_is_judged() {
 /// builtin of its name.
 #[test]
 fn a_computed_call_is_the_builds() {
-    let dir = reading("rows-computed-call");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  one = 1\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -679,14 +662,13 @@ fn a_computed_call_is_the_builds() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A module tag's text row is refused by lowering before any check of it (`native::refused`),
 /// so it never passed: a write making its type token a family is not the write's.
 #[test]
 fn a_module_tags_text_row_is_not_judged() {
-    let dir = reading("rows-font-module");
+    let dir = reading();
     // The module the view shows is one the app declares.
     let manifest = dir.join("app.json");
     let mut json: Value = std::fs::read_to_string(&manifest)
@@ -729,7 +711,6 @@ fn a_module_tags_text_row_is_not_judged() {
         "{after:?}"
     );
     assert!(!after.iter().any(|e| e.id == "forma-kind"), "{after:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A grouped list's label folded from an `if` chain of texts is one text lowering builds at
@@ -737,7 +718,7 @@ fn a_module_tags_text_row_is_not_judged() {
 /// first arm; the check never refuses it at the second.
 #[test]
 fn a_folded_labels_arms_are_the_builds() {
-    let dir = reading("rows-folded-label");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  mute = #777777\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -761,7 +742,6 @@ fn a_folded_labels_arms_are_the_builds() {
         .map(|e| e.span.line)
         .collect();
     assert_eq!(built, [10]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An svg element lowering refuses before its rows (`padding` on a `rect`) is the build's,
@@ -769,7 +749,7 @@ fn a_folded_labels_arms_are_the_builds() {
 /// build's.
 #[test]
 fn an_element_lowering_refuses_first_is_the_builds() {
-    let dir = reading("rows-svg-refused");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  pos = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -788,7 +768,6 @@ fn an_element_lowering_refuses_first_is_the_builds() {
     );
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A look a marked row yields to a grouped list's (`-exact-row-look`) is dropped before
@@ -796,7 +775,7 @@ fn an_element_lowering_refuses_first_is_the_builds() {
 /// accepted, as the build accepts it.
 #[test]
 fn a_yielded_row_look_is_not_judged() {
-    let dir = reading("rows-row-look");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -815,7 +794,6 @@ fn a_yielded_row_look_is_not_judged() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A file whose whole build fails before the write, for a reason of its own (an `svg` with a
@@ -824,7 +802,7 @@ fn a_yielded_row_look_is_not_judged() {
 /// write's.
 #[test]
 fn a_file_whose_build_fails_leaves_its_rows_to_the_build() {
-    let dir = reading("rows-build-fails");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  pos = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -853,7 +831,6 @@ fn a_file_whose_build_fails_leaves_its_rows_to_the_build() {
     );
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An `audio` without controls shows nothing: lowering replaces its `display`
@@ -861,7 +838,7 @@ fn a_file_whose_build_fails_leaves_its_rows_to_the_build() {
 /// accepted, as the build accepts it.
 #[test]
 fn an_audios_display_is_the_builds() {
-    let dir = reading("rows-audio");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -880,7 +857,6 @@ fn an_audios_display_is_the_builds() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A write that leaves an element's `font-family` one lowering can't read (a family token
@@ -888,7 +864,7 @@ fn an_audios_display_is_the_builds() {
 /// it before any row: a row inside it the same write breaks is the build's.
 #[test]
 fn a_family_lowering_cant_read_leaves_the_rows_inside_it() {
-    let dir = reading("rows-family-list");
+    let dir = reading();
     let design =
         "forma t\n\ntheme\n  ink = #111111\n  family.text: family = system-ui\n  pos = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
@@ -909,7 +885,6 @@ fn a_family_lowering_cant_read_leaves_the_rows_inside_it() {
         .unwrap_or_default();
     assert!(refused.is_empty(), "{w}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A marked box that is no grouped list's section row keeps its look, which the build judges
@@ -919,7 +894,7 @@ fn a_marked_box_outside_a_section_keeps_its_look() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      column -exact-row-look=\"platform\" padding-left=\"gap\" margin-left=\"gap\"\n      Card()\n";
     same_words(
-        &reading("rows-row-look-stray"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -936,18 +911,14 @@ fn a_write_fixing_the_failing_row_is_accepted_before_and_after_the_verdict() {
     let fix = json!({"op": "set-token", "name": "gap", "value": "8px"});
     let ink = json!({"method": "propose", "ops": [{"op": "set-token", "name": "ink", "value": "#444444"}]});
     for wait in [false, true] {
-        let dir = reading(if wait {
-            "rows-fix-after"
-        } else {
-            "rows-fix-before"
-        });
+        let dir = reading();
         std::fs::write(dir.join("app.forma"), design).unwrap();
         std::fs::write(dir.join("app.contract"), contract).unwrap();
         assert!(contract::compile_path(&dir.join("app.contract")).is_err());
         // Before the verdict for certain: the background build held at its
         // gate until the fixing write is answered.
-        let gate = std::path::PathBuf::from(format!("{}.gate", dir.display()));
-        let _ = std::fs::remove_file(&gate);
+        let aside = Folder::new();
+        let gate = aside.join("gate");
         let env: Vec<(&str, &str)> = match wait {
             false => vec![("EXACT_FORMA_CHECK_GATE", gate.to_str().unwrap())],
             true => Vec::new(),
@@ -971,7 +942,6 @@ fn a_write_fixing_the_failing_row_is_accepted_before_and_after_the_verdict() {
         drop(s);
         let _ = std::fs::remove_file(&gate);
         contract::compile_path(&dir.join("app.contract")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -979,7 +949,7 @@ fn a_write_fixing_the_failing_row_is_accepted_before_and_after_the_verdict() {
 /// judged, whatever its class says.
 #[test]
 fn an_audios_display_with_a_class_is_the_builds() {
-    let dir = reading("rows-audio-class");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -998,7 +968,6 @@ fn an_audios_display_with_a_class_is_the_builds() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A marked box in a `section` outside a grouped list keeps its look: the build judges it
@@ -1008,7 +977,7 @@ fn a_marked_box_in_a_plain_section_keeps_its_look() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      section\n        column -exact-row-look=\"platform\" padding-left=\"gap\" margin-left=\"gap\"\n      Card()\n";
     same_words(
-        &reading("rows-row-look-section"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -1021,7 +990,7 @@ fn a_marked_box_in_a_plain_section_keeps_its_look() {
 /// breaking it is accepted, as the build accepts it.
 #[test]
 fn a_hand_written_swipes_row_yields_its_look() {
-    let dir = reading("rows-row-look-swipe");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -1040,7 +1009,6 @@ fn a_hand_written_swipes_row_yields_its_look() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A wrapper in a hand-written swipe (a row holding the content and its action) is no grouped
@@ -1051,7 +1019,7 @@ fn a_marked_wrapper_in_a_swipe_keeps_its_look() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  state z = 0\n  action noop\n    z = 1\n  view\n    column\n      list listStyle=\"inset-grouped\" height=300\n        section\n          scroll swipeContent=\"row-1\" swipeTrailing=\"del-1\" overflow-x=\"scroll\" overflow-y=\"hidden\" height=50 display=\"flex\" flex-direction=\"row\"\n            row -exact-row-look=\"platform\" padding-left=\"gap\" margin-left=\"gap\"\n              row id=\"row-1\" width=\"100%\" flex-shrink=0 -exact-row-look=\"platform\" padding-left=\"gap\"\n                text \"x\"\n              button id=\"del-1\" width=40 press=noop\n                text \"d\"\n      Card()\n";
     same_words(
-        &reading("rows-row-look-wrapper"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -1067,7 +1035,7 @@ fn a_nested_instance_of_a_yielding_row_keeps_its_look() {
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     let contract = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      list listStyle=\"inset-grouped\" height=300\n        section\n          Plate()\n            Plate()\n              text \"x\"\n      Card()\ncomponent Plate\n  slot\n  view\n    column -exact-row-look=\"platform\" padding-left=\"gap\"\n      children\n";
     same_words(
-        &reading("rows-row-look-nested"),
+        &reading(),
         design,
         contract,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -1080,7 +1048,7 @@ fn a_nested_instance_of_a_yielding_row_keeps_its_look() {
 /// breaking it is accepted, as the build accepts it.
 #[test]
 fn a_deletable_rows_look_yields() {
-    let dir = reading("rows-row-look-delete");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -1099,7 +1067,6 @@ fn a_deletable_rows_look_yields() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two nested uses of one swipe component share their root's span: the outer swipe naming the
@@ -1107,7 +1074,7 @@ fn a_deletable_rows_look_yields() {
 /// build accepts it.
 #[test]
 fn a_nested_swipe_components_content_yields_its_look() {
-    let dir = reading("rows-row-look-nested-swipe");
+    let dir = reading();
     let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
@@ -1126,5 +1093,4 @@ fn a_nested_swipe_components_content_yields_its_look() {
     assert!(w.get("ok").is_some(), "{w}");
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }

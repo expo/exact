@@ -1,9 +1,6 @@
 //! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 use crate::url_session;
 use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
@@ -32,7 +29,7 @@ mod app_store {
 
 type Ticket = <Interim as Engine>::Capability;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-type Calls = exact_js_ibex::capsec_carriers::HttpCalls<Ticket>;
+type Calls = exact_service_http::HttpCalls<Ticket>;
 type Batch = Vec<Call<Ticket>>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
@@ -211,11 +208,13 @@ mod library;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
-mod sockets;
+use crate::actor_sockets as sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
+    #[cfg(exact_app_direct)]
+    DirectLibraries(Vec<exact_library_session::Library>),
     #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
     Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
     #[cfg(feature = "data-actor")]
@@ -227,6 +226,8 @@ enum Request {
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
+    Pull(exact_js_ibex::actor::ActorTicket, bool),
+    #[cfg(feature = "data-actor")]
     Close,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     Complete(modules::Completion),
@@ -235,7 +236,12 @@ enum Request {
     Discard(Wake),
 }
 
+#[cfg(any(test, exact_mac_save))]
+mod save;
+
 struct Worker {
+    #[cfg(any(test, exact_mac_save))]
+    save: Option<Box<save::Save>>,
     #[cfg(exact_app_secrets)]
     unlocks: exact_apple_keychain::Unlocks,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -253,6 +259,10 @@ struct Worker {
     waiting: usize,
     #[cfg(exact_app_library)]
     libraries: library::Libraries,
+    #[cfg(exact_app_library)]
+    plan_bytes: Vec<u8>,
+    #[cfg(exact_app_direct)]
+    bytecode: Vec<u8>,
     #[cfg(exact_live_queries)]
     woken: Arc<AtomicBool>,
     #[cfg(exact_live_queries)]
@@ -264,6 +274,7 @@ struct Worker {
 impl Worker {
     fn start(
         plan: BootBytes,
+        #[cfg(exact_app_library)] plan_bytes: Vec<u8>,
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
@@ -271,6 +282,8 @@ impl Worker {
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
+        #[cfg(feature = "data-actor")]
+        let (publish, reads) = mpsc::channel();
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         let (dispatch, nested) = mpsc::channel();
         #[cfg(feature = "data-actor")]
@@ -289,6 +302,8 @@ impl Worker {
         let wake = Arc::new(wake);
         #[cfg(exact_app_library)]
         let libraries = library::Libraries::new(&wake);
+        #[cfg(exact_app_direct)]
+        let direct_bytecode = bytecode.clone();
         #[cfg(exact_live_queries)]
         let woken = Arc::new(AtomicBool::new(false));
         #[cfg(exact_live_queries)]
@@ -363,6 +378,16 @@ impl Worker {
                             }
                             continue;
                         }
+                        #[cfg(exact_app_direct)]
+                        Request::DirectLibraries(libs) => {
+                            runtime.ibex = runtime
+                                .ibex
+                                .and_then(|ibex| ibex.with_direct_libraries(libs));
+                            if scripted && runtime.ibex.is_err() {
+                                wake.post(true);
+                            }
+                            continue;
+                        }
                         #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
                         Request::Fetched(reply, lease, cap) => {
                             jobs.actor.fetched(reply, lease, cap, &jobs.dispatch)
@@ -382,6 +407,13 @@ impl Worker {
                         Request::Socket(id, event) => {
                             let (answers, dispatched) =
                                 jobs.actor.socket(id, event, &jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
+                        }
+                        #[cfg(feature = "data-actor")]
+                        Request::Pull(ticket, cancel) => {
+                            let (answers, dispatched) =
+                                jobs.actor.pull(ticket, cancel, &jobs.dispatch);
                             wake_empty = dispatched;
                             answers
                         }
@@ -426,7 +458,7 @@ impl Worker {
                         }
                     };
                     #[cfg(feature = "data-actor")]
-                    if answers.is_empty() && !wake_empty {
+                    if !jobs.actor.publish(&publish) && answers.is_empty() && !wake_empty {
                         continue;
                     }
                     if !answers.is_empty() && send.send(answers).is_err() {
@@ -452,15 +484,21 @@ impl Worker {
             upload: None,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
             download: None,
+            #[cfg(any(test, exact_mac_save))]
+            save: None,
             waiting: 0,
             #[cfg(exact_app_library)]
             libraries,
+            #[cfg(exact_app_library)]
+            plan_bytes,
+            #[cfg(exact_app_direct)]
+            bytecode: direct_bytecode,
             #[cfg(exact_live_queries)]
             woken,
             #[cfg(exact_live_queries)]
             awaited,
             #[cfg(feature = "data-actor")]
-            issued: actor::Issued::new(sources),
+            issued: actor::Issued::new(sources, reads),
             #[cfg(feature = "data-actor")]
             scope,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -498,6 +536,12 @@ impl Worker {
         }
         #[cfg(exact_app_library)]
         answers.extend(self.libraries.answers());
+        #[cfg(any(test, exact_mac_save))]
+        if let Some(save) = &mut self.save {
+            for (cap, reply) in &answers {
+                save.answer(Interim::info(cap).ticket, reply);
+            }
+        }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         self.http
             .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
@@ -505,6 +549,12 @@ impl Worker {
         self.forget(answers.iter().map(|a| Interim::info(&a.0).ticket));
         #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         let mut calls = next(self, answers)?;
+        #[cfg(any(test, exact_mac_save))]
+        if let Some(save) = &mut self.save {
+            for call in &calls {
+                save.issue(call, Interim::info(&call.capability).ticket);
+            }
+        }
         #[cfg(exact_app_library)]
         self.libraries.take(&mut calls);
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -546,10 +596,30 @@ impl Worker {
             .map(move |work| work.bind(self.requests.clone()))
     }
 
+    fn idle(&self) -> bool {
+        #[cfg(feature = "data-actor")]
+        let live = self.issued.live_reads();
+        #[cfg(not(feature = "data-actor"))]
+        let live = 0;
+        self.waiting == live
+    }
+
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
-            let engine = &session.engine()?.engine;
+            let engine = &mut session.engine()?.engine;
+            let fenced = engine.sync_auth_fence();
+            if !self.libraries.has_plan() {
+                self.libraries.set_plan(engine.plan());
+                self.libraries
+                    .init_account(engine.navigation_epoch(), engine.account_seal());
+            } else {
+                self.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
+            }
             self.libraries.retain(|cap| engine.accepts_reply(cap));
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -568,6 +638,22 @@ impl Worker {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
         }
+        #[cfg(feature = "data-actor")]
+        // A pull can answer immediately. Leave that value for the next wake.
+        for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            let before = loaded.engine.next_turn_index();
+            if self
+                .issued
+                .publish(&mut loaded.engine, update, &self.requests)?
+            {
+                self.waiting -= 1;
+            }
+            if before != loaded.engine.next_turn_index() {
+                settle(loaded);
+            }
+        }
         self.exchange(|_worker, answers| {
             for (ticket, reply) in answers {
                 // Only the engine can decide whether a reply still applies after navigation.
@@ -575,21 +661,41 @@ impl Worker {
                 let loaded = session.engine()?;
                 let before = loaded.engine.next_turn_index();
                 #[cfg(feature = "data-actor")]
+                let retry = _worker
+                    .issued
+                    .stale(ticket.info().ticket, loaded.engine.navigation_epoch())
+                    && loaded.engine.retry_actor_read(&ticket);
+                #[cfg(feature = "data-actor")]
                 let reply = _worker.issued.settle(
                     ticket.info().ticket,
                     loaded.engine.navigation_epoch(),
                     reply,
                 );
-                let _ = loaded.engine.deliver(&ticket, reply);
+                #[cfg(not(feature = "data-actor"))]
+                let retry = false;
+                if !retry {
+                    let _ = loaded.engine.deliver(&ticket, reply);
+                }
                 if before != loaded.engine.next_turn_index() {
                     settle(loaded);
                 }
+            }
+            #[cfg(exact_app_library)]
+            {
+                let engine = &mut session.engine()?.engine;
+                let fenced = engine.sync_auth_fence();
+                _worker.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
             }
             #[cfg(feature = "data-actor")]
             {
                 // A reply handler can itself reset navigation before issuing the next call.
                 let engine = &mut session.engine()?.engine;
                 engine.sync_auth_fence();
+                _worker.issued.cancel_left(engine, &_worker.requests)?;
                 let epoch = engine.navigation_epoch();
                 if epoch != _worker.scope.epoch {
                     _worker.scope.advance(epoch);
@@ -602,7 +708,7 @@ impl Worker {
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
             #[cfg(exact_live_queries)]
-            if _worker.waiting == 0 && _worker.woken.swap(false, Ordering::AcqRel) {
+            if _worker.idle() && _worker.woken.swap(false, Ordering::AcqRel) {
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 if loaded.engine.refresh_app_sources() {
@@ -668,10 +774,7 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
 /// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
 /// serializes events off the worker and waits for resume before reporting any response.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_http_sender_install(
     raw: *mut c_void,
@@ -681,31 +784,42 @@ pub unsafe extern "C" fn exact_http_sender_install(
     let Some(worker) = raw.cast::<Worker>().as_ref() else {
         return false;
     };
-    #[cfg(all(exact_app_library, exact_app_http))]
-    worker.libraries.send_with(url_session::Sender {
-        owner: std::sync::Weak::new(),
+    let sender = url_session::Sender {
+        owner: std::sync::Arc::downgrade(&worker.http),
         start,
         control,
         #[cfg(any(exact_app_upload, test))]
-        upload: None,
+        upload: worker.upload,
         #[cfg(any(exact_app_download, test))]
-        download: None,
+        download: worker.download.clone(),
+    };
+    worker.requests.send(Request::Configure(sender)).is_ok()
+}
+
+/// Installs the pooled `URLSession` transport for compiled app code (LLP 1279, step 2).
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
+/// for the process lifetime and follow the `LibraryHttpPool` ownership contract.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_http_install(
+    raw: *mut c_void,
+    open: crate::library_http::OpenPool,
+    start: crate::library_http::StartHop,
+    cancel: crate::library_http::CancelHop,
+    close: crate::library_http::ClosePool,
+) -> bool {
+    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+        return false;
+    };
+    worker.libraries.send_with(crate::library_http::Hooks {
+        open,
+        start,
+        cancel,
+        close,
     });
-    #[cfg(not(feature = "ibex-carrier"))]
-    return true;
-    #[cfg(feature = "ibex-carrier")]
-    {
-        let sender = url_session::Sender {
-            owner: std::sync::Arc::downgrade(&worker.http),
-            start,
-            control,
-            #[cfg(any(exact_app_upload, test))]
-            upload: worker.upload,
-            #[cfg(any(exact_app_download, test))]
-            download: worker.download.clone(),
-        };
-        worker.requests.send(Request::Configure(sender)).is_ok()
-    }
+    true
 }
 
 /// Let the sender that is installed next send app files.
@@ -778,10 +892,47 @@ pub unsafe extern "C" fn exact_app_libraries_install(
     let (Some(worker), libraries) = (raw.cast::<Worker>().as_mut(), libraries.as_ref()) else {
         return false;
     };
-    let installed = libraries.map_or(Ok(()), |libraries| worker.libraries.install(libraries));
-    installed
-        .inspect_err(|why| eprintln!("exact: this app's compiled code did not open: {why}"))
-        .is_ok()
+    let mut staged = worker.libraries.sibling();
+    if let Some(app) = libraries {
+        if let Err(why) = staged.install(app) {
+            eprintln!("exact: this app's compiled code did not open: {why}");
+            return false;
+        }
+    }
+    #[cfg(exact_app_direct)]
+    let direct_libs = {
+        let bytecode = std::mem::take(&mut worker.bytecode);
+        if bytecode.is_empty() {
+            None
+        } else {
+            let opened = staged.libraries();
+            if let Err(why) =
+                exact_js_ibex::capsec_direct::check_direct_libraries(&bytecode, &opened)
+            {
+                eprintln!("exact: this app's compiled code did not open: {why}");
+                return false;
+            }
+            Some(opened)
+        }
+    };
+    let plan_bytes = std::mem::take(&mut worker.plan_bytes);
+    if !staged.is_empty() && !plan_bytes.is_empty() {
+        if let Ok(plan) = exact_plan::Plan::decode(&plan_bytes) {
+            staged.set_plan(&plan);
+        }
+    }
+    worker.libraries = staged;
+    #[cfg(exact_app_direct)]
+    if let Some(libs) = direct_libs {
+        if worker
+            .requests
+            .send(Request::DirectLibraries(libs))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -865,6 +1016,12 @@ pub unsafe extern "C" fn exact_mac_calls_start(
             _ => return std::ptr::null_mut(),
         }
     };
+    #[cfg(exact_app_library)]
+    let plan_bytes = if plan.is_null() || plan_len == 0 {
+        Vec::new()
+    } else {
+        slice::from_raw_parts(plan, plan_len).to_vec()
+    };
     // Only the script carrier reads the plan.
     let plan = if cfg!(feature = "ibex-carrier") {
         BootBytes::from(slice::from_raw_parts(plan, plan_len))
@@ -878,6 +1035,8 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     };
     Worker::start(
         plan,
+        #[cfg(exact_app_library)]
+        plan_bytes,
         input,
         library,
         wake,
@@ -911,8 +1070,55 @@ pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
         if !worker.libraries.idle() {
             return false;
         }
-        worker.waiting == 0
+        worker.idle()
     })
+}
+
+/// # Safety
+/// Main owns this worker and supplies the installed NUL-separated binding.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_begin_save(
+    raw: *mut c_void,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    if !exact_mac_calls_idle(raw) {
+        return false;
+    }
+    let worker = &mut *raw.cast::<Worker>();
+    let Ok(names) = std::str::from_utf8(slice::from_raw_parts(binding, count)) else {
+        return false;
+    };
+    let Some(write) = names.splitn(3, '\0').nth(2) else {
+        return false;
+    };
+    if worker.save.is_some() {
+        return false;
+    }
+    worker.save = Some(Box::new(save::Save::Armed(write.into())));
+    true
+}
+
+/// # Safety
+/// Only the owning window may inspect the live worker on the main thread.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_save_answered(raw: *mut c_void) -> bool {
+    let worker = &*raw.cast::<Worker>();
+    matches!(worker.save.as_deref(), Some(save::Save::Finished(_)))
+}
+
+/// # Safety
+/// Main owns the live worker whose review is finishing or being cancelled.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_end_save(raw: *mut c_void) -> bool {
+    let worker = &mut *raw.cast::<Worker>();
+    matches!(
+        worker.save.take().as_deref(),
+        Some(save::Save::Finished(true))
+    )
 }
 
 /// An acknowledged discard is never queued behind a save already publishing.

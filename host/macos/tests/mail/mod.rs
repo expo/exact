@@ -18,6 +18,7 @@ mod load;
 mod network;
 mod placement;
 mod probe;
+mod restore_windows;
 mod retained;
 mod scroll_actions;
 mod selection;
@@ -380,6 +381,19 @@ fn zoomed_navigation_scroll() {
 }
 
 #[test]
+#[ignore = "compares nested rows with AppKit while moving and hiding a split"]
+fn container_margins() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Margins",
+            include_str!("margins.contract"),
+            include_str!("Margins.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
     let source = include_str!("window-insets.contract");
@@ -578,6 +592,19 @@ fn a_focused_list_answers_the_keys_of_a_table() {
 }
 
 #[test]
+#[ignore = "selects the destinations of a split's sidebar in an offscreen AppKit window"]
+fn a_split_sidebar_selects_its_destination() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Sidebar",
+            include_str!("sidebar-list.contract"),
+            include_str!("SidebarListWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "deletes the selected rows of a list by key and by menu in an offscreen AppKit window"]
 fn a_focused_list_answers_the_delete_command() {
     for worker in [false, true] {
@@ -586,6 +613,19 @@ fn a_focused_list_answers_the_delete_command() {
             "Delete",
             include_str!("list-delete.contract"),
             include_str!("ListDeleteWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "runs VoiceOver actions and answers native alerts in an AppKit window"]
+fn list_actions_return_to_the_surviving_row() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ListActions",
+            include_str!("../../../../apple/tool/tests/gestures/list-menu/app.contract"),
+            include_str!("ListActionsWindow.swift"),
         );
     }
 }
@@ -1421,4 +1461,17 @@ fn pinch_on_appkit() {
         include_str!("pinch.contract"),
         include_str!("PinchWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "pastes into an empty list through the standard Edit menu in an AppKit window"]
+fn focused_lists_paste_cards() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Paste",
+            include_str!("../../../../modules/packages/clipboard/tests/cards.contract"),
+            include_str!("ListPasteWindow.swift"),
+        );
+    }
 }

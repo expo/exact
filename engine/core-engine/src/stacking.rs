@@ -15,54 +15,16 @@ pub(super) use exact_scene::stacking::{Fixed, Inputs, Stacking, Written};
 pub(super) const FIXED: bool = cfg!(exact_fixed_boxes);
 pub(super) type Retained = exact_scene::stacking::Retained<exact_core::SlotId>;
 
-/// A value-only edit preserves stacking if its declaration cannot change a paint fact
-/// or the display that makes its children flex or grid items.
-pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
-    use exact_plan::{BindingKind, NodesId};
-    use exact_schema::{PropId as P, StyleId as S};
-    const STYLES: [u16; 9] = [
-        S::PositionType as u16,
-        S::Display as u16,
-        S::ZIndex as u16,
-        S::Order as u16,
-        S::Opacity as u16,
-        S::TintColor as u16,
-        S::Translate as u16,
-        S::Scale as u16,
-        S::Rotate as u16,
-    ];
-    const PROPS: [u16; 7] = [
-        P::SemanticTag as u16,
-        P::ImageSource as u16,
-        P::Type as u16,
-        P::ButtonStyle as u16,
-        P::BackgroundMaterial as u16,
-        P::Disabled as u16,
-        P::Popover as u16,
-    ];
-    if site.declaration == exact_core_plan::lists::VIEW {
-        return false;
-    }
-    plan.node(NodesId(site.declaration))
-        .bindings
-        .iter()
-        .any(|id| {
-            let b = plan.binding(id);
-            let list = match b.kind {
-                BindingKind::Style => STYLES.as_slice(),
-                BindingKind::Prop => PROPS.as_slice(),
-            };
-            list.contains(&b.id) && exact_core_plan::literal_value(plan, &b).is_none()
-        })
-}
-
 /// True if a direct child's stacking depends on whether its parent is a flex/grid container.
 pub(super) fn child_reads_item(core: &Reader<'_>, row: &TextNode, site: Site) -> bool {
-    order(row) != 0
-        || !row.layout.is_some_and(|l| l.relative())
-            && core
-                .paint(site.declaration, row, [0.; 2])
-                .is_some_and(|p| p.z_index.is_some())
+    reads_item(row, || {
+        core.paint(site.declaration, row, [0.; 2])
+            .is_some_and(|p| p.z_index.is_some())
+    })
+}
+
+fn reads_item(row: &TextNode, has_z: impl FnOnce() -> bool) -> bool {
+    order(row) != 0 || !row.layout.is_some_and(|l| l.relative()) && has_z()
 }
 
 fn order(row: &TextNode) -> i32 {
@@ -88,21 +50,21 @@ pub(super) fn read(
 ) -> Inputs {
     let layout = row.layout;
     let positioned = layout.is_some_and(|l| l.relative());
-    let item = layout
-        .and_then(|l| l.parent)
-        .and_then(|p| core.reader().get(p))
-        .and_then(|parent| parent.layout)
-        .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
     let paint = core.paint(site.declaration, row, [0.; 2]);
+    let z = paint.as_ref().and_then(|p| p.z_index);
+    let item = reads_item(row, || z.is_some())
+        && layout
+            .and_then(|l| l.parent)
+            .and_then(|p| core.with_row(p, |row| row.layout))
+            .flatten()
+            .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
     let kind = NodeType::from_wire(site.node_type);
     let tint = paint.as_ref().is_some_and(|p| p.tint.is_some());
     let symbol = row
         .properties
         .string(StringProperty::ImageSource)
         .is_some_and(|s| s.starts_with("symbol:"));
-    let z = paint
-        .as_ref()
-        .and_then(|p| p.z_index)
+    let z = z
         .filter(|_| positioned || item)
         .map(|z| z.clamp(-Z_MAX, Z_MAX));
     let authored = z.is_some()

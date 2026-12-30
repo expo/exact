@@ -18,6 +18,57 @@ mod list_placement;
 #[cfg(exact_host_appkit)]
 pub use list_placement::*;
 
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+mod restoration {
+    use super::*;
+
+    type Receive = extern "C" fn(*mut c_void, *const u8, usize);
+
+    pub(in super::super) struct WindowReply {
+        context: *mut c_void,
+        receive: Receive,
+    }
+
+    // The host transfers a retained completion safe to run on either thread.
+    unsafe impl Send for WindowReply {}
+
+    impl WindowReply {
+        pub(in super::super) fn send(self, bytes: Option<Vec<u8>>) {
+            if let Some(record) = bytes {
+                (self.receive)(self.context, record.as_ptr(), record.len());
+                std::mem::forget(self);
+            }
+        }
+    }
+
+    // A full queue or teardown also finishes the encoder.
+    impl Drop for WindowReply {
+        fn drop(&mut self) {
+            (self.receive)(self.context, ptr::null(), 0);
+        }
+    }
+
+    worker_ffi! {
+        /// # Safety
+        /// Transfer one completion. It must copy the borrowed bytes before returning.
+        unsafe fn exact_worker_export_window(&s, context: *mut c_void, receive: Receive) {
+            let _ = s.queue_signal(WorkerSignal::ExportWindow(WindowReply { context, receive }));
+        }
+
+        /// # Safety
+        /// The live session owns the queue. The record is readable for this call.
+        unsafe fn exact_worker_restore_window(&s, bytes: *const u8, len: usize) -> bool {
+            if bytes.is_null() || len == 0 {
+                return false;
+            }
+            let record = slice::from_raw_parts(bytes, len).to_vec();
+            s.queue_signal(WorkerSignal::RestoreWindow(record)).is_ok()
+        }
+    }
+}
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+pub(super) use restoration::WindowReply;
+
 // The caller transfers an unmeasured context with immutable font descriptors.
 // Only the engine thread may create or access the lazy measurement caches.
 struct MacFontSeed(ContextStyledMeasure);
@@ -260,6 +311,15 @@ pub(super) fn apply_window(
             core.loaded.engine.set_list_placement(true, pixel);
             return Verdict::Accepted;
         }
+        #[cfg(exact_leave_reply)]
+        WindowEvent::AnswerDeparture(ticket, answer) => {
+            let verdict = core.loaded.engine.answer_departure(ticket, answer);
+            core.settle_and_forget();
+            return verdict;
+        }
+        WindowEvent::WindowCorners(frame, radii) => {
+            core.loaded.engine.set_window_corners(frame, radii)
+        }
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
@@ -313,6 +373,21 @@ impl WorkerSession {
 }
 
 worker_ffi! {
+    /// # Safety
+    /// The caller owns this live worker session on the main thread.
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    unsafe fn exact_worker_departure(&session) -> u64 {
+        session.meta.0.lock().unwrap().appkit.departure
+    }
+
+    /// # Safety
+    /// The caller owns this live worker session on the main thread.
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    unsafe fn exact_worker_answer_departure(&mut session, ticket: u64, discard: bool, saved: bool) -> bool {
+        let answer = exact_apple_session::departure_answer(discard, saved);
+        session.post_required("departure answer", |w| w.answer_departure(ticket, answer))
+    }
+
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_host_appkit)]
@@ -745,6 +820,8 @@ type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
 
 #[derive(Default)]
 pub(super) struct Projection {
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    departure: u64,
     pub(super) edits: BTreeMap<u32, (u32, u64)>,
     #[cfg(all(exact_host_appkit, exact_native))]
     clears_sent: u64,
@@ -883,6 +960,11 @@ worker_ffi! {
 }
 
 impl Projection {
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    pub(super) fn publish_departure(&mut self, ticket: u64) -> bool {
+        std::mem::replace(&mut self.departure, ticket) != ticket
+    }
+
     pub(super) fn settle_edits(&mut self, through: u64) {
         self.edits.retain(|_, (_, sequence)| *sequence > through);
     }
@@ -1193,6 +1275,27 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
     insets: SafeAreaInsets,
 ) -> i32 {
     post_viewport(raw, host_viewport(width, height, font), insets, None)
+}
+
+/// # Safety
+/// The caller owns this live worker session on the main thread.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_window_corners(
+    raw: *mut c_void,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    tl: f32,
+    tr: f32,
+    br: f32,
+    bl: f32,
+) -> i32 {
+    let session = &mut *raw.cast::<WorkerSession>();
+    session.post_window("window corners", (-1, -2), |worker| {
+        worker.set_window_corners([x, y, width, height], [tl, tr, br, bl])
+    })
 }
 
 #[cfg(exact_native)]

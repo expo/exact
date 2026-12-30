@@ -587,8 +587,8 @@ impl Stage {
         stage
     }
 
-    /// The stage behind `page`, which scrolls the whole page of the app `name` in `window`.
-    pub fn new(name: &str, window: &gtk4::Window, page: &ScrolledWindow) -> Self {
+    /// The stage behind `page`, which scrolls the whole page of the app `name`.
+    pub fn new(name: &str, page: &ScrolledWindow) -> Self {
         let shared = Shared::open(name);
         if let Err(why) = &shared {
             eprintln!("The uniform renderer cannot draw: {why}");
@@ -600,7 +600,6 @@ impl Stage {
             gtk4::style_context_add_provider_for_display(&display, &looks, priority);
         }
         let stage = Self::on(Rc::new(RefCell::new(shared)));
-        window.add_controller(words::copying());
         stage.imp().page.set(Some(page));
         stage.follow(page);
         stage

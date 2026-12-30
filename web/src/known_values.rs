@@ -495,13 +495,19 @@ impl Body {
         let (otherwise, done) = (self.labels, self.labels + 1);
         self.labels += 2;
         self.push(Item::Jump(i.op, otherwise));
-        let (saved, held) = (self.stack.clone(), self.locals.clone());
+        // An arm consumes only operands from base up. Dropping a local can
+        // also clear the plain-read marker on the operand just below base.
+        let keep = base.saturating_sub(1);
+        let saved = self.stack[keep..].to_vec();
+        let held = self.locals.clone();
         let first_inner = self.bounds.len();
         self.run(cx, at + 1..jump, base)?;
         self.arrive(jump, 0);
         self.push(Item::Jump(Opcode::Jump, done));
         self.push(Item::Label(otherwise));
-        let stack = std::mem::replace(&mut self.stack, saved).len();
+        let stack = self.stack.len();
+        self.stack.truncate(keep);
+        self.stack.extend(saved);
         let locals = std::mem::replace(&mut self.locals, held);
         self.run(cx, other..end, base)?;
         self.end_calls(end, other);

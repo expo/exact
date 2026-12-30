@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
 fn sends(target: &str, record: &str, field: &str) -> bool {
+    if record == "ClipboardEvent" {
+        return matches!(target, "macos" | "ios");
+    }
     if field == "samples" {
         return target == "ios";
     }
@@ -18,6 +21,7 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
 
 fn remedy(record: &str, field: &str) -> &'static str {
     match (record, field) {
+        ("ClipboardEvent", "items") => "Read the public text with `e.text`.",
         ("KeyboardEvent", "target") => "Use `keydown` on the element itself and bind its name, as in `keydown=pressed(\"title\")`.",
         (_, "target") => "Put the handler on the element itself and bind its name, as in `press=choose(\"title\")`.",
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
@@ -27,6 +31,20 @@ fn remedy(record: &str, field: &str) -> &'static str {
         (_, "width" | "height") => "Omit the size of the contact.",
         _ => "It answers for `Shift`, `Control`, `Alt` and `Meta` on every host.",
     }
+}
+
+/// A reader shared with a touch or a menu must work for both events.
+fn hover_only(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
+    use EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let reads = |id| readers.contains(&id);
+    let over = plan.handlers.iter().filter(|h| plan.hover_pointer(h));
+    let other = plan.handlers.iter().filter(|h| {
+        matches!(
+            h.event,
+            Contextmenu | Pointerdown | Pointermove | Pointerup | Pointercancel
+        )
+    });
+    plan.takes_record(over, 1, reads) && !plan.takes_record(other, 0, reads)
 }
 
 /// Whether one of these actions takes the record of a `contextmenu`.
@@ -51,16 +69,25 @@ pub(super) fn refusals(
         if matches!(field, "isPrimary" | "characterRange") {
             continue;
         }
+        if target == "ios" && record == "PointerEvent" && hover_only(plan, &read.actions) {
+            continue;
+        }
         if !sends(target, record, field) {
             let hosts = match record {
+                "ClipboardEvent" => "macOS or iOS",
                 "PointerEvent" if field == "samples" => "web or iOS",
                 "PointerEvent" => "web, macOS or Linux",
                 _ => "web, macOS, iOS, Android or Linux",
             };
             let remedy = remedy(record, field);
+            let message = if target == "ios" && record == "PointerEvent" {
+                format!("On `ios` only `hover` sends `{name}`. {remedy} Or target {hosts}.")
+            } else {
+                format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}.")
+            };
             errors.push(LowerError {
                 id: "event-field-target",
-                message: format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}."),
+                message,
                 span: read.first,
             });
         } else if target == "linux" && record == "PointerEvent" && opens_menu(plan, &read.actions) {

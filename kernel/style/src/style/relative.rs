@@ -31,6 +31,7 @@ use crate::generated::{StyleCodec, StyleId, StyleProps};
 use crate::style::calc::nonnegative_row;
 use crate::style::StyleValue;
 
+mod scaled;
 #[doc(hidden)]
 pub mod wire;
 
@@ -69,8 +70,10 @@ pub enum Unit {
     /// the root font size, at most the row's number of pixels, as UIKit's
     /// `UIFontMetrics.scaledFont(for:maximumPointSize:)` caps one (a
     /// calendar's day numbers stop growing at AX1, where seven columns of two
-    /// digits still fit). The one unit whose number is no factor ([`Unit::px`]).
+    /// digits still fit). See [`Unit::px`].
     TextStyleAtMost(u8),
+    /// A base point size that follows a text style's custom font metrics.
+    ScaledFont(u8),
     /// Font sizes may use percentages of the parent. Calculated line heights accept only lengths.
     FontMath(super::Comparison),
 }
@@ -100,7 +103,7 @@ impl Unit {
             Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
             Unit::System => crate::spacing::BETWEEN_BOXES,
-            Unit::Concentric | Unit::LineGap => 1.0,
+            Unit::Concentric | Unit::LineGap | Unit::ScaledFont(_) => 1.0,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
@@ -119,10 +122,18 @@ impl Unit {
         )
     }
 
-    /// The pixels `n` of this unit is: `n` times [`Unit::basis`], or for a
-    /// capped text style, the style's size held to `n`.
+    /// Resolve the length in pixels. For a capped or scaled text style,
+    /// `n` gives the cap or base size in points.
     pub fn px(&self, n: f32, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
         match self {
+            Unit::ScaledFont(id)
+                if crate::style::metrics::column() == crate::style::metrics::Column::Ios =>
+            {
+                crate::TEXT_STYLES.get(usize::from(*id)).map_or(n, |style| {
+                    let pitches = style.ios_pitches;
+                    scaled::points(n, ramp(pitches, root), ramp(pitches, 17.))
+                })
+            }
             Unit::TextStyleAtMost(_) => self.basis(root, reference, device, env).min(n),
             _ => n * self.basis(root, reference, device, env),
         }
@@ -287,6 +298,7 @@ impl Relative {
                 Unit::System => out.push(8),
                 Unit::Concentric => out.push(9),
                 Unit::LineGap => out.push(10),
+                Unit::ScaledFont(id) => out.extend_from_slice(&[11, *id]),
                 Unit::Ramp(id) => out.extend_from_slice(&[4, *id]),
                 Unit::TextStyleAtMost(id) => out.extend_from_slice(&[5, *id]),
             }
@@ -334,6 +346,9 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     if let Some(id) = text_style(text) {
         return Some((Unit::TextStyle(id), 1.0));
     }
+    if let Some(scaled) = scaled_font(text) {
+        return Some(scaled);
+    }
     if let Some(capped) = text_style_at_most(text) {
         return Some(capped);
     }
@@ -367,6 +382,19 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     // A number with no sign or digit before the unit (`rem`, `-em`) is none.
     let n = super::parse_pixel_length(&format!("{number}px"))?;
     (!number.is_empty() && n.is_finite()).then_some((unit, n))
+}
+
+/// The reference style supplies only the scaling curve. A list footer uses footnote metrics.
+fn scaled_font(text: &str) -> Option<(Unit, f32)> {
+    let (function, args) = text.trim().strip_suffix(')')?.split_once('(')?;
+    if !function.eq_ignore_ascii_case("-exact-scaled") {
+        return None;
+    }
+    let (base, name) = args.split_once(',')?;
+    let px = super::parse_pixel_length(base.trim())?;
+    let style = crate::TEXT_STYLES.get(usize::from(text_style(name)?))?;
+    let index = crate::TEXT_STYLES.iter().position(|s| s.ios == style.ios)?;
+    (px.is_finite() && px > 0.).then_some((Unit::ScaledFont(index as u8), px))
 }
 
 /// `min(<text style>, <px length>)`, in either order: a capped text style.
@@ -429,7 +457,11 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>, StyleV
     let Some((unit, n)) = parse(text) else {
         return Ok(None);
     };
-    if matches!(unit, Unit::TextStyle(_) | Unit::TextStyleAtMost(_)) && id != StyleId::FontSize {
+    if matches!(
+        unit,
+        Unit::TextStyle(_) | Unit::TextStyleAtMost(_) | Unit::ScaledFont(_)
+    ) && id != StyleId::FontSize
+    {
         return Err(StyleValueError::WrongKind {
             style: id,
             expected: "a length: a text style is a `font-size`",
@@ -561,6 +593,7 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
         if (dashed
             && (text_style(text).is_some() || named_length(text).is_some() || is_system(text)))
             || text_style_at_most(text).is_some()
+            || scaled_font(text).is_some()
             || concentric(text).is_some()
             || line_gap(text).is_some()
         {

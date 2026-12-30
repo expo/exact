@@ -53,6 +53,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
     guard ownsScene(session) else { return session.configuration }
+    prepareRenderer(application)
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -150,8 +151,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
-    suspendRestoration(window?.rootViewController as? ScreenController)
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
+    let screen = window?.rootViewController as? ScreenController
+    stopLiveDevReloader(screen)
+    suspendRestoration(screen)
+    screen?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url,
@@ -240,6 +243,7 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
+@MainActor private func prepareRenderer(_: some UIApplication) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
@@ -335,13 +339,15 @@ class ScreenController: WindowScreen {
         let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
         session = SessionView(
           frame: frame(i), identity: sessionId, openAtCreation: false,
-          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch,
+          screen: self
+        )
       }
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
       #endif
-      view.addSubview(session)
+      mountPreview(view, session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
@@ -382,6 +388,7 @@ class ScreenController: WindowScreen {
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
+    startLiveDevReloader(self)
     receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
@@ -417,7 +424,7 @@ class ScreenController: WindowScreen {
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      _ = session.resize(slot(idx, of: area))
+      _ = session.resize(previewFrame(session, slot(idx, of: area)))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {
@@ -428,7 +435,11 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
-    if deferIntentURL(self, location) { return }
+    // An address can arrive after the scene connects and before its first layout.
+    if sessions.isEmpty {
+      (self.location, restorationActivity, rootedLaunch) = (location, nil, false)
+      return
+    }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -511,6 +522,7 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        pageOrigin = nil
         // A page shown again at its old size has no layout of its own. Its bar can be another.
         if window != nil { setNeedsLayout() }
         guard window == nil, let host,
@@ -541,7 +553,9 @@ class ScreenController: WindowScreen {
         sceneContentDidLayoutHook(host, self)
         // Another title or page can change the bar alone. What stands below the page ends with it.
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
+        followOrigin(host)
       }
+      var pageOrigin: CGPoint?
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
         followBar()
@@ -593,9 +607,6 @@ class ScreenController: WindowScreen {
 #endif
 
 @inline(__always)
-private func deferIntentURL<T: UIViewController>(_: T, _: String) -> Bool { false }
-
-@inline(__always)
 private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)
   -> SessionView?
 { nil }
@@ -617,6 +628,10 @@ private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMuta
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
 func applyWindowAccent(_: some UIView) {}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
+@MainActor @inline(__always) private func mountPreview(_ parent: UIView, _ view: some UIView) {
+  parent.addSubview(view)
+}
+@inline(__always) private func previewFrame(_: some UIView, _ area: CGRect) -> CGRect { area }
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
@@ -633,6 +648,8 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 @inline(__always) func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
+@MainActor private func startLiveDevReloader(_: some UIViewController) {}
+@MainActor private func stopLiveDevReloader<T: UIViewController>(_: T?) {}
 @MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
 @MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }

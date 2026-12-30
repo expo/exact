@@ -99,6 +99,7 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
             let cfgs = recipe.rust_flags(true, Some(app));
             assert_eq!(cfgs.contains("exact_tab_images"), !kind.draws());
             assert_eq!(cfgs.contains("exact_show_picker"), !kind.draws());
+            assert_eq!(cfgs.contains("exact_show_file"), !kind.draws());
             assert_eq!(cfgs.contains("exact_apple_markdown"), markdown);
         }
         assert_eq!(flags.iter().any(|f| f == "REMOTE_TAB_ICONS"), !kind.draws());
