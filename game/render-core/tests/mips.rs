@@ -565,6 +565,18 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
         ));
         assert!(!renderer.writing());
     }
+
+    // A frame sends one of two writes, and each array tells of its own.
+    renderer.layer_bound(8);
+    renderer.write_layer("sign", 0, [0, 0, 2, 1], &[66; 8]);
+    renderer.write_layer("tile", 0, [0, 0, 1, 1], &[55; 4]);
+    let waiting = |r: &Renderer| ["sign", "tile"].map(|name| r.writing_layer(name, 0));
+    assert_eq!(waiting(&renderer), [true, true]);
+    assert!(!renderer.writing_layer("sign", 1));
+    renderer.upload();
+    assert_eq!(waiting(&renderer), [false, true]);
+    renderer.upload();
+    assert_eq!(waiting(&renderer), [false, false]);
 }
 
 #[test]

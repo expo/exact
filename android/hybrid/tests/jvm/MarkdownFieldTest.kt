@@ -27,6 +27,11 @@ object MarkdownFieldTest {
     }
 
     private fun composing() {
+        val hidden = listOf(MarkdownRow(8, 10, -1))
+        requireHybridEquals(
+            listOf(0) to emptyList<MarkdownRow>(), restyle(hidden, hidden, 8 until 10),
+            "a composing region uncovers an unchanged marker",
+        )
         val held = listOf(MarkdownRow(0, 9, 256), MarkdownRow(12, 16, 1))
         val wanted = listOf(MarkdownRow(0, 9, 512), MarkdownRow(12, 18, 1), MarkdownRow(20, 22, 64))
         requireHybridEquals(

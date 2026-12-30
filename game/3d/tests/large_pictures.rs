@@ -11,7 +11,7 @@ const NAME: &str = "model-0.glb";
 /// Three triangles side by side, each four texels of a 2,048 px picture wide. The
 /// first has a picture of black and white columns one texel wide, the second a
 /// small green picture, and the third the columns as its metal.
-fn upload() -> Vec<u8> {
+pub fn upload() -> Vec<u8> {
     let columns = encode::png(&encode::Png {
         width: 2048,
         height: 2048,
