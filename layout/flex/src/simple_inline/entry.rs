@@ -95,9 +95,7 @@ pub(super) fn solve_simple_flex(
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
-    let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
-        | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
-        | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
+    let allowed = support::allowed_solvers(cold);
     let (in_order, reordered) = (OnceCell::new(), OnceCell::new());
     let (mut info, mut allowed, mut again) = (info, allowed, cold.recording_obs());
     let valid = loop {
@@ -127,8 +125,7 @@ pub(super) fn solve_simple_flex(
         cold.note_misfit(node);
         return None;
     };
-    // A container with no in-flow item is sized by its own style alone. Validation has
-    // refused an absolute child whose containing block is not this box.
+    // A container with no in-flow item is sized by its own style alone.
     if visible_kids == 0 {
         let obs_mark = cold.obs_mark();
         let res = solve_abs_only_flex(

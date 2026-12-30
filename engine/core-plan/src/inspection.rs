@@ -465,8 +465,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let chosen_transition = b.is_style(StyleId::Transition)
                         && match host {
                             AndroidCanvas => presentation::carries(p, &b),
-                            // This host reads the text that the mounted node has.
-                            AdmissionHost::Gtk => {
+                            // These hosts read the text that the mounted node has.
+                            _ if host == AdmissionHost::Gtk || links.windows_display() => {
                                 code::binding_closed_values(p, &b, |_| Some(())).is_some()
                             }
                             _ => false,
