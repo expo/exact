@@ -352,7 +352,7 @@ pub fn main(
             let mut linked = packages()?;
             let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
             linked.push(Package::linked(_clipboard, move || {
-                Box::new(exact_windows::clipboard::Pictures(art))
+                Box::new(exact_windows::clipboard::Pictures::new(art))
             })?);
             Ok(linked)
         },

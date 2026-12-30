@@ -323,7 +323,22 @@ pub fn copy_rgba(
 }
 
 #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
-pub struct Pictures(pub std::sync::Arc<crate::Artwork>);
+pub struct Pictures {
+    art: std::sync::Arc<crate::Artwork>,
+    #[cfg(feature = "clipboard-read-image")]
+    reader: crate::paste::Reader,
+}
+
+#[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+impl Pictures {
+    pub fn new(art: std::sync::Arc<crate::Artwork>) -> Self {
+        Self {
+            art,
+            #[cfg(feature = "clipboard-read-image")]
+            reader: Default::default(),
+        }
+    }
+}
 
 #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
 impl crate::modules::Service for Pictures {
@@ -334,7 +349,12 @@ impl crate::modules::Service for Pictures {
         _args: &crate::modules::Fields,
     ) -> std::result::Result<crate::modules::Json, String> {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        let window = crate::app_window().ok_or("PermissionDenied: No app window")?;
+        let Some(window) = crate::app_window() else {
+            #[cfg(feature = "clipboard-read-image")]
+            return Err(crate::paste::no_window(operation).into());
+            #[cfg(not(feature = "clipboard-read-image"))]
+            return Err("No app window".into());
+        };
         let live = || !context.cancelled() && unsafe { GetForegroundWindow() } == window;
         match operation {
             #[cfg(feature = "clipboard-read-image")]
@@ -361,12 +381,12 @@ impl Pictures {
         #[cfg(feature = "clipboard-read-image")]
         if exact_linux_api::pasted::names(source) {
             return self
-                .0
+                .art
                 .pasted
                 .read(source, limit + 1)
                 .ok_or("UNREADABLE_SOURCE");
         }
-        let folder = self.0.folder.as_ref().ok_or("UNREADABLE_SOURCE")?;
+        let folder = self.art.folder.as_ref().ok_or("UNREADABLE_SOURCE")?;
         let input = exact_fs::open_data_file(folder, source).map_err(|_| "UNREADABLE_SOURCE")?;
         let mut file = Vec::new();
         input
@@ -390,7 +410,7 @@ impl Pictures {
             return Err("writeImage requires the active window".into());
         }
         let file;
-        let bytes = if let Some(picture) = self.0.pictures.get(source.trim_start_matches("./")) {
+        let bytes = if let Some(picture) = self.art.pictures.get(source.trim_start_matches("./")) {
             picture
         } else {
             file = self.file(source, LIMIT)?;
@@ -415,50 +435,43 @@ impl Pictures {
 }
 
 #[cfg(feature = "clipboard-read-image")]
-fn offered(
-    sequence: u32,
-    format: u32,
-) -> std::result::Result<(u32, Option<Vec<u8>>), &'static str> {
+fn offered(sequence: u32, format: u32) -> crate::paste::Offer {
     use crate::paste::{LARGE, UNAVAILABLE};
-    unsafe {
-        let _clipboard = Clipboard::open(HWND::default()).map_err(|_| UNAVAILABLE)?;
-        if sequence != GetClipboardSequenceNumber() {
-            return Err(UNAVAILABLE);
-        }
-        // A delayed owner may render the format during GetClipboardData.
-        let handle = GetClipboardData(format);
-        let rendered = GetClipboardSequenceNumber();
-        let Ok(handle) = handle else {
-            return Ok((rendered, None));
-        };
-        let block = HGLOBAL(handle.0);
-        let size = GlobalSize(block);
-        if size > exact_pkg_clipboard::MAX_CLIPBOARD_BYTES {
-            return Err(LARGE);
-        }
-        let bytes = locked(block, |data| {
-            Ok(std::slice::from_raw_parts(data.cast::<u8>(), size).to_vec())
-        });
-        Ok((rendered, bytes.ok()))
-    }
+    let _clipboard = Clipboard::open(HWND::default()).map_err(|_| UNAVAILABLE)?;
+    crate::paste::while_open(
+        sequence,
+        || unsafe { GetClipboardSequenceNumber() },
+        || unsafe {
+            let Ok(handle) = GetClipboardData(format) else {
+                return Ok(None);
+            };
+            let block = HGLOBAL(handle.0);
+            let size = GlobalSize(block);
+            if size > exact_pkg_clipboard::MAX_CLIPBOARD_BYTES {
+                return Err(LARGE);
+            }
+            let bytes = locked(block, |data| {
+                Ok(std::slice::from_raw_parts(data.cast::<u8>(), size).to_vec())
+            });
+            Ok(bytes.ok())
+        },
+    )
 }
 
 #[cfg(feature = "clipboard-read-image")]
 impl Pictures {
-    /// Try another format only while the same copy is on the clipboard.
     pub fn read(
-        &self,
+        &mut self,
         window: HWND,
         live: impl Fn() -> bool,
     ) -> std::result::Result<crate::modules::Json, String> {
-        use crate::paste::{paste, within, DENIED, INVALID, UNAVAILABLE};
         use std::time::Duration;
         use windows::core::w;
         use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};
         const WAIT: Duration = Duration::from_secs(5);
         let focus = interval(window);
         let active = || live() && interval(window) == focus;
-        let mut sequence = unsafe { GetClipboardSequenceNumber() };
+        let sequence = unsafe { GetClipboardSequenceNumber() };
         let formats = [
             w!("PNG"),
             w!("image/png"),
@@ -471,37 +484,16 @@ impl Pictures {
             .into_iter()
             .map(|name| (unsafe { RegisterClipboardFormatW(name) }, false));
         let bitmaps = [CF_DIBV5, CF_DIB].map(|kind| (kind.0.into(), true));
-        let mut failure = None;
-        if !active() {
-            return Err(DENIED.into());
-        }
-        for (format, dib) in encoded.chain(bitmaps) {
-            if format == 0 || unsafe { IsClipboardFormatAvailable(format) }.is_err() {
-                continue;
-            }
-            if !active() {
-                return Err(DENIED.into());
-            }
-            let (rendered, bytes) = within(WAIT, move || offered(sequence, format))?;
-            sequence = rendered;
-            let Some(bytes) = bytes else {
-                failure.get_or_insert(UNAVAILABLE);
-                continue;
-            };
-            if !active() {
-                return Err(DENIED.into());
-            }
-            let folder = self.0.folder.as_deref().ok_or("SAVE_FAILED")?;
-            match paste(&self.0.pasted, folder, dib, &bytes, active) {
-                Err(INVALID) => {
-                    failure.get_or_insert(INVALID);
-                }
-                result => return result.map_err(String::from),
-            }
-        }
-        if let Some(error) = failure {
-            return Err(error.into());
-        }
-        Ok(serde_json::json!({"path": null, "type": null, "width": null, "height": null}))
+        let available = encoded.chain(bitmaps).filter(|&(format, _)| {
+            format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+        });
+        crate::paste::read(
+            &self.art,
+            active,
+            sequence,
+            available,
+            |sequence, format| self.reader.within(WAIT, move || offered(sequence, format)),
+        )
+        .map_err(String::from)
     }
 }

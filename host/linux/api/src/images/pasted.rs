@@ -122,7 +122,7 @@ mod tests {
     }
 
     // macOS gives a process 256 open files.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_window_keeps_open_at_most_512_pasted_pictures() {
         let folder = tempfile::tempdir().unwrap();
@@ -132,7 +132,7 @@ mod tests {
             let picture = Picture::save(b"", folder.path(), &key).unwrap();
             pasted.keep(&key, picture)
         };
-        assert!((0..MAX_PICTURES).all(|key| keep(key).is_some()));
-        assert!(keep(MAX_PICTURES).is_none());
+        assert!((0..512).all(|key| keep(key).is_some()));
+        assert!(keep(512).is_none());
     }
 }

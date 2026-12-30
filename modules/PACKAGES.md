@@ -1047,8 +1047,9 @@ a copied file counts only if the app that copied it also offers its pixels.
 On Windows, keep the app in front while it pastes. Exact tries PNG, JPEG,
 WebP and Windows bitmaps in that order. If one format is damaged, it tries
 the next format of the same copy. If the other app takes more than five
-seconds to supply a format, the call fails with `UNAVAILABLE`. Switching
-away before the picture is ready gives `PermissionDenied`.
+seconds to supply a format, the call fails with `UNAVAILABLE`. Another press
+while that app is still preparing the picture also gives `UNAVAILABLE`.
+Switching away before the picture is ready gives `PermissionDenied`.
 
 On Android, press Paste while the window has focus. The other app must
 offer an `image/*` clip with a `content://` address. Exact reads the picture

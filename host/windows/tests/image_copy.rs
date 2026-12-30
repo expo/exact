@@ -106,10 +106,12 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
         assert!(visible());
         let folder = tempfile::tempdir().unwrap();
         let mut art = Artwork::default();
-        art.folder = Some(folder.path().to_owned());
+        let data_dir = folder.path().join("dev.example.paste");
+        fs::create_dir(&data_dir).unwrap();
+        art.folder = Some(data_dir.clone());
         let asset = "assets/dots.png";
         art.pictures.insert(asset.into(), bytes.clone());
-        let pictures = Pictures(art.into());
+        let mut pictures = Pictures::new(art.into());
         #[cfg(feature = "clipboard-rgba")]
         {
             let pixels = [255, 0, 0, 255, 0, 0, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0];
@@ -144,7 +146,7 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
                 check_bitmap()?;
             }
         }
-        let file = folder.path().join("dots.png");
+        let file = data_dir.join("dots.png");
         let data = "app:/data/dots.png";
         fs::write(&file, &bytes).unwrap();
         for source in [asset, "./assets/dots.png", data] {
@@ -159,6 +161,7 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
             assert_eq!(read["height"], 2);
             let path = read["path"].as_str().unwrap();
             assert!(exact_linux_api::pasted::names(path));
+            assert_eq!(fs::read_dir(&data_dir).unwrap().count(), 1);
             assert_eq!(GetClipboardSequenceNumber(), sequence);
             assert!(pictures
                 .read(window, || false)
@@ -231,6 +234,9 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
                 empty,
                 serde_json::json!({"path":null, "type":null, "width":null, "height":null})
             );
+            drop(pictures);
+            let tmp = folder.path().join("tmp/dev.example.paste");
+            assert_eq!(fs::read_dir(tmp).unwrap().count(), 0);
         }
         DestroyWindow(window)?;
     }
