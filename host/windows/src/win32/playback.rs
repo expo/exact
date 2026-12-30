@@ -108,8 +108,7 @@ impl Playback {
                     Some(active) => (|| {
                         if let Some(part) = part.filter(|_| active.parts.is_none()) {
                             active.player.Pause()?;
-                            let parts =
-                                parts::Parts::attach(&active.player, part, opened.clone())?;
+                            let parts = parts::Parts::attach(&active.player, part, opened.clone())?;
                             shared.lock().unwrap().attached(load, parts.start());
                             active.parts = Some(parts);
                         }
