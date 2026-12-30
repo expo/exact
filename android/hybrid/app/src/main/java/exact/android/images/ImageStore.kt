@@ -110,6 +110,8 @@ class ImageStore(
         AppFiles.forApp(context.filesDir, context.cacheDir),
     ) { it.url }
     private val deliveredInSession = ConcurrentHashMap.newKeySet<String>()
+    /** Those of them that can be another picture when they are decoded again. */
+    private val changing = ConcurrentHashMap.newKeySet<String>()
     private val failures = FailureHistory()
     private val pendingUrls = ConcurrentLinkedQueue<String>()
     private val notifyScheduled = AtomicBoolean(false)
@@ -356,6 +358,9 @@ class ImageStore(
             image.bitmap.recycle()
         }
     }
+
+    /** Whether [url] is the same picture when the scene names it again. A file of the app can be another by then. */
+    fun stays(url: String) = url in deliveredInSession && url !in changing || bundledAssetPath(url) != null
 
     /** Drops every size of [url], which no scene shows again. */
     fun forget(url: String) {
@@ -647,6 +652,7 @@ class ImageStore(
                         if (shutdown.get()) return@enqueueDecode
                         val probe = decodeBitmap(Encoded(reply.body), 64, 64, 0)
                         if (probe != null && !shutdown.get()) {
+                            changing.add(url)
                             diskCache.storeAsync(url, reply.headers, reply.body)
                         }
                     }
@@ -747,6 +753,9 @@ class ImageStore(
             if (!noStore && deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
+            // Without a `storeUrl` the server was asked, and said that the stored file is still right.
+            val changes = if (headers == null) encoded.changes else storeUrl == null || ImageDiskCache.asksAgain(headers)
+            if (changes) changing.add(flight.url) else changing.remove(flight.url)
             if (!noStore && encoded.bytes != null && headers != null && storeUrl != null) {
                 diskCache.storeAsync(storeUrl, headers, encoded.bytes)
             }
@@ -782,6 +791,7 @@ class ImageStore(
         private val kept: ImageDiskCache.CachedEntry? = null,
     ) {
         val isEmpty get() = bytes == null && asset == null && kept == null
+        val changes get() = kept?.meta?.let { it.noCache || it.mustRevalidate } == true
 
         fun source(): ImageDecoder.Source? = when {
             asset != null -> ImageDecoder.createSource(assets, asset)
