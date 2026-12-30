@@ -23,6 +23,8 @@ mod fitting;
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "groups.rs"]
+mod groups;
 #[path = "held.rs"]
 mod held;
 #[path = "hints.rs"]

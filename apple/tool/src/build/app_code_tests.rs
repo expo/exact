@@ -338,6 +338,47 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         check_ios(dir.path(), &plan, &plain, true, false).unwrap_err(),
         no_collections("app.c")
     );
+
+    // Direct-only app.rs and unused-source + direct app.rs stay linked when app.ts imports
+    // exact:app; app.c and app.swift beside exact:app or exact:table are refused naming the file.
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+    for header in [
+        "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+        "exact_app::export!(Notes: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
+    ] {
+        fs::write(dir.path().join(FILE), header).unwrap();
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function other() { return 'ts'; }\n",
+        )
+        .unwrap();
+        assert!(!uses_any(dir.path(), &unused_plan));
+        fs::write(
+            dir.path().join("app.ts"),
+            "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
+        )
+        .unwrap();
+        assert!(uses_any(dir.path(), &unused_plan));
+    }
+    fs::remove_file(dir.path().join(FILE)).unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.x","name":"X"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+    )
+    .unwrap();
+    let ios18 = contract::Manifest::read(dir.path()).unwrap();
+    for (file, body) in [
+        ("app.c", APP_C),
+        (
+            "app.swift",
+            "let exactApp = exactExport(Notes.self, \"notes\")\n",
+        ),
+    ] {
+        fs::write(dir.path().join(file), body).unwrap();
+        let err = check_ios(dir.path(), &unused_plan, &ios18, false, false).unwrap_err();
+        assert!(err.contains(file) && err.contains("exact:app"), "{err}");
+        fs::remove_file(dir.path().join(file)).unwrap();
+    }
 }
 
 #[cfg(target_os = "macos")]

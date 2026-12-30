@@ -181,8 +181,73 @@ extension MultilineLineHeightMain {
       let lines = layout.textLayoutFragment(for: layout.documentRange.location)!.textLineFragments
       check(lines.count == expected, "\(lines.count) lines in \(plain.bounds) with limit \(limit)")
     }
+
+    checkWrapping(host, plain)
     print("SELECTION_PASSED")
     exit(0)
+  }
+
+  static func checkWrapping(_ host: SessionView, _ reader: SelectableParagraph) {
+    let scene = host.snapshot!
+    scene.style = ExactSceneTextStyle()
+    let original = reader.textLayoutManager!.delegate
+    let reference = UITextView()
+    reference.textContainerInset = .zero
+    reference.textContainer.lineFragmentPadding = 0
+    func lines(_ view: UITextView) -> [String] {
+      view.layoutIfNeeded()
+      var lines = [String]()
+      view.textLayoutManager!.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) {
+        fragment in
+        for line in fragment.textLineFragments {
+          let text = (view.text as NSString).substring(with: line.characterRange)
+          lines.append(text.replacingOccurrences(of: "\u{2060}", with: ""))
+        }
+        return true
+      }
+      return lines
+    }
+    for words in [
+      "The recipe is in Recipes/Breakfast/PancakesWithBlueberries.txt",
+      "Visit https://example.com/Recipes/Breakfast/Blueberries",
+      "「今日は、朝ごはんにパンケーキを作ります。」",
+      "PancakesWithBlueberriesAndMapleSyrupForBreakfast",
+    ] {
+      scene.words = words
+      for white in [SceneKernelWhiteSpace.prewrap, .normal] {
+        scene.style.whitespace = white.rawValue
+        applySelectableParagraph(host, 1, reader)
+        reader.selectedRange = NSRange(location: 0, length: words.utf16.count)
+        check(reader.text(in: reader.selectedTextRange!) == words, "selection source")
+        reference.attributedText =
+          white == .prewrap ? prewrappedLayout(reader.attributedText) : reader.attributedText
+        for width: CGFloat in [280, 220, 160] {
+          reader.frame = CGRect(x: 0, y: 0, width: width, height: 400)
+          let size = reader.bounds.size
+          let measured = CGFloat(
+            measure(
+              words, fontSize: 17, lineHeight: nil, width: Float(width), whitespace: white.rawValue
+            ).height)
+          let drawn = reader.sizeThatFits(size).height
+          reference.frame = reader.frame
+          let expected = lines(reference)
+          let actual = lines(reader)
+          check(
+            actual == expected, "breaks at \(width) \(white) expected \(expected) drew \(actual)")
+          check(
+            abs(measured - drawn) < 1,
+            "\(words) at \(width) \(white) measured \(measured) drew \(drawn)")
+        }
+      }
+    }
+    scene.style.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+    scene.words = "release-42 3-7"
+    applySelectableParagraph(host, 1, reader)
+    check(reader.textLayoutManager!.delegate === original, "hyphens need no join delegate")
+    scene.words = "Recipes/Breakfast"
+    applySelectableParagraph(host, 1, reader)
+    reader.resetForReuse()
+    check(reader.textLayoutManager!.delegate === original, "restore delegate on reuse")
   }
 
   static func checkRuns(_ host: SessionView, _ frame: CGRect, _ boxes: [CGRect]) {

@@ -28,7 +28,7 @@
       "slice": "partitioned"
     },
     {
-      "answers": "PartitionSummary[]",
+      "answers": "PartitionSummary[1024]",
       "grants": [
         {
           "kind": "capability",

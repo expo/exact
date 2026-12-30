@@ -20,6 +20,11 @@ impl Table {
         }
     }
 
+    pub fn from_words(words: Arc<[u64]>, length: usize) -> Self {
+        assert!(length <= words.len().saturating_mul(8));
+        Self { words, length }
+    }
+
     pub fn bytes(&self) -> &[u8] {
         // SAFETY: `words` holds at least `length` initialized bytes.
         unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.length) }

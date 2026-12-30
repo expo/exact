@@ -243,7 +243,7 @@ fn ordered_items_link_only_on_apple() {
         format!(
             r#"use writeItems, ClipboardItem from "{}"
 component App:
-  state items: ClipboardItem[] = []
+  state items: ClipboardItem[256] = []
   mutation copied as shape bool
   action copy:
     send copied = writeItems(items=items)
@@ -354,7 +354,7 @@ fn clipboard_item_calls_check_bounds_and_compile_with_text_and_html() {
         let select = |other: &str| {
             fs::write(&entry, format!(r#"use writeItems, ClipboardItem, readText, ClipboardText, writeHtml, writeText, writeImage, readImage, ClipboardImage from "{package_id}"
 component App:
-  state items: ClipboardItem[] = []
+  state items: ClipboardItem[256] = []
   mutation copied as shape bool
   mutation pasted as shape ClipboardText
   mutation picture as shape ClipboardImage
