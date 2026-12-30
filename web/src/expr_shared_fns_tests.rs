@@ -844,6 +844,26 @@ component App:
 }
 
 #[test]
+fn a_view_preview_does_not_count_as_a_second_push() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn next(h: Router, id: string) -> Router = push(h, path("item", id))
+
+component App:
+  state id = "red"
+  action open:
+    nav = next(nav, id)
+  view:
+    column:
+      button "Open" press=open
+      text top(next(nav, id)).url
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(html == in_place(&source).unwrap());
+}
+
+#[test]
 fn an_inline_push_leaves_the_inner_address_shared() {
     let source = format!(
         r#"{ITEM_ROUTES}

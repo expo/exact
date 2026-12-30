@@ -175,9 +175,8 @@ impl Bodies {
         for (code, notes) in notes {
             let ops: Result<Vec<_>, _> = exact_plan::bytecode::instructions(code).collect();
             let Ok(ops) = ops else { continue };
-            let counted = LazyCell::new(|| {
-                ops.iter().any(super::printer::joins_lists) && actions.contains(code.as_slice())
-            });
+            let action = LazyCell::new(|| actions.contains(code.as_slice()));
+            let counted = LazyCell::new(|| ops.iter().any(super::printer::joins_lists));
             // A body is noted when it ends, so those inside it are the last ones found.
             let mut calls: Vec<Call> = Vec::new();
             for note in notes {
@@ -188,13 +187,15 @@ impl Bodies {
                 let last = ops.partition_point(|i| i.pc < end);
                 let slice = &ops[first..last];
                 let encodes_segment = calls_stdlib(slice, Stdlib::EncodeRouteSegment);
-                // A push reads its history argument and returns a new record.
+                // Only count pushes in actions. A view can preview the same
+                // move but must print it inline outside the action's checks.
                 // Leave a wrapper around another call inline. If its arguments
                 // require the caller, it must not hide uses of the inner builder.
                 let push = encodes_segment
                     && note.result == TypeKind::Record
                     && inner == calls.len()
-                    && calls_stdlib(slice, Stdlib::Push);
+                    && calls_stdlib(slice, Stdlib::Push)
+                    && *action;
                 // A function can compare a path and return an unchecked field.
                 // Sharing it would let typed() certify the field from its declared type.
                 if encodes_segment && note.result != TypeKind::String && !push {
