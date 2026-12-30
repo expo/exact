@@ -248,7 +248,10 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+- On a Mac, an iPhone and Android, a plain HTTP request to a server outside the device and its local network fails, even with a grant. Use HTTPS for it.
+- On Android, grant a local server that speaks plain HTTP by its IP address, as in `net.fetch http://192.168.1.20:8080`, and use the same address in the URL.
+- To reach other devices on the local network from Android, grant `net.fetch local-network`. The URL then needs a private or link-local IP address, or a name that ends in `.local`. This grant does not cover a server on the Android device itself.
+- On a Mac, an iPhone and Android, a request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes. On the web, Exact sets no time limit unless you write `timeout(duration)`.
 
 ### Do several things at once
 
@@ -273,7 +276,11 @@ All requests share the system's connections. A server with HTTP/2 answers any nu
 
 ### Allow web pages
 
-On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
+On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
+
+- A reply that redirects is an error. Request the final address.
+- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
 
 ## Report a failure
 
