@@ -1,7 +1,7 @@
 //! The Swift that a routed app links: its sheets, their owners, and its links to other apps.
 
 use crate::build::SelectedPlan;
-use crate::links::{hooks, optional};
+use crate::links::{bindings, hooks, optional};
 use crate::links_optional::reading_order;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
@@ -11,6 +11,34 @@ pub(crate) fn emit_router_and_href_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    let leave = selected.archive_plan.confirm_leave;
+    let receiver = if selected.worker_engine {
+        "exact_worker_"
+    } else {
+        "exact_session_"
+    };
+    bindings! { header, swift, receiver;
+        leave, "uint64_t", "departure", "void *" => "private let departureTicket";
+        leave, "bool", "answer_departure", "void *, uint64_t, bool" => "private let answerDeparture";
+    }
+    hooks! { swift, leave;
+        @MainActor "syncMacDeparture(_ host: SessionView)" => "MacDeparture.sync(host)";
+    }
+    swift_sources!(swift; selected.workspace || leave => [include_str!("../swift/DraftAlert.swift")]);
+    if leave {
+        writeln!(
+            swift,
+            "let macDepartureCanSave = {}",
+            selected.workspace_save.is_some()
+        )
+        .unwrap();
+        hooks! { swift, selected.workspace;
+            @MainActor "restoreDraftSelection(_ host: SessionView)" => "(host.workspaceStorage as? MacWorkspace)?.restoreDraftSelection()";
+            @MainActor "saveBeforeLeaving(_ host: SessionView, _ done: @escaping @MainActor (Bool) -> Void)" =>
+                "MacWorkspace.saveBeforeLeaving(host, completion: done)";
+        }
+        swift.push_str(include_str!("../swift/Departure.swift"));
+    }
     swift_sources!(swift; selected.router && selected.dialogs && selected.native_hints => [r#"@MainActor func waitingForDialog(_ host: SessionView) -> Bool {
   guard let dialogs = host.dialogHostStorage as? MacDialogHost else { return false }
   return dialogs.transitions.waitForDismissal { [weak host] in

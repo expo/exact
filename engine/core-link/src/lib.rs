@@ -161,10 +161,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
-        confirm_leave: exact_core_plan::binds_column(
-            plan,
-            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
-        ),
+        confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),

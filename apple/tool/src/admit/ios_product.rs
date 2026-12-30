@@ -83,6 +83,13 @@ pub fn check_ios_product(
         refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if !standalone && exact_core_plan::confirms_leave(plan) {
+        refusals.push(app_error(
+            Some("prop.confirmLeave".into()),
+            "`-exact-confirm-leave` needs a standalone UIKit session.".into(),
+            Some("Keep the pending move in root state and apply it on Discard.".into()),
+        ));
+    }
     if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
         if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
             refusals.push(app_error(Some("local/alarms".into()), message, None));

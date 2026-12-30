@@ -20,6 +20,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.archive_plan.confirm_leave => ["  var departure: MacDeparture?\n"]);
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.selection_groups && selected.native_hints => [

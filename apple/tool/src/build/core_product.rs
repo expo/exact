@@ -445,6 +445,9 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
+        self.config.confirm_leave = !has_canvas
+            && !origin
+            && (self.links_every_reader(resident) || exact_core_plan::confirms_leave(plan));
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);

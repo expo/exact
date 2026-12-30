@@ -822,6 +822,23 @@ component Compose:
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
+If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
+
+```text
+component Deck(name: string):
+  state draft = ""
+  view:
+    column -exact-confirm-leave=(draft != ""):
+      text name
+      input bind=draft aria-label="Title" placeholder="Title"
+```
+
+With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
+
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save** and waits for the write to succeed and the unsaved indicator to disappear.
+
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). On other platforms keep the requested move in root state and apply it on **Discard**.
+
 ### Hide the list
 
 On an iPad and a Mac, a person can hide the list to read at the full width of the window. Give them a button, or let the system's own controls do it:

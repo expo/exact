@@ -33,9 +33,8 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
-        // Enable APPLE when the issuing window can answer a pending departure.
-        hosts: (&[], ""),
-        used: |plan| exact_core_plan::binds_column(plan, PropId::ConfirmLeave as u16),
+        hosts: APPLE,
+        used: exact_core_plan::confirms_leave,
         site: |sites| sites.confirm_leave,
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },

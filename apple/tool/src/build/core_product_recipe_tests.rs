@@ -1313,3 +1313,21 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[path = "viewport_recipe_tests.rs"]
 mod viewport;
+
+#[test]
+fn only_editors_that_ask_link_the_departure_reply() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let plain = source.replace(r#" -exact-confirm-leave=(draft != "")"#, "");
+    for (app, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(app).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_leave_reply")),
+            expected
+        );
+    }
+}

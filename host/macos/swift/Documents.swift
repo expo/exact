@@ -354,21 +354,26 @@ extension MacWorkspace: NSWindowDelegate {
     retry(settle)
   }
 
+  static func saveBeforeLeaving(
+    _ host: SessionView, completion: @escaping @MainActor (Bool) -> Void
+  ) {
+    guard let window = host.window, host.commitActiveFieldDraft(), macDraftReady(host) else {
+      return completion(false)
+    }
+    let sheet = ReviewSheet(saving: true)
+    window.beginSheet(sheet)
+    pauseMacDraft(host, true)
+    save([host], cancelled: { sheet.cancelled }) { saved in
+      window.endSheet(sheet)
+      pauseMacDraft(host, false)
+      completion(saved && !sheet.cancelled)
+    }
+  }
+
   private func choice() -> MacReview<SessionView>.Choice {
     guard let window = host?.window else { return .cancel }
     window.makeKeyAndOrderFront(nil)
-    let alert = NSAlert()
-    if macSaveButton != nil {
-      alert.messageText = "Save changes before closing?"
-      alert.informativeText = "Discarding will remove the unsaved changes in this window."
-      alert.addButton(withTitle: "Save")
-    } else {
-      alert.messageText = "Discard unsaved changes?"
-      alert.informativeText = "To keep your edits, cancel and save before closing this window."
-    }
-    let cancel = alert.addButton(withTitle: "Cancel")
-    if macSaveButton != nil { cancel.keyEquivalent = "\u{1b}" }
-    alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+    let alert = draftAlert(closing: true, save: macSaveButton != nil)
     let response = alert.runModal()
     if macSaveButton == nil { return response == .alertSecondButtonReturn ? .discard : .cancel }
     switch response {

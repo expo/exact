@@ -311,6 +311,12 @@ pub(super) fn apply_window(
             core.loaded.engine.set_list_placement(true, pixel);
             return Verdict::Accepted;
         }
+        #[cfg(exact_leave_reply)]
+        WindowEvent::AnswerDeparture(ticket, leave) => {
+            let verdict = core.loaded.engine.answer_departure(ticket, leave);
+            core.settle_and_forget();
+            return verdict;
+        }
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
@@ -364,6 +370,20 @@ impl WorkerSession {
 }
 
 worker_ffi! {
+    /// # Safety
+    /// The caller owns this live worker session on the main thread.
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    unsafe fn exact_worker_departure(&session) -> u64 {
+        session.meta.0.lock().unwrap().appkit.departure
+    }
+
+    /// # Safety
+    /// The caller owns this live worker session on the main thread.
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    unsafe fn exact_worker_answer_departure(&mut session, ticket: u64, leave: bool) -> bool {
+        session.post_required("departure answer", |w| w.answer_departure(ticket, leave))
+    }
+
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_host_appkit)]
@@ -796,6 +816,8 @@ type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
 
 #[derive(Default)]
 pub(super) struct Projection {
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    departure: u64,
     pub(super) edits: BTreeMap<u32, (u32, u64)>,
     #[cfg(all(exact_host_appkit, exact_native))]
     clears_sent: u64,
@@ -934,6 +956,11 @@ worker_ffi! {
 }
 
 impl Projection {
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    pub(super) fn publish_departure(&mut self, ticket: u64) -> bool {
+        std::mem::replace(&mut self.departure, ticket) != ticket
+    }
+
     pub(super) fn settle_edits(&mut self, through: u64) {
         self.edits.retain(|_, (_, sequence)| *sequence > through);
     }

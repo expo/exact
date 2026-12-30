@@ -69,6 +69,8 @@ pub enum WindowEvent {
     Inspector(u64, ContentOwnerId, bool),
     #[cfg(exact_mac_split_resize)]
     SplitWidth(u32, u32),
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    AnswerDeparture(u64, bool),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -1018,6 +1020,14 @@ where
     ) -> Enqueued {
         let event = WindowEvent::Sheet(owner, sample, Box::new(geometry));
         self.window(event, Admission::ReserveOrWake)
+    }
+
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    pub fn answer_departure(&self, ticket: u64, leave: bool) -> Enqueued {
+        self.window(
+            WindowEvent::AnswerDeparture(ticket, leave),
+            Admission::ReserveSettlement,
+        )
     }
 
     #[cfg(exact_mac_split_resize)]
