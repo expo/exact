@@ -349,8 +349,15 @@ fn seeded_data_actor_admission() {
             "  resource a = count() as shape number else empty()\n  resource account",
         ),
     );
-    assert_eq!(findings(dir, &["check", "ios"]), Vec::<String>::new());
-    refused(dir, "macos", "standalone");
+    refused(dir, "macos", "bundled `app.ibc`");
+    fs::remove_file(dir.join("app.ibc")).unwrap();
+    assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        assert!(findings(dir, &["check", host, "--release"])
+            .iter()
+            .any(|s| s.contains("dataActor")));
+    }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
     write("app.contract", APP);

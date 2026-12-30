@@ -1,13 +1,12 @@
 //! A component's members across files (LLP 1091.002).
 
+use crate::folder::Folder;
 use std::path::PathBuf;
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-members-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+    fn new() -> Self {
+        let path = Folder::new();
         Self(path)
     }
     fn write(&self, name: &str, source: &str) -> PathBuf {
@@ -18,11 +17,6 @@ impl App {
     }
     fn refuse(&self, root: &str) -> contract::CompileError {
         contract::compile_path(&self.write("app.contract", root)).unwrap_err()
-    }
-}
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -89,7 +83,7 @@ component App
 
 #[test]
 fn component_members_across_files_compile_to_the_one_file_plan() {
-    let app = App::new("plan");
+    let app = App::new();
     app.write("label.contract", "fn label(n: number) -> string = `${n}`\n");
     // The members file's `label` is its own file's, not the root's (D5).
     app.write(
@@ -113,7 +107,7 @@ component App
 
 #[test]
 fn a_members_file_is_its_listing_components_once() {
-    let app = App::new("owner");
+    let app = App::new();
     let more = app.write("more.contract", "members Other\n  state step = 1\n");
     let error = app.refuse(SMALL);
     assert_eq!(error.id, "contract-members-owner", "{error}");
@@ -146,7 +140,7 @@ fn a_members_file_is_its_listing_components_once() {
 
 #[test]
 fn a_member_declared_in_two_of_a_components_files_names_both() {
-    let app = App::new("duplicate");
+    let app = App::new();
     app.write(
         "more.contract",
         "members App\n  derive step = 2\n  state count = 2\n",
@@ -165,7 +159,7 @@ fn a_member_declared_in_two_of_a_components_files_names_both() {
 
 #[test]
 fn a_members_block_holds_members_only() {
-    let app = App::new("sections");
+    let app = App::new();
     for section in [
         "view\n    text \"x\"",
         "props\n    x: number",
@@ -182,7 +176,7 @@ fn a_members_block_holds_members_only() {
 
 #[test]
 fn a_members_file_is_checked_where_it_is_written() {
-    let app = App::new("checked");
+    let app = App::new();
     // A refusal in a member points at its own file and line.
     let more = app.write(
         "more.contract",
@@ -234,7 +228,7 @@ fn a_members_file_formats_as_a_component_does() {
 
 #[test]
 fn a_member_in_another_file_shadows_a_timeline_as_one_written_here_does() {
-    let app = App::new("timeline");
+    let app = App::new();
     let root = "\
 timeline Pending
 keyframes p
@@ -270,7 +264,7 @@ fn a_text_with_no_path_names_no_members_file() {
 
 #[test]
 fn a_param_in_a_members_files_state_is_refused_as_in_the_components_own() {
-    let app = App::new("params");
+    let app = App::new();
     let root = "\
 component App
   params
@@ -288,7 +282,7 @@ component App
 
 #[test]
 fn fmt_uses_writes_no_use_back_to_the_file_that_lists_a_members_file() {
-    let app = App::new("uses");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "fn helper() -> number = 1\ncomponent App:\n  members \"./more.contract\"\n  view:\n    text `${value}`\n",
@@ -313,7 +307,7 @@ fn fmt_uses_writes_no_use_back_to_the_file_that_lists_a_members_file() {
 fn an_initializer_sees_another_files_members_as_it_sees_its_own() {
     // The action in the members file cannot supply an initializer's call.
     // The function still needs its own `use`.
-    let app = App::new("initializer");
+    let app = App::new();
     app.write(
         "math.contract",
         "fn one() -> number = 1\nfn helper(x: number) -> number = x\n",
@@ -327,7 +321,7 @@ fn an_initializer_sees_another_files_members_as_it_sees_its_own() {
 
 #[test]
 fn a_state_initializer_finds_later_members_before_another_files_data() {
-    let app = App::new("initializer-data");
+    let app = App::new();
     app.write("value.txt", "unrelated");
     app.write(
         "math.contract",
@@ -352,7 +346,7 @@ component App:
 
 #[test]
 fn an_action_named_like_a_method_is_the_components_wherever_it_is_written() {
-    let app = App::new("method");
+    let app = App::new();
     let root = "\
 component App
   state count = 0
@@ -389,7 +383,7 @@ component App
 
 #[test]
 fn a_member_shares_its_name_with_a_shape_as_in_one_file() {
-    let app = App::new("shape");
+    let app = App::new();
     let root = "\
 type Item = {
   value: number,
@@ -411,7 +405,7 @@ component App
 fn a_members_files_own_fn_is_renamed_away_from_the_components_bindings() {
     // `save(1)` in the listing file is the action; the members file's private `fn save` must
     // not capture it.
-    let app = App::new("capture");
+    let app = App::new();
     app.write(
         "more.contract",
         "fn save(x: number) -> number = x + 100\nmembers App:\n  state extra = 0\n",
@@ -455,7 +449,7 @@ component App
 
 #[test]
 fn a_method_name_is_decided_where_the_call_is_written() {
-    let app = App::new("method-scope");
+    let app = App::new();
     let root = "\
 use label from \"./more.contract\"
 component App
@@ -495,7 +489,7 @@ component App
 
 #[test]
 fn a_deferred_refusal_is_reported_with_the_rest() {
-    let app = App::new("deferred-all");
+    let app = App::new();
     app.write("more.contract", "members App\n  state extra = 0\n");
     let root = app.write(
         "app.contract",
@@ -511,7 +505,7 @@ fn a_deferred_refusal_is_reported_with_the_rest() {
 
 #[test]
 fn a_method_call_in_a_block_template_counts_the_components_actions() {
-    let app = App::new("template");
+    let app = App::new();
     let root = "\
 component App
   state count = 0
@@ -537,7 +531,7 @@ component App
 fn a_binding_outside_the_block_still_renames_the_listing_files_declarations() {
     // `Card` stays in the members file; its `save` and `Item` are that file's
     // bindings, which a listing file's `fn` or shape must not capture.
-    let app = App::new("outside");
+    let app = App::new();
     app.write(
         "more.contract",
         "component Card\n  state save = 0\n  state shown = save(1)\n  view\n    text shown.toString()\nmembers App\n  state extra = 0\n",
@@ -560,7 +554,7 @@ fn a_binding_outside_the_block_still_renames_the_listing_files_declarations() {
 fn a_block_call_counts_its_own_files_spliced_actions_too() {
     // `more.contract` is a members file of `App` and lists `card.contract`
     // for its own `Card`: a call in its block counts `Card`'s actions too.
-    let app = App::new("both");
+    let app = App::new();
     app.write(
         "card.contract",
         "members Card\n  action trim\n    let x = 1\n",
@@ -592,7 +586,7 @@ component App
 
 #[test]
 fn members_can_declare_a_private_target_for_the_view() {
-    let app = App::new("local-id");
+    let app = App::new();
     app.write(
         "id.contract",
         "members Entry:\n  derive fieldID = localId(\"field\")\n",

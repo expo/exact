@@ -910,6 +910,9 @@ fn raster_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
         Some(ImageFormat::Png) => png_of::<OWN>(bytes),
         Some(ImageFormat::Jpeg) => {
             let picture = jpeg_picture(bytes).ok_or("the JPEG is incomplete")?;
+            if let Some(raster) = coloured::<OWN>(picture) {
+                return Ok(raster);
+            }
             let input = std::io::Cursor::new(picture);
             photograph::<OWN>(
                 image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?,
@@ -949,6 +952,39 @@ fn jpeg_picture(bytes: &[u8]) -> Option<&[u8]> {
             }
         }
     }
+}
+
+/// A JPEG of luma and chroma, as a camera writes one, decoded straight to the channels of a
+/// raster. `photograph` decodes to RGB, which it then converts. `None` leaves it any other
+/// JPEG, and a damaged one, whose error it names.
+fn coloured<const OWN: bool>(bytes: &[u8]) -> Option<Raster> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(8192)
+        .set_max_height(8192)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().ok()?;
+    if decoder.input_colorspace() != Some(ColorSpace::YCbCr) {
+        return None;
+    }
+    let (w, h) = decoder.dimensions()?;
+    let (w, h) = (w as u32, h as u32);
+    let fits = match OWN {
+        true => own_dimensions(w, h).is_ok(),
+        false => valid_dimensions(w, h),
+    };
+    if !fits {
+        return None;
+    }
+    let turn = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let pixels = image::RgbaImage::from_raw(w, h, decoder.decode().ok()?)?;
+    let turn = turn.unwrap_or(Orientation::NoTransforms);
+    Some(upright(pixels.into(), turn))
 }
 
 fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster, String> {

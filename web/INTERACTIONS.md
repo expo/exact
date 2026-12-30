@@ -82,10 +82,12 @@ The system's own button appears on a video with `controls=true`, unless you set 
 
 Android shrinks the whole app to the small window. Exact shows only the video there and hides the rest of the page, so you write nothing for it. The page keeps its size and its scroll position.
 
-- The build declares picture in picture in the Android manifest when the app uses one of the commands or events. `app.json` needs no setting.
+- The build declares picture in picture in the Android manifest when the app uses one of the commands or events, or sets `canStartPictureInPictureAutomaticallyFromInline=true` on a video. `app.json` needs no setting.
+- With that attribute, a visible, playing video also floats when the person leaves the app, for example with Home. `exact check` refuses the attribute for the web, iOS and macOS. [Play video and audio](../modules/BUILTINS.md#play-video-and-audio) has an example and covers dialogs and several videos.
 - The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
-- When the person expands the window, the page returns with the video playing in it. If your app has gone to another page, the video stops and keeps its place.
-- When the person closes the window, the app goes to the background and its player closes. The video continues from the same place when they come back.
+- The window has a Play or Pause button. A video that the person pauses there stays paused when they return to the page, whether they expand or close the window.
+- When the person expands the window, the page returns with the video in it. If your app has gone to another page, the video stops and keeps its place.
+- When the person closes the window, the app goes to the background and its player closes. When they come back, the video is at the same place and resumes if it was playing.
 - `exitPictureInPicture()`, `disablepictureinpicture=true` and removing the video close the window in the same way.
 - `pictureInPictureEnabled` is `false` on a device without picture in picture.
 - A video with `alpha="stacked"` cannot float and reports `InvalidStateError`.
@@ -142,7 +144,9 @@ On iPad with a keyboard, a `role="grid"` also gets one Tab stop, arrow keys and 
 
 On the web, macOS, Linux and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
 
-To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
+On Android, each control in a toolbar or grid keeps its own Tab stop. Exact supplies no arrow keys. A focused button, link, checkbox or switch sends no `keydown` to itself or the group. If that control disappears or becomes disabled, keyboard focus moves to a nearby available control in the group.
+
+To handle a web toolbar’s keys yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 
 ## Show selected words
 

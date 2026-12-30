@@ -1,5 +1,6 @@
 //! `lower-field-invisible`: a text field UIKit draws as nothing, for iOS alone.
 
+use crate::folder::Folder;
 use std::path::Path;
 
 const ID: &str = "lower-field-invisible";
@@ -179,8 +180,7 @@ fn a_container_that_shows_the_field_is_quiet_and_a_page_is_not() {
 
 #[test]
 fn a_field_or_container_a_hatch_styles_is_quiet() {
-    let dir = std::env::temp_dir().join(format!("exact-plain-field-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let manifest = r#"{"name":"F","app":{"id":"com.example.f","name":"F"},"hatches":["entry"]}"#;
     std::fs::write(dir.join("app.json"), manifest).unwrap();
     let found = [
@@ -189,6 +189,5 @@ fn a_field_or_container_a_hatch_styles_is_quiet() {
         inside("column hatch=\"entry\""),
     ]
     .map(|view| messages_at(&dir.join("app.contract"), &app(&view), Some("ios")).len());
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(found, [1, 0, 0]);
 }

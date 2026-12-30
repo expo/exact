@@ -1,5 +1,5 @@
-check = "cargo test -p exact-apple-account-origin --test host -- --ignored"
-builds = "Compiles the account origin's Swift host, its scenes of several windows and the seeded mutations of both with swiftc, and typechecks its scene controller and hooks for the Simulator with and without the account scene's delivery hooks."
+check = "cargo test -p exact-apple-account-origin --features account-actor --test host -- --ignored"
+builds = "Checks the account actor’s HTTPS relay against a loopback peer. Compiles the account origin's Swift host, its scenes of several windows and the seeded mutations of both with swiftc, and typechecks its scene controller and hooks for the Simulator with and without the account scene's delivery hooks."
 hourly_seconds = 30.0
 
 gate = false
@@ -7,7 +7,7 @@ platform = "macos"
 
 package = "exact-apple-account-origin"
 
-paths = ["apple/account-origin", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift", "apple/transport/ReplyProtocol.swift"]
+paths = ["apple/account-origin", "apple/src/url_session/relay.rs", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift", "apple/transport/ReplyProtocol.swift"]
 
 requires = ["xcrun --find swiftc"]
 
