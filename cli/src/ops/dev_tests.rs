@@ -984,7 +984,7 @@ final class MeterModule: ExactModule {
             assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
             assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         if expected == "1++" {
             fs::rename(&folder, root.join("moved")).unwrap();
@@ -1089,7 +1089,7 @@ func threeWords(_ folder: URL) throws {
         let start = Instant::now();
         while !folder.join("seen").exists() {
             assert!(runner.is_running() && start.elapsed() < Duration::from_secs(30));
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), expected);
         folder

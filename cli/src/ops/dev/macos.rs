@@ -170,7 +170,10 @@ impl MacosRunner {
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (false, Some(running), Some(new)) = (reset, &self.running, &built) {
-            let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
+            let swaps = preview.is_none()
+                && running.host == new.host
+                && running.code.is_some()
+                && new.code.is_some();
             let bundle = self.current_bundle.clone().filter(|_| swaps);
             if let Some(bundle) = bundle {
                 let from = product.bundle.join(app_code::BUNDLED);
@@ -313,11 +316,13 @@ impl MacosRunner {
         &mut self,
         bundle: PathBuf,
         executable: PathBuf,
-        (candidate, preview): (Option<preview::Store>, Option<&build::Preview>),
+        (mut candidate, preview): (Option<preview::Store>, Option<&build::Preview>),
         folder: Option<PathBuf>,
         next_gen: u64,
         built: Option<MacosDigest>,
     ) -> Result<(), BuildError> {
+        let handoff = preview::Handoff::stage(&mut candidate, self.store.as_ref())
+            .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &bundle))?;
         let mut command = Command::new(&executable);
         command.env_remove(DATA_DIR);
         if let Some(store) = candidate.as_ref().or(self.store.as_ref()) {
@@ -333,7 +338,7 @@ impl MacosRunner {
         if let Some(socket) = listener_socket(&listener) {
             command.arg("--host-socket").arg(socket);
         }
-        let child = match command
+        let mut child = match command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -347,6 +352,19 @@ impl MacosRunner {
             }
         };
         let pid = child.id();
+        if let (Some(handoff), Some(store), Some(preview)) = (handoff, &mut candidate, preview) {
+            if let Err(why) = handoff.finish(store) {
+                let _ = child.kill();
+                let _ = child.wait();
+                Self::prune_generation_bundle(&self.cache_dir, &bundle);
+                let location = preview.setup_location.as_deref().unwrap_or("app.contract");
+                return Err(format!(
+                    "{location}: Preview setup {}: {why}",
+                    preview.launch.setup().unwrap()
+                )
+                .into());
+            }
+        }
         // New generation is live: now stop the old process and clean up its generation directory.
         let prev_child = self.child.replace(child);
         let prev_bundle = self.current_bundle.replace(bundle.clone());

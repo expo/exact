@@ -254,6 +254,16 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll |= reloadable && origin.is_none();
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
+        let scroll = reloadable || selection::native(&plan, "Scroll");
+        // Only a release with viewport-fit can take a covering scroll view in an update.
+        if own.config.any_expression
+            && scroll
+            && selection::native_property(&plan, &[exact_schema::PropId::ViewportFit])
+        {
+            owner.insets.padding = true;
+            owner.insets.scroll_credit = true;
+            owner.insets.dynamic_padding = true;
+        }
         hooks.viewport = is_resident
             || display_corner
             || selection::viewport(&plan)
@@ -581,7 +591,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             links.requests.is_some() || links.transport.is_some()
         };
         let reports = enabled(selection::reports);
-        let scroll = reloadable || selection::native(&plan, "Scroll");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -1078,6 +1087,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.select_plan_updates(
             own.config.uikit.delivery_check || is_resident,
             app_bytecode.as_deref(),
+            &mut registry,
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         sources.swift(hooks.test_identifiers, "accessibility/TestIdentifiers");

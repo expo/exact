@@ -11,6 +11,7 @@ use alloc::{vec, vec::Vec};
 use exact_sort::SmallSort;
 
 const EMPTY_REGION: u32 = u32::MAX;
+const POINTER_REQUIRED: u32 = 13;
 
 enum RegionMap {
     Dense(Vec<u32>),
@@ -321,8 +322,29 @@ impl Plan {
             Pointerdown | Pointermove | Pointerup | Pointercancel
         ) && self.names_primary()
             && self.takes_record(core::iter::once(handler), 0, |id| {
-                self.reads_field(id, |field| field == 13)
+                self.reads_field(id, |field| field == POINTER_REQUIRED)
             })
+    }
+
+    /// A hover reader can add fields to every pointer record. Measure a contact only
+    /// if a touch or menu action reads those fields or forwards the whole record.
+    pub fn reads_touch_facts(&self) -> bool {
+        use super::EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
+        let Some(extra) = self
+            .optional_fields("PointerEvent")
+            .position(|field| !matches!(field, "isPrimary" | "characterRange" | "samples"))
+        else {
+            return false;
+        };
+        let handlers = self.handlers.iter().filter(|h| {
+            matches!(
+                h.event,
+                Contextmenu | Pointerdown | Pointermove | Pointerup | Pointercancel
+            )
+        });
+        self.takes_record(handlers, 0, |id| {
+            self.reads_field(id, |index| index >= POINTER_REQUIRED + extra as u32)
+        })
     }
 
     /// The fields of an event record after the ones that every app has, in the order of its type.
@@ -331,7 +353,7 @@ impl Plan {
         let always = match record {
             "KeyboardEvent" => 8,
             "MouseEvent" => 9,
-            _ => 13,
+            _ => POINTER_REQUIRED as usize,
         };
         let row = self.types.iter().find(|ty| self.str(ty.name) == record);
         row.into_iter()

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -850,8 +851,12 @@ class ImageStore(
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                // The uniform renderer shows the colours of the file, as on every platform.
-                if (!UNIFORM) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                if (UNIFORM) {
+                    // The renderer reads the pixels as sRGB, and shows all the colours that they have.
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                } else {
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                }
                 val nw = info.size.width
                 val nh = info.size.height
                 if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
