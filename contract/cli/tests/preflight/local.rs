@@ -129,6 +129,156 @@ component App:
 }
 
 #[test]
+fn imported_list_limits_survive_aliases_records_and_options() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"type Item = { id: string }
+type Cart = { items: Item[4], batches: option<Id<Item>[4][2]> }
+type Order = { cart: Cart }
+module:
+  stream order: Order latest-value
+"#,
+    );
+    let source = r#"use order, Order, Item as Product from "local/one"
+component App:
+  resource current = order() as shape Order else empty()
+  state kept: Product[4] = []
+  state saved: option<Id<Product>[4][2]> = none
+  action keep:
+    kept = current.cart.items
+    saved = current.cart.batches
+  view:
+    button "Keep" press=keep
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    let plan = compile(source).unwrap();
+    let items = plan
+        .fields
+        .iter()
+        .find(|f| plan.str(f.name) == "items")
+        .unwrap();
+    assert_eq!(plan.list_maximum(items.ty).unwrap().get(), 4);
+    for (from, to) in [
+        ("Product[4]", "Product[3]"),
+        ("[4][2]", "[3][2]"),
+        ("[4][2]", "[4][1]"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, "type-assign", "{err}");
+    }
+}
+
+#[test]
+fn module_answers_fit_only_lists_that_can_hold_them() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  stream picks: string[4] latest-value\n",
+    );
+    let path = app.0.join("app.contract");
+    let compile = |limit: &str| {
+        contract::compile_path_source(
+            &path,
+            &format!(
+                r#"use picks from "local/one"
+component App:
+  resource cards = picks() as shape string[{limit}] else empty()
+  view:
+    text cards.length.toString()
+"#
+            ),
+        )
+    };
+    for limit in ["4", "5", ""] {
+        compile(limit).unwrap();
+    }
+    assert_eq!(compile("3").unwrap_err().id, "contract-module-answers");
+}
+
+#[test]
+fn a_view_prop_alone_can_require_a_list_length_proof() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: number[4]\n",
+    );
+    let path = app.0.join("app.contract");
+    let source = r#"use card-panel from "local/one"
+component App:
+  state open: number[] = []
+  derive shown = range(4)
+  view:
+    card-panel cards=shown height=60
+"#;
+    let compile =
+        |expr: &str| contract::compile_path_source(&path, &source.replace("range(4)", expr));
+    for expr in ["[1, 2]", "range(4)", "open.slice(0, 4)"] {
+        compile(expr).unwrap();
+    }
+    for expr in ["open", "range(5)", "open.slice(0, 5)"] {
+        assert_eq!(
+            compile(expr).unwrap_err().id,
+            "contract-view-prop",
+            "{expr}"
+        );
+    }
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: option<number[4][]>\n",
+    );
+    compile("some([range(4)])").unwrap();
+    assert_eq!(
+        compile("some([range(5)])").unwrap_err().id,
+        "contract-view-prop"
+    );
+}
+
+#[test]
+fn a_view_checks_list_limits_in_each_direction() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        r#"enum Side = "left" | "right"
+module:
+  view card-panel:
+    prop cards: string[4][2]
+    prop sides: Side[2]
+    event picked(ids: string[4])
+"#,
+    );
+    let source = r#"use card-panel from "local/one"
+component App:
+  state shown: string[3][2] = []
+  state count = 0
+  action pick(ids: string[5]):
+    count = ids.length
+  view:
+    card-panel cards=shown sides=["left", "right"] picked=pick height=60
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let literals = r#"use card-panel from "local/one"
+component App:
+  view:
+    card-panel cards=[] sides=["left", "right"] height=60
+"#;
+    compile(literals).unwrap();
+    let extra = literals.replace("\"right\"", "\"right\", \"left\"");
+    assert_eq!(compile(&extra).err().unwrap().id, "contract-view-prop");
+    for (from, to, id) in [
+        ("[3]", "[5]", "contract-view-prop"),
+        ("[3]", "[]", "contract-view-prop"),
+        ("[5]", "[3]", "lower-handler-type"),
+    ] {
+        let err = compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(err.id, id, "{err}");
+    }
+}
+
+#[test]
 fn local_id_answers_match_the_entity_and_carrier_inside_containers() {
     let app = meters();
     app.write(

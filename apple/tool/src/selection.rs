@@ -761,8 +761,8 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, number_field, secure_field_text, suggestions, unsupported_keyboard_contexts,
-    DatePickers,
+    field_refuses, inline_cancel, number_field, secure_field_text, suggestions,
+    unsupported_keyboard_contexts, DatePickers,
 };
 
 pub(crate) fn keyboard_context(plan: &Plan) -> bool {
