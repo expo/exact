@@ -309,6 +309,17 @@ fn a_reader_keeps_its_viewport_range_under_a_bar() -> exact_apple_tool::Result<(
 }
 
 #[test]
+#[ignore = "taps links in a scripted document on an owned iOS simulator"]
+fn a_reader_reports_only_a_tapped_link() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-taps",
+        "reader/taps.contract",
+        "testLinks",
+        include_str!("../reader/Taps.swift"),
+    )
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -989,7 +1000,7 @@ fn readings_follow_the_original_replacement_range() -> exact_apple_tool::Result<
             "swiftc",
             "-parse-as-library",
             types.to_str().unwrap(),
-            app.join("modules/reading-editor/ios/ReadingDocument.swift")
+            app.join("modules/reading-editor/apple/ReadingDocument.swift")
                 .to_str()
                 .unwrap(),
             "apple/tool/tests/native_views/DocumentEdits.swift",

@@ -1310,11 +1310,11 @@ exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` adds modules/NAME and updates app.json.
+`new NAME` adds modules/NAME and edits app.json.
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
-Apple camera, contacts, fit-actions, live-text, reminders, scanner, speech, window-resize
-iOS reading-editor, scenes
+Apple camera, contacts, fit-actions, live-text, reading-editor, reminders, scanner, speech, window-resize
+iOS scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture, screenshots
@@ -1475,6 +1475,15 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "app_groups": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
     "errors": {
       "minimum": 0,
       "type": "integer"
@@ -5363,6 +5372,15 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "app_groups": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
     "archive": {
       "type": "string"
     },

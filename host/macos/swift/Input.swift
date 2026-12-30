@@ -292,7 +292,7 @@ extension SessionView {
   }
 
   override func keyDown(with event: NSEvent) {
-    if dispatchMacKeyEvent(event) { return }
+    if dispatchMacKeyEvent(event) || openPageMenuOnDown(self, event) { return }
     super.keyDown(with: event)
   }
 
@@ -536,7 +536,8 @@ private let macKeyCodeTable: [(String?, String)] = {
     (48, "Tab", "Tab"), (49, " ", "Space"), (50, nil, "Backquote"), (51, "Backspace", "Backspace"),
     (53, "Escape", "Escape"), (76, "Enter", "NumpadEnter"), (96, "F5", "F5"), (97, "F6", "F6"),
     (98, "F7", "F7"), (99, "F3", "F3"), (100, "F8", "F8"), (101, "F9", "F9"), (103, "F11", "F11"),
-    (105, "F13", "F13"), (109, "F10", "F10"), (111, "F12", "F12"), (115, "Home", "Home"),
+    (105, "F13", "F13"), (109, "F10", "F10"), (111, "F12", "F12"),
+    (114, "Insert", "Insert"), (115, "Home", "Home"),
     (116, "PageUp", "PageUp"), (117, "Delete", "Delete"), (118, "F4", "F4"), (119, "End", "End"),
     (120, "F2", "F2"), (121, "PageDown", "PageDown"), (122, "F1", "F1"),
     (123, "ArrowLeft", "ArrowLeft"), (124, "ArrowRight", "ArrowRight"),

@@ -166,13 +166,23 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
 
 #[test]
 fn only_a_style_that_reads_the_display_corner_links_the_probe() {
-    for (style, linked) in [
-        (r#"border-radius=9"#, false),
+    for (style, linked, window) in [
+        (r#"border-radius=9"#, false, false),
+        (
+            r#"border-radius="max(24px, -exact-concentric)""#,
+            false,
+            true,
+        ),
         (
             r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
             true,
+            false,
         ),
-        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+        (
+            r#"width="env(-exact-display-corner-radius, 9px)""#,
+            true,
+            false,
+        ),
     ] {
         let plan = plan(&format!("column {style}"));
         assert!(!crate::selection::fold_env(&plan), "{style}");
@@ -187,12 +197,30 @@ fn only_a_style_that_reads_the_display_corner_links_the_probe() {
             linked,
             "{style}"
         );
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("WindowCorners.swift")),
+            window,
+            "{style}"
+        );
         if linked {
             assert!(refusals(host_without("viewport"), &plan)
                 .iter()
                 .any(|(method, _)| method == "viewport"));
         }
     }
+}
+
+#[test]
+fn concentric_card_needs_no_viewport_reader() {
+    let card = plan(
+        r#"column border-radius=24 padding=8:
+      view height=80 border-radius="-exact-concentric""#,
+    );
+    let bindings = host_without("viewport").emit(&card).unwrap();
+    assert!(!bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("WindowCorners.swift")));
 }
 
 #[path = "native_session_text_tests.rs"]
@@ -368,6 +396,37 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
     }
+}
+
+#[test]
+fn clearing_a_reader_needs_the_command_drain_without_a_field() {
+    let plan = contract::compile(
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Read" user-select="text"
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    let host = || {
+        Host::default()
+            .appearance()
+            .button()
+            .heading()
+            .native_hints()
+            .text_styles()
+    };
+    let missing = refusals(host(), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host().command_drain().emit(&plan).unwrap();
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("ClearSelection.swift")));
 }
 
 #[test]
@@ -1343,5 +1402,63 @@ fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
         assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
         assert_eq!(bindings.swift.contains("extension SceneControlBase { override var canBecomeFocused:"), custom, "{view}");
         assert_eq!(bindings.required_cfgs.contains(&"exact_control_focus"), controls, "{view}");
+    }
+}
+
+#[test]
+fn keyboard_paint_links_without_pointer_tracking() {
+    for (state, focus, hover) in [
+        ("", false, false),
+        (":hover:\n        opacity=0.5", false, true),
+        (":focus-visible:\n        scale=1.02", true, false),
+        (":focus-visible:\n        outline=\"none\"", true, false),
+        (
+            ":focus-visible:\n        outline-style=\"none\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        outline=\"2px solid AccentColor\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        opacity=0.5\n      :hover:\n        scale=1.02",
+            true,
+            true,
+        ),
+    ] {
+        let page = plan(&format!(
+            "button appearance=\"none\" press=go:\n      {state}\n      text \"Open card\""
+        ));
+        let bindings = host_without(if hover { "" } else { "hover" })
+            .emit(&page)
+            .unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("FocusLook.swift"), focus, "{state}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_focus_look"), focus);
+        assert_eq!(bindings.required_cfgs.contains(&"exact_hover_look"), hover);
+        assert_eq!(bindings.header.contains("_snapshot_hover_look"), hover);
+        assert_eq!(
+            bindings.swift.matches("func paintHover(").count(),
+            usize::from(focus || hover)
+        );
+    }
+}
+
+#[test]
+fn suppressing_a_keyboard_outline_needs_the_appearance_presenter() {
+    for prop in ["outline", "outline-style"] {
+        let page = plan(&format!(
+            "row role=\"button\" press=go:\n      :focus-visible:\n        {prop}=\"none\"\n      text \"Open card\""
+        ));
+        assert!(crate::selection::focus_look(&page));
+        let missing = refusals(Host::default(), &page);
+        for method in ["native_hints", "appearance"] {
+            assert!(
+                missing.iter().any(|(name, _)| name == method),
+                "{prop}: {missing:?}"
+            );
+        }
     }
 }

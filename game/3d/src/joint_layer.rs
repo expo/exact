@@ -1,18 +1,22 @@
-//! Joint turns applied between sampling and composition, linked only by a
-//! producer whose layer is [`Turned`].
+//! What a producer lays over the sampled clips, and the first such layer: joint
+//! turns, linked only by a producer whose layer is [`Turned`].
 
 use super::*;
 use crate::{JointTurn, JointTurns};
 use exact_game_asset::animation::AnimatedModel;
-use exact_game_core::math::{Lerp, Quat};
+use exact_game_core::math::{Lerp, Quat, Vec3};
 
-type Key = (Option<ViewId>, Owner);
-type At<'a> = (Option<ViewId>, &'a Owner);
+pub(super) type Key = (Option<ViewId>, Owner);
+pub(super) type At<'a> = (Option<ViewId>, &'a Owner);
 
-/// What the evaluator asks of the turns. The unit layer has none, and its calls
-/// compile to nothing.
+/// What the evaluator asks of the looks laid over the clips. The unit layer has
+/// none, and its calls compile to nothing.
 pub trait Layer: Default + 'static {
     const ENABLED: bool = false;
+    /// Whether models have morph weights, in the matrix rows after their joints.
+    const MORPHS: bool = false;
+    /// The targets of a checked model. Only a layer with `MORPHS` is given any.
+    type Opened;
     fn register(&self, _: &mut Registrar<'_>) {}
     /// Takes the changed looks.
     fn sync(&mut self, _: &Changes<'_>, _: Option<ViewId>) {}
@@ -28,11 +32,64 @@ pub trait Layer: Default + 'static {
         None
     }
     fn apply(&mut self, _: At<'_>, _phase: f32, _: &mut [Pose]) {}
+    /// The joints' matrices and the morph weights after them.
+    fn split<'a>(
+        rows: &'a mut [Matrix],
+        _: AnimatedModel<'_>,
+    ) -> (&'a mut [Matrix], &'a mut [Matrix]) {
+        (rows, &mut [])
+    }
+    /// Lays out the targets of the catalogued models, each with its weights and
+    /// device words, from the storage word `first`. Returns the matrix rows an
+    /// instance's weights take and the word after the last.
+    fn reserve(&mut self, _: &[[u32; 2]], first: u32) -> Option<(u32, u32)> {
+        Some((0, first))
+    }
+    /// The matrix rows that [`Self::reserve`] added for an instance's weights.
+    fn own_rows(&self) -> u32 {
+        0
+    }
+    fn admit(&self, a: &mut Arrival, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
+        a.animated_record(digest, bytes)
+    }
+    /// Checks a model that arrived and takes its targets out, leaving the
+    /// animated record in `bytes`. Returns the default weights and the targets,
+    /// which [`Self::hold`] takes once nothing can refuse the model.
+    fn open(&self, _model: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, Self::Opened), Refused> {
+        Err(Refused::Version)
+    }
+    /// Holds a model's targets and writes what the device reads of them into
+    /// `storage`: `row` is that of an instance's first weight.
+    fn hold(&mut self, _model: usize, _: Self::Opened, _row: u32, _storage: &mut [u8]) {}
+    /// Lets go of a model's targets, for one with these weights and device words
+    /// to take its place.
+    fn replace(&mut self, _model: usize, _counts: [u32; 2]) {}
+    /// Mixes the clips' weights and the owner's at the phase into `rows`.
+    fn weigh(&self, _: At<'_>, _model: usize, _phase: f32, _: &[InPlay<'_>], _: &mut [Matrix]) {}
+    /// The storage word of the targets of a part's vertices, or zero for none.
+    fn targets(&self, _model: usize, _vertices: [u32; 2], _storage: &[u8]) -> u32 {
+        0
+    }
+    /// A geometry vertex moved by its targets.
+    fn moved(
+        &self,
+        (_model, _vertex): (usize, u32),
+        _weights: &[Matrix],
+        _storage: &[u8],
+        at: Vec3,
+    ) -> Vec3 {
+        at
+    }
+    /// Changes the shader of the animated vertex, the last text added.
+    #[cfg(not(exact_baked_shaders))]
+    fn text(_: &mut String) {}
     fn errors(&self, _: At<'_>, _arrived: bool) -> impl Iterator<Item = &'static str> {
         std::iter::empty()
     }
 }
-impl Layer for () {}
+impl Layer for () {
+    type Opened = ();
+}
 
 #[derive(Clone)]
 struct Turn {
@@ -64,21 +121,63 @@ impl Turn {
     }
 }
 
-/// The turns an interval starts from.
+/// What an interval starts from.
 #[derive(Clone)]
-enum Before {
-    /// None: the look was added, or the history started over.
+pub(super) enum Before<T> {
+    /// Nothing: the look was added, or the history started over.
     Cut,
-    /// Those of its end.
+    /// What it ends at.
     Same,
-    Other(Vec<Turn>),
+    Other(T),
 }
-impl Before {
-    fn other(&self) -> Option<&[Turn]> {
+impl<T> Before<T> {
+    pub(super) fn other(&self) -> Option<&T> {
         match self {
-            Self::Other(turns) => Some(turns),
+            Self::Other(before) => Some(before),
             _ => None,
         }
+    }
+}
+
+/// A look at the last two ticks.
+#[derive(Clone)]
+pub(super) struct Interval<T> {
+    pub(super) before: Before<T>,
+    pub(super) now: T,
+    tick: Tick,
+}
+impl<T> Interval<T> {
+    pub(super) fn new(now: T, tick: Tick) -> Self {
+        Self {
+            before: Before::Cut,
+            now,
+            tick,
+        }
+    }
+    /// Takes the look of a tick. `same` tells looks that need no interval.
+    pub(super) fn set(&mut self, now: T, tick: Tick, restart: bool, same: fn(&T, &T) -> bool) {
+        let old = std::mem::replace(&mut self.now, now);
+        if restart || tick < self.tick {
+            self.before = Before::Cut;
+        } else if tick > self.tick || matches!(self.before, Before::Same) {
+            self.before = Before::Other(old);
+        }
+        if self.before.other().is_some_and(|b| same(b, &self.now)) {
+            self.before = Before::Same;
+        }
+        self.tick = tick;
+    }
+    /// Retires an interval that ended before the tick, and answers as
+    /// [`Layer::turn`] does.
+    pub(super) fn turn(&mut self, tick: Tick) -> [bool; 2] {
+        let mut retired = false;
+        if tick > self.tick {
+            self.tick = tick;
+            retired = std::mem::replace(&mut self.before, Before::Same)
+                .other()
+                .is_some();
+        }
+        [retired, self.before.other().is_some()]
     }
 }
 
@@ -86,9 +185,7 @@ impl Before {
 #[derive(Clone)]
 struct Row {
     key: Key,
-    before: Before,
-    now: Vec<Turn>,
-    tick: Tick,
+    turns: Interval<Vec<Turn>>,
     model: usize,
     motion: bool,
 }
@@ -109,7 +206,7 @@ impl Turned {
     }
     fn set(&mut self, key: Key, look: &JointTurns, tick: Tick, restart: bool) {
         let at = self.at((key.0, &key.1));
-        let old = at.ok().map_or(&[][..], |i| &self.rows[i].now);
+        let old = at.ok().map_or(&[][..], |i| &self.rows[i].turns.now);
         let now: Vec<_> = look
             .0
             .iter()
@@ -126,26 +223,16 @@ impl Turned {
                 at,
                 Row {
                     key,
-                    before: Before::Cut,
-                    now,
-                    tick,
+                    turns: Interval::new(now, tick),
                     model: usize::MAX,
                     motion: false,
                 },
             ),
             Ok(at) => {
-                let row = &mut self.rows[at];
-                let old = std::mem::replace(&mut row.now, now);
-                if restart || tick < row.tick {
-                    row.before = Before::Cut;
-                } else if tick > row.tick || matches!(row.before, Before::Same) {
-                    row.before = Before::Other(old);
-                }
-                let before = row.before.other();
-                if before.is_some_and(|turns| turns.iter().map(|t| &t.look).eq(&look.0)) {
-                    row.before = Before::Same;
-                }
-                row.tick = tick;
+                let same = |a: &Vec<Turn>, b: &Vec<Turn>| {
+                    a.iter().map(|t| &t.look).eq(b.iter().map(|t| &t.look))
+                };
+                self.rows[at].turns.set(now, tick, restart, same);
             }
         }
     }
@@ -153,6 +240,7 @@ impl Turned {
 
 impl Layer for Turned {
     const ENABLED: bool = true;
+    type Opened = ();
     fn register(&self, r: &mut Registrar<'_>) {
         r.look::<JointTurns>();
     }
@@ -176,12 +264,12 @@ impl Layer for Turned {
         let row = &mut self.rows[at];
         let kept = std::mem::replace(&mut row.model, model) == model;
         row.motion = record.is_some();
-        let before = match &mut row.before {
+        let before = match &mut row.turns.before {
             Before::Other(turns) => &mut turns[..],
             _ => &mut [],
         };
-        for turn in before.iter_mut().chain(&mut row.now) {
-            if !kept {
+        for turn in before.iter_mut().chain(&mut row.turns.now) {
+            if !kept || record.is_none() {
                 turn.node = None;
             }
             if let (None, Some(record)) = (turn.node, record) {
@@ -194,19 +282,11 @@ impl Layer for Turned {
     }
     fn turn(&mut self, key: At<'_>, tick: Tick) -> Option<[bool; 2]> {
         let at = self.at(key).ok()?;
-        let row = &mut self.rows[at];
-        let mut retired = false;
-        if tick > row.tick {
-            row.tick = tick;
-            retired = std::mem::replace(&mut row.before, Before::Same)
-                .other()
-                .is_some();
-        }
-        Some([retired, row.before.other().is_some()])
+        Some(self.rows[at].turns.turn(tick))
     }
     fn apply(&mut self, key: At<'_>, phase: f32, poses: &mut [Pose]) {
         let Ok(at) = self.at(key) else { return };
-        let row = &self.rows[at];
+        let row = &self.rows[at].turns;
         let before = row.before.other().filter(|_| phase < 1.0);
         if let Some(before) = before {
             self.from.clear();
@@ -233,7 +313,8 @@ impl Layer for Turned {
     fn errors(&self, key: At<'_>, arrived: bool) -> impl Iterator<Item = &'static str> {
         let row = self.at(key).ok().map(|at| &self.rows[at]);
         let motion = row.is_some_and(|row| row.motion);
-        let any = |fault: fn(&Turn) -> bool| motion && row.is_some_and(|r| r.now.iter().any(fault));
+        let any =
+            |fault: fn(&Turn) -> bool| motion && row.is_some_and(|r| r.turns.now.iter().any(fault));
         [
             (row.is_some() && !motion && arrived, "A-joint-motion"),
             (any(|turn| turn.node == Some(None)), "A-joint-name"),
@@ -273,9 +354,11 @@ impl<L: Layer> Palettes<L> {
         self.scratch
             .resize(model.node_count() as usize, Pose::IDENTITY);
         let (worlds, palette) = instance.rows.split_at_mut(model.node_count() as usize);
+        let (palette, weights) = L::split(palette, model);
         let result = sample_nodes(model, &[], 0, &mut self.scratch).and_then(|_| {
             let key = (instance.scope, &instance.owner);
             self.turns.apply(key, phase, &mut self.scratch);
+            self.turns.weigh(key, instance.model, phase, &[], weights);
             compose(model, &self.scratch, worlds, palette)
         });
         if result.is_err() {
@@ -312,9 +395,9 @@ mod tests {
         };
         let key = (None, Owner::Entity(arm));
         turns.set(key.clone(), &look(&["neck", "head"]), Tick(1), false);
-        turns.rows[0].now[1].node = Some(Some(4));
+        turns.rows[0].turns.now[1].node = Some(Some(4));
         turns.set(key, &look(&["head", "jaw"]), Tick(2), false);
-        let nodes = turns.rows[0].now.iter().map(|turn| turn.node);
+        let nodes = turns.rows[0].turns.now.iter().map(|turn| turn.node);
         assert!(nodes.eq([Some(Some(4)), None]));
     }
 }

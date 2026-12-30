@@ -1,22 +1,30 @@
 use super::*;
 
-const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
-use std::rc::Rc;
+const APP: &str = r#"use exact_app::Error;
 
+#[derive(Default)]
 struct Notes;
 
 exact_app::export!(Notes: notes, addNote);
 
-impl App for Notes {
-    fn open(_: bool) -> Self {
-        Notes
+impl Notes {
+    async fn notes(&self) -> Result<(), Error> {
+        Ok(())
     }
 
-    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async { Ok(Value::Unit) })
+    async fn add_note(&self) -> Result<(), Error> {
+        Ok(())
     }
 }
 "#;
+
+fn app_plans() -> ContractPlans {
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let unit = b.primitive(exact_plan::TypeKind::Unit);
+    b.source("notes", &[], unit);
+    b.source("addNote", &[], unit);
+    ContractPlans::from_plan(b.finish().unwrap())
+}
 
 const APP_C: &str = r#"#include "exact_app.h"
 
@@ -391,6 +399,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
                         target: &target,
                         crate_type: CrateType::StaticLib,
                         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+                        plans: None,
                     };
                     pkg.build(false)
                 })
@@ -404,7 +413,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
 }
 
 #[test]
-fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
+fn detect_refuses_multiple_compiled_files() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(detect(dir.path()).unwrap(), None);
 
@@ -415,38 +424,6 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
     let both = detect(dir.path()).unwrap_err();
     assert!(both.contains("app.rs") && both.contains("app.c"), "{both}");
     assert!(sources(dir.path()).unwrap_err().contains("only one"));
-
-    fs::remove_file(dir.path().join("app.rs")).unwrap();
-    fs::remove_file(dir.path().join("app.c")).unwrap();
-
-    fs::write(
-        dir.path().join("app.swift"),
-        "let exactApp = exactExport(Notes.self, \"notes\")\n",
-    )
-    .unwrap();
-    assert!(detect_for(dir.path(), Host::Macos).is_ok());
-    assert!(detect_for(dir.path(), Host::Ios).is_ok());
-    assert!(detect_for(dir.path(), Host::Android)
-        .unwrap_err()
-        .contains("app.swift"));
-    assert!(detect_for(dir.path(), Host::Web)
-        .unwrap_err()
-        .contains("app.swift"));
-
-    fs::remove_file(dir.path().join("app.swift")).unwrap();
-    fs::write(
-        dir.path().join("app.kt"),
-        "val exactApp = exactExport(::Notes, \"notes\")\n",
-    )
-    .unwrap();
-    assert!(detect_for(dir.path(), Host::Android).is_ok());
-    assert!(detect_for(dir.path(), Host::Web).is_ok());
-    assert!(detect_for(dir.path(), Host::Macos)
-        .unwrap_err()
-        .contains("app.kt"));
-    assert!(detect_for(dir.path(), Host::Ios)
-        .unwrap_err()
-        .contains("app.kt"));
 }
 
 #[test]
@@ -460,7 +437,11 @@ fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
         ("net.websocket local-network", false, false),
     ] {
         assert_eq!(sends(&app(grant)), sends_any, "{grant}");
-        assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
+        assert_eq!(
+            plain_http(&app(grant)).map(|at| at != exact_grants::PlainHttp::NONE),
+            Ok(plain),
+            "{grant}"
+        );
     }
     for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
         assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));
@@ -473,6 +454,7 @@ fn compiles_app_rs_to_wasm32_cdylib_and_reports_errors() {
     fs::write(app.path().join(FILE), APP).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let pkg = Package {
         app: app.path(),
         root: &root,
@@ -480,6 +462,7 @@ fn compiles_app_rs_to_wasm32_cdylib_and_reports_errors() {
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
+        plans: Some(&plans),
     };
     let wasm = pkg.build(false).unwrap();
     assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
@@ -487,13 +470,13 @@ fn compiles_app_rs_to_wasm32_cdylib_and_reports_errors() {
     let files = wasm.files.iter().map(|file| file.canonicalize().unwrap());
     assert!(files.into_iter().any(|file| file == app_rs));
 
-    fs::write(app.path().join(FILE), APP.replace("Value::Unit", "missing")).unwrap();
+    fs::write(app.path().join(FILE), APP.replace("Ok(())", "missing")).unwrap();
     let error = pkg.build(false).err().unwrap();
     assert!(
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"
     );
-    assert!(error.contains("app.rs:14:"), "{error}");
+    assert!(error.contains("app.rs:10:"), "{error}");
 }
 
 #[cfg(target_os = "macos")]
@@ -511,6 +494,7 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: None,
     };
     let native = pkg.build(false).unwrap();
     assert!(native.library.is_file());
@@ -528,6 +512,7 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
+        plans: None,
     };
     let wasm = wasm_pkg.build(false).unwrap();
     assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
@@ -669,6 +654,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: None,
     };
     let old_err = pkg_old.build(false).err().unwrap();
     assert!(
@@ -683,6 +669,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[("MACOSX_DEPLOYMENT_TARGET", "15.0")],
+        plans: None,
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
@@ -759,6 +746,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[],
+        plans: None,
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
@@ -922,6 +910,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
+        plans: None,
     };
     let first = pkg.build(false).unwrap();
     assert!(fs::read(&first.library).unwrap().starts_with(b"\0asm"));

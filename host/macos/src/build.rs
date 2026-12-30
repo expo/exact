@@ -187,6 +187,7 @@ fn code_of<'a>(
     app: &'a Path,
     config: &'a MacosAppConfig,
     manifest: &'a serde_json::Value,
+    plan: Option<&'a exact_plan::Plan>,
     out: &Path,
 ) -> Result<Option<app_code::Build<'a>>, String> {
     if !config.app_code {
@@ -202,6 +203,7 @@ fn code_of<'a>(
         work,
         target: macos_target_triple(),
         minimum: &config.minimum_os,
+        plan,
     }))
 }
 
@@ -267,6 +269,8 @@ pub fn embedded_swift_mapped(
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
+    reject_if!(config.workspace.as_ref().is_some_and(|w| w.save_button.is_some()) =>
+        "An embedded session owns its app calls. Remove host.macos.workspace.saveButton or build a standalone app so the Mac can track the save.");
     reject_if!(config.worker_engine || config.store || !config.store_sources.is_empty() =>
         "Set host.macos.workerEngine to false and remove host.macos.store when the app owns its session.");
     let selected =
@@ -913,6 +917,9 @@ fn build_compiled(
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
     swift_args.extend(swift_defines(&selected));
+    if delivery_json.is_some() && selected.archive_plan.update_refusals {
+        swift_args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
+    }
     if reuse_host {
         let object = apple_tool!("compile macOS Swift development host" =>
             reuse::host_object(work_dir, &swift_args, &swift_sources));
@@ -951,7 +958,7 @@ fn build_compiled(
     swift_args.extend(clipboard_links);
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
-    let code = code_of(app_dir, &config, &manifest.json, &local_work)?;
+    let code = code_of(app_dir, &config, &manifest.json, Some(plan), &local_work)?;
     if let Some(code) = code.as_ref().filter(|_| options.release) {
         swift_args.extend(path_args(code.objects(true)?));
     }
@@ -1115,6 +1122,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "image-pipeline/ExactAppFiles.swift",
         "native-views/AppWorker.swift",
         "native-views/HttpSender.swift",
+        "native-views/LibraryHttp.swift",
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
         "video/AudioPlayer.swift",
@@ -1274,28 +1282,47 @@ pub fn build_dev_launch(
         None => "ExactDevHost.app".to_owned(),
     };
     let target_bundle = cache_dir.join(&name);
+    let code = code_of(
+        &app_dir,
+        &config,
+        &manifest.json,
+        Some(&compiled.plan),
+        cache_dir,
+    )?;
     let prepare = || {
         let stage = package::private_stage(cache_dir, ".stage-dev-")?;
         let candidate_bundle = stage.path().join(&name);
         let contents = candidate_bundle.join("Contents");
         let binaries = contents.join("MacOS");
         fs::create_dir_all(&binaries).map_err(|e| e.to_string())?;
-        // Rust's macOS copy clones on APFS and falls back to a regular copy.
-        fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
-        fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
-        compiled.stage(&app_dir, &contents, &config)?;
-        compiled.stage_sites(&contents)?;
-        let resources = contents.join("Resources");
-        if let Some(bytes) = &ibc {
-            fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
-        }
-        let sounds = serde_json::json!(exact_apple_tool::build::sounds::files(&compiled.plan));
-        fs::write(resources.join("sounds.json"), sounds.to_string()).map_err(|e| e.to_string())?;
-        run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
-            "codesign failed on dev host")?;
-        let code = code_of(&app_dir, &config, &manifest.json, cache_dir)?;
-        let code_files = code.map_or(Ok(Vec::new()), |code| code.bundle(&candidate_bundle))?;
-        Ok::<_, String>((stage, candidate_bundle, code_files))
+        // Compile `AppCode.dylib` alongside staging and signing the host bundle; copy it in only
+        // after `codesign` so the signed host stays byte-identical across `app.rs` edits.
+        std::thread::scope(|scope| {
+            let compiled_code = code.as_ref().map(|c| scope.spawn(|| c.compile_bundle()));
+            // Rust's macOS copy clones on APFS and falls back to a regular copy.
+            fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
+            compiled.stage(&app_dir, &contents, &config)?;
+            compiled.stage_sites(&contents)?;
+            let resources = contents.join("Resources");
+            if let Some(bytes) = &ibc {
+                fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
+            }
+            let sounds = serde_json::json!(exact_apple_tool::build::sounds::files(&compiled.plan));
+            fs::write(resources.join("sounds.json"), sounds.to_string())
+                .map_err(|e| e.to_string())?;
+            run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
+                "codesign failed on dev host")?;
+            let code_files = match (code.as_ref(), compiled_code) {
+                (Some(c), Some(job)) => {
+                    let built = job.join().map_err(|_| "app code build panicked")??;
+                    c.copy_bundle(&built.library, &candidate_bundle)?;
+                    built.files
+                }
+                _ => Vec::new(),
+            };
+            Ok::<_, String>((stage, candidate_bundle, code_files))
+        })
     };
     // The candidate is private until both validation and signing pass.
     // Discard it if the template needs replacement.

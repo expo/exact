@@ -3,7 +3,7 @@ package android.os;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.ArrayList;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /** Keeps delayed messages for a test to take and run. */
 public class Handler {
@@ -14,7 +14,13 @@ public class Handler {
         for (Runnable r = posted.poll(); r != null; r = posted.poll()) r.run();
     }
 
-    private static final ConcurrentLinkedQueue<Runnable> posted = new ConcurrentLinkedQueue<>();
+    private static final LinkedBlockingQueue<Runnable> posted = new LinkedBlockingQueue<>();
+
+    public static void runNext() throws InterruptedException {
+        Runnable task = posted.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        if (task == null) throw new AssertionError("no player result");
+        task.run();
+    }
 
     public Handler(Looper looper) {}
 

@@ -1218,8 +1218,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             // A replacement's estimated rows never occupied the host clip.
             // Their growth cannot displace the reader.
-            let absolute = region.uikit && matches!(target, WindowTarget::Prepare(Some(_)));
-            if absolute || !anchor.follows_end && offset <= previous_leading {
+            if let (true, WindowTarget::Prepare(Some(top))) = (region.uikit, target) {
+                (next.offset, next.placement.steps_back) =
+                    old.replacement_offset(&index, height, top);
+            } else if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else if matches!(target, WindowTarget::NativeEnd { .. }) {
                 // Use the restored row to select the next window. Sending its
@@ -1229,13 +1231,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 next.apply_anchor(restored);
             }
             if report {
-                next.observed_offset = (next.offset + leading).max(0.);
-                // Without placement reports, remember the pin before an edit
-                // makes the estimated end indistinguishable from a clamp.
-                let planner = &mut next.placement.planner;
-                if region.uikit && next.options.follow_end && planner.host_offset().is_none() {
-                    planner.set_follow_end(true, Some(index.max_offset(height) - next.offset));
+                if region.uikit {
+                    next.placement.steps_back = 0;
+                    next.report_unplaced_window(&index, height);
                 }
+                next.observed_offset = (next.offset + leading).max(0.);
                 next.reach_goal(&index, height);
             }
             next.port = Some((height, width, body));

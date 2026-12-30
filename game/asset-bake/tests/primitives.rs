@@ -1,7 +1,7 @@
 //! Triangle primitives without indices or normals, strips and fans, and the
 //! text of a refusal.
 
-mod models;
+use crate::models;
 
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::model::ModelRecord;
@@ -334,12 +334,6 @@ fn seeded_primitive_faults_name_the_mesh_the_primitive_and_the_field() {
             r#""indices":3"#,
             r#""indices":3,"mode":1"#,
             "mode: 1 draws no triangles; export triangles (4), a strip (5) or a fan (6)",
-        ),
-        (
-            &rigid,
-            r#""indices":3"#,
-            r#""indices":3,"targets":[]"#,
-            "targets: morph targets are unsupported",
         ),
         (
             &rigid,

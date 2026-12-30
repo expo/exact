@@ -232,13 +232,14 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),
-    ("--has-video-picture", native_tables::drives_picture),
+    ("--has-video-picture", native_tables::android_picture),
     ("--has-video-policy", |plan| {
         plan.bindings
             .iter()
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-video-poster", native_tables::video_poster),
+    ("--has-video-start", native_tables::video_start),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--has-window-requests", features::window_requests_required),

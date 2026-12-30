@@ -40,8 +40,9 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 20] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 21] = [
         (|p| p.development = true, "exact_names_issuers"),
+        (|p| p.restoration_state = true, "exact_restoration_state"),
         (|p| p.uikit.widget_values = true, "exact_widget_values"),
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
@@ -64,6 +65,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
     ];
     for (select, flag) in parts {
         let mut plan = CoreArchivePlan {
+            piece: "origin".into(),
             appkit_host: true,
             catalogue: "rust-native".into(),
             ..Default::default()
@@ -267,6 +269,7 @@ fn origin_archive_matches_the_swift_readers() {
             box_edges: false,
             scroll_clip: false,
             hover_look: false,
+            focus_look: false,
             scroll_zoom: false,
             image_fade: false,
             inset_clip: false,

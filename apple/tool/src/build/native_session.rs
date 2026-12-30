@@ -350,6 +350,7 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.clear_selection
             || commands.documents
             || commands.share
             || commands.show_file
@@ -519,6 +520,8 @@ impl Host {
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
+                (super::hover_look::pointer(plan), "exact_hover_pointer"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -574,6 +577,10 @@ impl Host {
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            hooks.viewport && selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             files.swift(true, "vectors/Host");
@@ -657,10 +664,22 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
+        if hooks.hover {
+            super::hover_look::link_records(plan, false, files);
+            if super::hover_look::pointer(plan) && plan.names_character() {
+                files.swift(true, "selection/CharacterRange");
+                super::swift_link::link_label_layout(files);
+            }
         }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");

@@ -96,19 +96,22 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
 
 /// A collection's session takes no window readings, so its rows keep the authored fallback.
 #[test]
-fn a_macos_collection_keeps_the_fallback_of_its_container_margins() {
+fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
     use super::{compile_presented_app, MacosAppConfig};
-    for name in ["release", "fixtures/local"] {
+    for name in ["fixtures/local", "release"] {
         let app = tempfile::tempdir().unwrap();
         let notes = super::root().join("apps/notes").join(name);
         fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
         let source = fs::read_to_string(notes.join("app.contract")).unwrap();
         let view = "    column gap=8:\n";
         assert!(source.contains(view), "{name}");
-        let row =
-            r#"      row padding-inline-start="var(--exact-container-margins-inset-start, 16px)":"#;
         let path = app.path().join("app.contract");
-        let heading = format!("{view}{row}\n        text \"Notes\"\n");
+        let heading = format!(
+            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
+        text "Notes" border-radius="-exact-concentric"
+      view height=80 border-radius="max(24px, -exact-concentric)"
+"#
+        );
         fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
@@ -116,8 +119,10 @@ fn a_macos_collection_keeps_the_fallback_of_its_container_margins() {
         let mut config = MacosAppConfig::load(app.path()).unwrap();
         let selected = presented.select(&mut config, true);
         assert!(selected.origin);
+        let (_, swift) = super::emit_links(&selected);
+        assert!(!swift.contains("class WindowCorners"));
         assert!(
-            !selected.viewport && !selected.archive_plan.mac_margins,
+            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
             "{name}"
         );
     }
@@ -1007,4 +1012,53 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
             }
         }
     }
+}
+
+#[test]
+fn local_window_records_use_the_collection_view() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    let app = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let mut config = MacosAppConfig::load(app.path()).unwrap();
+    for marker in ["", " restore"] {
+        let opened = r#"state opened = """#;
+        fs::write(
+            app.path().join("app.contract"),
+            source.replace(opened, &format!("{opened}{marker}")),
+        )
+        .unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        for release in [false, true] {
+            let selected = presented.select(&mut config, release);
+            let (header, swift) = emit_links(&selected);
+            let linked = !marker.is_empty();
+            assert_eq!(swift.contains("class MacWindowRecord:"), linked);
+            for call in ["export_nav", "restore_nav"] {
+                let name = format!("exact_origin_view_{call}");
+                assert_eq!(header.contains(&name), linked);
+                assert_eq!(swift.contains(&name), linked);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_collection_explains_why_it_cannot_open_a_second_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+    let path = dir.path().join("app.contract");
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let library = source.replace(
+        "    column gap=8:",
+        r#"    column gap=8:
+      link href="/" target="_blank":
+        text "New window""#,
+    );
+    fs::write(&path, format!("routes nav:\n  library \"/\"\n{library}")).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(error.contains("target=\"_blank\""), "{error}");
 }

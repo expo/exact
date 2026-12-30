@@ -1,4 +1,4 @@
-check = "cargo test -p exact-text --test streaming_edits -- --ignored --nocapture"
+check = "cargo test -p exact-text --test all streaming_edits:: -- --ignored --nocapture"
 
 gate = false
 platform = "linux"

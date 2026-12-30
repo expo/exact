@@ -55,7 +55,9 @@ fn build_at(
     let app_dir = source
         .parent()
         .ok_or("app source needs a parent directory")?;
-    let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let manifest = contract::Manifest::read(app_dir)
+        .map_err(Failure::check)?
+        .for_ios();
     let any = manifest
         .updates_use_any_expression("ios")
         .map_err(Failure::check)?;

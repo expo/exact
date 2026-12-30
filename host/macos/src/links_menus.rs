@@ -21,6 +21,11 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         swift_sources!(swift; selected.archive_plan.images => [include_str!("../swift/StatusImages.swift")]
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
+    swift_sources!(swift; selected.opens_page_menus() => [
+        include_str!("../swift/PageMenu.swift")
+    ] else r#"@inline(__always) func openPageMenuOnDown(_: SessionView, _: NSEvent) -> Bool { false }
+@inline(__always) func handlePageMenu(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: UInt32) -> Bool { false }
+"#);
     let menus = selected.native_hints && selected.has_menu_host();
     swift_sources!(swift; selected.list_menus => [
         &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
@@ -217,14 +222,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     let menu: ExactSceneMenuCommand? = snapshot.row(id, .menucommand)
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && "#,
-        match (selected.menu_shortcuts, selected.search_menu) {
-            (false, false) => "!snapshot.inert(id)",
-            (true, false) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node))",
-            (false, true) => "(!snapshot.inert(id) || macHeaderSearchCommand(snapshot, node))",
-            (true, true) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node) || macHeaderSearchCommand(snapshot, node))",
-        },
-        r#"
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && menuHost.reachable(node, snapshot)
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }

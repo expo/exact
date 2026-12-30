@@ -465,6 +465,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let materials = include_str!("../swift/Materials.swift");
+    let membership = &materials[materials
+        .find("@available(macOS 26.0, *)\n@MainActor private func mountGlassContent")
+        .unwrap()
+        ..materials.find("private func inGlassGroup").unwrap()];
     let host = include_str!("../swift/SessionView.swift");
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
         ..host.find("  func responderChanged(").unwrap()];
@@ -555,6 +560,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             // `Controls.swift` and `Hover.swift` have the same private stubs, and one file takes
             // only one of each.
             &include_str!("../swift/Applier.swift")
+                // Exercise a valid Set order with one child on each side of its moving parent.
+                .replace(
+                    "append(contentsOf: placementSet)",
+                    "append(contentsOf: placementSet.sorted())",
+                )
                 .replace(
                     "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
                     "",
@@ -564,6 +574,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                     "",
                 ),
             include_str!("../swift/Hover.swift"),
+            membership,
+            include_str!("../swift/SectionDisclosure.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),
             appearance,
@@ -602,10 +614,12 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     run_swift(dir.path(), &[source.to_str().unwrap()]);
 }
 
-#[test]
-fn seeded_workspace_requires_mounted_control_kinds() {
-    let plan = contract::compile(r#"
+fn workspace_plan() -> exact_plan::Plan {
+    contract::compile(r#"
 component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeNote()
   state primary = 216
   state secondary = 280
   state body = ""
@@ -621,7 +635,31 @@ component App:
       box(testId="detail"):
         input(testId="title", bind=title, aria-label="title")
         textarea(testId="body", bind=body, aria-label="body")
-"#).unwrap();
+        text "Edited" testId="dirty"
+        button "Save" testId="save" press=save
+"#).unwrap()
+}
+
+#[test]
+fn seeded_embedded_workspace_refuses_save_without_a_call_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let mut options = workspace();
+    options["unsavedIndicator"] = "dirty".into();
+    options["saveButton"] = "save".into();
+    let json = json!({"host":{"macos":{"workerEngine":false,"workspace":options}}});
+    std::fs::write(app.path().join("app.json"), json.to_string()).unwrap();
+    let out = app.path().join("host");
+    let why = exact_macos::build::embedded_swift(app.path(), &workspace_plan(), &out).unwrap_err();
+    assert!(
+        why.contains("workspace.saveButton") && why.contains("standalone"),
+        "{why}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn seeded_workspace_requires_mounted_control_kinds() {
+    let plan = workspace_plan();
     config(workspace())
         .unwrap()
         .validate_workspace(&plan)

@@ -8,7 +8,7 @@ use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,8 +202,8 @@ pub struct Sites {
     /// For the web, which writes a repeated function once.
     pub expansions: Expansions,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
-    pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
-    reads_saved_focus: bool,
+    pub(crate) event_stores: BTreeMap<&'static str, BTreeSet<exact_plan::ActionsId>>,
+    saved_fields: BTreeSet<&'static str>,
     /// Suppression checkboxes, once per declaration.
     pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
@@ -573,16 +573,18 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("FocusEvent", "within") => {
-                self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
-                    if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
-                "FocusEvent.within"
-            }
+            ("FocusEvent", "within") => "FocusEvent.within",
             _ => match contract_types::optional_field(shape, field) {
                 Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
                 None => return,
             },
         };
+        if matches!(shape, "FocusEvent" | "PointerEvent")
+            && !matches!(source, Some((Expr::Ident(name, _), scope))
+                if matches!(scope.lookup(name), Some((Ref::Param(_), _))))
+        {
+            self.saved_fields.insert(name);
+        }
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,
             actions: Default::default(),
@@ -593,31 +595,31 @@ impl Sites {
         }
     }
 
-    pub(crate) fn connect_saved_focus(&mut self, plan: &exact_plan::Plan) {
-        let Some(read) = self.event_fields.get_mut("FocusEvent.within") else {
-            return;
-        };
-        if self.focus_stores.is_empty() {
-            return;
-        }
-        // A parameter can also receive a saved event through an authored
-        // argument or a component callback. A direct listener alone cannot.
-        if self.reads_saved_focus
-            || plan.handlers.iter().any(|h| {
-                read.actions.contains(&h.action)
-                    && plan
-                        .action(h.action)
-                        .params
-                        .iter()
-                        .take(h.args.len as usize)
-                        .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == "FocusEvent")
-            })
-            || plan
-                .component_use_actions
-                .iter()
-                .any(|a| read.actions.contains(&a.target))
-        {
-            read.actions.append(&mut self.focus_stores);
+    pub(crate) fn connect_saved_events(&mut self, plan: &exact_plan::Plan) {
+        for (&name, read) in &mut self.event_fields {
+            let (record, _) = name.split_once('.').expect("qualified event field");
+            let Some(stores) = self.event_stores.get(record) else {
+                continue;
+            };
+            // A parameter can also receive a saved event through an authored
+            // argument or a component callback. A direct listener alone cannot.
+            if self.saved_fields.contains(name)
+                || plan.handlers.iter().any(|h| {
+                    read.actions.contains(&h.action)
+                        && plan
+                            .action(h.action)
+                            .params
+                            .iter()
+                            .take(h.args.len as usize)
+                            .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == record)
+                })
+                || plan
+                    .component_use_actions
+                    .iter()
+                    .any(|a| read.actions.contains(&a.target))
+            {
+                read.actions.extend(stores);
+            }
         }
     }
 

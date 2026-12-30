@@ -1,12 +1,11 @@
 //! A polled first layout records as it goes. Synchronous layouts can defer recording
 //! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
-mod common;
 #[path = "settle/declined.rs"]
 mod declined;
 #[path = "settle/framed.rs"]
 mod framed;
-use common::{block, px, registry, sized, space};
+use crate::common::{block, px, registry, sized, space};
 use exact_layout::*;
 
 fn revalidated(job: &mut LayoutJob, root: NodeKey, whole: bool) -> (RevalidationResult, u32) {

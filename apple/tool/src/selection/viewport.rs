@@ -9,6 +9,12 @@ pub fn geometry_scroll(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll(plan) || exact_core_plan::uses_scroll_metrics(plan)
 }
 
+/// A concentric corner can reach the window when no enclosing box is round.
+pub fn window_corners(plan: &Plan) -> bool {
+    let follows = exact_core_plan::follows_box_test(plan);
+    plan.bindings.iter().any(|b| follows(&b))
+}
+
 pub fn viewport(plan: &Plan) -> bool {
     native_property(plan, &[PropId::ViewportFit])
         || reads_resource(plan, "exactGeometry", &["observations"])

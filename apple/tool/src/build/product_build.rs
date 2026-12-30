@@ -289,6 +289,11 @@ pub(super) fn link(
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
+        // A safe-area session can draw concentric cards without reading the window.
+        sources.swift(
+            hooks.viewport && enabled(selection::window_corners),
+            "display-corner/WindowCorners",
+        );
         if fold_env {
             sources.push(root().join("apple/fold/FoldHost.swift"));
             let preferences = enabled(selection::viewport_preferences);
@@ -534,8 +539,7 @@ pub(super) fn link(
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
-        own.config.uikit.update_refusals =
-            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
+        own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -693,6 +697,7 @@ pub(super) fn link(
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
+            scene_content: navigation || hooks.alerts,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -810,10 +815,15 @@ pub(super) fn link(
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
-        if own.config.hover_look {
-            hover_look::emit(companion, &mut header, &mut registry);
-            sources.swift(true, "hover/HoverLook");
-        }
+        hover_look::emit_uikit(
+            own.config.hover_look,
+            own.config.focus_look,
+            companion,
+            hooks.scene_content,
+            &mut sources,
+            &mut header,
+            &mut registry,
+        );
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -886,7 +896,12 @@ pub(super) fn link(
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
         if let Some(prefix) = origin_prefix {
-            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            let host = origin::HostCalls::of(
+                native_input,
+                native_hints,
+                development && observed,
+                hooks.state_only_scene,
+            );
             host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
@@ -1044,7 +1059,7 @@ pub(super) fn link(
             &mut sources,
             &mut registry,
         );
-        if app_http {
+        if app_http && (ibex_carrier || !app_code) {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(
@@ -1074,7 +1089,6 @@ pub(super) fn link(
             image_companion: companion,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
-            scene_content: navigation || hooks.alerts,
             scroll_only_automation_seed: matches!(
                 action,
                 BuildAction::LinkScrollOnlyAutomationSeed
@@ -1177,9 +1191,7 @@ pub(super) fn link(
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            own.config
-                .uikit
-                .link_checks(prefix, &mut header, &mut registry);
+            own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {

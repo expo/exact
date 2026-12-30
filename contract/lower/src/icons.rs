@@ -390,7 +390,12 @@ pub(crate) fn declare<'a>(
                 ));
             }
         }
-        for target in targets.iter().map(|t| t.name.as_str()) {
+        // Android leaves a file blank that is no template, also where only the check names Android.
+        let named = cx.named_host.filter(|&host| {
+            host == "android" && svg.is_some() && targets.iter().all(|t| t.name != host)
+        });
+        let listed = targets.iter().map(|t| t.name.as_str());
+        for target in listed.chain(named) {
             if drawn(target, icon, svg.as_ref()).is_some() {
                 continue;
             }
@@ -410,6 +415,7 @@ pub(crate) fn declare<'a>(
                         if apple(target) { " or as an SF Symbol (an `sf` source)" } else { "" },
                         s.fix,
                         without(target)
+                            .filter(|_| named != Some(target))
                             .map(|step| format!(". Not shipping {target}? {step} removes it"))
                             .unwrap_or_default()
                     ),

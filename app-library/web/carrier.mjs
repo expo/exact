@@ -1,15 +1,17 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 
-const VERSION = 1;
 const LIBRARY_SIZE = 40;
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-const LIMIT_RECORDS = 4096;
-const LIMIT_BYTES = 16 << 20;
-const LIMIT_KEPT = 256 << 20;
 const DEEPEST = 64;
+
+// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
+const VERSION = 1;
+const SESSION = 0;
+const LIMIT_RECORDS = 4096;
+export const LIMIT_BYTES = 16777216;
+const LIMIT_KEPT = 268435456;
 
 const EXPORT_SOURCE = 1;
 const EXPORT_FUNCTION = 2;
@@ -37,6 +39,7 @@ const TAG_NONE = 4;
 const TAG_SOME = 5;
 const TAG_LIST = 6;
 const TAG_RECORD = 7;
+// END GENERATED
 
 const REQUIRED_EXPORTS = [
   ['memory', 'memory'],
@@ -357,7 +360,7 @@ function decodeWork(records, views) {
         out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
         break;
       case WORK_SEND: {
-        if (fields !== 7) throw new Error('wrong send record');
+        if (fields !== 8) throw new Error('wrong send record');
         const call = expectWhole();
         const request = expectWhole();
         const method = expectText();
@@ -381,7 +384,14 @@ function decodeWork(records, views) {
         } else if (optTag !== TAG_NONE) {
           throw new Error('wrong body option');
         }
-        out[i] = { kind, call, request, requestObj: { method, url, headers, body } };
+        const timeoutTag = reader.u8();
+        let timeout = null;
+        if (timeoutTag === TAG_SOME) {
+          timeout = expectWhole();
+        } else if (timeoutTag !== TAG_NONE) {
+          throw new Error('wrong timeout option');
+        }
+        out[i] = { kind, call, request, requestObj: { method, url, headers, body, timeout } };
         break;
       }
       case WORK_KEEP:
@@ -803,7 +813,7 @@ export function start(module, services) {
           answered.add(item.call);
           break;
         case WORK_SEND:
-          if (!waits(item.call)) return 'a request for a call that does not wait';
+          if (item.call !== SESSION && !waits(item.call)) return 'a request for a call that does not wait';
           if (item.request <= lastRequest) return 'the number of a request is used twice';
           lastRequest = item.request;
           break;
@@ -839,14 +849,16 @@ export function start(module, services) {
       }
       case WORK_SEND: {
         state.lastRequest = item.request;
-        const call = state.calls.get(item.call);
-        if (call.resolve === null) {
-          state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
-          return;
-        }
         const req = item.requestObj;
-        const method = req.method.toUpperCase();
-        if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
+        if (item.call !== SESSION) {
+          const call = state.calls.get(item.call);
+          if (call.resolve === null) {
+            state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
+            return;
+          }
+          const method = req.method.toUpperCase();
+          if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
+        }
         state.requests.set(item.request, item.call);
         hostServices.send({ opening: state.number, request: item.request }, req);
         break;

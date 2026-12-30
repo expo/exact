@@ -409,8 +409,9 @@ Swift entry points.
 
 ### Presenting a menu on macOS
 
-A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw context menus
-and selection popups in its own window. The host calls
+A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw menus in its
+own window. The host offers context menus, pull-downs from buttons in
+the document window and selection popups. It calls
 `presentMenu(_:in:at:selected:style:finish:)` on the main actor. The anchor
 point is in the supplied view's coordinates. A selection popup also supplies
 its selected item. Use `style(item)` during the call to read the destructive
@@ -420,6 +421,11 @@ Return `false` to decline. If no module accepts, AppKit tracks the menu.
 Return `true` to present it, then call `finish` once with the chosen leaf or
 `nil` on dismissal. Keep the menu intact and return an original item. Two
 items with the same title can have different values.
+
+If a module keeps a pull-down open after the call returns, observe
+`NSMenu.didEndTrackingNotification` on that menu. Dismiss the module's
+window when the host cancels the menu, for example on a second press
+of the button. A late answer cannot affect the next opening.
 
 ### Highlighting text on macOS
 

@@ -2,7 +2,7 @@
 
 use crate::producer::models::Waiting;
 use crate::{ModelAssets, Solids};
-use exact_game_asset::animation::OwnedAnimatedModel;
+use exact_game_asset::animation::{AnimatedModel, OwnedAnimatedModel};
 use exact_game_asset::skeleton::{compose, Matrix};
 use exact_game_asset::{Arrival, Missed, Refused};
 use exact_game_clips::FrameClips;
@@ -28,11 +28,16 @@ mod upload;
 
 #[path = "animate_clock.rs"]
 mod clock;
+#[path = "animate_late.rs"]
+mod late;
 use clock::ClockPair;
 #[path = "joint_layer.rs"]
 mod joint_layer;
-use joint_layer::Layer;
+pub(crate) use joint_layer::Layer;
 pub use joint_layer::Turned;
+#[path = "morph_layer.rs"]
+mod morph_layer;
+pub use morph_layer::Morphed;
 #[path = "socket_motion.rs"]
 mod socket_motion;
 
@@ -65,7 +70,8 @@ components! { looks: [Animate] }
 pub use list as animation_list;
 
 /// The animation producer's retained state and development work readings.
-/// `L` is [`Turned`] for a producer that draws [`crate::JointTurns`].
+/// `L` is [`Turned`] for a producer that draws [`crate::JointTurns`], and
+/// [`Morphed`] for one that draws [`crate::MorphWeights`].
 #[derive(Clone)]
 pub struct AnimationState<L = ()>(
     Rc<RefCell<Palettes<L>>>,
@@ -198,9 +204,19 @@ impl Solids {
     ) -> Result<(Solids<crate::Animated>, AnimationState<L>), &'static str> {
         self.unregistered("animated models", 0);
         let (models_count, vertices) = assets.animation_counts().ok_or("A-animate-capacity")?;
+        let mut turns = L::default();
+        let (mut stride, mut words) = (rows, None);
+        if L::MORPHS {
+            let (own, end) = vertices
+                .checked_mul(5)
+                .and_then(|n| turns.reserve(&assets.targets(), n))
+                .ok_or("A-morph-capacity")?;
+            stride = rows.checked_add(own).ok_or("A-animate-capacity")?;
+            words = Some(end);
+        }
         let matrix_bytes = instances
             .checked_add(models_count)
-            .and_then(|n| n.checked_mul(rows))
+            .and_then(|n| n.checked_mul(stride))
             .and_then(|n| n.checked_mul(48));
         let weights_bytes = vertices.checked_mul(20).and_then(|n| n.checked_add(4));
         if instances == 0
@@ -237,15 +253,15 @@ impl Solids {
             playing: Vec::new(),
             deadlines: Vec::new(),
             views: Vec::new(),
-            weights: vec![0; 4 + first as usize * 20],
+            weights: vec![0; words.map_or(4 + first as usize * 20, |n| 4 + n as usize * 4)],
             weight_revision: 1,
             capacity: instances,
-            stride: rows,
+            stride,
             draw_stride: 0,
             staged: Vec::new(),
             runs: Vec::new(),
             scratch: Vec::new(),
-            turns: L::default(),
+            turns,
             pipelines: Vec::new(),
             #[cfg(debug_assertions)]
             work: AnimationWork::default(),
@@ -302,6 +318,20 @@ impl<L: Layer> Palettes<L> {
                 view.dirty.insert(at, i);
             }
         }
+    }
+    /// A model's rows at rest, its nodes' and then its joints'.
+    fn rest(&mut self, model: AnimatedModel<'_>) -> Result<Vec<Matrix>, Refused> {
+        let rows = model.node_count() + model.joint_count();
+        if rows + self.turns.own_rows() > self.stride {
+            return Err(Refused::AnimationRows);
+        }
+        let mut rest = vec![Matrix::IDENTITY; rows as usize];
+        self.scratch
+            .resize(model.node_count() as usize, Pose::IDENTITY);
+        sample_nodes(model, &[], 0, &mut self.scratch)?;
+        let (worlds, palette) = rest.split_at_mut(model.node_count() as usize);
+        compose(model, &self.scratch, worlds, palette)?;
+        Ok(rest)
     }
     fn pair(&mut self, i: usize) {
         let instance = self.instances[i].as_mut().expect("live instance");
@@ -423,9 +453,13 @@ impl<L: Layer> Palettes<L> {
         self.scratch
             .resize(model.node_count() as usize, Pose::IDENTITY);
         let (worlds, palette) = instance.rows.split_at_mut(model.node_count() as usize);
-        let result = sample_nodes(model, &playing[..len], 0, &mut self.scratch).and_then(|_| {
+        let (palette, weights) = L::split(palette, model);
+        let playing = &playing[..len];
+        let result = sample_nodes(model, playing, 0, &mut self.scratch).and_then(|_| {
             let key = (instance.scope, &instance.owner);
             self.turns.apply(key, phase, &mut self.scratch);
+            self.turns
+                .weigh(key, instance.model, phase, playing, weights);
             compose(model, &self.scratch, worlds, palette)
         });
         if result.is_err() {
@@ -447,13 +481,18 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         false
     }
     fn admit(&self, a: &mut Arrival, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
-        a.animated_record(digest, bytes)
+        self.turns.admit(a, digest, bytes)
     }
-    fn open(&mut self, handle: u64, bytes: Vec<u8>) -> Result<Vec<u8>, Refused> {
+    fn open(&mut self, handle: u64, mut bytes: Vec<u8>) -> Result<Vec<u8>, Refused> {
         let i = self
             .models
             .binary_search_by_key(&handle, |m| m.handle)
             .map_err(|_| Refused::Absent)?;
+        let opened = if L::MORPHS {
+            Some(self.turns.open(i, &mut bytes)?)
+        } else {
+            None
+        };
         if bytes[5] == 1 {
             self.models[i].arrived = true;
             for n in 0..self.instances.len() {
@@ -465,16 +504,12 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         }
         let owner = OwnedAnimatedModel::read(bytes)?;
         let model = owner.view();
-        let rows = model.node_count() + model.joint_count();
-        if rows > self.stride {
-            return Err(Refused::AnimationRows);
-        }
-        let mut rest = vec![Matrix::IDENTITY; rows as usize];
-        self.scratch
-            .resize(model.node_count() as usize, Pose::IDENTITY);
-        sample_nodes(model, &[], 0, &mut self.scratch)?;
-        let (worlds, palette) = rest.split_at_mut(model.node_count() as usize);
-        compose(model, &self.scratch, worlds, palette)?;
+        let own = opened.as_ref().map_or(0, |(rows, _)| rows.len() as u32);
+        let mut rest = self.rest(model)?;
+        let targets = opened.map(|(rows, targets)| {
+            rest.extend(rows);
+            targets
+        });
         for p in 0..model.geometry.counts()[2] {
             let binding = model.binding(p).ok_or(Refused::Index)?;
             if binding.weights == u32::MAX {
@@ -499,9 +534,11 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
                 })
             })
             .collect();
-        self.draw_stride = self
-            .draw_stride
-            .max(self.models[i].nodes.len() as u32 + model.joint_count());
+        let weights = self.models[i].nodes.len() as u32 + model.joint_count();
+        self.draw_stride = self.draw_stride.max(weights + own);
+        if let Some(targets) = targets {
+            self.turns.hold(i, targets, weights, &mut self.weights[4..]);
+        }
         self.weights[..4].copy_from_slice(&self.draw_stride.to_le_bytes());
         self.staged.resize(
             (self.capacity as usize + self.models.len()) * self.draw_stride as usize * 48,
@@ -521,6 +558,22 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         }
         Ok(bytes)
     }
+    fn close(&mut self, handle: u64) {
+        let i = self
+            .models
+            .binary_search_by_key(&handle, |m| m.handle)
+            .expect("catalogued model");
+        let model = &mut self.models[i];
+        (model.record, model.arrived) = (None, false);
+        model.rest.clear();
+        model.nodes.clear();
+        self.turns.replace(i, [0; 2]);
+        for n in 0..self.instances.len() {
+            if self.instances[n].as_ref().is_some_and(|s| s.model == i) {
+                self.pair(n);
+            }
+        }
+    }
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]) {
         let i = self
             .models
@@ -531,6 +584,12 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         };
         let model = owner.view();
         let binding = model.binding(part as u32).expect("checked binding");
+        let targets = if L::MORPHS {
+            let part = model.geometry.part(part as u32).expect("checked part");
+            self.turns.targets(i, part.vertices, &self.weights[4..])
+        } else {
+            0
+        };
         let values = [
             self.models[i]
                 .nodes
@@ -543,7 +602,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             } else {
                 self.models[i].weights as f32
             },
-            0.0,
+            targets as f32,
         ];
         for (i, value) in values.into_iter().enumerate() {
             bytes[64 + i * 4..68 + i * 4].copy_from_slice(&value.to_le_bytes());
@@ -593,7 +652,9 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
     }
     #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String) {
-        draw::text(text);
+        draw::vertex(text);
+        L::text(text);
+        draw::fragments(text);
     }
     fn defer(
         &mut self,
