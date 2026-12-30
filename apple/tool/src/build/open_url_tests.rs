@@ -15,7 +15,7 @@ fn uikit_mask(plan: &exact_plan::Plan) -> u32 {
 }
 
 #[test]
-fn only_uikit_reports_url_availability_and_handoffs() {
+fn both_apple_hosts_report_url_availability_and_handoffs() {
     let open = compile("openURL(\"https://example.com/\")");
     let reply = compile("openURL(\"https://example.com/\", \"status\")");
     let query = compile(r#"canOpenURL("reader:1", "status")"#);
@@ -31,7 +31,7 @@ fn only_uikit_reports_url_availability_and_handoffs() {
     ] {
         assert!(!missing(host, &open).contains_key("command.openURL"));
         let refused = missing(host, &reply);
-        let unsupported = host != AdmissionHost::UIKit;
+        let unsupported = host == AdmissionHost::AndroidCanvas;
         assert_eq!(refused.contains_key("command.openURL.reply"), unsupported);
         assert_eq!(
             missing(host, &query).contains_key("command.canOpenURL"),
@@ -65,15 +65,12 @@ fn only_uikit_reports_url_availability_and_handoffs() {
     exact_core_link::admit_ios(&open, false).unwrap();
     assert_ne!(uikit_mask(&open) & HOST_COMMANDS, 0);
     assert_eq!(uikit_mask(&hello) & HOST_COMMANDS, 0);
-    let product = exact_core_link::emit_appkit(&open, false, false, true, false).unwrap();
-    let mask = product.split_once("property_mask: ").unwrap().1;
-    let mask: u32 = mask.split(',').next().unwrap().parse().unwrap();
-    assert_ne!(mask & HOST_COMMANDS, 0);
-    assert!(
-        exact_core_link::emit_appkit(&reply, false, false, true, false)
-            .unwrap_err()
-            .contains("command.openURL.reply")
-    );
+    for plan in [&open, &query, &reply] {
+        let product = exact_core_link::emit_appkit(plan, false, false, true, false).unwrap();
+        let mask = product.split_once("property_mask: ").unwrap().1;
+        let mask: u32 = mask.split(',').next().unwrap().parse().unwrap();
+        assert_ne!(mask & HOST_COMMANDS, 0);
+    }
 }
 
 #[test]
