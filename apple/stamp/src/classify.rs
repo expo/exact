@@ -305,6 +305,9 @@ fn classify_compiled(
     let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
+        if let Some((_, message)) = unlinked_template(&plan) {
+            contract_reason(&mut reasons, "share_template_unlinked", message);
+        }
         let unused = unused_local_packages(req.app_dir, &manifest, &packages, map.used_elsewhere());
         let pictures_missing =
             !template.clipboard_pictures && exact_core_plan::copy_image_required(&plan);

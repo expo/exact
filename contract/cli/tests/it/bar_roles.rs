@@ -98,7 +98,7 @@ component App:
     );
     std::fs::write(&path, &group).unwrap();
     for &host in contract::MODULE_TARGETS {
-        if host == "ios" {
+        if matches!(host, "ios" | "macos") {
             check(host).unwrap();
         } else {
             let errors = check(host).err().expect("unsupported compact group");
@@ -107,6 +107,32 @@ component App:
                 .any(|e| e.message.contains("toolbarPlacement")));
         }
     }
+    let busy = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button press=undo:
+                if count == 0:
+                  progress aria-label="Resetting"
+                text "Reset""#,
+    );
+    std::fs::write(&path, &busy).unwrap();
+    let errors = check("macos").err().expect("compact spinner");
+    assert!(errors[0].message.contains("progress"), "{errors:?}");
+    std::fs::write(&path, busy.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
+    let context = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button "Reset" contextPopover="options" press=undo"#,
+    ) + r#"          column id="options" role="menu" popover="auto":
+            button "Undo" press=undo
+"#;
+    std::fs::write(&path, &context).unwrap();
+    check("ios").unwrap();
+    let errors = check("macos").err().expect("compact context menu");
+    assert!(errors[0].message.contains("contextPopover"), "{errors:?}");
+    let (plan, _) = contract::compile_path_source_mapped(&path, &context).unwrap();
+    assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    std::fs::write(&path, context.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
     for invalid in [
         group.replace("header:", "column:"),
         group.replace("row role", r#"row flex-direction="column" role"#),
@@ -118,7 +144,9 @@ component App:
         group.replace(r#"aria-label="Text size""#, ""),
     ] {
         std::fs::write(&path, invalid).unwrap();
-        assert!(check("ios").is_err());
+        for host in ["ios", "macos"] {
+            assert!(check(host).is_err(), "{host}");
+        }
     }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
