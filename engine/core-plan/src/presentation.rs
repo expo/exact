@@ -45,7 +45,7 @@ pub struct Presentation {
     pub layout: TransitionTiming,
     /// Bit 6 animates the native layer that paints the background.
     pub background: TransitionTiming,
-    /// Bit 7 animates the layer’s planar rotation.
+    /// Bit 7 animates planar rotation and bit 8 the mutually exclusive function list.
     pub rotate: TransitionTiming,
     /// A handle carries the distance to its ancestor, never a global id.
     pub depth: u32,
@@ -258,10 +258,24 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// The matrix of a `transform` list.
-#[cfg(not(exact_core_product))]
-pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
-    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+/// A box whose resting style can move its pixels away from its layout.
+/// A shape inside an SVG applies its own transform in the drawing.
+pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {
@@ -576,7 +590,8 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
+        && (host != AdmissionHost::AppKit
+            || policy.transitions & !(LIST_TRANSITION | 128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {

@@ -38,36 +38,29 @@ component App:
 `;
 
 function notesAppRs(apiOrigin, text = 'edit 0') {
-  return `use exact_app::{http, Answering, App, Error, Table, Value};
-use std::rc::Rc;
+  return `use exact_app::{http, Error};
+use exact_types::Added;
 
+#[derive(Default)]
 struct Notes;
 
 exact_app::export!(Notes: greeting, addNote, crash);
 
-impl App for Notes {
-    fn open(_: bool) -> Self {
-        Notes
+impl Notes {
+    async fn greeting(&self) -> Result<String, Error> {
+        let text = "${text}";
+        http::post("${apiOrigin}/shown").body(text).send().await?;
+        Ok(text.into())
     }
 
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("greeting", []) => {
-                    let text = "${text}";
-                    http::post("${apiOrigin}/shown", text).send().await?;
-                    Ok(Value::Text(text.into()))
-                }
-                ("addNote", [Value::Text(title)]) => {
-                    let reply = http::post("${apiOrigin}/notes", title.as_str()).send().await?;
-                    let body = String::from_utf8_lossy(&reply.body).into_owned();
-                    Ok(Value::Record(vec![Value::Number(reply.status.into()), Value::Text(body)]))
-                }
-                ("crash", []) => panic!("asked for"),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+    async fn add_note(&self, title: String) -> Result<Added, Error> {
+        let reply = http::post("${apiOrigin}/notes").body(title).send().await?;
+        let body = String::from_utf8_lossy(&reply.body).into_owned();
+        Ok(Added { status: reply.status.into(), body })
+    }
+
+    async fn crash(&self) -> Result<String, Error> {
+        panic!("asked for")
     }
 }
 `;
@@ -320,20 +313,13 @@ test('app.ts and app.rs coexist and answer their own sources in dev and release'
     );
     writeFileSync(
       join(app, 'app.rs'),
-      `use exact_app::{Answering, App, Error, Table, Value};
-use std::rc::Rc;
+      `use exact_app::Error;
+#[derive(Default)]
 struct Coexist;
 exact_app::export!(Coexist: rsHello);
-impl App for Coexist {
-    fn open(_: bool) -> Self { Coexist }
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("rsHello", []) => Ok(Value::Text("rust says hi".into())),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+impl Coexist {
+    async fn rs_hello(&self) -> Result<String, Error> {
+        Ok("rust says hi".into())
     }
 }
 `,
@@ -428,7 +414,7 @@ test('panic during write gives E_UNKNOWN with 1 write and working next call; clo
   }
 }, 90000);
 
-test('denied net.fetch origin and wrong-type answer fail like app.ts in Chrome', async () => {
+test('denied net.fetch origin and JSON decode error fail like app.ts in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-errors-'));
   const app = join(work, 'app');
   let ungrantedHits = 0;
@@ -451,7 +437,7 @@ test('denied net.fetch origin and wrong-type answer fail like app.ts in Chrome',
       join(app, 'app.contract'),
       `component App:
   resource ping = selfPing() as shape string
-  resource bad = badShape() as shape number else empty()
+  resource bad = badJson() as shape number else empty()
   resource denied = deniedNet() as shape string else empty()
   derive badCode = match failure(bad) { case some(f) => f.code, case none => "" }
   derive netCode = match failure(denied) { case some(f) => f.code, case none => "" }
@@ -464,28 +450,21 @@ test('denied net.fetch origin and wrong-type answer fail like app.ts in Chrome',
     );
     writeFileSync(
       join(app, 'app.rs'),
-      `use exact_app::{http, Answering, App, Error, Table, Value};
-use std::rc::Rc;
+      `use exact_app::{http, Error};
+#[derive(Default)]
 struct ErrApp;
-exact_app::export!(ErrApp: selfPing, badShape, deniedNet);
-impl App for ErrApp {
-    fn open(_: bool) -> Self { ErrApp }
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("selfPing", []) => {
-                    let reply = http::get("/self-ping").send().await?;
-                    Ok(Value::Text(String::from_utf8_lossy(&reply.body).into_owned()))
-                }
-                ("badShape", []) => Ok(Value::Text("not a number".into())),
-                ("deniedNet", []) => {
-                    let _ = http::get("http://127.0.0.1:${ungranted.port}/secret").send().await?;
-                    Ok(Value::Text("ok".into()))
-                }
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+exact_app::export!(ErrApp: selfPing, badJson, deniedNet);
+impl ErrApp {
+    async fn self_ping(&self) -> Result<String, Error> {
+        let reply = http::get("/self-ping").send().await?;
+        Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    }
+    async fn bad_json(&self) -> Result<f64, Error> {
+        http::get("/self-ping").send().await?.json()
+    }
+    async fn denied_net(&self) -> Result<String, Error> {
+        let _ = http::get("http://127.0.0.1:${ungranted.port}/secret").send().await?;
+        Ok("ok".into())
     }
 }
 `,
@@ -499,7 +478,7 @@ impl App for ErrApp {
     try {
       await page.goto(site.url.href);
       await page.waitForFunction(() => document.querySelector('[data-testid="ping"]')?.textContent === 'pong');
-      await page.waitForFunction(() => document.querySelector('[data-testid="bad"]')?.textContent === 'shape');
+      await page.waitForFunction(() => document.querySelector('[data-testid="bad"]')?.textContent === 'E_JSON');
       await page.waitForFunction(() => document.querySelector('[data-testid="net"]')?.textContent === 'E_NETWORK');
       expect(ungrantedHits).toBe(0);
     } finally {

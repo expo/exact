@@ -421,6 +421,22 @@ For each reachable node, check every possible explicit role against the AppKit s
 
 ### D3. Performance-First AppKit Architecture & AppKit-Correct Mechanics
 
+**Window restoration (LLP 1212.000 D4).** A standalone Core plan with
+`restore` state selects AppKit restoration for the primary window and
+every unnamed secondary window. AppKit decides which windows return. Each coder
+holds its window's engine record, so neither a page name nor the order of
+callbacks identifies a session. Return each window during restoration and
+mount its session after launch URLs arrive. When no saved window can reopen,
+launch normally. Reserve session 1 for the primary even if it arrives last.
+Open each returning session at the app’s start URL before applying its record.
+For a local collection, the primary window reads and writes the record through
+the collection view. Apply it after the store opens and before the first frame.
+After quit review approves, the worker takes the record in
+input order before the delegate replies. A cancelled quit or the next edit
+invalidates that copy.
+`mail::restore_windows` opens two unnamed windows, then reads their archives
+in reverse order in a second process on both engine paths.
+
 AppKit hides a view for `display: none`, zero scale, an inactive route or a closed dialog before attaching outer shadows. A hidden view has no outer shadow carriers. These siblings could draw independently and trigger a needless ordering pass on first mount. A layout-only box with children gets a view while hidden so its mounted descendants stay inside it.
 
 An entry change reconfigures each root whose visibility changed even if its node stayed the same. The session restores only views it hid, once all three display, scale and route conditions allow it. Retirement drops that record before reuse. The dialog host controls when a closed dialog opens.
@@ -746,6 +762,10 @@ With `user-select="text"` on the block, set the reader’s layout orientation to
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
 
+On AppKit and UIKit, report paragraph selections in UTF-16 units of the source string. Map both ends through whitespace collapse and inline labels before taking the selected text. Match inline labels with the paragraph’s whitespace rules. Omit the event if the displayed range cannot be matched to the source. On AppKit a caret before a visible character reports that character’s source offset at both ends. UIKit reports a cleared paragraph selection as [0, 0). Measure rectangles in the displayed text. In `One    two three`, selecting `two` gives the range [7, 10) in all five whitespace modes.
+
+On UIKit, `removeAllRanges()` clears selectable paragraphs, groups and shaped labels in the session. A cleared paragraph resigns first responder to dismiss its edit menu. Retain each field’s selection. Deliver the command even when the app has no fields.
+
 Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
@@ -775,10 +795,18 @@ resets it on attachment or a frame change. Stop observing the layer
 when the box loses its list.
 Controls inside the box move with it. Put the list on a box or button
 so its hit test can invert the matrix for presses and pointer offsets.
-A singular matrix takes no press. Keyframes use the
-engine’s samples (LLP 1172.012). A change to either scale factor
+A singular matrix takes no press. A transition owns the layer transform
+through layout and retargets from the displayed list. A resize moves the
+centre relative to the layer’s corner even when the transform row stays
+the same. Resolve the pivot again and keep the original clock, even
+when a scale of zero hides the box for part of the transition. An outer
+shadow plays a copy about the same pivot, offset by the padding around
+the shadow. Only the box reports completion. Recycling a view removes
+the observation, its list and any pending transition. Keyframes use
+the engine’s samples (LLP 1172.012). A change to either scale factor
 rebuilds the layer track at its current time. Check both factors, a
-half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.
+half drag, stepped playback and a reversal halfway through a shear with
+`awning_lists_follow_the_box_and_its_clock`.
 
 For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the

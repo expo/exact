@@ -305,14 +305,14 @@ fn app_rs_answers_its_own_sources_alone_or_beside_app_ts() {
 
     fs::write(
         dir.join("app.rs"),
-        "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct A;\nexact_app::export!(A: fromRust, fromTs);\n",
+        "#[derive(Default)]\nstruct A;\nexact_app::export!(A: fromRust, fromTs);\n",
     )
     .unwrap();
     assert!(resolve(dir, &plan, &map, false, false).unwrap().is_none());
 
     fs::write(
         dir.join("app.rs"),
-        "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct A;\nexact_app::export!(A: fromRust);\n",
+        "#[derive(Default)]\nstruct A;\nexact_app::export!(A: fromRust);\n",
     )
     .unwrap();
     let missing = resolve(dir, &plan, &map, false, false).unwrap_err();

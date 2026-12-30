@@ -5,7 +5,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
-| A value of one window | `state name = value restore` | Kept for the tab | Restored with the scene in standalone apps without sign-in or collections | Kept for the window, also when Android ends the app in the background | While the window is open | Until the window closes | Refused |
+| A value of one window | `state name = value restore` | Kept for the tab | Restored with the scene in standalone apps without Exact's sign-in | Kept for the window, also when Android ends the app in the background | Restored with the main window and unnamed windows in standalone apps without Exact's sign-in | Until the window closes | Refused |
 | Records | `collection` and `write` | Refused | Saved in standalone apps | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
@@ -181,24 +181,29 @@ Without the flag, the probe shares the installed app's preferences. A bad direct
 `restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window.
 
 ```contract
-component Mail:
+component Library:
   state selection = "" restore
+  state collapsed = false restore
   action select(id: string):
     selection = id
+    collapsed = true
   view:
     column gap=8:
-      text `Selected: ${selection}`
-      button "Open the first" press=select("first")
+      text `Selected ${selection} / ${collapsed ? "closed" : "open"}`
+      button "Select A" press=select("A")
 ```
+
+If the library uses a local [collection](#keep-records-in-a-collection), pass the row's key to `select`. The window saves the key and the sidebar flag. Read the item from the collection and allow for a row that has since been deleted.
 
 - **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value. A `reset` after that stores the declared value in its place.
 - **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. It ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
 - **Linux.** The value lasts until the window closes.
-- **iOS and iPadOS.** In a standalone app without Exact's sign-in or a `collection`, the value returns when the system restores the scene. Each scene has its own record, even when two windows opened with `target="_blank"`. A launch link takes precedence, even if it opens the first page. A new scene starts with the declared values. If the app uses Exact's sign-in or declares a `collection`, the values last only while the scene is open.
-- **macOS.** The value lasts until the window closes.
+- **iOS and iPadOS.** In a standalone app, the value returns when the system restores the scene. Each scene has its own record, even when two windows opened with `target="_blank"`. A launch link takes precedence, even if it opens the first page. A new scene starts with the declared values.
+- **macOS.** In a standalone app, AppKit can reopen the main window and every unnamed window, whether opened by a link, an action or an incoming URL. Each gets its own selection and sidebar state, even if the windows reopen in a different order. A link that launches the app takes precedence in the window it opens. Closing a window ends its session. If “Close windows when quitting an application” is on in System Settings, a normal quit leaves no windows to reopen. Named secondary windows start with the declared values.
+- **Collections on Apple devices.** A local collection supports one window. Its values return when the system restores that window. On iOS and iPadOS, a local collection has one view and no routes. A launch link opens that view with the declared values. A Home Screen quick action received before the collection opens also skips the saved values. With Exact's sign-in, use ordinary state instead. A collection with a state marked `restore` can fail to open.
 - **Windows.** `exact check windows` refuses `restore`. Use an ordinary state, which already lasts until its window closes.
 - The state holds a number, a string, a bool, a string enum or an ID, or one option or list of those. A record, a list of lists and an optional list are refused (`type-persist-type`). Choose either `persist` or `restore` for a state.
-- The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On Android, iOS and iPadOS, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. A value that is not saved stays on the screen.
+- The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On Android, iOS, iPadOS and macOS, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. A value that is not saved stays on the screen.
 - Signing out or replacing the router with `reset` gives the state its declared value again. On the web this also reaches the other open tabs, and in an app that calls `reset`, so does clearing the site's `localStorage` in one tab. A tab that missed either catches up when the person returns to it. It notices a missed clear only if the app had called `reset` before the clear. On Android, a sign-in or sign-out with Exact's sign-in does the same without `reset`. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value ends when the account signs out or another signs in, and an app with routes cannot use `restore`.
 - Use `forget selection` to remove the choice from this tab or window and evaluate its declared value again. Other tabs and windows keep their choices.
 - In `exact test` and `exact test web`, `reload` keeps these values, and `stored selection "first"` opens the app with one. On the web, if a value goes over the limit above, `reload` brings back the last one that the tab saved. With `--target ios`, `macos` or `linux`, `reload` starts these states from their declared values and `stored` refuses them. The iOS test driver does not simulate UIKit restoring a scene. With `--target android`, going over it starts all of them from their declared values, and `stored` refuses the line that goes over it. In an app with Exact's sign-in the values belong to the signed-in account. `stored` refuses them there, so sign in and choose the value in the test.

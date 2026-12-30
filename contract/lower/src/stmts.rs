@@ -608,15 +608,31 @@ impl Lowerer<'_> {
                     asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
                 }
             }
-            // A statically bound call expands to a block whose locals drop
-            // before the next statement (LLP 1089 D8).
             Stmt::Call {
                 action: callee,
                 args,
                 body,
+                span,
                 ..
             } => {
                 let index = self.action_names.get(callee.as_str()).copied();
+                if let Some(i) = index.filter(|&i| {
+                    self.components.active_def.is_none()
+                        && self.origin.is_none()
+                        && self.actions[i] != action
+                        && self.b.plan().action(self.actions[i]).params.len as usize == args.len()
+                        && calls::size(body) >= 16
+                        && self.shareable(i, body)
+                }) {
+                    let params =
+                        &self.types.components[self.components.active_component].actions[i];
+                    for (arg, want) in args.iter().zip(params) {
+                        let have = expr::compile(self, asm, arg, scope, locals)?;
+                        crate::tagged_enums::coerce_id(asm, &have, want);
+                    }
+                    asm.call_action_prop(self.actions[i], arguments(args.len(), *span)?);
+                    return Ok(());
+                }
                 let outer = self.sites.as_mut().map(|sites| {
                     let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
                     std::mem::replace(&mut sites.callee, own)
@@ -1091,4 +1107,49 @@ fn arguments(count: usize, span: Span) -> Result<u16, LowerError> {
     crate::operand(count, span, |most| {
         format!("this passes {count} arguments, past the {most} one instruction carries: pass a record or a list instead")
     })
+}
+
+const OPTIONAL_EVENTS: [&str; 4] = ["FocusEvent", "KeyboardEvent", "MouseEvent", "PointerEvent"];
+
+impl Lowerer<'_> {
+    /// Whether the body of the root action at `index` can run apart from its callers. A host
+    /// finds the commands, requests and event reads of a handler in the handler's own body.
+    fn shareable(&self, index: usize, body: &[Stmt]) -> bool {
+        let root = &self.types.components[self.components.active_component];
+        let carries = |types: &[Ty]| {
+            types.iter().any(|ty| {
+                let shapes = &self.types.shapes;
+                OPTIONAL_EVENTS
+                    .iter()
+                    .any(|event| crate::sites::carries(event, ty, shapes))
+            })
+        };
+        !carries(&root.actions[index])
+            && !*self.saves_events.get_or_init(|| carries(&root.slots))
+            && self.writes_only(body, 8)
+    }
+
+    // Expand the outer links of long chains so direct calls fit the engine's frame limit even
+    // when reached through a component callback.
+    fn writes_only(&self, body: &[Stmt], depth: usize) -> bool {
+        let branch = |body: &[Stmt]| self.writes_only(body, depth);
+        body.iter().all(|stmt| match stmt {
+            Stmt::Let { .. } => true,
+            // A write to a mutation belongs to its send.
+            Stmt::Assign { target, .. } => {
+                !matches!(self.slot_names.get(target.as_str()), Some(Err(_)))
+            }
+            Stmt::Call { body, .. } => depth > 1 && self.writes_only(body, depth - 1),
+            Stmt::If {
+                then, otherwise, ..
+            } => branch(then) && branch(otherwise),
+            Stmt::Match { some, none, .. } => branch(&some.1) && branch(none),
+            Stmt::MatchArms { arms, .. } => arms.iter().all(|a| branch(&a.body)),
+            Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => false,
+        })
+    }
 }

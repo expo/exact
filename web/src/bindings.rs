@@ -561,15 +561,40 @@ fn row_choice(
         return None;
     }
     let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
-    let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
-    let (item, field, read) = match (a.op, b.op, c.op) {
-        (LoadIndex, _, Eq | Ne) => (a, None, b),
-        (_, LoadIndex, Eq | Ne) => (b, None, a),
-        (LoadItem, Field, _) if matches!(ops.next()?.op, Eq | Ne) => (a, Some(b), c),
-        (_, LoadItem, Field) if matches!(ops.next()?.op, Eq | Ne) => (b, Some(c), a),
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+        .map(Result::unwrap)
+        .peekable();
+    let selection = ops.next_if(|i| {
+        i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
+    });
+    let mut item = ops.next()?;
+    let mut fields = Vec::new();
+    // A name for a field of this same row leaves the item's depth unchanged.
+    if item.op == LoadDerive {
+        let source = &plan.derives[item.args[0] as usize];
+        let [row, field] = crate::plan::pair(plan, source.body)?;
+        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+            return None;
+        }
+        item = row;
+        fields.push(field.args[0]);
+    }
+    match item.op {
+        LoadItem => {
+            while let Some(field) = ops.next_if(|i| i.op == Field) {
+                fields.push(field.args[0]);
+            }
+            if fields.is_empty() {
+                return None;
+            }
+        }
+        LoadIndex => {}
         _ => return None,
-    };
+    }
+    let read = selection.or_else(|| ops.next())?;
+    if !matches!(ops.next()?.op, Eq | Ne) {
+        return None;
+    }
     let owner = scope.owner(plan, Some(arm)).ok()?;
     if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
         return None;
@@ -604,9 +629,15 @@ fn row_choice(
     ) {
         return None;
     }
-    let row = match field {
-        Some(field) => format!("{}[{}]", owner.row_item(plan, item.args[0])?, field.args[0]),
-        None => owner.index(plan, item.args[0])?,
+    let row = if item.op == LoadIndex {
+        owner.index(plan, item.args[0])?
+    } else {
+        owner.record_outer_item_read(plan, item.args[0], fields.first().copied());
+        let mut value = owner.item(plan, item.args[0])?;
+        for field in fields {
+            value.push_str(&format!("[{field}]"));
+        }
+        value
     };
     let consumed = ops.next()?.pc as u32;
     Some((
@@ -617,6 +648,75 @@ fn row_choice(
             len: derive.body.len - consumed,
         },
     ))
+}
+
+#[derive(PartialEq)]
+enum ModeTest {
+    Comparison(String),
+    Position(Vec<exact_plan::StrId>),
+}
+
+// A leading list of literals cannot take its items from another branch.
+// For both includes and indexOf keep the first match, so a hit at a
+// different position still checks the new amount of list work.
+fn mode_test(
+    plan: &Plan,
+    field: bool,
+    before: &[u8],
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
+) -> Option<ModeTest> {
+    use exact_plan::{
+        Opcode::{Call, List, Number, Str},
+        Stdlib, StrId,
+    };
+    let next = ops.peek()?;
+    // Reading a numeric field can check finiteness, so retain its value.
+    if next.op == Str || (!field && next.op == Number) {
+        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
+    }
+    if next.op != Call
+        || !matches!(
+            Stdlib::from_wire(next.args[0] as u8),
+            Some(Stdlib::Includes | Stdlib::IndexOf)
+        )
+    {
+        return None;
+    }
+    let mut items = exact_plan::bytecode::instructions(before)
+        .map(Result::unwrap)
+        .peekable();
+    let mut words = Vec::new();
+    while let Some(word) = items.next_if(|i| i.op == Str) {
+        if words.len() == 4 {
+            return None;
+        }
+        words.push(StrId(word.args[0] as u32));
+    }
+    let list = items.next()?;
+    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
+        .then_some(ModeTest::Position(words))
+}
+
+// Equality and inequality change together. Keep the direction and boundary
+// of an ordered comparison so distinct tests fall back to the input.
+fn comparison_key(
+    plan: &Plan,
+    literal: exact_plan::bytecode::Instruction,
+    op: Opcode,
+) -> Option<String> {
+    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
+    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
+    match (literal.op, op) {
+        (Str, Eq | Ne) => {
+            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
+            Some(format!("==={}", crate::resource::quote(text)))
+        }
+        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
+            let operator = js_binary_operator(op).unwrap_or("===");
+            Some(format!("{operator}{}", js_number_literal(literal.number)?))
+        }
+        _ => None,
+    }
 }
 
 fn version_inputs(
@@ -644,7 +744,8 @@ fn version_inputs(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        let mut ops = exact_plan::bytecode::instructions(plan.code(code))
+        let bytes = plan.code(code);
+        let mut ops = exact_plan::bytecode::instructions(bytes)
             .map(Result::unwrap)
             .peekable();
         // At a callback boundary a length call can count the mapped list.
@@ -721,21 +822,15 @@ fn version_inputs(
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
-                        // Equality and inequality against the same text change
-                        // together. A second literal needs the original value.
-                        if let Some(text) = ops
-                            .next_if(|i| {
-                                root && !callback && count.is_none() && i.op == Opcode::Str
-                            })
-                            .filter(|_| {
-                                ops.peek()
-                                    .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
-                            })
-                        {
-                            let test = exact_plan::StrId(text.args[0] as u32);
-                            let key = (index, field.map(|i| i.args[0]));
-                            if *comparisons.entry(key).or_insert(test) == test {
-                                continue;
+                        if root && !callback && count.is_none() {
+                            if let Some(test) =
+                                mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
+                            {
+                                let key = (index, field.map(|i| i.args[0]));
+                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
+                                    comparisons.insert(key, test);
+                                    continue;
+                                }
                             }
                         }
                         let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
@@ -792,10 +887,14 @@ fn version_inputs(
         } else if matches!(kind, Version::Membership(view) if view.contains(&input)) {
             values.insert(input);
         } else {
-            values.insert(format!(
-                "{input}==={}",
-                crate::resource::quote(plan.str(test))
-            ));
+            let quoted = |id| crate::resource::quote(plan.str(id));
+            values.insert(match test {
+                ModeTest::Comparison(test) => format!("{input}{test}"),
+                ModeTest::Position(words) => {
+                    let list = crate::resource::comma(words.into_iter().map(quoted));
+                    format!("[{list}].indexOf({input})")
+                }
+            });
         }
     }
     // A full text or list read covers its count. Membership reuses that
@@ -1392,6 +1491,9 @@ pub(crate) fn scope_wire(
     Ok(source)
 }
 
+#[cfg(test)]
+#[path = "binding_comparison_tests.rs"]
+mod comparison_tests;
 #[cfg(test)]
 #[path = "binding_length_tests.rs"]
 mod length_tests;

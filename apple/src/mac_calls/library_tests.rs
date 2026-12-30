@@ -1,6 +1,7 @@
 //! A session whose sources a library answers, through the calls that the host makes.
 use crate::{mac_calls::*, Session};
-use exact_app::{abi, http, Answering, App, Error, Table, Value};
+use exact_app::__private::{Answering, App, RawTable as Table, Value};
+use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
@@ -18,10 +19,6 @@ struct Probe {
 }
 
 impl App for Probe {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
@@ -61,7 +58,7 @@ impl App for Probe {
                     Ok(Value::Bool(true))
                 }
                 ("add", [Value::Text(url)]) => {
-                    match http::post(url.as_str(), "x").send().await?.status {
+                    match http::post(url.as_str()).body("x").send().await?.status {
                         201 => Ok(Value::Text("added".into())),
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
@@ -87,8 +84,8 @@ impl App for Probe {
                     let _ended = network::Ended;
                     network::BLOCKED.see(0);
                     network::MAY_GO_ON.until(0, 1);
-                    let sent = http::post(url.as_str(), "late").send().await;
-                    sent.map(|_| Value::Number(0.))
+                    let sent = http::post(url.as_str()).body("late").send().await;
+                    sent.map(|_| Value::Number(0.)).map_err(Into::into)
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
@@ -108,6 +105,9 @@ unsafe impl exact_app::slab::Row for OrderRow {
     unsafe fn row<'a>(row: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
         OrderRowRef { row, pool }
     }
+    fn to_owned(_: Self::Ref<'_>) -> Self {
+        OrderRow
+    }
 }
 struct OrderRowRef<'a> {
     row: &'a [u8],
@@ -126,7 +126,25 @@ impl<'a> OrderRowRef<'a> {
     }
 }
 
-exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin, sumOrders);
+extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library {
+    static LIBRARY: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        exact_app::__private::library::<Probe>(
+            exact_app::__private::exports(&[
+                "count",
+                "held",
+                "release",
+                "add",
+                "put",
+                "blocks",
+                "boom",
+                "spin",
+                "sumOrders",
+            ]),
+            &[],
+        )
+    })
+}
 
 pub struct Seen(Mutex<[usize; 2]>, Condvar);
 

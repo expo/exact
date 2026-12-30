@@ -56,6 +56,8 @@ mod exit_player;
 mod field_decorations;
 pub mod fields;
 pub mod flight;
+#[cfg(any(test, exact_focus_groups))]
+mod focus;
 #[cfg(all(exact_native, exact_android_frames))]
 mod frames;
 pub mod gestures;

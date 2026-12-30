@@ -441,13 +441,14 @@ fn specialize_app_code(
         }));
     }
 
-    let compiled_code = code::compile_code(app, release, code_cache, resolve).map_err(|why| {
-        refuse(
-            diagnostic::APP_CODE,
-            why,
-            "Fix the compiler error in compiled app code",
-        )
-    })?;
+    let compiled_code = code::compile_code(app, Some(compiled), release, code_cache, resolve)
+        .map_err(|why| {
+            refuse(
+                diagnostic::APP_CODE,
+                why,
+                "Fix the compiler error in compiled app code",
+            )
+        })?;
 
     if ts_sources.is_empty() {
         let module = code::build_code_module(

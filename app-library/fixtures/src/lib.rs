@@ -1,7 +1,10 @@
 //! One small app library, written in Rust here and in C in `notes.c`. Both have the same sources.
+use exact_app::__private::{
+    library, Answering, App, Function, RawKept as Kept, RawTable as Table, Value,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use exact_app::thread;
-use exact_app::{abi, http, Answering, App, Error, Function, Kept, Table, Value};
+use exact_app::{abi, http, Error};
 use std::{cell::Cell, ffi::c_void, rc::Rc, sync::OnceLock};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -55,11 +58,11 @@ struct Notes {
     reading: Cell<bool>,
 }
 
-impl App for Notes {
-    fn open(after_failure: bool) -> Self {
+impl Default for Notes {
+    fn default() -> Self {
         Self {
             count: Cell::new(0),
-            after_failure,
+            after_failure: exact_app::after_failure(),
             #[cfg(not(target_arch = "wasm32"))]
             closing: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -68,7 +71,9 @@ impl App for Notes {
             reading: Cell::new(false),
         }
     }
+}
 
+impl App for Notes {
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
@@ -139,7 +144,8 @@ async fn add(title: &str) -> Result<Value, Error> {
         return Err(Error::code("E_EMPTY", "A title is required"));
     }
     answer(
-        http::post(NOTES, title)
+        http::post(NOTES)
+            .body(title)
             .header("Content-Type", "text/plain")
             .send()
             .await?,
@@ -263,7 +269,7 @@ fn notes_library() -> *const abi::Library {
         let function = export(abi::export::FUNCTION, "best");
         let mut exports = Vec::new();
         Value::List(sources.into_iter().chain([function]).collect()).encode(&mut exports);
-        exact_app::library::<Notes>(exports.leak(), &FUNCTIONS)
+        library::<Notes>(exports.leak(), &FUNCTIONS)
     })
 }
 

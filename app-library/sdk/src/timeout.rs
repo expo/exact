@@ -1,6 +1,6 @@
 //! Per-request HTTP time limits for compiled Rust app code (LLP 1279, step 2).
 
-use crate::{http::Request, Value};
+use crate::{http::Request, value::Value};
 use std::time::Duration;
 
 /// How long Exact waits for an HTTP request.

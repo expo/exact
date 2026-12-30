@@ -68,10 +68,15 @@ pub(crate) struct Cache {
 struct Compiled {
     app: PathBuf,
     release: bool,
-    /// Digest of flat Contract record schemas and direct function signatures (`app.rs` only).
-    direct_digest: Option<[u8; 32]>,
-    /// Every file it was compiled from. One that changed while compiling has no digest.
+    /// Digest of generated `exact_types/src/lib.rs` (tracks Contract types/sources + direct sigs).
+    types_digest: Option<[u8; 32]>,
+    /// Digest of optional `Cargo.toml` and `Cargo.lock` beside `app.rs` (`None` when absent).
+    manifest_digest: Option<[u8; 32]>,
+    lock_digest: Option<[u8; 32]>,
+    /// Every compiled file excluding `.contract` files (whose type/source effects live in `types_digest`).
     files: Vec<(PathBuf, Option<[u8; 32]>)>,
+    /// Contract files watched by dev alongside `files`.
+    contract_files: Vec<PathBuf>,
     code: CompiledCode,
 }
 
@@ -346,20 +351,19 @@ fn digest(file: &Path) -> Option<[u8; 32]> {
     Some(Sha256::digest(fs::read(file).ok()?).into())
 }
 
-fn direct_digest(app: &Path) -> Option<[u8; 32]> {
-    let surface = exact_library_build::direct::inspect(app).ok()?;
-    let bytes = exact_js_api::direct::DirectTrailer {
-        tables: surface.tables,
-        functions: surface.functions,
-    }
-    .encode();
-    Some(Sha256::digest(&bytes).into())
+fn compile_types_digest(
+    app: &Path,
+    plans: &exact_library_build::ContractPlans,
+) -> Option<[u8; 32]> {
+    let src = exact_library_build::codegen::types_source(app, plans).ok()?;
+    Some(Sha256::digest(src.as_bytes()).into())
 }
 
 /// Compiles `app.rs`, `app.c`, or `app.kt` to WebAssembly, unless `cache` holds the result for the
 /// same files. Shows each of those files to `resolve`, so that development watches it.
 pub(crate) fn compile_code(
     app: &Path,
+    plan: Option<&Plan>,
     release: bool,
     cache: Option<&mut Cache>,
     resolve: &mut crate::ResolveInput,
@@ -367,15 +371,31 @@ pub(crate) fn compile_code(
     let Some((lang, _)) = exact_library_build::detect_for(app, Host::Web)? else {
         return Err(format!("no compiled app code file in {}", app.display()));
     };
-    let current_direct = (lang == Language::Rust)
-        .then(|| direct_digest(app))
+    let plans = if lang == Language::Rust {
+        Some(contract::app_code_plans(app, plan, Some("web"))?)
+    } else {
+        None
+    };
+    let current_types = plans.as_ref().and_then(|p| compile_types_digest(app, p));
+    let current_manifest = (lang == Language::Rust)
+        .then(|| digest(&app.join("Cargo.toml")))
+        .flatten();
+    let current_lock = (lang == Language::Rust)
+        .then(|| digest(&app.join("Cargo.lock")))
         .flatten();
     let last = cache.as_deref().and_then(|cache| cache.last.as_ref());
     if let Some(last) = last.filter(|last| {
-        last.app == app && last.release == release && last.direct_digest == current_direct
+        last.app == app
+            && last.release == release
+            && last.types_digest == current_types
+            && last.manifest_digest == current_manifest
+            && last.lock_digest == current_lock
     }) {
         // Also when this build fails, because the error can be in one of them.
         for (file, _) in &last.files {
+            let _ = resolve(file);
+        }
+        for file in &last.contract_files {
             let _ = resolve(file);
         }
         let mut files = last.files.iter();
@@ -399,6 +419,7 @@ pub(crate) fn compile_code(
         target: TARGET,
         crate_type: CrateType::Cdylib,
         env: &[],
+        plans: plans.as_ref(),
     }
     .build_with_lock(release, &lock)?;
     for file in &built.files {
@@ -425,18 +446,32 @@ pub(crate) fn compile_code(
         CompiledCode::Plain(wasm)
     };
     if let Some(cache) = cache {
-        let files = built.files.into_iter().map(|file| {
-            let generated = file.starts_with(&work);
-            let changed = fs::metadata(&file).and_then(|file| file.modified());
-            let of =
-                digest(&file).filter(|_| generated || changed.is_ok_and(|changed| changed < began));
-            (file, of)
-        });
+        let contract_files = plans
+            .as_ref()
+            .map(|p| p.contract_files.clone())
+            .unwrap_or_default();
+        let files = built
+            .files
+            .into_iter()
+            .filter(|file| !contract_files.contains(file))
+            .map(|file| {
+                let generated = file.starts_with(&work);
+                let changed = fs::metadata(&file).and_then(|file| file.modified());
+                let of = digest(&file)
+                    .filter(|_| generated || changed.is_ok_and(|changed| changed < began));
+                (file, of)
+            });
+        let updated_lock = (lang == Language::Rust)
+            .then(|| digest(&app.join("Cargo.lock")))
+            .flatten();
         cache.last = Some(Compiled {
             app: app.to_owned(),
             release,
-            direct_digest: current_direct,
+            types_digest: current_types,
+            manifest_digest: current_manifest,
+            lock_digest: updated_lock,
             files: files.collect(),
+            contract_files,
             code: code.clone(),
         });
         cache.builds += 1;

@@ -67,6 +67,7 @@ routes nav:
   docsLearnContractForHumansResourcesAndMutations "/docs/learn/contract-for-humans/resources-and-mutations" render=build
   docsLearnContractForHumansTimeAndLocalization "/docs/learn/contract-for-humans/time-and-localization" render=build
   typescript "/docs/learn/typescript" render=build
+  rust "/docs/learn/rust" render=build
   forma "/docs/learn/forma" render=build
   styles "/docs/learn/styles" render=build
   motion "/docs/learn/motion" render=build
@@ -123,10 +124,14 @@ routes nav:
   docsLearnGames3dLowerTheWorldResolutionAndKeepTheHudSharp "/docs/learn/games-3d/lower-the-world-resolution-and-keep-the-hud-sharp" render=build
   docsLearnGames3dDrawARippleAtAWorldPosition "/docs/learn/games-3d/draw-a-ripple-at-a-world-position" render=build
   docsLearnGames3dShareOneMeshBetweenNearAndDistantViews "/docs/learn/games-3d/share-one-mesh-between-near-and-distant-views" render=build
+  docsLearnGames3dBakeAModelExport "/docs/learn/games-3d/bake-a-model-export" render=build
+  docsLearnGames3dKeepAModels2kTextures "/docs/learn/games-3d/keep-a-models-2k-textures" render=build
+  docsLearnGames3dConvertACreatorsGlbWhileTheGameRuns "/docs/learn/games-3d/convert-a-creators-glb-while-the-game-runs" render=build
   docsLearnGames3dPackStaticMeshesForDelivery "/docs/learn/games-3d/pack-static-meshes-for-delivery" render=build
   docsLearnGames3dCatchACharacterWalkingInPlace "/docs/learn/games-3d/catch-a-character-walking-in-place" render=build
   docsLearnGames3dLayerAGestureOverARun "/docs/learn/games-3d/layer-a-gesture-over-a-run" render=build
   docsLearnGames3dTurnAHeadFromGameState "/docs/learn/games-3d/turn-a-head-from-game-state" render=build
+  docsLearnGames3dDriveAFaceWithMorphTargets "/docs/learn/games-3d/drive-a-face-with-morph-targets" render=build
   docsLearnGames3dMakeA3dSceneLookGreat "/docs/learn/games-3d/make-a-3d-scene-look-great" render=build
   docsLearnGames3dSeeWhichSurfacesAPostEffectReaches "/docs/learn/games-3d/see-which-surfaces-a-post-effect-reaches" render=build
   docsLearnGames3dCompareSeveralShotsFromOneReplay "/docs/learn/games-3d/compare-several-shots-from-one-replay" render=build

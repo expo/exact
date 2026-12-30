@@ -404,6 +404,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
+    restoreMacValues(self, raw)
     sessionOpened(startControl: isPrimaryWindow)
   }
 
@@ -417,6 +418,7 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    restoreMacValues(self, raw)
     sessionOpened(startControl: true)
   }
 
@@ -576,7 +578,10 @@ final class SessionView: SessionViewBase {
         defer { CATransaction.commit() }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
-        if accepted { finishSelectPicks() }
+        if accepted {
+          invalidateMacValues(self)
+          finishSelectPicks()
+        }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
         completeMacModuleCommands(self, accepted)

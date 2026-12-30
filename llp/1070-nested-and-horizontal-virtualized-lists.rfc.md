@@ -92,9 +92,15 @@ those out of view:
 
 ## H6. The hosts
 
-The web, the test runner, and standalone UIKit and Android apps window a
-horizontal list. Standalone AppKit apps window a strip only when that
-list handles `reorderdrop`. Other strips on macOS report `list.window-axis`.
+The web, the test runner and standalone UIKit, AppKit and Android apps
+window a horizontal list. A Mac app needs the list placement consumer
+to restore the reading key after a change. A host without it reports
+`list.window-axis`. The AppKit test `horizontal_list_placement` checks
+both engine owners in a hidden window. Fewer than 20 of 2,000 fields
+are mounted at the start, middle and end. After a keyed jump, a width
+change and a gap change, inserting a card before the focused field
+preserves its position and its editor.
+
 The native hosts use the axis of the published scroll extent
 for placement, and UIKit includes the leading and trailing insets. Only list
 placement restores that axis after an edit. On iOS a status bar tap leaves a

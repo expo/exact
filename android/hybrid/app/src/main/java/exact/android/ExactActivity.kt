@@ -129,6 +129,8 @@ open class ExactActivity : SourcePictureActivity() {
                 if (INLINE_ATOMS) it.fields.redrawPills(readyImageUrls)
             }
             if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
+            // How much room these take is known only now.
+            syncSceneImages()
         }
     }
 
@@ -149,6 +151,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }

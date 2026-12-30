@@ -338,6 +338,11 @@ mod tests {
         mpsc,
     };
 
+    fn said(error: exact_app::http::Error) -> String {
+        let error = exact_app::Error::from(error);
+        format!("{}:{}", error.code, error.message)
+    }
+
     #[derive(Default)]
     struct MockPoolState {
         created: AtomicUsize,
@@ -375,25 +380,21 @@ mod tests {
         });
 
         let (make_net, closes) = Network::new("net.fetch https://api.example.test", make).unwrap();
-        // Drive Network directly through Carrier with a minimal no-op library isn't needed;
-        // drive Services directly via Carrier's Replies? Use a real tiny Rust App!
+        #[derive(Default)]
         struct FanOut;
-        impl exact_app::App for FanOut {
-            fn open(_: bool) -> Self {
-                FanOut
-            }
+        impl exact_app::__private::App for FanOut {
             fn call(
                 self: std::rc::Rc<Self>,
                 source: &str,
-                args: Vec<exact_app::Value>,
-                _: Vec<exact_app::Table>,
-            ) -> exact_app::Answering {
+                args: Vec<exact_app::__private::Value>,
+                _: Vec<exact_app::__private::RawTable>,
+            ) -> exact_app::__private::Answering {
                 let source = source.to_owned();
                 Box::pin(async move {
                     match source.as_str() {
                         "burst" => {
                             let n = match args.first() {
-                                Some(exact_app::Value::Number(n)) => *n as usize,
+                                Some(exact_app::__private::Value::Number(n)) => *n as usize,
                                 _ => 0,
                             };
                             let results = exact_app::join_all((0..n).map(|i| {
@@ -408,18 +409,18 @@ mod tests {
                                     ok += 1;
                                 }
                             }
-                            Ok(exact_app::Value::Number(ok as f64))
+                            Ok(exact_app::__private::Value::Number(ok as f64))
                         }
                         "big" => {
                             let reply = exact_app::http::get("https://api.example.test/big")
                                 .no_timeout()
                                 .send()
                                 .await?;
-                            Ok(exact_app::Value::Number(reply.body.len() as f64))
+                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64))
                         }
                         "reopen" => {
                             exact_app::reopen();
-                            Ok(exact_app::Value::Unit)
+                            Ok(exact_app::__private::Value::Unit)
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -428,7 +429,10 @@ mod tests {
         }
         static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
         let lib = LIB.get_or_init(|| {
-            exact_app::library::<FanOut>(exact_app::exports(&["burst", "big", "reopen"]), &[])
+            exact_app::__private::library::<FanOut>(
+                exact_app::__private::exports(&["burst", "big", "reopen"]),
+                &[],
+            )
         });
         let library = unsafe { Library::new(lib) }.unwrap();
         let carrier = Carrier::start(library, make_net);
@@ -552,17 +556,15 @@ mod tests {
         let grants = "net.fetch https://a.example.test\nnet.fetch https://b.example.test\nnet.fetch https://169.254.169.254\nnet.fetch https://100.100.100.200";
         let (make_net, closes) = Network::new(grants, make).unwrap();
 
+        #[derive(Default)]
         struct Cases;
-        impl exact_app::App for Cases {
-            fn open(_: bool) -> Self {
-                Cases
-            }
+        impl exact_app::__private::App for Cases {
             fn call(
                 self: std::rc::Rc<Self>,
                 source: &str,
-                args: Vec<exact_app::Value>,
-                _: Vec<exact_app::Table>,
-            ) -> exact_app::Answering {
+                args: Vec<exact_app::__private::Value>,
+                _: Vec<exact_app::__private::RawTable>,
+            ) -> exact_app::__private::Answering {
                 let source = source.to_owned();
                 Box::pin(async move {
                     match source.as_str() {
@@ -572,7 +574,7 @@ mod tests {
                                 .header("x-keep", "yes")
                                 .send()
                                 .await?;
-                            Ok(exact_app::Value::Text(
+                            Ok(exact_app::__private::Value::Text(
                                 String::from_utf8_lossy(&r.body).into_owned(),
                             ))
                         }
@@ -582,14 +584,11 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected outside_grant");
-                            Ok(exact_app::Value::Text(format!(
-                                "{}:{}",
-                                err.code, err.message
-                            )))
+                            Ok(exact_app::__private::Value::Text(said(err)))
                         }
                         "literal_ip" => {
                             let url = match args.first() {
-                                Some(exact_app::Value::Text(s)) => s.clone(),
+                                Some(exact_app::__private::Value::Text(s)) => s.clone(),
                                 _ => String::new(),
                             };
                             let err = exact_app::http::get(url)
@@ -597,10 +596,7 @@ mod tests {
                                 .await
                                 .err()
                                 .expect("expected refused_address");
-                            Ok(exact_app::Value::Text(format!(
-                                "{}:{}",
-                                err.code, err.message
-                            )))
+                            Ok(exact_app::__private::Value::Text(said(err)))
                         }
                         "spawn_bg" => {
                             exact_app::spawn(async {
@@ -612,7 +608,7 @@ mod tests {
                             let _ = exact_app::http::get("https://a.example.test/fg")
                                 .send()
                                 .await?;
-                            Ok(exact_app::Value::Unit)
+                            Ok(exact_app::__private::Value::Unit)
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -621,8 +617,8 @@ mod tests {
         }
         static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
         let lib = LIB.get_or_init(|| {
-            exact_app::library::<Cases>(
-                exact_app::exports(&[
+            exact_app::__private::library::<Cases>(
+                exact_app::__private::exports(&[
                     "redirect_cross",
                     "redirect_denied",
                     "literal_ip",

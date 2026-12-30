@@ -972,22 +972,22 @@ fn an_apple_host_names_the_property_it_cannot_transition() {
             )
             .0
         };
-        for (transition, named, instead) in [
-            ("transform 200ms linear", "transition `transform`. ", true),
+        for (transition, named) in [
             (
                 "opacity 1s, color 1s, box-shadow 1s",
                 "transition `box-shadow`, `color`. ",
-                false,
             ),
-            ("opacity 200ms steps(3)", "Use a literal transition", false),
+            ("opacity 200ms steps(3)", "Use a literal transition"),
         ] {
             let out = check(transition, "");
             let message = &finding(&out, "value.style.transition").unwrap().message;
             assert!(message.contains(named), "{host}: {message}");
-            let alternative = message.contains("transition `translate`, `scale` or `rotate`.");
-            assert_eq!(alternative, instead, "{host}: {message}");
         }
         for (transition, style) in [
+            (
+                "transform 300ms",
+                r#"transform=(open ? "skewX(8deg)" : "none")"#,
+            ),
             ("translate 200ms linear", moved),
             ("scale 200ms linear", "scale=(open ? 1.2 : 1)"),
             ("rotate 200ms linear", r#"rotate=(open ? "20deg" : "0deg")"#),

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --test origin_startup -- --ignored --nocapture"
+check = "cargo test -p exact-apple-tool --test origin_startup -- --ignored --nocapture --test-threads=1"
 
 builds = "The origin qualification builds Notebook's selected archive and its probe archives in their own product directories."
 
@@ -14,4 +14,4 @@ paths = ["apple", "engine/origin-start", "engine/partition-writer", "engine/orig
 
 requires = ["xcrun --find simctl"]
 
-reason = "Notebook opens its origin collection's window on one simulator the test creates and deletes: empty and 300-note directories present the engine's first revision after Ready with no store call on main, a deadline rescues a missed report, a refusal offers the platform's retry, and thirteen seeded faults are each refused by name."
+reason = "The startup and edit tests share the Notebook release and counted probe directories. Each test creates and deletes its own simulator. For startup, empty and 300-note directories present the engine's first revision after Ready with no store call on main, a deadline rescues a missed report, a refusal offers the platform's retry, and thirteen seeded faults are each refused by name."
