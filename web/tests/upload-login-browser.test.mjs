@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { withBrowserApp } from './support/browser.mjs';
 
 test('signing out fences pending file reads and upload responses', async () => {
@@ -80,4 +81,47 @@ test('signing out fences pending file reads and upload responses', async () => {
     });
     expect(rust).toEqual(['signed out', 'signed out', 'signed out', 1]);
   });
+});
+
+// A context of the test browser is a private window, where Safari's engine refuses to store a Blob.
+test('a private window of WebKit keeps a picked file for an upload', async () => {
+  const browser = await suiteBrowser('webkit');
+  try {
+    const page = await browser.newPage();
+    const source = name => readFileSync('js/ts-build/src/web-' + name + '.mjs', 'utf8').replace(/\/\*login\*\/[^]*?\/\*login\*\//g, '');
+    const modules = {
+      '/__exact_storage.mjs': source('storage').replace('__EXACT_DATABASE_NAME__', '"test"'),
+      '/__exact_http.mjs': source('http').replace('__EXACT_UPLOAD_GRANTS__',
+        JSON.stringify({origins: ['self'], prefixes: ['app:/data']})),
+    };
+    await page.route('https://app.test/**', route => {
+      const body = modules[new URL(route.request().url()).pathname];
+      return route.fulfill(body ? {body, contentType: 'text/javascript'} : {body: '<input type=file>', contentType: 'text/html'});
+    });
+    await page.goto('https://app.test/');
+    await page.locator('input').setInputFiles({name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('abc')});
+    const results = await page.evaluate(async () => {
+      const {fs} = (await import('/__exact_storage.mjs'))['import.meta.storage'];
+      const {fetch: upload} = await import('/__exact_http.mjs');
+      const path = 'app:/data/clip', [file] = document.querySelector('input').files;
+      const read = async () => new TextDecoder().decode(await fs.readFile(path));
+      await fs.writeFile(path, file);
+      const picked = await read();
+      await fs.appendFile(path, new TextEncoder().encode('def'));
+      await fs.appendFile(path, new Blob(['ghi']));
+      await fs.appendFile('app:/data/log', file);
+      let sent;
+      globalThis.fetch = async (_, {body}) => { sent = await body.text(); return {url: location.href}; };
+      await upload('/', {method: 'PUT', exactBodyFrom: {path, start: 2, end: 7}});
+      // A write that fails for another reason still tells the app.
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = IDBObjectStore.prototype.add;
+      const taken = await fs.writeFile(path, file).then(() => 'resolved', error => error.name);
+      IDBObjectStore.prototype.put = put;
+      return {picked, all: await read(), sent, taken, names: await fs.readdir('app:/data')};
+    });
+    expect(results).toEqual({picked: 'abc', all: 'abcdefghi', sent: 'cdefg', taken: 'ConstraintError', names: ['clip', 'log']});
+  } finally {
+    await browser.close();
+  }
 });
