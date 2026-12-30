@@ -901,7 +901,7 @@ extension ExactMacAppDelegate {
     guard editor.nextKeyView != nil else { fatalError("body missing in Tab order") }
     window.setContentSize(NSSize(width: 820, height: 570))
     window.layoutIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    until { range.slider.doubleValue < 252 }
     capture("narrow")
     checkPicture(editor)
     for name in ["save-note", "delete-btn", "editor-body"] {
@@ -933,8 +933,7 @@ extension ExactMacAppDelegate {
     precondition(range.slider.doubleValue < 252, "pane failed to shrink")
     window.setContentSize(NSSize(width: 1160, height: 760))
     window.layoutIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-    precondition(range.slider.doubleValue == 252, "shrink overwrote preferred width")
+    until { range.slider.doubleValue == 252 }
     precondition(timer.frame.width > 135 && timer.frame.maxX <= timerGroup.bounds.maxX)
     table.moveColumn(0, toColumn: 1)
     workspace.toggleTable()
