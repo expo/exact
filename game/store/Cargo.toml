@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-store"
+# Add new suites to tests/all.rs. Keep allocator, panic-hook and leak-checked Miri suites separate.
+autotests = false
 description = "Entities, pages shared by reference, columns, borrows, queries, marks and work counters."
 edition.workspace = true
 version.workspace = true
@@ -10,3 +12,19 @@ exact-game-data.workspace = true
 
 [dev-dependencies]
 exact-game-core.workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "alloc"
+path = "tests/alloc.rs"
+
+[[test]]
+name = "poison"
+path = "tests/poison.rs"
+
+[[test]]
+name = "shapes"
+path = "tests/shapes/main.rs"
