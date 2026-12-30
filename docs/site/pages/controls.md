@@ -984,7 +984,7 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.
 
-Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. While a computed `value` is `none`, the bar gives its place to a spinner, or on the web to the browser’s moving bar. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
 
 On iOS, macOS and Android, a bar can also show how much of an interval has elapsed. Give it `start` and `end` in Unix milliseconds, with `end` after `start`. Omit `value` and `max`. Add `format="countdown"` to show the fraction left. Use the same end time on a `time` label.
 
