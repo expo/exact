@@ -606,17 +606,10 @@ precondition(!again)
 #[cfg(target_os = "macos")]
 #[test]
 fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
-    let source = local::install::files("speech-synthesis")
-        .unwrap()
-        .into_iter()
-        .find(|(name, _)| name == "apple/Provider.swift")
-        .unwrap()
-        .1;
-    // Compile the reader with a controllable voice service in place of AVFoundation.
-    let reader = &source[source.find("@MainActor").unwrap()..];
+    // Exercise the macOS entry point and the reader's iOS holds with the same voice double.
     run_provider(
         include_str!("../../../tests/SpeechReaderTest.swift"),
-        reader,
+        &provider_source("speech-synthesis").replace("#if os(iOS)", "#if true"),
     );
 }
 
@@ -1063,17 +1056,29 @@ fn system_audio_builds_without_microphone_access() {
     let entry = app.join("app.contract");
     fs::write(
         &entry,
-        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
 
 component App:
   mutation started as shape bool
   mutation recording as shape bool
+  mutation opened as shape bool
+  mutation level as shape ProcessAudioRead
+  mutation closed as shape bool
+  action monitor:
+    send opened = openProcessAudio(pid=123)
+  action sample:
+    send level = readProcessAudio()
+  action release:
+    send closed = closeProcessAudio()
   action start:
     send started = startProcessRecording(pid=123)
   action stop:
     send recording = stopProcessRecording()
   view:
     column:
+      button "Monitor" press=monitor
+      button "Read" press=sample
+      button "Close" press=release
       button "Record" press=start
       button "Stop" press=stop
 "#,

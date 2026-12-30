@@ -850,7 +850,7 @@ fn only_writing_mode_links_vertical_columns() {
     for (mode, vertical) in [("", false), (r#" writing-mode="vertical-rl""#, true)] {
         fs::write(
             &source,
-            format!("component App:\n  view:\n    text \"今日\" height=130{mode}\n"),
+            format!("component App:\n  view:\n    text \"今日\" user-select=\"text\" height=130{mode}\n"),
         )
         .unwrap();
         let linked = Linked::of(
@@ -860,7 +860,12 @@ fn only_writing_mode_links_vertical_columns() {
             &BTreeMap::new(),
         )
         .unwrap();
-        for name in ["VerticalText", "UIKitColumns"] {
+        for name in [
+            "VerticalText",
+            "UIKitColumns",
+            "ColumnSelection",
+            "ColumnReader",
+        ] {
             assert_eq!(
                 linked
                     .names

@@ -297,3 +297,23 @@ fn the_guide_signs_in_to_notes_and_out() {
     let out = run(&read("app.json"), &read("app.contract"), example.unwrap());
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
+
+#[test]
+fn two_types_for_the_account_are_refused_with_the_remedy() {
+    let source = r#"type Account = { state: string }
+type Who = { subject: string }
+component App:
+  resource account = exactAccount() as shape Account
+  resource who = exactAccount() as shape Who
+  view:
+    text account.state testId="state"
+"#;
+    let out = run(
+        MANIFEST,
+        source,
+        "test \"opens\":\n  expect tree has \"state\"\n",
+    );
+    let told = &out.findings[0].message;
+    let remedy = "For `exactAccount()`, declare one type with all the fields that the app reads.";
+    assert!(told.contains(remedy), "{told}");
+}

@@ -1193,6 +1193,8 @@ mod reserved;
 #[path = "layout_env_1245/window.rs"]
 mod window;
 
+#[path = "layout_env_1245/floating.rs"]
+mod floating;
 #[path = "layout_env_1245/owners.rs"]
 mod owners;
 #[path = "layout_env_1245/scroll_padding.rs"]

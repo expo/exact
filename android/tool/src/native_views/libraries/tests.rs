@@ -190,7 +190,7 @@ component Reader:
     if end.error == none:
       line = line + 1
   action stop:
-    cancelSpeech()
+    cancelSpeech(id=word.utterance)
   view:
     column:
       button "Tea" press=tea
