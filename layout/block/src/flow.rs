@@ -353,7 +353,9 @@ impl Child {
             space.clearance_floor = f.space.clearance_floor;
         }
         // A replaced box fits itself: without a natural size it takes the offer.
-        let shrink = float || justify.fits_content() && !s.leaf_sizing.is_replaced();
+        let shrink = float
+            || crate::button_fits(s)
+            || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
         let stretch = automatic
@@ -1075,7 +1077,8 @@ impl Child {
                         f.height_known(ctx),
                     );
                 }
-                if !self.float && !self.justify.fits_content() && f.rects().is_empty() {
+                let fits = self.justify.fits_content() || crate::button_fits(s);
+                if !self.float && !fits && f.rects().is_empty() {
                     self.l = f.metrics.start.x;
                     self.r = self.l + f.metrics.inner(0).unwrap_or(U::MAX);
                     let available = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);

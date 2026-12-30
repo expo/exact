@@ -16,6 +16,8 @@ mod asked_widths;
 mod baseline_rows;
 #[path = "edited_and_fresh/begins_to_count.rs"]
 mod begins_to_count;
+#[path = "edited_and_fresh/buttons.rs"]
+mod buttons;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
