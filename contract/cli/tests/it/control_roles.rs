@@ -4,12 +4,10 @@
 //! control and parameter, in one line for each override; `best-effort` says
 //! nothing; a node's own row wins over the role.
 
-use std::path::PathBuf;
+use crate::folder::Folder;
 
-pub(super) fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-controls-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+pub(super) fn app(targets: &str, design: &str, view: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(dir.join("app.json"), format!("{{\"app\": {{\"id\": \"dev.test.controls\", \"name\": \"Controls\"}}, \"host\": {{{targets}}}}}")).unwrap();
     std::fs::write(
         dir.join("app.forma"),
@@ -17,7 +15,7 @@ pub(super) fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBu
     )
     .unwrap();
     std::fs::write(dir.join("app.contract"), view).unwrap();
-    dir.join("app.contract")
+    dir.at("app.contract")
 }
 
 /// The `forma-unreachable` messages, sorted.
@@ -38,7 +36,6 @@ const SWITCHES: &str = "component App\n  state on = true\n  action check(checked
 #[test]
 fn an_accent_on_switches_is_unreachable_on_the_mac_only() {
     let path = app(
-        "switch",
         "\"macos\": {}, \"web\": {}",
         "  accent.brand = #e0218a\n",
         SWITCHES,
@@ -58,12 +55,7 @@ fn an_accent_on_switches_is_unreachable_on_the_mac_only() {
     );
     // A control and its disabled state that the Mac leaves alike: one line.
     let both = SWITCHES.replace("aria-label=\"B\"", "aria-label=\"B\" disabled=true");
-    let path = app(
-        "switch-disabled",
-        "\"macos\": {}",
-        "  accent.brand = #e0218a\n",
-        &both,
-    );
+    let path = app("\"macos\": {}", "  accent.brand = #e0218a\n", &both);
     let said = unreachable(&path);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
@@ -71,12 +63,7 @@ fn an_accent_on_switches_is_unreachable_on_the_mac_only() {
         "{said:?}"
     );
     // Shipping the web alone: nothing.
-    let path = app(
-        "switch-web",
-        "\"web\": {}",
-        "  accent.brand = #e0218a\n",
-        SWITCHES,
-    );
+    let path = app("\"web\": {}", "  accent.brand = #e0218a\n", SWITCHES);
     assert_eq!(unreachable(&path), Vec::<String>::new());
 }
 
@@ -85,24 +72,14 @@ fn best_effort_is_silent_and_an_unset_parameter_is_not_judged() {
     // The Mac's checkbox is exact and its disabled prominent button best-effort
     // (measured in a key window): no word for either.
     let view = "component App\n  state on = true\n  action check(checked: bool)\n    on = checked\n  action go\n    on = on\n  view\n    column\n      input type=\"checkbox\" checked=on change=check aria-label=\"A\" accent-color=\"accent.brand\"\n      button \"Go\" buttonStyle=\"bordered-prominent\" press=go disabled=true accent-color=\"accent.brand\"\n";
-    let path = app(
-        "checkbox",
-        "\"macos\": {}",
-        "  accent.brand = #e0218a\n",
-        view,
-    );
+    let path = app("\"macos\": {}", "  accent.brand = #e0218a\n", view);
     assert_eq!(unreachable(&path), Vec::<String>::new());
     // A disabled checkbox under an accent is none on the Mac (AppKit draws it grey): said.
     let disabled = view.replace(
         "change=check aria-label",
         "change=check disabled=true aria-label",
     );
-    let path = app(
-        "checkbox-disabled",
-        "\"macos\": {}",
-        "  accent.brand = #e0218a\n",
-        &disabled,
-    );
+    let path = app("\"macos\": {}", "  accent.brand = #e0218a\n", &disabled);
     let said = unreachable(&path);
     assert!(
         said.iter().any(|s| s.contains("disabled checkbox")),
@@ -110,12 +87,7 @@ fn best_effort_is_silent_and_an_unset_parameter_is_not_judged() {
     );
     // A switch with no accent anywhere: nothing set, nothing unreachable.
     let plain = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
-    let path = app(
-        "plain",
-        "\"macos\": {}",
-        "  accent.brand = #e0218a\n",
-        &plain,
-    );
+    let path = app("\"macos\": {}", "  accent.brand = #e0218a\n", &plain);
     assert_eq!(unreachable(&path), Vec::<String>::new());
 }
 
@@ -123,7 +95,7 @@ fn best_effort_is_silent_and_an_unset_parameter_is_not_judged() {
 fn a_field_role_is_judged_unless_the_field_writes_its_own_row() {
     let design = "  Field = #fff1a8\n";
     let view = "component App\n  state words = \"a\"\n  action write(value: string)\n    words = value\n  view\n    input value=words change=write aria-label=\"Words\"\n";
-    let path = app("field", "\"macos\": {}", design, view);
+    let path = app("\"macos\": {}", design, view);
     let said = unreachable(&path);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
@@ -136,7 +108,7 @@ fn a_field_role_is_judged_unless_the_field_writes_its_own_row() {
         "aria-label=\"Words\"",
         "aria-label=\"Words\" background-color=\"#ffffff\"",
     );
-    let path = app("field-own", "\"macos\": {}", design, &own);
+    let path = app("\"macos\": {}", design, &own);
     assert_eq!(unreachable(&path), Vec::<String>::new());
 
     // With no class the field uses the design's background again.
@@ -147,14 +119,14 @@ fn a_field_role_is_judged_unless_the_field_writes_its_own_row() {
             "input class=(words == \"a\" ? Painted : none) value"
         )
     );
-    let path = app("field-class", "\"macos\": {}", design, &conditional);
+    let path = app("\"macos\": {}", design, &conditional);
     assert_eq!(unreachable(&path), said);
 }
 
 #[test]
 fn a_disabled_prominent_button_on_ios_says_the_platform_draws_it() {
     let view = "component App\n  state busy = true\n  action go\n    busy = !busy\n  view\n    button \"Post\" buttonStyle=\"prominent-glass\" press=go disabled=busy\n";
-    let path = app("glass", "\"ios\": {}", "  AccentColor = #e0218a\n", view);
+    let path = app("\"ios\": {}", "  AccentColor = #e0218a\n", view);
     let said = unreachable(&path);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with("accent-color on iOS disabled prominent buttons: iOS draws a disabled prominent glass button grey"), "{said:?}");
@@ -167,11 +139,11 @@ fn an_accent_role_says_what_to_use_instead() {
     let instead = "name the token otherwise, as in `brand.accent`";
     let view = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
     let design = "  AccentColor = #0b66d6\n";
-    let said = unreachable(&app("accent-role", "\"macos\": {}", design, &view));
+    let said = unreachable(&app("\"macos\": {}", design, &view));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains(instead), "{said:?}");
     let design = "  accent.brand = #0b66d6\n";
-    let said = unreachable(&app("row", "\"macos\": {}", design, SWITCHES));
+    let said = unreachable(&app("\"macos\": {}", design, SWITCHES));
     assert!(!said[0].contains(instead), "{said:?}");
 }
 
@@ -182,7 +154,7 @@ fn a_token_that_colours_a_control_elsewhere_is_one_to_keep() {
     let view = "component App\n  action go\n  view\n    column\n      button \"Book\" buttonStyle=\"bordered-prominent\" press=go\n      input value=\"\" aria-label=\"Words\"\n";
     let design = "  AccentColor = #1b6b4a\n  Field = #fff1a8\n";
     let hosts = "\"web\": {}, \"ios\": {}, \"macos\": {}, \"android\": {}";
-    let said = unreachable(&app("kept", hosts, design, view));
+    let said = unreachable(&app(hosts, design, view));
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said[0].contains(". Keep `Field`: under another name it no longer colours fields on iOS, the web and Android"), "{said:?}");
     assert!(said[1].contains(". Keep `AccentColor`: under another name it no longer colours prominent buttons on iOS, macOS and Android"), "{said:?}");
@@ -196,7 +168,7 @@ fn a_token_that_colours_a_control_elsewhere_is_one_to_keep() {
 fn classes_conditions_and_appearance_none() {
     let design = "  accent.brand = #e0218a\n";
     let view = "style Primary\n  buttonStyle=\"bordered-prominent\"\n\nstyle Brand\n  accent-color=\"accent.brand\"\n\nstyle Plain\n  opacity=1\n\ncomponent App\n  state on = true\n  state busy = true\n  action check(checked: bool)\n    on = checked\n  action go\n    busy = !busy\n  view\n    column class=(on ? Brand : Plain)\n      input type=\"CHECKBOX\" switch checked=on change=check aria-label=\"A\"\n      button \"Post\" class=Primary press=go disabled=busy\n      input type=\"checkbox\" switch appearance=\"none\" checked=on change=check aria-label=\"B\"\n";
-    let path = app("classes", "\"macos\": {}, \"ios\": {}", design, view);
+    let path = app("\"macos\": {}, \"ios\": {}", design, view);
     let said = unreachable(&path);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("macOS switches (NSSwitch"), "{said:?}");
@@ -214,7 +186,7 @@ fn classes_conditions_and_appearance_none() {
             "      button \"Post\" class=Primary press=go disabled=busy\n",
             "",
         );
-    let path = app("own", "\"macos\": {}", design, &own);
+    let path = app("\"macos\": {}", design, &own);
     assert_eq!(unreachable(&path), Vec::<String>::new());
 }
 
@@ -224,7 +196,6 @@ fn classes_conditions_and_appearance_none() {
 fn one_declaration_is_one_line_naming_its_hosts() {
     let view = "component App\n  state on = true\n  state size = \"m\"\n  action check(checked: bool)\n    on = checked\n  action pick(value: string)\n    size = value\n  action go\n    on = on\n  view\n    column accent-color=\"accent.brand\"\n      input type=\"checkbox\" switch checked=on change=check aria-label=\"A\"\n      select value=size change=pick aria-label=\"Size\"\n        option \"Medium\" value=\"m\"\n      button \"Post\" buttonStyle=\"prominent-glass\" press=go disabled=true\n";
     let path = app(
-        "collapse",
         "\"web\": {}, \"ios\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}",
         "  accent.brand = #e0218a\n",
         view,
@@ -264,16 +235,11 @@ fn auto_precedence_timed_progress_and_sure_rows() {
     let design = "  accent.brand = #e0218a\n  Field = #fff1a8\n";
     let auto = "component App\n  state on = true\n  action check(checked: bool)\n    on = checked\n  view\n    column accent-color=\"accent.brand\"\n      input type=\"checkbox\" switch accent-color=\"auto\" checked=on change=check aria-label=\"A\"\n";
     assert_eq!(
-        unreachable(&app("auto", "\"macos\": {}", design, auto)),
+        unreachable(&app("\"macos\": {}", design, auto)),
         Vec::<String>::new()
     );
     let own = "style Own\n  appearance=\"none\"\n\nstyle Loud\n  buttonStyle=\"prominent-glass\"\n\ncomponent App\n  state on = true\n  state busy = true\n  action check(checked: bool)\n    on = checked\n  action go\n    busy = !busy\n  view\n    column accent-color=\"accent.brand\"\n      input type=\"checkbox\" switch class=Own appearance=\"auto\" checked=on change=check aria-label=\"A\"\n      button \"Post\" class=Loud buttonStyle=\"plain\" press=go disabled=busy\n";
-    let said = unreachable(&app(
-        "precedence",
-        "\"macos\": {}, \"ios\": {}",
-        design,
-        own,
-    ));
+    let said = unreachable(&app("\"macos\": {}, \"ios\": {}", design, own));
     assert!(
         said.iter()
             .any(|m| m.starts_with("accent-color on macOS switches")),
@@ -287,18 +253,15 @@ fn auto_precedence_timed_progress_and_sure_rows() {
         "component App\n  view\n    progress start=0 end=1000 accent-color=\"accent.brand\"\n";
     // A timed progress: the web's bar (exact), the Mac's spinner (none;
     // iOS's is best-effort since the spinner rule, so says nothing).
-    assert!(unreachable(&app("timed-web", "\"web\": {}", design, timed)).is_empty());
-    assert!(unreachable(&app("timed", "\"macos\": {}", design, timed))
+    assert!(unreachable(&app("\"web\": {}", design, timed)).is_empty());
+    assert!(unreachable(&app("\"macos\": {}", design, timed))
         .iter()
         .any(|m| m.contains("macOS spinners")));
 
     let both = "style Red\n  background-color=\"#ff0000\"\n\nstyle Blue\n  background-color=\"#0000ff\"\n\ncomponent App\n  state flag = true\n  state words = \"a\"\n  action write(value: string)\n    words = value\n  view\n    input class=(flag ? Red : Blue) value=words change=write aria-label=\"W\"\n";
-    assert!(unreachable(&app("both", "\"macos\": {}", design, both)).is_empty());
+    assert!(unreachable(&app("\"macos\": {}", design, both)).is_empty());
     let cleared = "component App\n  state flag = true\n  state words = \"a\"\n  action write(value: string)\n    words = value\n  view\n    input background-color=(flag ? \"#ff0000\" : none) value=words change=write aria-label=\"W\"\n";
-    assert_eq!(
-        unreachable(&app("cleared", "\"macos\": {}", design, cleared)).len(),
-        1
-    );
+    assert_eq!(unreachable(&app("\"macos\": {}", design, cleared)).len(), 1);
 }
 
 /// each branch of a conditional class holds on its own; a node's own row that may clear wins
@@ -310,23 +273,17 @@ fn branches_hold_apart() {
     let button = format!(
         "{head}      button \"Post\" class=(flag ? Primary : Plain) press=go disabled=flag\n"
     );
-    assert!(
-        unreachable(&app("branch-button", "\"ios\": {}", design, &button))
-            .iter()
-            .any(|m| m.contains("disabled prominent buttons"))
-    );
+    assert!(unreachable(&app("\"ios\": {}", design, &button))
+        .iter()
+        .any(|m| m.contains("disabled prominent buttons")));
     let field = format!("{head}      input class=Red background-color=(flag ? \"#ff0000\" : none) value=words change=write aria-label=\"W\"\n");
-    assert!(
-        unreachable(&app("branch-field", "\"macos\": {}", design, &field))
-            .iter()
-            .any(|m| m.starts_with("Field on"))
-    );
+    assert!(unreachable(&app("\"macos\": {}", design, &field))
+        .iter()
+        .any(|m| m.starts_with("Field on")));
     let switch = format!("{head}      input type=\"checkbox\" switch appearance=(flag ? \"auto\" : \"none\") checked=on change=check aria-label=\"S\"\n");
-    assert!(
-        unreachable(&app("branch-switch", "\"macos\": {}", design, &switch))
-            .iter()
-            .any(|m| m.contains("macOS switches"))
-    );
+    assert!(unreachable(&app("\"macos\": {}", design, &switch))
+        .iter()
+        .any(|m| m.contains("macOS switches")));
 }
 
 /// `role="switch"` is a switch (a conditional `type` chooses only between text fields, which
@@ -337,11 +294,11 @@ fn role_switch_conditional_type_and_accent() {
     let design = "  accent.brand = #e0218a\n";
     let base = "component App\n  state flag = true\n  state on = true\n  state level = 5\n  action check(checked: bool)\n    on = checked\n  action slide(value: number)\n    level = value\n  view\n    column accent-color=\"accent.brand\"\n";
     let role = format!("{base}      input type=\"checkbox\" role=\"switch\" checked=on change=check aria-label=\"S\"\n");
-    assert!(unreachable(&app("role", "\"macos\": {}", design, &role))
+    assert!(unreachable(&app("\"macos\": {}", design, &role))
         .iter()
         .any(|m| m.contains("macOS switches")));
     let mixed = "component App\n  state flag = true\n  state on = true\n  action check(checked: bool)\n    on = checked\n  view\n    input type=\"checkbox\" switch accent-color=(flag ? \"auto\" : \"#e0218a\") checked=on change=check aria-label=\"S\"\n";
-    assert!(unreachable(&app("mixed", "\"macos\": {}", design, mixed))
+    assert!(unreachable(&app("\"macos\": {}", design, mixed))
         .iter()
         .any(|m| m.contains("macOS switches")));
 }
@@ -353,7 +310,7 @@ fn role_switch_conditional_type_and_accent() {
 fn a_branch_is_judged_whole() {
     let view = "style Primary\n  buttonStyle=\"filled\"\n  accent-color=\"auto\"\n\nstyle Plain\n  buttonStyle=\"plain\"\n  accent-color=\"#e0218a\"\n\ncomponent App\n  state flag = true\n  action go\n    flag = !flag\n  view\n    button \"Post\" class=(flag ? Primary : Plain) press=go disabled=flag\n";
     assert_eq!(
-        unreachable(&app("whole", "\"ios\": {}", "  ink = #000000\n", view)),
+        unreachable(&app("\"ios\": {}", "  ink = #000000\n", view)),
         Vec::<String>::new()
     );
 }
@@ -368,12 +325,7 @@ fn unreachable_survives_the_warning_cap() {
             "      column role=\"dialog\" testId=\"d{i}\"\n        text \"d\"\n"
         ));
     }
-    let said = unreachable(&app(
-        "cap",
-        "\"macos\": {}",
-        "  accent.brand = #e0218a\n",
-        &view,
-    ));
+    let said = unreachable(&app("\"macos\": {}", "  accent.brand = #e0218a\n", &view));
     assert!(
         said.iter().any(|m| m.contains("macOS switches")),
         "{said:?}"
@@ -398,7 +350,7 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
     let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column\n      button \"Save\" buttonStyle=\"bordered-prominent\" press=go\n      button \"Again\" buttonStyle=\"filled\" press=go\n";
     // 's mood journal: a deep teal in light, a pale one in dark.
     let pale = "  AccentColor = light-dark(#3c7467, #a8cac4)\n";
-    let said = contrast(&app("accent-pale", "\"ios\": {}", pale, view));
+    let said = contrast(&app("\"ios\": {}", pale, view));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with(
@@ -409,14 +361,14 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
     // A deep accent, or no prominent button: nothing.
     let deep = "  AccentColor = light-dark(#3c7467, #2f7d6d)\n";
     assert_eq!(
-        contrast(&app("accent-deep", "\"ios\": {}", deep, view)),
+        contrast(&app("\"ios\": {}", deep, view)),
         Vec::<String>::new()
     );
     let plain = view
         .replace(" buttonStyle=\"bordered-prominent\"", "")
         .replace(" buttonStyle=\"filled\"", "");
     assert_eq!(
-        contrast(&app("accent-plain", "\"ios\": {}", pale, &plain)),
+        contrast(&app("\"ios\": {}", pale, &plain)),
         Vec::<String>::new()
     );
 }
@@ -425,7 +377,7 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
 #[test]
 fn an_accent_that_follows_a_dial_is_judged_at_its_lowest_ratio() {
     let view = "component App\n  view\n    column\n      button \"Save\" buttonStyle=\"bordered-prominent\"\n      link \"Read\" href=\"https://example.org\"\n";
-    let path = app("accent-dial", "\"ios\": {}", "", view);
+    let path = app("\"ios\": {}", "", view);
     let said = |words: &str| {
         let text = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1{words}\n\ntheme\n  AccentColor = light-dark(oklch(0.54 0.13 hue), oklch(0.66 0.15 hue))\n");
         std::fs::write(path.with_file_name("app.forma"), text).unwrap();
@@ -448,8 +400,7 @@ fn an_accent_that_follows_a_dial_is_judged_at_its_lowest_ratio() {
 fn a_pale_accent_on_a_links_text_is_said_with_its_contrast() {
     let view =
         "component App\n  view\n    column\n      link \"Next\" href=\"https://example.org\"\n";
-    let on =
-        |targets: &str, design: &str, view: &str| contrast(&app("link", targets, design, view));
+    let on = |targets: &str, design: &str, view: &str| contrast(&app(targets, design, view));
     let pale = "  AccentColor = #e8833a\n";
     let said = on("\"web\": {}", pale, view);
     assert_eq!(said.len(), 1, "{said:?}");
@@ -557,7 +508,7 @@ component App:
       button "One" role="tab" aria-selected=(tab == "one") press=pick("one")
       button "Two" role="tab" aria-selected=(tab == "two") press=pick("two")
 "#;
-    let path = app("sidebar-tabs", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     let refused = |host, fix: &str| {
         let errors = check(host).err().expect("unsupported sidebar");
@@ -664,7 +615,7 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
       input id="q" type="search" aria-label="Find"
       button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=toggle
 "#;
-    let path = app("search", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     for host in ["ios", "macos"] {
         check(host).unwrap();
@@ -795,7 +746,7 @@ fn only_the_search_of_an_ios_header_opens_and_closes_apart_from_its_field() {
         input id="q" type="search" aria-label="Find" toggle=changed
       button "Done" press=done
 "#;
-    let path = app("header-search-toggle", "", "", view);
+    let path = app("", "", view);
     let refused = |source: &str, host: &str, line: u32, fix: &str| {
         std::fs::write(&path, source).unwrap();
         let errors = contract::compile_path_ported_for_target(&path, host)
@@ -880,7 +831,7 @@ fn a_selection_action_follows_an_observed_paragraph_on_ios() {
       text passage user-select="text" selectionchange=capture
       button "Save word" press=save -exact-menu="selection"
 "#;
-    let path = app("paragraph-action", "", "", view);
+    let path = app("", "", view);
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
     let article = view
         .replace(r#" user-select="text""#, "")
@@ -933,7 +884,7 @@ fn a_selection_action_follows_the_editor_it_names() {
       textarea id="note" bind=word aria-label="Note"
       button "Quote" aria-controls="note" -exact-menu="selection" press=edit
 "#;
-    let path = app("selection-action", "", "", view);
+    let path = app("", "", view);
     let refused = |source: &str, host: &str, line: u32, fix: &str| {
         std::fs::write(&path, source).unwrap();
         let errors = contract::compile_path_ported_for_target(&path, host)

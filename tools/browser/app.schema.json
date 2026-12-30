@@ -2535,6 +2535,29 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "wearableListenerService": {
+              "type": "object",
+              "required": [
+                "name",
+                "path"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.Watch.",
+                  "description": "The Kotlin class in a linked module that extends dev.exact.wear.WearDataService."
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/[A-Za-z0-9._~/-]*$",
+                  "x-hint": "Write a literal Wear path such as /sync. Use letters, digits, slash, dot, underscore, tilde and hyphen.",
+                  "description": "The exact path of the watch data items."
+                }
+              },
+              "description": "Receive Wear OS data changes even while the app is closed."
+            },
             "carAppService": {
               "type": "object",
               "required": ["name", "category", "minCarApiLevel"],

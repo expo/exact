@@ -164,7 +164,8 @@ impl swift_hooks::SwiftHooks {
             || self.transform
             || self.gestures
             || exact_core_plan::shared_elements(plan)
-            || selection::appearance(plan);
+            || selection::appearance(plan)
+            || selection::focus_look(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
@@ -438,6 +439,8 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.material
             || self.transform
+            // Keyboard and pointer paint both read the resting transform.
+            || selection::focus_look(plan)
             || exact_core_link::plan_uses_button_face(plan)
     }
 }

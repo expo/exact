@@ -6,10 +6,10 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::style::{metrics::Column, scale};
 use exact_kernel_style::StyleId;
 use exact_plan::{Plan, Value};
-use std::path::PathBuf;
 
 struct NoData;
 
@@ -17,16 +17,6 @@ impl DataSource for NoData {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
     }
-}
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-base-scale-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
 }
 
 fn booted(plan: Plan) -> Runner<NoData> {
@@ -66,7 +56,7 @@ const VIEW: &str = "component App\n  view\n    column testId=\"card\" padding=\"
 
 #[test]
 fn a_base_name_reads_the_scale_with_no_design_and_the_plan_keeps_nothing_for_it() {
-    let plan = contract::compile_path(&app("bare", &[("app.contract", VIEW)])).unwrap();
+    let plan = contract::compile_path(&Folder::app(&[("app.contract", VIEW)])).unwrap();
     // No entry for any base name: the kernel holds every column.
     let names = theme_names(&plan);
     assert!(!names.iter().any(|n| scale::is_base(n)), "{names:?}");
@@ -92,10 +82,10 @@ fn a_base_name_reads_the_scale_with_no_design_and_the_plan_keeps_nothing_for_it(
 #[test]
 fn an_apps_own_definition_wins_and_an_unread_one_is_not_kept() {
     let design = "forma t\n\ntheme\n  space.md = 40px\n  space.lg = 50px\n";
-    let plan = contract::compile_path(&app(
-        "own",
-        &[("app.forma", design), ("app.contract", VIEW)],
-    ))
+    let plan = contract::compile_path(&Folder::app(&[
+        ("app.forma", design),
+        ("app.contract", VIEW),
+    ]))
     .unwrap();
     let names = theme_names(&plan);
     // Read: kept, as any token is; unread (`space.lg`): nothing, as any token.
@@ -130,42 +120,38 @@ fn an_app_definition_of_a_base_name_is_a_length() {
             "forma t\n\ntheme\n  ink = #000000\n\nicons\n  space.md = icon(sf \"star\")\n",
         ),
     ] {
-        let e =
-            contract::compile_path(&app(name, &[("app.forma", design), ("app.contract", VIEW)]))
-                .unwrap_err();
+        let e = contract::compile_path(&Folder::app(&[
+            ("app.forma", design),
+            ("app.contract", VIEW),
+        ]))
+        .unwrap_err();
         assert_eq!(e.id, "forma-base-kind", "{name}: {e:?}");
         assert!(e.message.contains("base length"), "{}", e.message);
     }
     // A length, or one varying by an app axis, is the app's.
     let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  space.md = 12px\n    when density=compact: 8px\n";
-    contract::compile_path(&app(
-        "axis",
-        &[("app.forma", design), ("app.contract", VIEW)],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.forma", design),
+        ("app.contract", VIEW),
+    ]))
     .unwrap();
 }
 
 #[test]
 fn a_base_name_in_an_inherited_row_is_no_axis_refusal_and_a_wrong_row_is_refused() {
     // `letter-spacing` is inherited; the base varies by column, never by an app axis.
-    contract::compile_path(&app("inherited", &[("app.contract", VIEW)])).unwrap();
-    let e = contract::compile_path(&app(
-        "wrong-row",
-        &[(
-            "app.contract",
-            "component App\n  view\n    column opacity=\"space.md\"\n      text \"a\"\n",
-        )],
-    ))
+    contract::compile_path(&Folder::app(&[("app.contract", VIEW)])).unwrap();
+    let e = contract::compile_path(&Folder::app(&[(
+        "app.contract",
+        "component App\n  view\n    column opacity=\"space.md\"\n      text \"a\"\n",
+    )]))
     .unwrap_err();
     assert_eq!(e.id, "forma-kind", "{e:?}");
     // Not a base name: no length token, so the kernel's own refusal.
-    assert!(contract::compile_path(&app(
-        "not-base",
-        &[(
-            "app.contract",
-            "component App\n  view\n    column padding=\"space.huge\"\n      text \"a\"\n"
-        )]
-    ))
+    assert!(contract::compile_path(&Folder::app(&[(
+        "app.contract",
+        "component App\n  view\n    column padding=\"space.huge\"\n      text \"a\"\n"
+    )]))
     .is_err());
 }
 
@@ -176,16 +162,13 @@ fn a_base_name_in_an_inherited_row_is_no_axis_refusal_and_a_wrong_row_is_refused
 #[test]
 fn an_expression_over_a_base_name_the_design_sets_folds() {
     let view = "component App\n  view\n    column padding=\"card.pad\"\n      text \"a\"\n";
-    let plan = contract::compile_path(&app(
-        "own-calc",
-        &[
-            (
-                "app.forma",
-                "forma t\n\ntheme\n  space.md = 12px\n  card.pad: length = calc(space.md * 2)\n",
-            ),
-            ("app.contract", view),
-        ],
-    ))
+    let plan = contract::compile_path(&Folder::app(&[
+        (
+            "app.forma",
+            "forma t\n\ntheme\n  space.md = 12px\n  card.pad: length = calc(space.md * 2)\n",
+        ),
+        ("app.contract", view),
+    ]))
     .unwrap();
     let token = plan
         .theme

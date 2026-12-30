@@ -1147,7 +1147,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.gesture.swiperight", r#"Add `gesture="swipe(right)"` to the element with `swiperight`. Use `swipe(both)` for both directions"#),
         #[cfg(not(exact_core_product))]
-        ("handlers.hover-pointer", "Only the web, iOS, macOS and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone."),
+        ("handlers.hover-pointer", "Only the web, iOS, macOS, Android and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone."),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]

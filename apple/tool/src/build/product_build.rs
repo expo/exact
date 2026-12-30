@@ -685,6 +685,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         hooks = swift_hooks::SwiftHooks {
             owner,
             text_styles,
+            scene_content: navigation || hooks.alerts,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -802,10 +803,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
-        if own.config.hover_look {
-            hover_look::emit(companion, &mut header, &mut registry);
-            sources.swift(true, "hover/HoverLook");
-        }
+        hover_look::emit_uikit(
+            own.config.hover_look,
+            own.config.focus_look,
+            companion,
+            hooks.scene_content,
+            &mut sources,
+            &mut header,
+            &mut registry,
+        );
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -1071,7 +1077,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             image_companion: companion,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
-            scene_content: navigation || hooks.alerts,
             scroll_only_automation_seed: matches!(
                 action,
                 BuildAction::LinkScrollOnlyAutomationSeed
@@ -1218,6 +1223,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let launch_transport = transport::should_link(transport, reloadable, &plan);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
+        sources.swift(
+            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
+                && super::app_http(app_bytecode.as_deref()),
+            "account-origin/swift/ActorHTTP",
+        );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {

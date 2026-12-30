@@ -191,9 +191,9 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
-| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
+| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, macOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
-| [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS | None | None |
+| [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS and macOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -623,22 +623,78 @@ few frames into the take, and stays after the end. A very short take,
 or one during which the app was too busy to look, can end without one.
 For a one-shot take, this estimate adjusts if playback stalls.
 
+On Android, the module plays a premixed take through a static `AudioTrack`.
+For a note that should sound as soon as the learner presses a key, declare
+a WAV file instead. Put a 16-bit PCM clip in `assets/pulse.wav` and try
+this pad without installing a module.
+
+```contract
+sound "assets/pulse.wav"
+component Pad:
+  action hit:
+    playSound("assets/pulse.wav", gain=0.8)
+  view:
+    button "Hit" press=hit
+```
+
+Declared sounds request exclusive low-latency AAudio output and fall back
+to shared output. Android decides whether the route supports exclusive
+use. The mixer asks for two bursts and adds a burst when it detects
+underruns. At 48 kHz with 192 frames per burst, two bursts hold 8 ms
+of sound. The delay to the speaker also depends on the route. A device
+change can interrupt a note while the mixer reopens the stream.
+The app's `audio_session` still controls audio focus.
+
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
 respects Silent mode. If the engine stops before playback finishes,
 the clock resets to zero.
 
+**Play a declared WAV on a beat.** On iOS and Android, `performanceNow()`
+counts milliseconds since the session started, including sleep. The audio,
+MIDI and microphone modules use a device clock that stops during sleep.
+Apple uses host time and Android uses `System.nanoTime()`. A MIDI note's
+`clockMs` and the first microphone sample's `clockMs` already agree with
+`startClockMs`. Subtract the start to score either one.
+
+For `playSound(at=)`, read `performanceNow()` just before sending
+`transportTime()` and again when its answer arrives. Call those readings
+`sent` and `received`. The answer's `clockMs` samples the device clock
+during that interval. Once `startClockMs` has a value, schedule a future
+cue like this, with `start` set to that value and `beatMs` measured from
+the start of the take.
+
+```text
+let shift = (sent + received) / 2 - p.clockMs
+playSound("assets/tick.wav", at=start + beatMs + shift, group="piano")
+```
+
+The [keyboard drill](schema/src/local/install/audio/drill.contract) uses
+the same conversion on iOS, macOS, Android and web. Put a declared note
+in `assets/tick.wav` and use the same `samples.json` as above. Press
+**Start**, then **Add note** to play a note one second into the next bar.
+If your installed copy lacks `clockMs`, save any edits, move `modules/audio`
+aside, remove `local/audio` from `packages` and reinstall it.
+
+The drill accepts a round trip of at most 8 ms. While the device stays
+awake, that limits the uncertainty from waiting for the answer to 4 ms
+either way. Retry a slow read. You can reuse the shift for later cues
+while the app stays active. Measure again on resume. Output latency,
+clock resolution and playback stalls can still affect what you hear.
+The mobile hosts refuse a computed `animation-delay`, so this conversion
+alone cannot start keyframes on a beat.
+
 ### Read notes from a MIDI keyboard
 
-Run `exact module install midi` for standalone iOS, Android or web and
+Run `exact module install midi` for standalone iOS, macOS, Android or web and
 add `device.midi` to `grants` in `app.json`. The app decides which
-keyboards to hear and reads the notes at its own pace. Each note carries
+keyboards to hear and reads at its own pace. Each message carries
 the time that the MIDI driver gave it, so the pace does not change the
 score.
 
 The [play-along example](schema/src/local/install/midi/play-along.contract)
 starts a take of the [audio module](#schedule-short-sounds) and shows how
-far into the take each note was played.
+far into the take each note and sustain pedal change occurred.
 
 ```text
 task listen when open:
@@ -649,7 +705,7 @@ action read:
     send heard = readMidi()
 ```
 
-Keep the `pending(heard)` test. A read takes the waiting notes with it, and
+Keep the `pending(heard)` test. A read takes the waiting messages with it, and
 a second `send` drops the answer to the first.
 
 - `openMidi()` answers `granted`, `denied` or `unavailable`. Call it from
@@ -661,7 +717,7 @@ a second `send` drops the answer to the first.
   could. It stays connected until `disconnectInput(id=…)`. Connect as many
   as you like. Declare the mutation `queue`, or a second `send` cancels a
   connection that is still opening.
-- `readMidi()` returns the inputs that are present now and the notes since
+- `readMidi()` returns the current `inputs` and the `notes` and `controls` since
   the last read. A note has its `input`, a `channel` from 1 to 16, a `note`
   from 0 to 127, where 60 is middle C, a `velocity`, `down` and `clockMs`.
 - `closeMidi()` stops all of it.
@@ -675,14 +731,41 @@ while you read. An audio module installed before this field was added
 needs the new files. Take `local/audio` out of `packages`, move
 `modules/audio` away and install it again.
 
-Up to 512 notes wait for a read. Later ones are left out and counted in
-`missed`. Treat every held note as released when `missed` is not zero.
+For sustain, filter the control changes as in the example.
+
+```contract
+state pedals: MidiControl[4] = []
+action hear:
+  match heard:
+    some(read):
+      pedals = pedals.concat(read.controls.slice(0, 512).filter(c => c.controller == 64)).slice(-4)
+    none:
+      status = "Cannot read"
+```
+
+Each change carries `input`, `channel`, `clockMs`, `controller` and `value`.
+Controller and value range from 0 to 127. For controller 64, a value of
+64 or more means pedal down. Defer releases on that input and channel
+until the pedal comes up. To replay a read in arrival order, process each
+control after `notesBefore` notes from that read. Keep controls with the
+same count in list order, even when their timestamps match.
+
+Up to 512 notes and control changes combined wait for a read. Later ones
+are counted in `missed`. Release all notes and pedals if `missed` is nonzero.
+Clear pedal state for any input that disappears or disconnects.
 When a keyboard is unplugged or disconnected during a held note, the read
 returns one release for each key still down, with a velocity of zero.
 
-The module lists USB keyboards, and Bluetooth keyboards that the system
-is already connected to. It does not pair a Bluetooth keyboard, send MIDI or
-report pedals and other controllers.
+Pair a Bluetooth keyboard through the system or your own module. Keep
+reading while pairing. Once the platform exposes a MIDI input, it appears
+in `read.inputs` just like a USB keyboard. Call `connectInput(id=input.id)`
+for the new entry. A Bluetooth bond alone may expose no MIDI port. On
+Android, keep the device from `MidiManager.openBluetoothDevice` open
+while using it. On the web, only inputs exposed by Web MIDI are visible.
+
+To update an earlier installation, save your edits, move `modules/midi`
+aside, remove `local/midi` from `packages` and install again. Include
+`"controls": []` in test answers that have no control changes.
 
 ### Hear the microphone
 
@@ -1806,7 +1889,7 @@ The [example](schema/src/local/install/reading-text/sentence.contract)
 defines `route` and `visit`. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
 
-To edit the sentence in a standalone iOS app, run
+To edit the sentence in a standalone iOS or macOS app, run
 `exact module install reading-editor`. Give each reading the start
 and exclusive end of its base in UTF-16 code units from the start of
 the sentence. Keep the ranges in order, with no overlap.
@@ -1826,9 +1909,11 @@ component Editor:
     reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
 ```
 
-Inserting 今 before the first 生 moves both readings. Replacing just
-the second 生 removes only its reading. Undo restores both the text
-and the readings. The editor sends one document when conversion ends.
+Insert 今 before the first 生. The readings move to `[3,4)` and `[7,8)`.
+Replacing the second 生 with 活 removes only い. Replacing `[3,8)` with
+生の声を活 removes both readings, even though the final text is the same.
+Undo restores the text and both readings together. The editor sends
+one document when conversion ends.
 
 For a form, set `returnKey="next"` and leave out the height. The editor
 grows and shrinks with the text, including the space above each line for
@@ -5013,7 +5098,9 @@ Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
-This APK uses a local test key. Use it on test devices. The Play profile
+This APK uses a local test key unless you
+[sign with your own key](../docs/site/pages/platforms/android.md#sign-with-your-own-key).
+Use one with the test key on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.
 

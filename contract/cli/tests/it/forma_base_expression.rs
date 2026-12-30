@@ -7,18 +7,8 @@
 //! numbers is refused. A shadow over a base name is stage 12 B3's
 //! (`forma_base_shadow.rs`).
 
+use crate::folder::Folder;
 use exact_kernel_style::style::scale;
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-base-expr-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
 
 /// A view with one column a token, each its padding.
 fn view(tokens: &[&str]) -> String {
@@ -29,12 +19,12 @@ fn view(tokens: &[&str]) -> String {
     v
 }
 
-fn refused(name: &str, theme: &str, view: &str) -> (String, String) {
+fn refused(theme: &str, view: &str) -> (String, String) {
     let design = format!("forma t\n\ntheme\n{theme}");
-    let e = contract::compile_path(&app(
-        name,
-        &[("app.forma", &design), ("app.contract", view)],
-    ))
+    let e = contract::compile_path(&Folder::app(&[
+        ("app.forma", &design),
+        ("app.contract", view),
+    ]))
     .unwrap_err();
     (e.id.to_string(), e.message)
 }
@@ -45,10 +35,10 @@ fn an_expression_is_kept_with_its_references_inlined_and_px_folded() {
     let names = [
         "pad.a", "pad.b", "pad.c", "pad.d", "pad.e", "pad.f", "pad.g", "pad.h",
     ];
-    let plan = contract::compile_path(&app(
-        "kept",
-        &[("app.forma", design), ("app.contract", &view(&names))],
-    ))
+    let plan = contract::compile_path(&Folder::app(&[
+        ("app.forma", design),
+        ("app.contract", &view(&names)),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
     let value = |name: &str| {
         let t = plan
@@ -113,11 +103,7 @@ fn every_column_is_checked_and_a_refusal_names_its_columns() {
         .map(|(n, _)| *n)
         .collect();
     assert!(px.iter().any(|(n, v)| *n == "mac" && *v < 0.0), "{px:?}");
-    let (id, message) = refused(
-        "negative",
-        &format!("  pad: length = {expr}\n"),
-        &view(&["pad"]),
-    );
+    let (id, message) = refused(&format!("  pad: length = {expr}\n"), &view(&["pad"]));
     assert_eq!(id, "forma-kind", "{message}");
     assert!(
         message.contains(&format!(
@@ -128,23 +114,20 @@ fn every_column_is_checked_and_a_refusal_names_its_columns() {
     );
     // A row that takes a negative length takes it.
     let design = format!("forma t\n\ntheme\n  pad: length = {expr}\n");
-    contract::compile_path(&app(
-        "margin",
-        &[
-            ("app.forma", &design),
-            (
-                "app.contract",
-                "component App\n  view\n    column margin-top=\"pad\"\n      text \"a\"\n",
-            ),
-        ],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.forma", &design),
+        (
+            "app.contract",
+            "component App\n  view\n    column margin-top=\"pad\"\n      text \"a\"\n",
+        ),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
     // A `when` arm's expression is checked in each column too.
     let design = format!("forma t\n\naxes\n  tone = plain | wide\n\ntheme\n  pad: length = space.md\n    when tone=wide: {expr}\n");
-    let e = contract::compile_path(&app(
-        "arm",
-        &[("app.forma", &design), ("app.contract", &view(&["pad"]))],
-    ))
+    let e = contract::compile_path(&Folder::app(&[
+        ("app.forma", &design),
+        ("app.contract", &view(&["pad"])),
+    ]))
     .unwrap_err();
     assert_eq!(e.id, "forma-kind", "{e:?}");
     assert!(e.message.contains("on mac"), "{}", e.message);
@@ -162,10 +145,10 @@ fn a_params_range_is_checked_in_each_column() {
         .map(|(n, c)| (*n, scale::evaluate("calc(space.md * 3)", *c).unwrap()))
         .find(|(_, px)| *px > 40.0)
         .expect("a column past 40px");
-    let e = contract::compile_path(&app(
-        "range",
-        &[("app.contract", root), ("card.contract", &card("0..40"))],
-    ))
+    let e = contract::compile_path(&Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", &card("0..40")),
+    ]))
     .unwrap_err();
     assert_eq!(e.id, "forma-param-range", "{e:?}");
     assert!(
@@ -173,10 +156,10 @@ fn a_params_range_is_checked_in_each_column() {
         "{}",
         e.message
     );
-    contract::compile_path(&app(
-        "in-range",
-        &[("app.contract", root), ("card.contract", &card("0..100"))],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", &card("0..100")),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
     // A bare base name: inside the range in every column, accepted; outside it in one,
     // refused, naming that column.
@@ -190,22 +173,16 @@ fn a_params_range_is_checked_in_each_column() {
     let high = px.iter().map(|(_, v)| *v).fold(f32::MIN, f32::max);
     let low = px.iter().map(|(_, v)| *v).fold(f32::MAX, f32::min);
     assert!(low < high, "{px:?}");
-    contract::compile_path(&app(
-        "bare-in",
-        &[
-            ("app.contract", root),
-            ("card.contract", &bare(&format!("0..{high}"))),
-        ],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", &bare(&format!("0..{high}"))),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
     let (column, v) = px.iter().find(|(_, v)| *v > high - 1.0).unwrap();
-    let e = contract::compile_path(&app(
-        "bare-out",
-        &[
-            ("app.contract", root),
-            ("card.contract", &bare(&format!("0..{}", high - 1.0))),
-        ],
-    ))
+    let e = contract::compile_path(&Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", &bare(&format!("0..{}", high - 1.0))),
+    ]))
     .unwrap_err();
     assert_eq!(e.id, "forma-param-range", "{e:?}");
     assert!(
@@ -264,7 +241,7 @@ fn what_is_no_lengths_function_over_px_is_refused() {
             "a number over a length",
         ),
     ] {
-        let (got, message) = refused(name, &format!("  pad: length = {value}\n"), &pad);
+        let (got, message) = refused(&format!("  pad: length = {value}\n"), &pad);
         assert_eq!((got.as_str(), name), (id, name), "{message}");
         assert!(message.contains(said), "{name}: {message}");
     }
@@ -303,18 +280,15 @@ fn arithmetic_at_its_edges() {
         ("sum-inf", "calc(space.md * 1e308 + space.md * 1e308)"),
         ("zero-times-inf", "calc(space.md / 0 * 0)"),
     ] {
-        let (id, message) = refused(name, &format!("  pad: length = {value}\n"), &pad);
+        let (id, message) = refused(&format!("  pad: length = {value}\n"), &pad);
         assert_eq!(id, "forma-kind", "{name}: {message}");
         assert!(message.contains("finite"), "{name}: {message}");
     }
     let design = "forma t\n\ntheme\n  pad.a: length = calc(space.md * 1e-320 / 1e-320)\n  pad.b: length = calc(space.md * 1e-200 * 1e-200 + 2px)\n";
-    let plan = contract::compile_path(&app(
-        "edges",
-        &[
-            ("app.forma", design),
-            ("app.contract", &view(&["pad.a", "pad.b"])),
-        ],
-    ))
+    let plan = contract::compile_path(&Folder::app(&[
+        ("app.forma", design),
+        ("app.contract", &view(&["pad.a", "pad.b"])),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
     let value = |name: &str| {
         let t = plan
@@ -333,8 +307,7 @@ fn arithmetic_at_its_edges() {
         "forma t\n\ntheme\n  pad: length = min({})\n",
         terms.join(", ")
     );
-    let e = contract::compile_path(&app(
-        "past-limits",
+    let e = contract::compile_path(&Folder::app(
         &[
             ("app.forma", &design),
             (
@@ -364,10 +337,10 @@ fn a_range_bound_is_compared_as_the_kernel_folds() {
     let card = format!("component Card\n  params\n    pad: length = \"{expr}\"  range=\"0..{high}\"\n  view\n    column padding=\"param.pad\"\n      text \"a\"\n");
     let root =
         "use Card from \"./card.contract\"\n\ncomponent App\n  view\n    column\n      Card()\n";
-    contract::compile_path(&app(
-        "bound",
-        &[("app.contract", root), ("card.contract", &card)],
-    ))
+    contract::compile_path(&Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", &card),
+    ]))
     .unwrap_or_else(|e| panic!("{e:?}"));
 }
 
@@ -430,7 +403,7 @@ fn a_base_name_is_no_font_size_a_row_takes() {
             "no font size takes",
         ),
     ] {
-        let (id, message) = refused(name, theme, text);
+        let (id, message) = refused(theme, text);
         assert_eq!(id, "forma-kind", "{name}: {message}");
         assert!(message.contains(said), "{name}: {message}");
     }
@@ -442,8 +415,7 @@ fn a_base_name_is_no_font_size_a_row_takes() {
 #[test]
 fn a_fold_past_f32_is_refused_and_exports_sum_as_hosts_do() {
     let design = "forma t\n\ntheme\n  pad: length = calc(space.md * 1e38)\n";
-    let e = contract::compile_path(&app(
-        "saturates",
+    let e = contract::compile_path(&Folder::app(
         &[
             ("app.forma", design),
             (
@@ -482,10 +454,7 @@ fn an_unfoldable_ranged_param_is_refused_by_the_params_check() {
     let root =
         "use Card from \"./card.contract\"\n\ncomponent App\n  view\n    column\n      Card()\n";
     let card = "component Card\n  params\n    pad: length = \"calc(space.md * 1e38)\"  range=\"0..40\"\n  view\n    column padding=\"param.pad\"\n      text \"a\"\n";
-    let path = app(
-        "unfolded-param",
-        &[("app.contract", root), ("card.contract", card)],
-    );
+    let path = Folder::app(&[("app.contract", root), ("card.contract", card)]);
     let errors = contract::compile_path_source_all(&path, root, false)
         .err()
         .expect("refused");

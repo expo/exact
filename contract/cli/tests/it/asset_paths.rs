@@ -1,26 +1,18 @@
 //! A literal file outside `assets/` is refused when an app compiles
 //!: the build bundles `assets/` (and `deck/`) only, so
 //! `image "public/logo.png"` built green and the phone drew nothing.
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::folder::Folder;
 
 const ID: &str = "lower-asset-path";
 
-struct AppDir(PathBuf);
+struct AppDir(Folder);
 
 impl AppDir {
     fn new(source: &str) -> AppDir {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "exact-contract-asset-paths-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = Folder::new();
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
-        // The source graph names canonical paths; macOS's temporary
-        // directory is under a symlink (`/var` is `/private/var`).
-        AppDir(dir.canonicalize().unwrap())
+        AppDir(dir)
     }
 
     /// Each `lower-asset-path` refusal, its line and message.
@@ -33,12 +25,6 @@ impl AppDir {
                 .map(|e| (e.span.line, e.message))
                 .collect(),
         }
-    }
-}
-
-impl Drop for AppDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

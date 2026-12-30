@@ -53,7 +53,7 @@ fn refusals(
 fn a_used_styles_row_is_refused_where_the_build_refuses_it() {
     let contract = "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column class=Pad\n      Card()\n";
     same_words(
-        &reading("rows-style"),
+        &reading(),
         DESIGN,
         contract,
         json!({"op": "set-token", "name": "gap", "value": "#444444"}),
@@ -64,7 +64,7 @@ fn a_used_styles_row_is_refused_where_the_build_refuses_it() {
 /// A style row two elements apply and the write breaks at both is one refusal, the build's.
 #[test]
 fn a_style_row_broken_at_two_elements_is_refused_once() {
-    let dir = reading("rows-style-two");
+    let dir = reading();
     let contract = "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column class=Pad\n      row class=Pad\n        Card()\n";
     let got = refusals(
         &dir,
@@ -89,7 +89,6 @@ fn a_style_row_broken_at_two_elements_is_refused_once() {
     built.dedup();
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0], built[0], "{got:?} against {built:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Left to the build, which accepts each: a style no element applies, a row
@@ -101,14 +100,13 @@ fn an_unused_an_overridden_and_a_chosen_style_row_are_not_judged() {
         ("rows-style-unused", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column\n      Card()\n"),
         ("rows-style-own", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column class=Pad padding=4\n      Card()\n"),
     ] {
-        let dir = reading(name);
+        let dir = reading();
         let got = refusals(&dir, DESIGN, contract, json!({"op": "set-token", "name": "gap", "value": "#444444"}));
         assert_eq!(got, None, "{name}");
         contract::compile_path(&dir.join("app.contract")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
     // A choice of styles is the build's: its refusal comes from the build.
-    let dir = reading("rows-style-choice");
+    let dir = reading();
     let contract = "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\nstyle Flat\n  padding=0\ncomponent App\n  state on = false\n  view\n    column class=(on ? Pad : Flat)\n      Card()\n";
     assert_eq!(
         refusals(
@@ -119,7 +117,6 @@ fn an_unused_an_overridden_and_a_chosen_style_row_are_not_judged() {
         ),
         None
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A style applied under a `for` or a `match` whose subject is typed is
@@ -135,11 +132,10 @@ fn a_style_row_under_a_for_or_match_is_judged() {
         ("rows-style-only-match", "use Card from \"@acme/reading\"\nstyle Pad:\n  padding=\"gap\"\ncomponent App:\n  state picked = some(1)\n  view:\n    column:\n      match picked:\n        some(p):\n          row class=Pad:\n            Card()\n        none:\n          text \"none\"\n"),
     ] {
         // Refused once, at the style row, however many elements apply it.
-        let dir = reading(&format!("{name}-once"));
+        let dir = reading();
         let refused = refusals(&dir, DESIGN, contract, op.clone()).expect(name);
         assert_eq!(refused.len(), 1, "{name}: {refused:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-        same_words(&reading(name), DESIGN, contract, op.clone(), &written);
+        same_words(&reading(), DESIGN, contract, op.clone(), &written);
     }
 }
 
@@ -151,7 +147,7 @@ fn a_style_row_under_a_for_or_match_is_judged() {
 fn a_style_row_under_an_untyped_region_is_left_to_the_build() {
     let op = json!({"op": "set-token", "name": "gap", "value": "#444444"});
     let contract = "use Card from \"@acme/reading\"\nfn itemsOf(x: number) -> number[] = [x]\nstyle Pad:\n  padding=\"gap\"\ncomponent App:\n  state n = 1\n  view:\n    column class=Pad:\n      for i in itemsOf(n) key=i:\n        row class=Pad:\n          Card()\n";
-    let dir = reading("rows-style-each-call");
+    let dir = reading();
     assert_eq!(refusals(&dir, DESIGN, contract, op), None);
     // The app builds, and the written design is refused by the build at the style row.
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
@@ -163,7 +159,6 @@ fn a_style_row_under_an_untyped_region_is_left_to_the_build() {
     .unwrap();
     let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     assert_eq!((built.span.line, built.span.col), (4, 11), "{built:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A `button`'s class rows are the build's (`button_appearance` reads them first, and a
@@ -178,9 +173,8 @@ fn a_buttons_a_grouped_lists_and_a_swipes_style_rows_are_left_to_the_build() {
         ("rows-style-delete", "use Card from \"@acme/reading\"\nstyle Pad\n  width=\"gap\"\ncomponent App\n  action remove\n  view\n    column\n      list\n        row class=Pad delete=remove\n          text \"a\"\n      Card()\n"),
         ("rows-style-grouped", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column\n      list class=Pad listStyle=\"grouped\"\n        section\n          text \"a\"\n      Card()\n"),
     ] {
-        let dir = reading(name);
+        let dir = reading();
         assert_eq!(refusals(&dir, DESIGN, contract, op.clone()), None, "{name}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -192,14 +186,14 @@ fn refusals_come_in_the_order_the_build_reaches_them() {
     let op = json!({"op": "set-token", "name": "gap", "value": "#444444"});
     let written = DESIGN.replace("gap = 8px", "gap = #444444");
     same_words(
-        &reading("rows-style-own-after"),
+        &reading(),
         DESIGN,
         "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  view\n    column class=Pad margin=\"gap\"\n      Card()\n",
         op.clone(),
         &written,
     );
     same_words(
-        &reading("rows-style-element-order"),
+        &reading(),
         DESIGN,
         "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\nstyle Wide\n  margin=\"gap\"\ncomponent App\n  view\n    column class=Wide\n      row class=Pad\n        Card()\n",
         op,

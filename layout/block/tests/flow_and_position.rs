@@ -1,7 +1,6 @@
 //! Block flow and positioned boxes against recorded browser geometry.
 #![forbid(unsafe_code)]
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 fn px_f(n: f32) -> LengthValue {

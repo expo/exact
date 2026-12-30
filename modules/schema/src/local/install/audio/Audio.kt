@@ -121,7 +121,9 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
             val head = it.playbackHeadPosition
             if (looping) head.toUInt().toDouble() / 48.0 else (head / 48.0).coerceIn(0.0, duration)
         }
-        return TransportPosition(take = take, timeMs = ms ?: duration, startClockMs = startClockMs)
+        return TransportPosition(
+            take = take, timeMs = ms ?: duration, startClockMs = startClockMs, clockMs = System.nanoTime() / 1e6
+        )
     }
 
     override fun onPeriodicNotification(track: AudioTrack) {}

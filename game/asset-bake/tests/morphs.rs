@@ -6,7 +6,7 @@ use exact_game_asset_bake::gltf;
 use exact_game_core::math::Vec3;
 use morph::{Face, Target};
 
-mod models;
+use crate::models;
 #[path = "models/morph.rs"]
 mod morph;
 

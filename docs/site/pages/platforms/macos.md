@@ -313,6 +313,45 @@ component App:
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
 
+On macOS, add `-exact-menu="view"` to the toolbar button to put the same command in the View menu. Bind `aria-pressed` on that button and `aria-expanded` on a section heading to the same value. Both buttons call the same action.
+
+```contract app.contract
+routes nav:
+  inbox "/"
+
+component App:
+  state inspecting = false
+  state query = ""
+  state rows = range(20)
+  action toggleInspector:
+    inspecting = !inspecting
+  action clear:
+    query = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Clear" id="clear" press=clear
+        button "Show Inspector" id="inspector" -exact-menu="view" aria-pressed=inspecting press=toggleInspector
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            h2 "Mail"
+            input type="search" bind=query aria-label="Find mail"
+          list listStyle="inset-grouped" height=200:
+            section:
+              header:
+                button "Inspector" aria-expanded=inspecting press=toggleInspector testId="disclosure"
+              if inspecting:
+                text "Message details" testId="details"
+          text query testId="query"
+          list virtualized=true listStyle="none" height=160 estimated-item-height=40:
+            for i in rows key=`m${i}`:
+              row height=40:
+                text `Message ${i}`
+```
+
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
