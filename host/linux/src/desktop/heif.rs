@@ -103,7 +103,7 @@ impl Load {
                 };
                 match still {
                     Ok(still) => {
-                        let again = still.more.then_some(bytes);
+                        let again = still.more.then_some((bytes, self.cover));
                         Loaded::Ready(still.raster, still.natural, again)
                     }
                     Err(error) => Loaded::Failed(error),
@@ -117,8 +117,23 @@ impl Load {
                 if api::providers::Saved::accepts(&bytes) =>
             {
                 let _guard = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
-                match decode(&bytes, self.cover) {
-                    Some(Ok((raster, natural))) => Loaded::Ready(raster, natural, None),
+                // The uniform renderer keeps one file for boxes of every size.
+                let known = self.cover.0 > 0 && self.cover.1 > 0;
+                let cover = match known && !cfg!(feature = "uniform") {
+                    true => self.cover,
+                    false => (api::PACKAGED_EDGE.into(), api::PACKAGED_EDGE.into()),
+                };
+                match decode(&bytes, cover) {
+                    #[cfg(feature = "uniform")]
+                    Some(Ok((raster, natural))) => match raster.png() {
+                        Ok(file) => Loaded::File(Arc::new(file), natural),
+                        Err(error) => Loaded::Failed(error),
+                    },
+                    #[cfg(not(feature = "uniform"))]
+                    Some(Ok((raster, natural))) => {
+                        let more = raster.width < natural.0 || raster.height < natural.1;
+                        Loaded::Ready(raster, natural, more.then_some((bytes, cover)))
+                    }
                     Some(Err(error)) => Loaded::Failed(error),
                     None => image,
                 }

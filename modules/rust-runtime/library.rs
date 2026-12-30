@@ -118,7 +118,8 @@ pub struct Srgb {
 
 #[cfg(exact_linux_images)]
 /// Inspect the signature first. Return None for another format. The target is
-/// the box in device pixels, or u32::MAX on both axes for the original.
+/// the box in device pixels, 2048 on both axes before the layout knows the box,
+/// or u32::MAX on both axes for the original.
 pub type ImageDecoder = fn(&[u8], (u32, u32)) -> Option<Result<Srgb, String>>;
 
 #[cfg(exact_linux_images)]
@@ -138,28 +139,26 @@ unsafe extern "C" fn decode<P: super::api::Operations>(
     height: u32,
     owner: *mut c_void,
     give: super::interface::Pixels,
+    refuse: unsafe extern "C" fn(*mut c_void, Text),
 ) -> bool {
     // SAFETY: the program lends the file until return and copies the answer in give.
     catch_unwind(|| {
         let bytes = unsafe { std::slice::from_raw_parts(bytes, length) };
         match P::IMAGE_DECODER.unwrap()(bytes, (width, height)) {
-            None => true,
-            Some(Err(_)) => false,
-            Some(Ok(p)) => {
-                unsafe {
-                    give(
-                        owner,
-                        p.natural.0,
-                        p.natural.1,
-                        p.width,
-                        p.height,
-                        p.rgba.as_ptr(),
-                        p.rgba.len(),
-                    )
-                };
-                true
-            }
+            None => {}
+            Some(Err(reason)) => unsafe { refuse(owner, Text::new(&reason)) },
+            Some(Ok(p)) => unsafe {
+                give(
+                    owner,
+                    p.natural.0,
+                    p.natural.1,
+                    p.width,
+                    p.height,
+                    p.rgba.as_ptr(),
+                    p.rgba.len(),
+                )
+            },
         }
     })
-    .unwrap_or(false)
+    .is_ok()
 }

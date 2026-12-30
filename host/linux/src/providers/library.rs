@@ -392,6 +392,10 @@ fn picture(
         };
         unsafe { *owner.cast::<Answer>() = Some(pixels()) };
     }
+    unsafe extern "C" fn refuse(owner: *mut c_void, reason: Text) {
+        // SAFETY: the module lends the reason only until refuse returns.
+        unsafe { *owner.cast::<Answer>() = Some(Err(reason.get().into())) };
+    }
     let mut answer: Answer = None;
     // SAFETY: both the input and the answer live across the synchronous call.
     if unsafe {
@@ -402,10 +406,11 @@ fn picture(
             cover.1,
             (&raw mut answer).cast(),
             give,
+            refuse,
         )
     } {
         answer
     } else {
-        Some(Err("the module could not decode this picture".into()))
+        Some(Err("the module panicked while it decoded this picture".into()))
     }
 }

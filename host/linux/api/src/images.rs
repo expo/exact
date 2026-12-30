@@ -712,6 +712,13 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     pack(&photo, png::ColorType::Rgba, &photo.rgba).map(Some)
 }
 
+impl Raster {
+    /// The picture as a file, for a renderer that keeps files.
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        pack(self, png::ColorType::Rgba, &self.rgba)
+    }
+}
+
 fn pack(photo: &Raster, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut data = vec![];
     let mut encoder = png::Encoder::new(&mut data, photo.width, photo.height);

@@ -38,9 +38,9 @@ pub struct Call {
     pub window: Option<Window>,
 }
 
-/// Both byte slices live only for their call. A decoder that recognizes the
-/// file answers once with upright sRGB pixels, or returns false on failure.
-/// A true return without an answer leaves the original host error in place.
+/// What either side lends lives only for its call. A decoder that recognizes the
+/// file calls `give` once with upright sRGB pixels, or `refuse` once with the reason.
+/// One that calls neither leaves the host's own error in place. False after a panic.
 pub type Decode = unsafe extern "C" fn(
     bytes: *const u8,
     length: usize,
@@ -48,6 +48,7 @@ pub type Decode = unsafe extern "C" fn(
     height: u32,
     owner: *mut c_void,
     give: Pixels,
+    refuse: unsafe extern "C" fn(owner: *mut c_void, reason: Text),
 ) -> bool;
 pub type Pixels = unsafe extern "C" fn(
     owner: *mut c_void,

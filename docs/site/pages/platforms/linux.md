@@ -373,7 +373,7 @@ The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and
 Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.
 
 ```rust
-use super::api::{Context, Operations, StillArgs, picture::{ImageDecoder, Srgb}};
+use super::api::{Context, Operations, StillArgs};
 
 #[derive(Default)]
 pub struct Provider;
@@ -386,7 +386,9 @@ impl Operations for Provider {
         Ok("app:/data/modules/snapshots/blue.dot".into())
     }
 
-    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width, height)| {
+    #[cfg(target_os = "linux")]
+    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
+        use super::api::picture::Srgb;
         if file != b"DOT" {
             return None;
         }
@@ -398,9 +400,11 @@ impl Operations for Provider {
 }
 ```
 
-The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. A panic or a wrong buffer length also runs the image’s `error` action.
+Only Linux has `IMAGE_DECODER` and `api::picture`. The `#[cfg(target_os = "linux")]` lets the same `rust/lib.rs` compile for the app's other platforms.
 
-The target is the box in device pixels, or `u32::MAX` on both axes for original size. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share the first result. The example uses 40,000 bytes of the window’s pixel budget.
+The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic or a wrong buffer length also runs the `error` action.
+
+The target is the box in device pixels, or `u32::MAX` on both axes for original size. It is 2048 on both axes while the page does not know the box yet, as with `height="auto"`, and always with the uniform renderer. A decoder can return fewer pixels than the target. When the box outgrows the target and the original has more pixels, the worker asks again. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share one result. The example uses 40,000 bytes of the window’s pixel budget.
 
 ## Show HEIC and AVIF photos
 

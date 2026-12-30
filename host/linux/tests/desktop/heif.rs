@@ -343,7 +343,7 @@ fn a_module_gets_a_photo_only_if_the_installed_codec_cannot_read_it() {
     };
     assert!(matches!(load(installed, HEIC.to_vec()), Loaded::Ready(..)));
     assert!(
-        matches!(load(missing,HEIC.to_vec()),Loaded::Failed(reason) if reason=="module refused")
+        matches!(load(missing, HEIC.to_vec()), Loaded::Failed(reason) if reason == "module refused")
     );
     let mut oversized = HEIC.to_vec();
     oversized.resize((8 << 20) + 1, 0);
@@ -352,4 +352,34 @@ fn a_module_gets_a_photo_only_if_the_installed_codec_cannot_read_it() {
         calls.try_iter().collect::<Vec<_>>(),
         [(HEIC.len(), (100, 100))]
     );
+}
+
+#[cfg(all(feature = "providers", feature = "uniform"))]
+#[test]
+fn the_uniform_renderer_gets_a_file_of_a_module_picture() {
+    let (events, images) = mpsc::channel();
+    let decoder: api::providers::Decoder = Arc::new(|_, (width, height)| {
+        assert_eq!((width, height), (2048, 2048));
+        let raster = api::Raster {
+            width: 2,
+            height: 1,
+            rgba: vec![0, 0, 255, 255, 0, 0, 255, 128],
+        };
+        Some(Ok((raster, (4000, 2000))))
+    });
+    Load {
+        source: "app:/data/modules/still/blue.dot".into(),
+        serial: 1,
+        cover: (100, 50),
+        codec: Codec::default(),
+        decoder: Some(decoder),
+        events,
+    }
+    .decode(Some(Arc::new(b"DOT".to_vec())), api::PACKAGED_EDGE);
+    let Ok(Action::Image(_, _, Loaded::File(file, (4000, 2000)))) = images.try_recv() else {
+        panic!("no file")
+    };
+    let still = api::own_still(&file, (2, 1)).unwrap();
+    assert_eq!((still.raster.width, still.raster.height), (2, 1));
+    assert_eq!(still.raster.rgba, [0, 0, 255, 255, 0, 0, 255, 128]);
 }

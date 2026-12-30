@@ -239,6 +239,68 @@ fn seeded_a_saved_picture_above_4_megapixels_loads() {
     }
 }
 
+/// A module's picture has enough pixels before the layout knows its box, and for a larger box.
+#[test]
+#[cfg(not(feature = "uniform"))]
+fn a_module_decodes_again_only_for_a_larger_box() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("modules/still");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("auto"), b"DOT").unwrap();
+    std::fs::write(dir.join("fixed"), b"DOT").unwrap();
+    let (asked, targets) = mpsc::channel();
+    let decoder: api::providers::Decoder = Arc::new(move |_, target| {
+        asked.send(target).unwrap();
+        // It fits the picture in the target, so one side stays shorter.
+        let width = target.0.clamp(1, 4000);
+        let height = width * 3 / 4;
+        let rgba = vec![255; (width * height * 4) as usize];
+        let raster = api::Raster {
+            width,
+            height,
+            rgba,
+        };
+        Some(Ok((raster, (4000, 3000))))
+    });
+    let mut images = api::Images::default();
+    images.folder = Some(Box::new(api::providers::Saved {
+        root: folder.path().into(),
+        decoders: [("still".into(), decoder)].into(),
+    }));
+    let (send, events) = mpsc::channel();
+    let mut cache = Cache::new(images, send);
+    let mut shown = |name: &str, boxes: &[(u32, u32)]| {
+        let source = format!("app:/data/modules/still/{name}");
+        cache.start(&(), &source, boxes[0], &mut None);
+        for (w, h) in boxes {
+            while cache.pending > 0 {
+                let Ok(Action::Image(url, serial, image)) = events.recv_timeout(LIMIT) else {
+                    panic!("no picture")
+                };
+                cache.finish(url, serial, image);
+            }
+            let Some(State::Ready(Asset::Pixels(image))) = cache.current.get(source.as_str())
+            else {
+                panic!("no pixels")
+            };
+            image.covers(0, (*w as i32, *h as i32));
+            if let Ok(Action::Image(url, serial, image)) = events.try_recv() {
+                cache.finish(url, serial, image);
+                cache.start(&(), &source, (*w, *h), &mut None);
+            }
+        }
+        targets.try_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown("auto", &[(300, 0), (300, 225), (2500, 1875), (2500, 1875)]),
+        [(2048, 2048), (2500, 1875)]
+    );
+    assert_eq!(
+        shown("fixed", &[(100, 100), (100, 100), (900, 900), (900, 900)]),
+        [(100, 100), (900, 900)]
+    );
+}
+
 #[test]
 #[ignore = "builds the app's provider library with Cargo"]
 fn a_module_decodes_its_still_once_for_two_images() {
@@ -270,6 +332,7 @@ impl Operations for Provider {
     const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width, height)| {
         let kind = file.strip_prefix(b"DOT")?;
         if kind == b"panic" { panic!("bad file") }
+        if kind == b"torn" { return Some(Err("the rows end early".into())) }
         let width = width.clamp(1, 4000);
         let height = height.clamp(1, 3000);
         let mut rgba = [0, 0, 255, 255].repeat((width * height) as usize);
@@ -385,6 +448,10 @@ impl Operations for Provider {
         requests.try_iter().collect::<Vec<_>>(),
         [b"DOT".as_slice(), b"DOTshort", b"DOTpanic"].map(|file| (file.to_vec(), (100, 100)))
     );
+    let decoder = &cache.opening.inputs.folder.as_ref().unwrap().decoders["still"];
+    let refused = decoder(b"DOTtorn", (1, 1)).unwrap().err();
+    assert_eq!(refused.as_deref(), Some("the rows end early"));
+    assert!(decoder(b"GIF", (1, 1)).is_none());
     host.press(host.find("leave").unwrap()).unwrap();
     host.settle().unwrap();
     host.frame().unwrap();
