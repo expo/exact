@@ -24,7 +24,7 @@ private struct Part {
   let range: NSRange
 }
 
-private struct Document {
+private final class Document {
   let text: String
   var bases: [Part] = []
   var spans: [Part] = []
@@ -370,6 +370,29 @@ final class Sentence: LocalReadingText_ReadingText {
       }
     }
     context.fillPath()
+  }
+
+  func lookupActions<Action>(
+    addingTo actions: [Action]?, make: (String, @escaping () -> Bool) -> Action
+  ) -> [Action]? {
+    guard let document, props?.singleLine == false, !document.spans.isEmpty else { return actions }
+    let text = document.text as NSString
+    var result = actions ?? []
+    for (index, span) in document.spans.enumerated() {
+      let name = "\(text.substring(with: span.range)) \(index + 1)"
+      result.append(
+        make(name) { [weak self, weak document] in
+          // VoiceOver can keep an action after the view has changed sentences.
+          guard let self, let document, self.document === document else { return false }
+          do {
+            try self.emitActivated(span.id)
+            return true
+          } catch {
+            return false
+          }
+        })
+    }
+    return result
   }
 
   func span(at point: CGPoint) -> String? {

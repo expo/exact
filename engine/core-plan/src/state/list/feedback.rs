@@ -40,7 +40,7 @@ enum Seek {
     Smooth,
 }
 
-fn physical_max(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
+pub(super) fn physical_max(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
     (extent(index, port) - f64::from(port.height)).max(0.0)
 }
 
@@ -736,22 +736,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn window_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
         let list = self.list(id)?;
         let port = self.list_port(id)?;
+        let height = f64::from(port.height);
+        if list.len() == 0 || port.width <= 0. || height <= 0. {
+            return None;
+        }
         let index = list.index.borrow();
+        let uikit = self.state.as_ref()?.region.as_ref()?.uikit;
+        if uikit {
+            if let Some(preparation) = list.replacement_preparation(&index, &port) {
+                return Some(preparation);
+            }
+        }
         // Android has no separate measurement callback. UIKit can keep its
         // offset unchanged when a shorter row exposes more rows.
         let remeasure = if cfg!(exact_android_canvas) {
             PLACES && (list.remeasure || self.rows_resized(list, &index))
         } else {
-            (cfg!(exact_host_appkit) && PLACES || self.state.as_ref()?.region.as_ref()?.uikit)
-                && self.rows_resized(list, &index)
+            (cfg!(exact_host_appkit) && PLACES || uikit) && self.rows_resized(list, &index)
         };
-        let height = f64::from(port.height);
-        if list.len() == 0
-            || port.width <= 0.
-            || height <= 0.
-            || (!remeasure
-                && list.port == Some((height, row_width(&port), self.core.body_font()))
-                && self.spacing_stands(list, &index, id, &port))
+        if !remeasure
+            && list.port == Some((height, row_width(&port), self.core.body_font()))
+            && self.spacing_stands(list, &index, id, &port)
         {
             return None;
         }
@@ -1211,7 +1216,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(offset, shift);
             }
-            if !anchor.follows_end && offset <= previous_leading {
+            // A replacement's estimated rows never occupied the host clip.
+            // Their growth cannot displace the reader.
+            let absolute = region.uikit && matches!(target, WindowTarget::Prepare(Some(_)));
+            if absolute || !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else if matches!(target, WindowTarget::NativeEnd { .. }) {
                 // Use the restored row to select the next window. Sending its
@@ -1222,6 +1230,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);
+                // Without placement reports, remember the pin before an edit
+                // makes the estimated end indistinguishable from a clamp.
+                let planner = &mut next.placement.planner;
+                if region.uikit && next.options.follow_end && planner.host_offset().is_none() {
+                    planner.set_follow_end(true, Some(index.max_offset(height) - next.offset));
+                }
                 next.reach_goal(&index, height);
             }
             next.port = Some((height, width, body));

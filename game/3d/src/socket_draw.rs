@@ -50,8 +50,8 @@ fn encoded(matrix: Option<Matrix>) -> [u8; 64] {
     bytes[48..52].copy_from_slice(&if matrix.is_some() { 1.0f32 } else { -1.0f32 }.to_le_bytes());
     bytes
 }
-pub(super) fn frame<const ENABLED: bool>(
-    s: &mut Sockets<ENABLED>,
+pub(super) fn frame<L: Layer, const ENABLED: bool>(
+    s: &mut Sockets<L, ENABLED>,
     at: &FrameAt,
     out: &mut FrameData<'_>,
 ) {
@@ -153,8 +153,8 @@ pub(super) fn frame<const ENABLED: bool>(
     s.views[v].dirty = pending;
 }
 
-pub(super) fn report<const ENABLED: bool>(
-    s: &mut Sockets<ENABLED>,
+pub(super) fn report<L: Layer, const ENABLED: bool>(
+    s: &mut Sockets<L, ENABLED>,
     handle: u64,
     part: usize,
     posed: &Posed<'_>,
