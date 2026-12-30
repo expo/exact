@@ -54,7 +54,7 @@ export { quote, load, upload, __exactLocalPump };"#;
     write("app.ts", &script);
     let view = "  view:\n    button \"Go\" press=go\n";
     write("app.contract", &format!("component App:\n{mutations}  action go:\n{sends}{view}"));
-    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_, _, _| false };
+    let builder = AppBuilder { typescript: build, web: |_, _, _| false };
     (dir, builder)
 }
 

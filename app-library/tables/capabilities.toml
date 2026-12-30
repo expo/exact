@@ -209,6 +209,11 @@ variant = "Ios"
 label = "iOS"
 
 [[host]]
+id = "watchos"
+variant = "Watchos"
+label = "watchOS"
+
+[[host]]
 id = "android"
 variant = "Android"
 label = "Android"
@@ -279,6 +284,13 @@ major = 18
 version = "18.0"
 refusal = "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json."
 
+[[host_minimum]]
+language = "swift"
+host = "watchos"
+major = 26
+version = "26.0"
+refusal = "app.swift on watchOS requires watchOS 26.0 or later."
+
 # Capability-specific host refusals beyond whole-cell refusals.
 [[host_refusal]]
 id = "web_local_network"
@@ -305,6 +317,7 @@ reason = "Native hosts have no batch size or record-count limit of Exact's own; 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/tests/ibex_carrier.rs::mac_worker_wakes_the_owner_and_delivers_a_typed_reply"] }
 ios = { status = "works", tests = ["apple/tests/ibex_carrier.rs::ibex_carrier_pumps_session_app_calls_end_to_end"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "works", tests = ["android/hybrid/tests/ibex_carrier.rs::session_drives_precompiled_ibex_calls_on_boot_and_events_end_to_end"] }
 web = { status = "works", tests = ["web/tests/app-data-browser.test.mjs::the published page calls a local TypeScript helper through a Contract resource"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop/script_requests.rs::seeded_only_an_app_that_sends_gets_the_presenter_with_a_client"] }
@@ -314,6 +327,7 @@ windows = { status = "works", tests = ["host/windows/app/tests/http.rs::seeded_a
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_source_that_waits_holds_no_other_source"] }
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::i_os_query_worker_starts_app_code_without_plan_or_javascript"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_app_and_watch_widget_run_compiled_app_code_with_http"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_that_waits_holds_no_other_source"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -323,6 +337,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -332,6 +347,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -341,6 +357,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -361,6 +378,7 @@ reason = "Native hosts have no batch size or record-count limit of Exact's own; 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["host/macos/tests/ibex.rs::the_list_worker_reports_a_lost_write_without_retrying"] }
 ios = { status = "works", tests = ["apple/tests/ibex_carrier.rs::ibex_carrier_pumps_session_app_calls_end_to_end"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "works", tests = ["android/hybrid/tests/app_http.rs::a_sent_mutation_requests_once_and_a_resource_never"] }
 web = { status = "works", tests = ["web/tests/app-data-browser.test.mjs::pure TypeScript mutation replies use Contract shapes, rollback and continuations"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop/script_requests.rs::seeded_only_an_app_that_sends_gets_the_presenter_with_a_client"] }
@@ -370,6 +388,7 @@ windows = { status = "works", tests = ["host/windows/app/tests/http.rs::seeded_a
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_call_that_the_session_dropped_is_no_longer_waited_for"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_app_and_watch_widget_run_compiled_app_code_with_http"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_sends_a_write_and_waits_for_the_reply"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -379,6 +398,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -388,6 +408,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -397,6 +418,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -417,6 +439,7 @@ reason = "App state is single-threaded so turns never race; calls interleave at 
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts runs one function at a time outside dataActor; a call waiting in fetch holds later calls." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts runs one call at a time on macOS outside dataActor or module awaits." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts runs one call at a time on iOS outside dataActor or module awaits." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Android runs app.ts HTTP calls on one sequential worker thread." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts on the web cannot call fetch without modules app-sources or dataActor." }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux runs app.ts calls one at a time on one worker thread." }
@@ -426,6 +449,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Windows runs app.ts c
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_source_that_waits_holds_no_other_source", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_source_that_waits_holds_no_other_source", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
+watchos = { status = "works", tests = ["apple/src/widget_tests.rs::compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_that_waits_holds_no_other_source", "android/hybrid/tests/app_library.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call", "web/tests/app-code-browser.test.mjs::dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -435,6 +459,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_write_waits_for_its_reply_and_delays_no_other_call"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a write waits for its reply and delays no other call"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -444,6 +469,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
+watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -453,6 +479,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -485,6 +512,7 @@ reason = "A web page cannot resolve addresses to identify hosts on the local net
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts can send exact:http only from a sent mutation, not from a resource, outside dataActor." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts can send exact:http only from a sent mutation, not from a resource, outside dataActor." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts can send exact:http only from a sent mutation, not from a resource, outside dataActor." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts can send exact:http only from a sent mutation, not from a resource." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts on the web requires modules app-sources or dataActor to send HTTP." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts on Linux can send exact:http only from a sent mutation, not from a resource." }
@@ -494,6 +522,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts on Wi
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::a_source_sends_a_write_and_waits_for_the_reply", "apple/src/mac_calls/library_tests.rs::a_request_outside_the_grants_is_not_sent", "apple/src/mac_calls/library_tests.rs::a_dropped_call_and_a_closed_window_cancel_their_requests", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::app_rs_http_links_sender_without_js_engine", "apple/src/mac_calls/library_tests.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_app_and_watch_widget_run_compiled_app_code_with_http", "apple/src/widget_tests.rs::compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::a_source_sends_a_write_and_waits_for_the_reply", "android/hybrid/tests/app_library.rs::a_request_outside_the_grants_is_not_sent", "android/hybrid/tests/app_library.rs::a_dropped_call_and_a_closed_session_cancel_in_flight_requests", "android/hybrid/tests/app_library.rs::an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::standalone app.rs works in dev and release: first screen, net.fetch write, reply", "web/tests/app-code-browser.test.mjs::denied net.fetch origin and JSON decode error fail like app.ts in Chrome", "web/tests/app-code-browser.test.mjs::dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
@@ -503,6 +532,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_dropped_call_gets_no_answer_and_stops_its_request"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end", "host/linux/src/library_http/tests.rs::live_desktop_pool_verifies_reuse_redirects_writes_timeouts_and_cancel"] }
@@ -512,6 +542,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
+watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -521,6 +552,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -545,6 +577,7 @@ reason = "Direct functions run on the caller's thread without a turn so they can
 hostless = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 macos = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 ios = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
+watchos = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 android = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 web = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 linux = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
@@ -554,6 +587,7 @@ windows = { status = "refused", sentence = "Direct functions are implemented in 
 hostless = { status = "works", tests = ["app-library/build/src/direct.rs::builds_app_rs_with_generated_contract_types_and_direct_function", "cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_direct_function_reads_a_table_where_it_lies"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::ts_mutation_uses_both_exact_http_and_exact_app_direct"] }
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -563,6 +597,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 macos = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 ios = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+watchos = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 android = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 web = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 linux = { status = "refused", sentence = "app.c cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -572,6 +607,7 @@ windows = { status = "refused", sentence = "app.c cannot export direct functions
 hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 macos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 ios = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+watchos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 android = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 web = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 linux = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -581,6 +617,7 @@ windows = { status = "refused", sentence = "app.swift cannot export direct funct
 hostless = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 macos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 ios = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+watchos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 android = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 web = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
 linux = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -609,6 +646,7 @@ reason = "WebAssembly linear memory is 32-bit and browser tabs cap memory; web c
 hostless = { status = "works" }
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
 ios = { status = "works", tests = ["app-library/sdk/src/slab_tests.rs::direct_open_reads_golden_table_and_refuses_damaged_inputs"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::ts_mutation_uses_both_exact_http_and_exact_app_direct"] }
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -618,6 +656,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+watchos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
@@ -627,6 +666,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+watchos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
@@ -636,6 +676,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -645,6 +686,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -665,6 +707,7 @@ reason = "Native hosts keep whatever memory allows; WebAssembly caps total kept 
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls outside dataActor." }
 macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on macOS outside dataActor." }
 ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on iOS outside dataActor." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on watchOS outside dataActor." }
 android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on Android outside dataActor." }
 web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts forbids top-level mutable state on the web outside dataActor." }
 linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on Linux outside dataActor." }
@@ -674,6 +717,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table", "app-library/carrier/tests/concurrency.rs::rust_close_races_kept_readers_and_table_handoffs"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
@@ -683,6 +727,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table", "app-library/carrier/tests/concurrency.rs::c_close_races_kept_readers_and_table_handoffs"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
@@ -692,6 +737,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
+watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -701,6 +747,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
@@ -725,6 +772,7 @@ reason = "WebAssembly linear memory is 32-bit and shared with the library; batch
 hostless = { status = "works" }
 macos = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
 ios = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
+watchos = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
 android = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
@@ -734,6 +782,7 @@ windows = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enfo
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through", "app-library/carrier/tests/library.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
@@ -743,6 +792,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+watchos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
 linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
@@ -752,6 +802,7 @@ windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.r
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
+watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
@@ -761,6 +812,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }

@@ -427,7 +427,7 @@ type Extension = (
 );
 
 /// The nested bundles that need a profile and entitlements of their own.
-fn extensions(bundle: &Path) -> [Extension; 3] {
+fn extensions(bundle: &Path) -> [Extension; 4] {
     [
         (
             share_target::EXTENSION.into(),
@@ -438,6 +438,11 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
             widgets::EXTENSION.into(),
             exact_apple_stamp::stamp::WIDGET_ENTITLEMENTS,
             Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle).join(widgets::EXTENSION),
+            "watch-widget-entitlements.plist",
+            Entitlements::watch_widget_extension,
         ),
         (
             watch::path(bundle),

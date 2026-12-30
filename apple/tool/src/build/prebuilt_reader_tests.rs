@@ -555,7 +555,7 @@ fn a_split_detail_alone_selects_its_native_title_and_controls() {
         let build = BuildAction::LinkOwn(Own::Core);
         let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
         assert_eq!(linked.links.contains("func toolbarPage("), projected);
-        for name in ["SidebarList", "SidebarCount"] {
+        for name in ["SidebarList", "SidebarCount", "SidebarSelection"] {
             assert!(
                 !linked.names.contains(&format!("apple/panes/{name}.swift")),
                 "{detail} {name}"

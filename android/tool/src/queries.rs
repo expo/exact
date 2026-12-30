@@ -11,6 +11,9 @@ pub fn select(
     standalone: bool,
     origin: bool,
 ) -> Result<Option<live::Selection>> {
+    if crate::app_code::present(app) && exact_library_build::drawing_only_module(app) {
+        return Ok(None);
+    }
     let Some(package) = manifest
         .json
         .pointer("/rust/module/package")
