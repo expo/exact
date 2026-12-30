@@ -773,7 +773,7 @@ test "Two callers share a refresh":
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
-- For an [iOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios`, because `exact test` without a target refuses it.
+- For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it.
 
 ### Answer a WebSocket from TypeScript
 
@@ -1380,7 +1380,11 @@ preview "List · Dark, large text" (width=320, height=640, scheme="dark", text-s
   ItemList(items=[Item(id="1", title="Bread"), Item(id="2", title="Milk")])
 ```
 
-An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name:
+An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name.
+
+To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window, and `now` has no effect.
+
+The defaults below apply to `contract previews --verify`:
 
 | Option | Default | Value |
 | --- | --- | --- |

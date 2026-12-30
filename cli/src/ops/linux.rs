@@ -131,6 +131,7 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
+    stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
         Some(_) => manifest.stream_rows(plan.plan(), dev)?,
@@ -153,7 +154,7 @@ fn collection(
     }
     let clipboard = api::providers::clipboard(plan.plan());
     if reminders || clipboard && !account {
-        let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), None)?;
         return Ok((app, plan.plan().clone()));
     }
     let script = root.join("app.ts").exists();
@@ -243,6 +244,12 @@ pub(super) fn check(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
 ) -> Result<api::App, api::Refusals> {
+    stage::check_app_code(
+        map.compiled_app_root(),
+        exact_library_build::Host::Linux,
+        plan,
+        false,
+    )?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
         draws(map.compiled_app_root(), &app, plan, true)?;
@@ -336,16 +343,23 @@ fn described(
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
         return Ok((
-            providers::window(map, plan, dev, release.is_some(), None)?,
+            providers::window(map, plan, dev, release.is_some(), None, used_code)?,
             None,
         ));
     }
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let app = drawing.prepare_app_code(root, plan, meta, release)?;
+            return Ok((app, None));
+        }
         let name = package
             .as_deref()
             .ok_or("A Linux drawing needs rust.module.package.")?;
@@ -353,6 +367,11 @@ fn described(
         return Ok((app, None));
     }
     if api::services::sends(plan) {
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
+            return Ok((app, None));
+        }
         if let Some(name) = &package {
             live::selection(root, name)?;
         }
@@ -370,8 +389,55 @@ fn described(
             .any(|v| plan.str(v.package).starts_with("local/"))
         || providers::uniform(root)?
     {
-        let app = providers::describe(map, plan, dev, release.is_some(), package.as_deref())?;
+        let app = providers::describe(
+            map,
+            plan,
+            dev,
+            release.is_some(),
+            package.as_deref(),
+            used_code,
+        )?;
         return Ok((app, None));
+    }
+    if let Some(code) = used_code {
+        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        if let Some(store) = api::documents::read(root, plan)? {
+            let bytes = if code.script_sources.is_empty() {
+                Vec::new()
+            } else {
+                let mut native = store.sources.clone();
+                native.extend(code.owned.iter().cloned());
+                let direct = stage::direct_surface(root, code.uses_direct)?;
+                compile_script_with_direct(
+                    calls::compile_with_direct,
+                    map,
+                    plan,
+                    &native,
+                    direct.as_ref(),
+                    release.is_some(),
+                )?
+            };
+            return Ok((
+                api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?,
+                None,
+            ));
+        }
+        if code.script_sources.is_empty() {
+            return Ok((api::app_code::describe(root, plan, dev, meta)?, None));
+        }
+        let direct = stage::direct_surface(root, code.uses_direct)?;
+        let bytes = compile_script_with_direct(
+            calls::compile_with_direct,
+            map,
+            plan,
+            &code.owned,
+            direct.as_ref(),
+            release.is_some(),
+        )?;
+        return Ok((
+            api::app_code::describe_script(root, plan, dev, meta, bytes)?,
+            None,
+        ));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -414,6 +480,31 @@ pub(super) fn compile_script(
     native: &[String],
     release: bool,
 ) -> Result<Vec<u8>, String> {
+    compile_script_with_direct(
+        |dir, decls, sources, rel, env, _| compile(dir, decls, sources, rel, env),
+        map,
+        plan,
+        native,
+        None,
+        release,
+    )
+}
+
+pub(super) fn compile_script_with_direct(
+    compile: impl Fn(
+        &Path,
+        &str,
+        &[String],
+        bool,
+        &PublicEnv,
+        Option<&exact_js_ts_build::direct::DirectSurface>,
+    ) -> Result<Vec<u8>, String>,
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    native: &[String],
+    direct: Option<&exact_js_ts_build::direct::DirectSurface>,
+    release: bool,
+) -> Result<Vec<u8>, String> {
     let sources = calls::partition(exact_core_plan::app_sources(plan), native)?;
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
@@ -426,6 +517,7 @@ pub(super) fn compile_script(
         &sources,
         release,
         &env,
+        direct,
     )
 }
 
@@ -458,6 +550,7 @@ fn compiled(
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
+            stage::check_app_code(root, exact_library_build::Host::Linux, &plan, false)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
@@ -493,7 +586,10 @@ fn can_prelaunch(provider: api::Provider) -> bool {
     let base = provider.base();
     base.is_facts()
         || base.has_activities()
-        || matches!(base, World(_) | Regions | Script | Queries | TimedQueries)
+        || matches!(
+            base,
+            World(_) | Regions | Script | AppCode | ScriptAppCode | Queries | TimedQueries
+        )
 }
 
 fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
@@ -538,7 +634,14 @@ fn stamp(
     let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
-    let linked = drawing || provider == api::Provider::Providers;
+    let app_code_linked = app.app_code.is_some()
+        && !drawing
+        && provider != api::Provider::Providers
+        && (matches!(
+            provider.base(),
+            api::Provider::Activities | api::Provider::Documents
+        ) || !parts(app, plan).is_empty());
+    let linked = drawing || provider == api::Provider::Providers || app_code_linked;
     let signed = updates.is_some();
     let host = if signed && !drawing {
         Some(probe_runner(
@@ -585,10 +688,14 @@ fn stamp(
                     .map(|(updates, (version, _))| (updates, version));
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
+            } else if app_code_linked {
+                providers::link_app_code_host(root, app, plan, release.is_some(), dir.path())
+                    .map(|others| read.extend(others))
             } else {
                 let bound = seal(app)?;
                 let app = bound.as_ref().unwrap_or(app);
                 providers::link(root, app, plan, release.is_some(), dir.path())
+                    .map(|others| read.extend(others))
             }
             .map_err(std::io::Error::other)?;
             return Ok(dir);
@@ -614,6 +721,27 @@ fn stamp(
         }
         let bound = seal(app)?;
         let app = bound.as_ref().unwrap_or(app);
+        let mut with_code;
+        let app = if app.app_code.is_some() {
+            with_code = app.clone();
+            let lib_path = dir.path().join(api::app_code::FILE);
+            let sources = stage::build_app_code(
+                root,
+                &root.join("target/exact-linux/app-code"),
+                exact_library_build::Host::Linux,
+                plan,
+                release.is_some(),
+                &lib_path,
+            )
+            .map_err(std::io::Error::other)?;
+            read.extend(sources);
+            if let Some(code) = &mut with_code.app_code {
+                code.seal(&lib_path).map_err(std::io::Error::other)?;
+            }
+            &with_code
+        } else {
+            app
+        };
         let bytes = api::encode(app, plan).map_err(std::io::Error::other)?;
         fs::write(dir.path().join("app.exact"), bytes)?;
         Ok(dir)
@@ -623,7 +751,7 @@ fn stamp(
     copy_videos(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    let keeps = plan.root_settings_required();
+    let keeps = plan.root_settings_required() || (app.app_code.is_some() && plan.router.is_some());
     if signed
         || keeps
         || app.images.photos()
@@ -726,8 +854,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         let origin = plan.str(request.origin);
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
-    if app.provider(plan).app_http() || secure_source || api::videos::remote(plan) {
+    if app.provider(plan).app_http()
+        || secure_source
+        || api::videos::remote(plan)
+        || app.app_code.as_ref().is_some_and(|code| code.http)
+    {
         packages.push("ca-certificates");
+    }
+    if app.app_code.as_ref().is_some_and(|code| code.http) {
+        packages.push("libsoup-3.0-0");
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
@@ -814,11 +949,14 @@ fn debian(
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
-    if api::live::receipt(app).is_some() {
+    if api::live::receipt(app).is_some() && app.app_code.is_none() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {
         fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
+    }
+    if app.app_code.is_some() {
+        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -1080,7 +1218,7 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() {"local-cargo"} else {"local-stamp"},
+        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() || app.app_code.is_some() {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,
@@ -1247,7 +1385,11 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
 fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
-    inputs.watch_data(super::providers::query_files);
+    inputs.watch_data(|app| {
+        let mut files = super::providers::query_files(app)?;
+        files.extend(stage::watch_app_code_files(app));
+        Ok(files)
+    });
     inputs
 }
 
