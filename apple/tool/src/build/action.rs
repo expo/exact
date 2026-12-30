@@ -11,6 +11,10 @@ pub(super) enum BuildAction<'a> {
         core: bool,
         out: Option<&'a Path>,
     },
+    SignPath {
+        out: &'a Path,
+        prepare: &'a actor::Prepare<'a>,
+    },
     LinkSimulatorApp,
     /// Whether it is for this machine alone, after the directory that takes it.
     ModuleHost(&'a Path, bool),
@@ -34,4 +38,13 @@ pub(super) enum BuildAction<'a> {
         archive: Option<&'a Path>,
     },
     PrepareAndLink(fn(bool) -> Result<PathBuf>),
+}
+
+impl BuildAction<'_> {
+    pub(super) fn uses_app_id(&self) -> bool {
+        matches!(
+            self,
+            Self::LinkPath { .. } | Self::SignPath { .. } | Self::LinkSimulatorApp
+        )
+    }
 }

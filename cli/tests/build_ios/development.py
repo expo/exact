@@ -215,6 +215,157 @@ class Publication(Identity):
         self.assertFalse(list(ios.glob(".exact-ios-stage-*")))
 
 
+class LinkedExtensions(Identity):
+    def test_signed_link(self):
+        input()
+        app = self.root
+        (app / "app.contract").write_text("""routes nav:
+  home "/"
+  share "/share"
+  notfound
+component App:
+  view:
+    text searchParam(top(nav), "score")
+""")
+        (app / "app.json").write_text(json.dumps({
+            "app": {"id": ID, "name": "Test"},
+            "host": {"ios": {"widgetBundle": "Widgets", "minimumOS": "17.0"}},
+            "share_target": {"action": "/share", "params": {"text": "score"}}
+        }))
+        folder = app / "Widgets"
+        folder.mkdir()
+        sample = source.parents[1] / "tests/fixtures/widget-bundle/ios/Widgets/Streak.swift"
+        (folder / "Streak.swift").write_text(sample.read_text().replace("struct Streak:", "@main struct Streak:"))
+        command = ["build", "ios", "--sdk", "device", "--profile", "direct",
+                   "--sign-identity", self.pin, "--device", PHONE, "--json"]
+        group = "group." + ID + ".share"
+        profiles = {}
+        for name in ["app", "widgets", "share"]:
+            path = app / (name + ".mobileprovision")
+            identifier = ID if name == "app" else ID + "." + name
+            allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier}
+            if name != "widgets":
+                allowed[dev.APP_GROUPS] = [group]
+            profiles[name] = dict(self.profile, Entitlements=allowed)
+            path.write_bytes(self.cms(plistlib.dumps(profiles[name])))
+            command.extend(["--provisioning-profile", path.name])
+
+        def build():
+            print(json.dumps([str(app), command]), flush=True)
+            reply = input()
+            for item in [PHONE, self.pin, "widgets.mobileprovision", "share.mobileprovision"]:
+                self.assertNotIn(item, reply)
+            return json.loads(reply)
+
+        result = build()
+        self.assertEqual(result["verdict"], "pass", result["findings"])
+        out = app / ".exact/build/ios/device-signed"
+        bundle = out / "Test.app"
+        record = json.loads((out / "product.json").read_bytes())
+        for data in [result["result"], record]:
+            self.assertEqual(Path(data["bundle"]), bundle)
+            self.assertTrue(data["signed"])
+            self.assertFalse(data["distributable"])
+        self.assertEqual(sum(record["ledger"].values()), sum(len(b) for b in files(bundle).values()))
+        for name, path in [("app", bundle), ("share", bundle / "PlugIns/ExactShare.appex"),
+                           ("widgets", bundle / "PlugIns/ExactWidgets.appex")]:
+            tool("codesign", "--verify", "--strict", path)
+            actual = plistlib.loads(tool("codesign", "-d", "--entitlements", "-", "--xml", path))
+            allowed = profiles[name]["Entitlements"]
+            self.assertEqual(actual[dev.APP], allowed[dev.APP])
+            self.assertEqual(actual.get(dev.APP_GROUPS), allowed.get(dev.APP_GROUPS))
+            self.assertEqual((path / "embedded.mobileprovision").read_bytes(),
+                             (app / (name + ".mobileprovision")).read_bytes())
+        before = files(out)
+        bad = dict(profiles["share"], ProvisionedDevices=["OTHER"])
+        (app / "share.mobileprovision").write_bytes(self.cms(plistlib.dumps(bad)))
+        refused = build()
+        self.assertIn(ID + ".share", refused["findings"][0]["message"])
+        self.assertIn("ProvisionedDevices", refused["findings"][0]["message"])
+        self.assertTrue(files(out) == before)
+        self.assertFalse(list(out.parent.glob(".exact-ios-stage-*")))
+
+
+class Extensions(Identity):
+    def test_extensions(self):
+        app = self.root / "Test.app"
+        path = "PlugIns/ExactWidgets.appex"
+        widget = app / path
+        widget.mkdir(parents=True)
+        wid = ID + ".widgets"
+        group = "group." + wid
+        required = {**REQUIRED, dev.APP_GROUPS: [group]}
+        extension = {dev.APP: dev.PREFIX + wid, dev.TEAM: "$(TeamIdentifier)",
+                     TASK: True, dev.APP_GROUPS: [group]}
+        for bundle, identifier in [(app, ID), (widget, wid)]:
+            info = dict(CFBundleIdentifier=identifier, CFBundleExecutable=bundle.stem,
+                        CFBundlePackageType="APPL" if bundle == app else "XPC!", CFBundleVersion="1")
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+            compile_ios(bundle / bundle.stem)
+
+        def profile(identifier, groups=None, **changes):
+            target = self.root / (identifier + ".mobileprovision")
+            allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier,
+                       dev.APP_GROUPS: [group] if groups is None else groups}
+            profile = dict(self.profile, Entitlements=allowed, **changes)
+            target.write_bytes(self.cms(plistlib.dumps(profile)))
+            return target
+
+        def prepare(*profiles):
+            return dev.prepare(self.root / "out", self.root / "unsigned", profiles,
+                               self.pin, required, PHONE, {path: extension})
+
+        order = []
+
+        def local(field, program, *args, **kw):
+            if field == "codesign":
+                order.append(args[-1])
+            return private_tools(self.chain, field, program, *args, **kw)
+
+        with patch.object(dev, "run", local):
+            main = profile(ID)
+            other = tool("openssl", "req", "-new", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+                         "-x509", "-keyout", self.root / "other", "-outform", "der",
+                         "-config", self.root / "test.cnf")
+            for change, field in [(dict(ProvisionedDevices=["OTHER"]), "ProvisionedDevices"),
+                                  (dict(DeveloperCertificates=[other]), "DeveloperCertificates"),
+                                  (dict(groups=[]), "App Groups")]:
+                with self.subTest(field=field), self.assertRaises(dev.Refusal) as error:
+                    prepare(main, profile(wid, **change))
+                self.assertIn(wid, error.exception.fix)
+                self.assertIn(field, error.exception.fix)
+            second = profile(wid)
+            unknown = profile(ID + ".other")
+            for profiles in [(main,), (main, main), (main, self.path), (main, unknown), (main, second, unknown)]:
+                with self.assertRaises(dev.Refusal) as error:
+                    prepare(*profiles)
+                self.assertIn(wid, error.exception.fix)
+            # The argument order is immaterial. Swapped IDs in the actual bundles are a fault.
+            snapshot = prepare(second, main)
+            raw = second.read_bytes()
+            second.write_bytes(b"changed after admission")
+            a, b = app / "Info.plist", widget / "Info.plist"
+            original = a.read_bytes(), b.read_bytes()
+            a.write_bytes(original[1])
+            b.write_bytes(original[0])
+            with self.assertRaises(dev.Refusal) as error:
+                dev.sign(app, [], snapshot)
+            self.assertIn(f"Expected {ID} in the app, found {wid}.", error.exception.fix)
+            self.assertEqual(order, [])
+            self.assertFalse(any(app.rglob("embedded.mobileprovision")))
+            a.write_bytes(original[0])
+            b.write_bytes(original[1])
+            dev.sign(app, [], snapshot)
+            self.assertEqual(order, [widget, app])
+            self.assertEqual((widget / "embedded.mobileprovision").read_bytes(), raw)
+            self.assertEqual((app / "embedded.mobileprovision").read_bytes(), main.read_bytes())
+            for bundle, expected in [(widget, extension), (app, required)]:
+                tool("codesign", "--verify", "--strict", bundle)
+                actual = tool("codesign", "-d", "--entitlements", "-", "--xml", bundle)
+                grants = json.loads(json.dumps(expected).replace(dev.PREFIX, PREFIX + "."))
+                self.assertEqual(plistlib.loads(actual), {**grants, dev.TEAM: TEAM})
+
+
 class Signing(Identity):
     def test_mac_profile(self):
         app = "com.apple.application-identifier"
@@ -596,12 +747,12 @@ component App:
                 with patch.dict(self.profile["Entitlements"], permits):
                     profile.write_bytes(self.cms(plistlib.dumps(self.profile)))
                 # A missing purpose during linking must still precede a HealthKit refusal.
-                snapshot = dev.prepare(self.root / "new", self.root / "unsigned", profile,
-                                       self.pin, required, PHONE.lower())
+                snapshot = dev.prepare(self.root / "new", self.root / "unsigned", [profile],
+                                       self.pin, required, PHONE.lower(), {})
                 if refused:
                     with self.assertRaisesRegex(dev.Refusal, refused + "$"):
                         dev.sign(self.root / "unlinked", [], snapshot)
-            self.assertEqual(snapshot["entitlements"], {**required, dev.APP: PREFIX + "." + ID,
+            self.assertEqual(snapshot["bundles"][""]["entitlements"], {**required, dev.APP: PREFIX + "." + ID,
                              dev.TEAM: TEAM, GROUPS: [PREFIX + "." + ID]})
             template = self.root / "Test.app"
             framework = template / "Frameworks/Kit.framework"
@@ -671,8 +822,8 @@ class Domains(Identity):
     def test_device(self):
         app = self.make_app(self.root)
         with patch.object(dev, "run", partial(private_tools, self.chain)):
-            snapshot = dev.prepare(self.root / "signed", self.root / "unsigned", self.path,
-                                   self.pin, inputs["device"], PHONE)
+            snapshot = dev.prepare(self.root / "signed", self.root / "unsigned", [self.path],
+                                   self.pin, inputs["device"], PHONE, {})
             dev.sign(app, [], snapshot)
         self.assert_signed(app, {dev.APP: PREFIX + "." + ID, dev.TEAM: TEAM, TASK: True, DOMAIN: domains})
         for allowed in (None, domains[:1], ["*", 1]):
@@ -748,6 +899,10 @@ if __name__ == "__main__":
         inputs = json.loads(sys.argv[2])
         domains = inputs["manifest"]["host"]["ios"]["associatedDomains"]
         suite = "Domains"
+    elif sys.argv[1] == "link":
+        suite = "LinkedExtensions"
+    elif sys.argv[1] == "extensions":
+        suite = "Extensions"
     elif sys.argv[1] == "publish":
         suite = "Publication"
     else:

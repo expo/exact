@@ -204,7 +204,7 @@ Set `host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in `host.ios
 
 Use `startAudioRecording()` and `stopAudioRecording()` from `@exact/media` in a single-window app with the `media.microphone` grant and `apple.permissions.NSMicrophoneUsageDescription`. Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. The builder supplies the button, intent and timer. Omit `widgets` and `live_activities`. Use `stopAudioRecording()` to collect the clip before another press.
 
-For an unsigned device build, provision the app and its `<bundle-id>.widgets` extension separately. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
+For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with a profile for the app and another for `<bundle-id>.widgets`. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
 
 ### iPhone widgets
 
@@ -254,7 +254,7 @@ The app saves the value when it leaves the front, and after each change in the b
 
 A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) by passing `--provisioning-profile` once for the app and once for `<bundle-id>.widgets`. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
 
 #### Mac widgets
 
@@ -478,7 +478,7 @@ WidgetCenter.shared.reloadTimelines(ofKind: "last-book")
 
 The widget opens the book with `.widgetURL(URL(string: "exact3:///books/dune"))` even when the app is closed. The second widget uses its own `TimelineProvider` to schedule a change at 4 a.m.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and `<bundle-id>.widgets` separately with the shared App Group. Sign `PlugIns/ExactWidgets.appex` with its profile and `widgets-entitlements.plist` before signing the app. To change the extension, ship a new binary. A [signed update](../../toolchain/guides/app.md) leaves the installed extension in place.
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with separate profiles for the app and `<bundle-id>.widgets`. Enable the shared App Group in both profiles. With `--unsigned`, sign `PlugIns/ExactWidgets.appex` with its profile and `widgets-entitlements.plist` before signing the app. To change the extension, ship a new binary. A [signed update](../../toolchain/guides/app.md) leaves the installed extension in place.
 
 ### Receiving a share on iOS
 
@@ -551,7 +551,7 @@ component App:
 
 If the user needs to sign in, save the share in persistent app state when the route opens. An app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) keeps that state apart for each login, so what a signed-out person saved is not there after the sign-in. A person who signs in while the share's route is open gets that route again, with the same share. A cancelled sign-in, or one from another route, does not bring the share back.
 
-Use a single-window app without `surfaces`, `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+Use a single-window app without `surfaces`, `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
 ### Handling text inside the iOS share sheet
 
@@ -1160,7 +1160,7 @@ An [App Group](https://developer.apple.com/documentation/bundleresources/entitle
 }
 ```
 
-Write the group’s full identifier. In your Apple developer account, [register the group](https://developer.apple.com/help/account/identifiers/register-an-app-group/), assign it to the App ID of each app and regenerate the provisioning profiles. The app’s share and widget extensions join the group too, so assign it to their App IDs. The Watch app does not join. A signed build stops when the app’s profile lacks a group.
+Write the group’s full identifier. In your Apple developer account, [register the group](https://developer.apple.com/help/account/identifiers/register-an-app-group/), assign it to the App ID of each app and regenerate the provisioning profiles. The app’s share and widget extensions join the group too, so assign it to their App IDs. The Watch app does not join. A signed build stops if a profile lacks a group that its bundle requests.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 

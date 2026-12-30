@@ -110,7 +110,11 @@ pub(super) fn output_directory(
     match (resident, compile_only, action) {
         (Some(out), ..) => out.to_path_buf(),
         (_, Some(root), _) => root.join(name),
-        (_, _, BuildAction::LinkPath { out: Some(out), .. }) => out.to_path_buf(),
+        (
+            _,
+            _,
+            BuildAction::LinkPath { out: Some(out), .. } | BuildAction::SignPath { out, .. },
+        ) => out.to_path_buf(),
         _ => product_directory(name),
     }
 }
