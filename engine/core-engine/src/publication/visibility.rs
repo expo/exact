@@ -3,7 +3,7 @@ use super::*;
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection};
 use exact_core_plan::visibility::{word, VISIBILITY_COLUMN};
 
-fn declared(properties: &Properties) -> Option<bool> {
+pub(crate) fn declared(properties: &Properties) -> Option<bool> {
     let columns = properties.carried()?;
     let Value::Str(text) = columns.get(VISIBILITY_COLUMN)? else {
         return None;
@@ -14,7 +14,9 @@ fn declared(properties: &Properties) -> Option<bool> {
 pub(crate) fn hidden(reader: &ReaderProjection, id: SlotId) -> bool {
     let mut own = None;
     reader.ancestor(id, |slot| {
-        own = reader.get(slot).and_then(|row| declared(&row.properties));
+        own = reader
+            .with_row(slot, |row| declared(&row.properties))
+            .flatten();
         own.is_some()
     });
     own == Some(false)

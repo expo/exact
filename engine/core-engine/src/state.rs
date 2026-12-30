@@ -776,19 +776,29 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         matches(entry).then_some(entry.route)
     }
 
+    #[cfg(not(exact_core_no_std))]
     pub(super) fn is_active_modal_slot(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
-        use exact_core::scene_delta::StringProperty::NavigationKey;
+        self.active_modal(slot, || {
+            reader
+                .with_row(slot, |r| r.properties.navigation_key())
+                .flatten()
+        })
+    }
+
+    // A sheet stops input both before its first publication and until its dismissal is shown.
+    pub(super) fn active_modal(&self, slot: SlotId, live: impl FnOnce() -> Option<u64>) -> bool {
         let modal = |e: &Entry| e.modal_group != 0 || e.presentation == Presentation::Sheet as u32;
         if let (Some(node), Some(last)) = (self.numbers.held(slot), &self.last) {
-            let entries = &last.tables.sides.entries;
-            if entries.values().any(|(e, _)| e.node == node && modal(e)) {
+            let entry = last
+                .keyed
+                .nodes
+                .get(&node)
+                .and_then(|(visit, _)| last.tables.sides.entries.get(visit));
+            if entry.is_some_and(|(e, _)| e.node == node && modal(e)) {
                 return true;
             }
         }
-        reader
-            .get(slot)
-            .and_then(|row| row.properties.owned(NavigationKey).ok().flatten())
-            .and_then(|key| key.parse::<u64>().ok())
+        live()
             .and_then(|visit| self.entries.rows.get(&visit))
             .is_some_and(|(e, _)| modal(e))
     }
@@ -799,8 +809,8 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         }
         let disabled = PropId::Disabled as u16;
         reader
-            .get(slot)
-            .is_some_and(|r| r.properties.flag(disabled) == Some(true))
+            .with_row(slot, |r| r.properties.flag(disabled) == Some(true))
+            .unwrap_or(false)
     }
 
     /// Classify the pending core delta for both native and non-native revision builders.
