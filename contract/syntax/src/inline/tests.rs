@@ -910,11 +910,11 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
     let mut src = String::from("component App\n  state n = 0\n  action move(by: number)\n");
     src += &"    n = by\n".repeat(61);
     src += "  action run(k: string)\n";
-    for i in 1..=20 {
+    for i in 1..=300 {
         src += &format!("    if k == \"c{i}\"\n      move({i})\n");
     }
     src += "  view\n    column keydown=run\n      text `${n}`\n";
-    let overlapping = src.replace("\"c20\"", "\"c1\"");
+    let overlapping = src.replace("\"c300\"", "\"c1\"");
     for (source, dispatcher) in [(&src, true), (&overlapping, false)] {
         let file = crate::parse(source).unwrap();
         let (out, errors) = super::calls::expand_file(&file);
@@ -925,10 +925,10 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),
-            Some("      move(17)")
+            Some("      move(259)")
         );
-        assert!(error.message.contains("1260 statements"), "{error:?}");
-        assert!(error.message.contains("20 calls to `move`"), "{error:?}");
+        assert!(error.message.contains("18900 statements"), "{error:?}");
+        assert!(error.message.contains("300 calls to `move`"), "{error:?}");
         assert_eq!(error.message.contains("`match`"), dispatcher, "{error:?}");
     }
 }
@@ -1074,6 +1074,18 @@ component Pair:
 }
 
 #[test]
+fn a_nested_repeat_explains_the_exhausted_expansion_budget() {
+    let source = format!(
+        "component App\n  state n = 0\n  action run\n{}    all()\n  action all\n{}  action leaf\n{}  view\n    button press=run\n      text \"go\"\n",
+        "    n = 0\n".repeat(1200),
+        "    leaf()\n".repeat(250),
+        "    n = 1\n".repeat(61),
+    );
+    let (_, errors) = super::calls::expand_file(&crate::parse(&source).unwrap());
+    assert_eq!(errors[0].message, "`run` expands to 16701 statements. The limit is 16384. On `run` → `all`, the 250 calls to `leaf` add 61 statements each.");
+}
+
+#[test]
 fn nested_calls_explain_the_exhausted_action_budget() {
     fn refusal(pad: usize, calls: &str, helper: &str) -> String {
         let padding = "    n = 0\n".repeat(pad);
@@ -1091,11 +1103,9 @@ fn nested_calls_explain_the_exhausted_action_budget() {
 "#
         );
         let file = crate::parse(&source).unwrap();
-        let (out, errors) = super::calls::expand_file(&file);
-        assert!(matches!(out, std::borrow::Cow::Borrowed(_)));
-        let [error] = errors.as_slice() else {
-            panic!("{errors:?}");
-        };
+        let (out, mut errors) = super::calls::expand_file(&file);
+        let held = || super::calls::oversized(&out.components[0].actions, 0, |_| false);
+        let error = errors.pop().or_else(held).unwrap();
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),

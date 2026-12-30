@@ -19,7 +19,19 @@ fn exact_open_queries(wake: QueryWake) -> Queries {
             thread::park();
         }
     });
+    let mut line = exact_plan::Value::str("empty");
     Box::new(move |source, args, waits| {
+        if source == "line" {
+            return Reply::Called(Ok(line.to_bytes()));
+        }
+        if source == "write" {
+            let Ok(exact_plan::Value::List(args)) = exact_plan::Value::from_bytes(args) else {
+                panic!("expected a list");
+            };
+            assert_ne!(args[0], exact_plan::Value::str("withdrawn"));
+            line = args[0].clone();
+            return Reply::Called(Ok(exact_plan::Value::Bool(true).to_bytes()));
+        }
         if source == "hold" {
             // The first query lasts until the session no longer waits for it.
             let first = exact_plan::Value::list(vec![exact_plan::Value::Number(1.)]).to_bytes();
@@ -96,6 +108,80 @@ fn a_query_whose_arguments_changed_is_no_longer_waited_for() {
         wakes
             .recv_timeout(Duration::from_secs(10))
             .expect("the first query ended");
+    }
+    unsafe { exact_mac_calls_close(raw) };
+}
+
+#[test]
+fn a_mutation_changes_the_source_that_answers_the_queries() {
+    let (mut session, raw, wakes) = started(
+        r#"component App:
+  resource line = line() as shape string
+  mutation sent as shape bool refreshes line
+  action send:
+    send sent = write("hello")
+  view:
+    button line press=send testId="send"
+"#,
+    );
+    for expected in ["empty", "hello"] {
+        if expected == "hello" {
+            crate::tests::pressed(&mut session, "send");
+        }
+        let expected = exact_plan::Value::str(expected);
+        loop {
+            assert!(unsafe { exact_mac_calls_pump(raw, (&raw mut session).cast()) });
+            if session.engine().unwrap().engine.resource_by_name("line") == Some(&expected) {
+                break;
+            }
+            wakes
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an answer");
+        }
+    }
+    unsafe { exact_mac_calls_close(raw) };
+}
+
+#[test]
+fn a_send_withdrawn_before_it_starts_never_runs() {
+    let (mut session, raw, wakes) = started(
+        r#"component App:
+  state n = 1
+  resource held = hold(n) as shape bool
+  resource line = line() as shape string
+  mutation sent as shape bool refreshes line
+  action first:
+    send sent = write("withdrawn")
+  action second:
+    n = 2
+    send sent = write("hello")
+  view:
+    column:
+      button "First" press=first testId="first"
+      button "Second" press=second testId="second"
+      text `${held} ${line}`
+"#,
+    );
+    let pump = |session: &mut Session| unsafe {
+        assert!(exact_mac_calls_pump(
+            raw,
+            std::ptr::from_mut(session).cast()
+        ));
+    };
+    // The first query keeps the worker until the second press, so neither send has started.
+    pump(&mut session);
+    crate::tests::pressed(&mut session, "first");
+    pump(&mut session);
+    crate::tests::pressed(&mut session, "second");
+    let expected = exact_plan::Value::str("hello");
+    loop {
+        pump(&mut session);
+        if session.engine().unwrap().engine.resource_by_name("line") == Some(&expected) {
+            break;
+        }
+        wakes
+            .recv_timeout(Duration::from_secs(10))
+            .expect("an answer");
     }
     unsafe { exact_mac_calls_close(raw) };
 }

@@ -126,7 +126,10 @@ pub(super) fn check_report(
                 let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
-                    "windows" => Err(windows::COLLECTION.into()),
+                    "windows" => {
+                        windows::check_collection(coll.map.compiled_app_root(), coll.plan.plan())
+                            .map_err(Into::into)
+                    }
                     "android" => exact_android_tool::app_code::check_android(
                         coll.map.compiled_app_root(),
                         coll.plan.plan(),
@@ -922,7 +925,7 @@ pub(super) fn check_report(
             findings.extend(admit::missing_files(&ctx));
         }
         if request.verb == "check"
-            && matches!(host, "macos" | "ios" | "android")
+            && matches!(host, "macos" | "ios" | "android" | "linux" | "windows")
             && !findings.iter().any(is_error)
         {
             if let Err(message) = check_rust_app_code(app_dir, Some(&plan), Some(host), release) {

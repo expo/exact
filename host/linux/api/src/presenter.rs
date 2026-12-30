@@ -310,7 +310,7 @@ pub enum MotionWindow {
     Script,
     #[cfg(feature = "script")]
     ScriptHttp,
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     Documents,
 }
 
@@ -354,7 +354,7 @@ impl MotionWindow {
                 "script-http-motion-v1",
                 "exact-linux-script-http-motion",
             ),
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Self::Documents => (
                 Provider::Documents,
                 "documents-motion-v4",
@@ -433,23 +433,46 @@ impl Provider {
         matches!(self, Self::Transfer | Self::DataTransfer(_))
     }
 
-    /// Whether the presenter links the client of `exact:http`.
-    #[cfg(feature = "script")]
+    /// Whether this presenter links the motion runtime.
+    pub(super) fn supports_motion(self) -> bool {
+        match self {
+            Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode | Self::AppCodeHttp => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode | Self::ScriptAppCodeHttp => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
+    #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
-        matches!(
-            self,
+        match self {
+            #[cfg(feature = "script")]
             Self::ScriptHttp
-                | Self::OriginScriptHttp
-                | Self::MotionWindow(MotionWindow::ScriptHttp)
-                | Self::DataTransfer(DataWindow::ScriptHttp)
-        )
+            | Self::OriginScriptHttp
+            | Self::MotionWindow(MotionWindow::ScriptHttp)
+            | Self::DataTransfer(DataWindow::ScriptHttp) => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => true,
+            _ => false,
+        }
     }
 
     /// Whether a window of this presenter sends `beforeunload`.
     pub(super) fn before_unload(self) -> bool {
         match self.base() {
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => true,
             #[cfg(feature = "facts")]
@@ -488,6 +511,10 @@ impl Provider {
             Self::QueryCommands => Self::TimedQueries,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => Self::AppCode,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => Self::ScriptAppCode,
             #[cfg(feature = "picture-cache")]
             Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
@@ -561,7 +588,13 @@ impl Provider {
         match self.base() {
             Self::Commands => true,
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             base => base.data_commands(),
         }
     }
@@ -575,7 +608,13 @@ impl Provider {
             #[cfg(feature = "query-clock")]
             _ if self == Self::QueryCommands => true,
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
+            #[cfg(feature = "app-code")]
+            Self::AppCode => true,
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => true,
             base => base.data_commands(),
         }
     }
@@ -650,7 +689,15 @@ impl Provider {
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "script-http-v1",
-            #[cfg(feature = "script")]
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "app-code-v1",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "app-code-http-v1",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "script-app-code-v1",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "script-app-code-http-v1",
+            #[cfg(feature = "documents")]
             Self::Documents => "documents-v5",
             Self::Motion => "motion-v3",
             Self::MotionWindow(window) => window.identity().1,
@@ -717,7 +764,15 @@ impl Provider {
             Self::Script => "exact-linux-script",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "exact-linux-script-http",
-            #[cfg(feature = "script")]
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "exact-linux-app-code",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "exact-linux-app-code-http",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "exact-linux-script-app-code",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "exact-linux-script-app-code-http",
+            #[cfg(feature = "documents")]
             Self::Documents => "exact-linux-documents",
             Self::Motion => "exact-linux-motion",
             Self::MotionWindow(window) => window.identity().2,
@@ -776,6 +831,13 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
+                #[cfg(feature = "app-code")]
+                if let Some(code) = &self.app_code {
+                    return match code.http || super::script::sends(module) {
+                        true => Provider::ScriptAppCodeHttp,
+                        false => Provider::ScriptAppCode,
+                    };
+                }
                 let motion = interactions(plan, false).motion;
                 let window = match super::script::sends(module) {
                     true => DataWindow::ScriptHttp,
@@ -784,7 +846,7 @@ impl App {
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
                 return window.presenter(motion, transfer);
             }
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Some(Payload::Documents(..)) => {
                 return MotionWindow::Documents.presenter(interactions(plan, false).motion)
             }
@@ -803,7 +865,16 @@ impl App {
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
             #[cfg(feature = "account")]
             Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
-            None => {}
+            None =>
+            {
+                #[cfg(feature = "app-code")]
+                if let Some(code) = &self.app_code {
+                    return match code.http {
+                        true => Provider::AppCodeHttp,
+                        false => Provider::AppCode,
+                    };
+                }
+            }
         }
         let Interactions {
             motion,

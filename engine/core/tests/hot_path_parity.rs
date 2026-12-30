@@ -434,6 +434,25 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
 }
 
 #[test]
+fn only_the_resolved_symbol_needs_an_owned_string() {
+    let mut session = CoreSession::new(1);
+    let token = "icon|star|0 0 24 24|M0,0 L1,1|star.svg";
+    let id = session
+        .turn(|turn| {
+            let id = turn.create_text("")?;
+            turn.set_string_property(id, StringProperty::ImageSource, &format!("symbol:{token}"))?;
+            Ok(id)
+        })
+        .unwrap();
+    let row = session.reader().get(id).unwrap();
+    let (image, count, _, _) = allocations::measure(|| row.image(exact_schema::apple_symbol_name));
+    let image = image.unwrap().unwrap();
+    assert_eq!((image.kind, image.source.as_str()), (2, "star"));
+    assert_eq!(count, 1);
+    assert_eq!(row.image(|s| s).unwrap().unwrap().source, token);
+}
+
+#[test]
 fn revisiting_nested_siblings_only_allocates_the_retained_children() {
     let mut parts = Box::new(Siblings::<u32>::default());
     let mut reads = BTreeSet::new();

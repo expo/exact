@@ -22,7 +22,7 @@ impl GestureRuntime {
             ..
         }) = self
             .by_gesture
-            .get(&event.gesture_id)
+            .get(&(event.node, event.gesture_id))
             .and_then(|pid| self.programs.get_mut(pid))
         else {
             return Ok(());
@@ -38,15 +38,15 @@ impl GestureRuntime {
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps
     /// the distance of that width while a contact belongs to its recognizer.
     pub fn measure(&mut self, node: u64, width: f64) {
-        for registered in self.programs.values_mut() {
-            if let RegisteredProgram::Single {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single {
                 gesture_id,
                 program,
                 width: measured,
                 ..
-            } = registered
+            }) = self.programs.get_mut(pid)
             {
-                if program.node == node && !self.arena.holds_contact(*gesture_id) {
+                if !self.arena.holds_contact(*gesture_id) {
                     *measured = width;
                     program.measure(width);
                 }

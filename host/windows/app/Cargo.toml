@@ -33,9 +33,37 @@ bench = false
 test = false
 
 [[bin]]
+name = "exact-windows-app-code"
+path = "src/app_code.rs"
+required-features = ["app-code"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-app-code-http"
+path = "src/app_code_http.rs"
+required-features = ["app-code-http"]
+bench = false
+test = false
+
+[[bin]]
 name = "exact-windows-script"
 path = "src/script.rs"
 required-features = ["script"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script-app-code"
+path = "src/script_app_code.rs"
+required-features = ["script-app-code"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script-app-code-http"
+path = "src/script_app_code_http.rs"
+required-features = ["script-app-code-http"]
 bench = false
 test = false
 
@@ -78,12 +106,19 @@ modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "e
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
 script = ["standard", "dep:exact-js-ibex", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
+app-code = ["standard", "exact-windows-api/app-code", "exact-windows/app-code"]
+app-code-http = ["app-code", "exact-windows/app-code-http"]
+script-app-code = ["script", "app-code", "exact-windows-api/script-app-code", "exact-windows/app-code-direct"]
+script-app-code-http = ["script-app-code", "app-code-http", "exact-windows/app-code-direct-http"]
 # Show each `iframe` in a WebView2 (LLP 1271.009).
-web = ["script", "exact-windows/web"]
+web-only = ["standard", "exact-windows/web"]
 # Read the streams that `event_streams` declares (LLP 1016.000 D11).
-streams = ["web", "exact-windows/event-streams"]
+streams-only = ["web-only", "exact-windows/event-streams"]
 # Open the WebSocket sources among them (LLP 1016.000 D14).
-sockets = ["streams", "exact-windows/socket-streams"]
+sockets-only = ["streams-only", "exact-windows/socket-streams"]
+web = ["script", "web-only"]
+streams = ["script", "streams-only"]
+sockets = ["script", "sockets-only"]
 standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]

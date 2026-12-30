@@ -273,6 +273,78 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
 
 #[cfg(all(target_os = "linux", feature = "queries"))]
 #[test]
+fn the_worker_of_the_queries_answers_a_mutation_and_the_refresh_after_it() {
+    use exact_plan::Value;
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(live::FILE);
+    let reply = |key, value: Value| {
+        let answer = exact_engine_carrier::Answered {
+            key,
+            reply: exact_engine_api::Reply::Called(Ok(value.to_bytes())),
+        };
+        serde_json::to_string(&answer).unwrap()
+    };
+    let expect = |source: &str, answer: String| {
+        format!("read -r call\ncase \"$call\" in *'\"{source}\"'*) echo 'exact-carrier {answer}';; *) exit 1;; esac\n")
+    };
+    let script = [
+        expect("line", reply(1, Value::str("empty"))),
+        expect("write", reply(2, Value::Bool(true))),
+        expect("line", reply(3, Value::str("hello"))),
+    ];
+    std::fs::write(
+        &file,
+        format!("#!/bin/sh\n{}read -r call\n", script.concat()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let manifest = r#"{"app":{"id":"org.example.lines","name":"Lines"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let entry = root.path().join("app.contract");
+    let source = r#"component App:
+  resource line = line() as shape string
+  mutation sent as shape bool refreshes line
+  action send:
+    send sent = write("hello")
+  view:
+    column:
+      button "Send" press=send testId="send"
+      text line testId="line"
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let mut app = live::describe(root.path(), &plan, false, "sample").unwrap();
+    live::seal(&mut app, &plan, &file).unwrap();
+    let bytes = encode(&app, &plan).unwrap();
+    let (_, plan) = live::decode(&bytes, &file, Provider::Queries).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: exact_linux::Host<_, ()> =
+        exact_linux::Host::boot_product(plan, "/", calls, (), (400, 400), links).unwrap();
+    let (send, hear) = mpsc::channel();
+    host.wake_with(Box::new(move || drop(send.send(()))));
+    for expected in ["empty", "hello"] {
+        if expected == "hello" {
+            host.press(host.find("send").unwrap()).unwrap();
+        }
+        loop {
+            host.settle().unwrap();
+            host.frame().unwrap();
+            if host.text("line").as_deref() == Some(expected) {
+                break;
+            }
+            hear.recv_timeout(Duration::from_secs(10))
+                .expect("an answer");
+        }
+    }
+    drop(host);
+    thread.join().unwrap();
+}
+
+#[cfg(all(target_os = "linux", feature = "queries"))]
+#[test]
 fn a_wake_between_queries_reads_the_live_resources_again() {
     use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
     let folder = tempfile::tempdir().unwrap();

@@ -1076,15 +1076,10 @@ pub(crate) fn wire(
         let field = idref::field::authored_field(plan);
         script.push_str(&idref::field::read_authored(field, &focus));
         if plan.facts.mounted_refs {
-            let references = select_template(
-                &select_template(
-                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
-                    "exits",
-                    exits,
-                ),
-                "interest",
-                crate::tooltip::has_interest(plan),
-            );
+            let references =
+                select_template(include_str!("mounted-references.js"), "bound-dialog", bound);
+            let references = select_template(&references, "exits", exits)
+                .replace("REFERENCE_RULES", &idref::mounted_rules(plan));
             let references = select_template(&references, "covered", covers);
             let references = select_template(&references, "copies", copied);
             let names = idref::field::names(plan);
