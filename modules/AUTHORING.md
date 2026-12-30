@@ -1944,19 +1944,25 @@ the selection without submitting. Pasting drops line breaks.
 With the default `returnKey="newline"`, Return inserts a line break
 and the editor scrolls within its height.
 
-To correct an existing reading, save its range and the document revision
-when the prompt opens. Send those values with the new reading. For example,
-after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+Save the document revision and UTF-16 range when the reading prompt
+opens. After inserting 今, the second 生 spans `[7,8)`. Use
+`removeReading` to clear its reading and `addReading` to annotate it
+again. Use `correctReading` to change it in one step.
 
 ```contract
+  action clearReading(savedRevision: number):
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=7, end=8)
+  action annotate(savedRevision: number, value: string):
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
   action correct(savedRevision: number, value: string):
     reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
 ```
 
-The editor sends one `changed` document. Undo restores the old reading
-before it undoes the insertion. The editor ignores corrections during
-conversion, for an older revision, or without an exact range match.
-An empty or unchanged reading also leaves history alone.
+Each edit preserves text and selection, sends one `changed` document
+and takes one undo step. Use the new revision for the next edit.
+Additions must cover whole characters and cannot overlap a reading.
+Corrections and removals require an exact range match. The editor ignores
+empty or unchanged readings, stale revisions and commands during conversion.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that

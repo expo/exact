@@ -16,6 +16,8 @@ module:
   view reading-editor:
     prop document: ReadingDocument
     prop returnKey: ReadingReturnKey = "newline"
+    command addReading(revision: number, start: number, end: number, reading: string) once
     command correctReading(revision: number, start: number, end: number, reading: string) once
+    command removeReading(revision: number, start: number, end: number) once
     event changed(document: ReadingDocument)
     event submitted(document: ReadingDocument)

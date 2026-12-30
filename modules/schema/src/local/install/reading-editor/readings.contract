@@ -12,6 +12,10 @@ component Editor:
     focus("meaning")
   action edit(value: ReadingDocument):
     doc = value
+  action annotate:
+    reading-editor.addReading(target="sentence", revision=doc.revision, start=7, end=8, reading="い")
+  action clearReading:
+    reading-editor.removeReading(target="sentence", revision=doc.revision, start=7, end=8)
   action correct:
     reading-editor.correctReading(target="sentence", revision=doc.revision, start=7, end=8, reading="せい")
   view:
@@ -20,6 +24,8 @@ component Editor:
         reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
         if doc.text == "🌱今生の声を生かす":
+          button "Add い to the second 生" press=annotate
           button "Change the second reading to せい" press=correct
+          button "Remove the second reading" press=clearReading
         text doc.text
         text doc.readings.length.toString()
