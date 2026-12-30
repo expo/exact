@@ -564,11 +564,10 @@ impl Display {
         };
         let enter = status.clone();
         target.connect_drag_enter(move |controller, drop, x, y| {
-            // On X11 GDK enters at the origin, before it knows where the pointer is. A motion
-            // follows.
-            if (x, y) == (0., 0.) {
-                return DragAction::empty();
-            }
+            // On X11 GDK enters at the origin, before it knows where the pointer is.
+            let unknown = (x, y) == (0., 0.);
+            let at = unknown.then(|| pointer(controller, drop)).flatten();
+            let (x, y) = at.unwrap_or((x, y));
             enter(controller, drop, x, y)
         });
         target.connect_drag_motion(status);
@@ -594,8 +593,10 @@ impl Display {
                 ui.settle(&drag);
             }
             if !ui.owns(drop) {
-                let root = controller.widget();
-                return root.is_some_and(|root| ui.drop_files(&root, drop, x, y));
+                if let Some(root) = controller.widget() {
+                    ui.drop_files(&root, drop, x, y);
+                }
+                return true;
             }
             let Some(Aim {
                 target,
@@ -654,6 +655,17 @@ impl Display {
         });
         root.add_controller(target);
     }
+}
+
+/// Where the pointer is in the widget now.
+fn pointer(controller: &gtk4::DropTargetAsync, drop: &gdk::Drop) -> Option<(f64, f64)> {
+    let widget = controller.widget()?;
+    let window = widget.native()?;
+    let (x, y, _) = drop.surface().device_position(&drop.device())?;
+    let (dx, dy) = window.surface_transform();
+    let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+    let at = window.compute_point(&widget, &point)?;
+    Some((at.x().into(), at.y().into()))
 }
 
 impl Controller {

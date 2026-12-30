@@ -374,3 +374,26 @@ fn seeded_transfer_admits_a_target_for_files_without_a_drag_source() {
         );
     }
 }
+
+#[test]
+fn seeded_transfer_refuses_a_file_list_that_the_compiler_does_not_write() {
+    let root = tempfile::tempdir().unwrap();
+    let mut plan = contract::compile(
+        r#"component App:
+  state got: Picked[] = []
+  action receive(e: DragEvent):
+    got = e.files
+  view:
+    column drop=receive dropAccept="image/*, .csv":
+      text "Drop it here"
+"#,
+    )
+    .unwrap();
+    let app = describe(root.path(), &plan, false).unwrap();
+    let at = plan.strings.iter().position(|s| s == "image/*, .csv");
+    for list in ["not a filter", "a/b/c", ".csv, *.png", "image/*\0"] {
+        plan.strings.set(at.unwrap(), list);
+        assert!(describe(root.path(), &plan, false).is_err(), "{list:?}");
+        assert!(decode(&encode(&app, &plan).unwrap()).is_err(), "{list:?}");
+    }
+}

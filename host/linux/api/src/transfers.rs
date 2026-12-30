@@ -1,5 +1,6 @@
 //! Select and validate the local transfer presenter from the decoded plan.
 use super::*;
+use exact_kernel_style::control::file_filter;
 use exact_plan::EventKind::*;
 
 fn local_type(name: &str) -> bool {
@@ -9,6 +10,12 @@ fn local_type(name: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
     })
+}
+
+/// The lists that the compiler writes. A package can hold any other text.
+fn file_types(list: &str) -> bool {
+    let token = |t: &str| t.eq_ignore_ascii_case("files") || file_filter(t);
+    exact_core_plan::file_drop_filter(list) && list.split(',').map(str::trim).all(token)
 }
 
 /// Why no presenter with transfers fits the app.
@@ -62,9 +69,8 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
         let handles = |event| node.handlers.iter().any(|i| p.handler(i).event == event);
         for key in [TransferType, DropAccept] {
             if let Some(b) = prop(key) {
-                let admitted = |name: &str| {
-                    local_type(name) || key == DropAccept && exact_core_plan::file_drop_filter(name)
-                };
+                let admitted =
+                    |name: &str| local_type(name) || key == DropAccept && file_types(name);
                 if !exact_core_plan::literal_value(p, &b)
                     .is_some_and(|v| v.as_str().is_some_and(admitted))
                 {
@@ -134,8 +140,7 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
         }
         let accept = prop(DropAccept);
         let takes_files = accept.as_ref().is_some_and(|b| {
-            exact_core_plan::literal_value(p, b)
-                .is_some_and(|v| v.as_str().is_some_and(exact_core_plan::file_drop_filter))
+            exact_core_plan::literal_value(p, b).is_some_and(|v| v.as_str().is_some_and(file_types))
         });
         let accepts = accept.is_some();
         imports |= takes_files;

@@ -210,14 +210,8 @@ impl Display {
         }
     }
 
-    /// Whether a target takes the files that the person released here.
-    pub(super) fn drop_files(
-        self: &Rc<Self>,
-        root: &Widget,
-        drop: &gdk::Drop,
-        x: f64,
-        y: f64,
-    ) -> bool {
+    /// Hands the files that the person released here to their target.
+    pub(super) fn drop_files(self: &Rc<Self>, root: &Widget, drop: &gdk::Drop, x: f64, y: f64) {
         let landing = if self.over_files(drop) && drop.actions().contains(DragAction::COPY) {
             let mut outside = self.outside.borrow_mut();
             let held = outside.as_mut().unwrap();
@@ -239,7 +233,10 @@ impl Display {
         ) = (landing, held)
         else {
             self.leave_files(Some(drop));
-            return false;
+            // The target can go away after the other application has seen its copy, and GTK leaves
+            // a drop that nobody takes open.
+            drop.finish(DragAction::empty());
+            return;
         };
         let (answer, taken) = oneshot::channel();
         let landing = Landing {
@@ -264,7 +261,6 @@ impl Display {
                 _ => DragAction::empty(),
             });
         });
-        true
     }
 }
 

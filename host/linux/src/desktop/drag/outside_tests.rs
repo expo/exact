@@ -240,23 +240,31 @@ impl Manager {
         std::fs::read_to_string(self.folder.path().join("said")).unwrap_or_default()
     }
 
-    /// Releases the button, and waits for the end of the drag in the other application.
     async fn release(self) -> String {
         xdotool(&["mouseup", "1"]).await;
+        self.ended().await
+    }
+
+    /// Waits for the end of the drag in the other application.
+    async fn ended(self) -> String {
         wait("end of the drag", || self.said() != "begun").await;
         self.said()
     }
 }
 
-/// Moves the pointer over the element that says `text`, as a hand does.
-async fn hover(hand: &Hand, text: &str) {
+/// Where the element that says `text` is on the display.
+fn middle(hand: &Hand, text: &str) -> [i32; 2] {
     let label = labelled(hand.0.upcast_ref(), text).unwrap();
     let [x, y, w, h] = bounds(&label, &hand.0).unwrap();
     let (dx, dy) = hand.0.surface_transform();
+    [x + w / 2 + dx as i32, y + h / 2 + dy as i32]
+}
+
+/// Moves the pointer over the element that says `text`, as a hand does.
+async fn hover(hand: &Hand, text: &str) {
+    let [x, y] = middle(hand, text);
     for step in [6, 4, 2, 0] {
-        let x = (x + w / 2 + dx as i32 + step).to_string();
-        let y = (y + h / 2 + dy as i32).to_string();
-        xdotool(&["mousemove", &x, &y]).await;
+        xdotool(&["mousemove", &(x + step).to_string(), &y.to_string()]).await;
     }
 }
 
@@ -382,6 +390,49 @@ fn a_dropped_file_that_cannot_be_copied_runs_error_once() {
         hand.shows("kept.csv text/csv 1 true").await;
         hand.shows("Trail around enter past leave copy-failed around enter past drop")
             .await;
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn a_release_beside_the_target_ends_the_drag() {
+    if let Some(folder) = std::env::var_os(OFFERED) {
+        return offer_files(Path::new(&folder));
+    }
+    let name = "drag::outside::tests::a_release_beside_the_target_ends_the_drag";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let files = tempfile::tempdir().unwrap();
+        let table = files.path().join("sales.csv");
+        std::fs::write(&table, "a,b\n").unwrap();
+        let hand = Hand::opened("Pictures and tables").await;
+        let manager = Manager::lift(name, &[&table]).await;
+        hover(&hand, "Pictures and tables").await;
+        hand.shows("Trail around enter").await;
+        // The other application has the answer to its last motion.
+        glib::timeout_future(Duration::from_millis(300)).await;
+        // The window is busy while the pointer leaves the target and the button goes up, so the
+        // other application still sees the copy that the target offered.
+        let [x, y] = middle(&hand, "Remove").map(|at| at.to_string());
+        let moved = Command::new("xdotool")
+            .args(["mousemove", &x, &y, "mouseup", "1"])
+            .status();
+        assert!(moved.unwrap().success());
+        std::thread::sleep(Duration::from_millis(500));
+        manager.ended().await;
+        hand.shows("Trail around enter leave past").await;
+
+        // The next drag jumps to the corner of the window, which is the corner of the target.
+        // GDK does not see a drag in the corner of the display.
+        hand.run(&["windowmove", "--sync", "%1", "50", "50"]).await;
+        let manager = Manager::lift(name, &[&table]).await;
+        let (dx, dy) = hand.0.surface_transform();
+        let [x, y] = [dx, dy].map(|at| (at + 50.).to_string());
+        xdotool(&["mousemove", &x, &y]).await;
+        hand.shows("Trail around enter leave past around enter")
+            .await;
+        assert_eq!(manager.release().await, format!("{:?}", DragAction::COPY));
+        hand.shows("sales.csv text/csv 4 true").await;
         hand.0.close();
     });
 }
