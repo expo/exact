@@ -1,5 +1,6 @@
 //! Which runs of a cold pass share a serial, so that the records below hold what each asked.
 use super::*;
+use crate::incremental::Runs;
 use crate::no_std_collections::HashSet;
 use core::num::NonZeroU64;
 use core::ops::{Range, RangeInclusive};
@@ -84,6 +85,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     /// What `Shared` holds for a pass that counted its runs on from the start of `runs` to its end.
     /// `own` is the pass's own run and the serial it shares. A run also shares one with the run
     /// that measured the box, where that is known, and so do the runs of a child in both.
+    /// `hands_over` says whether the pass left a box to the general solver, which recorded at once.
     #[inline(never)]
     pub(crate) fn shared_runs(
         &self,
@@ -91,6 +93,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         runs: Range<u64>,
         own: Option<(u64, u64)>,
         measured: &[MeasuredBy],
+        hands_over: bool,
     ) -> (Vec<u64>, Measured) {
         let at = |run: u64| run.checked_sub(runs.start + 1).map(|at| at as usize);
         let mut shared = alloc::vec![0; (runs.end - runs.start) as usize];
@@ -107,10 +110,13 @@ impl<T: LayoutTree> Asking<'_, T> {
         let at_once = |layout| noted.get(&layout).is_some_and(|known| known.1);
         // What these runs asked is written under their own serials, or a later run of the box has taken
         // its place. They can share no other.
-        let written: HashSet<_> = measured.iter().filter(|m| m.2).map(|m| m.1).collect();
+        let mut written = Runs::of(runs.clone());
+        for &(_, run, _) in measured.iter().filter(|m| m.2) {
+            written.insert(run);
+        }
         // The serial of each box below one that shares its runs in this pass.
         let mut below = HashMap::new();
-        let mut shares = HashSet::new();
+        let mut shares = Runs::of(runs.clone());
         let mut joined = HashSet::new();
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
@@ -158,10 +164,12 @@ impl<T: LayoutTree> Asking<'_, T> {
             };
             let joins = asking.map(|at| shared[at]);
             let joins = joins.map(|run| if run == REPLACED { 0 } else { run });
-            // A caller that shares nothing holds only what stands.
+            // No record names a run of this pass yet, unless the general solver wrote it. A caller
+            // with such a run, or one that shares nothing, holds only what stands.
+            let named = |run| run != 0 && (hands_over || at(run).is_none());
             let stands = || self.state.any_standing && observed().is_some_and(|o| o.standing != 0);
-            let asked = joins != Some(0) || stands();
-            if !asked && again.is_none() {
+            let asked = joins.is_none_or(named) || stands();
+            if joins == Some(0) && !asked && again.is_none() {
                 continue;
             }
             let joins = joins.filter(|&run| run != 0);
@@ -174,13 +182,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                 earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             };
-            let written = written.contains(&child_run).then_some(child_run);
-            let common = || self.state.joins(rec.child, &caller).filter(|_| asked);
-            if let Some(serial) = written.or_else(common) {
+            let written = written.contains(child_run).then_some(child_run);
+            let earlier = || self.state.joins(rec.child, &caller);
+            debug_assert!(asked || hands_over && joins.is_none() || earlier().is_none());
+            if let Some(serial) = written.or_else(|| asked.then(earlier).flatten()) {
                 shared[run] = serial;
             }
             // A box above shares its runs of this pass, and each asked this one.
-            if again.is_some() || shares.contains(&caller.run) && joins.is_some() {
+            if again.is_some() || joins.is_some_and(|run| shares.contains(run)) {
                 // Records already applied keep their serial.
                 let applied = again.filter(|&(id, run)| at(run).is_none() || at_once(id));
                 let earlier = applied.map(|(_, run)| run);

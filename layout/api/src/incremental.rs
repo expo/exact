@@ -12,7 +12,7 @@ mod children;
 mod deferred;
 pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
-pub(crate) use deferred::Deferred;
+pub(crate) use deferred::{Deferred, Runs};
 mod observe;
 #[doc(hidden)]
 pub use observe::RENEWED_CHILDREN;
