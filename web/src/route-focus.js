@@ -24,7 +24,6 @@ function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
 }
 /*stack-hash{*//* A deep link can arrive before its target. Check after accepted turns until
 the target mounts. User input and Back take priority over a pending jump. */
-/* A document that the browser opens again keeps the reader's place, unless its part appears later. */
 let routeAnchor,anchorFrame,anchorNode/*page-parts{*/,anchorKept=['reload','back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)/*}else{*//*}page-parts*/;
 for(const type of ['pointerdown','keydown','wheel'])
   r.addEventListener(type,()=>routeAnchor=anchorNode=null,{capture:true,passive:true});
@@ -38,9 +37,9 @@ function routeJump(changed,hash){
   anchorFrame=requestAnimationFrame(()=>{
     anchorFrame=0;
     if(!routeAnchor||!r.isConnected)return;
-    /* In a page of an outlet, a fixed `id` has its site and visit after it. The open page comes last. */
+    /*page-parts{*//* In a page of an outlet, a fixed `id` has its site and visit after it. The open page comes last. *//*}else{*//*}page-parts*/
     const node=/*page-parts{*/[...r.querySelectorAll('[id]')].findLast(n=>n.id.split('@')[0]===routeAnchor&&routeVisible(n))/*}else{*/r.getRootNode().getElementById(routeAnchor)/*}page-parts*/;
-    /*page-parts{*/if(anchorKept){anchorKept=false;if(node){routeAnchor=null;return}}/*}else{*//*}page-parts*/
+    /*page-parts{*/if(anchorKept){anchorKept=false;if(node){routeAnchor=null;return}}/* A document that the browser opens again keeps the reader's place. *//*}else{*//*}page-parts*/
     if(!r.contains(node)||!routeVisible(node)||node.closest('[aria-busy=true]'))return;
     /* Follow remounts only while no other control has claimed focus. */
     if(anchorNode&&document.activeElement!==document.body){routeAnchor=anchorNode=null;return}
