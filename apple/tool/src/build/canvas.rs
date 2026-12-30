@@ -52,6 +52,7 @@ pub(super) struct Configuration {
     pub(super) popover_anchor: bool,
     pub(super) popover_rect: bool,
     pub(super) box_transforms: bool,
+    pub(super) list_transitions: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
@@ -121,9 +122,11 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = exact_core_plan::hover_looks(plan) || crate::selection::listens(plan, Hover);
+        let hover_look = resident || exact_core_plan::hover_looks(plan);
+        let hover = hover_look || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
+        let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
         let field_events = press_detail
             || access_focus
@@ -149,12 +152,14 @@ impl Configuration {
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             popover_rect: resident || crate::selection::popover_rect(plan),
-            box_transforms: resident || exact_core_link::plan_uses_box_lists(plan),
+            box_transforms,
+            list_transitions: resident
+                || (box_transforms && exact_core_plan::presentation::uses_list_transition(plan)),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
-            hover_look: resident || exact_core_plan::hover_looks(plan),
+            hover_look,
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),

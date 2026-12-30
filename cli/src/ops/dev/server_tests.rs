@@ -412,20 +412,13 @@ fn app_rs_edit_updates_wasm_and_compile_error_keeps_running_app() {
     .unwrap();
     let write_rs = |text: &str| {
         let src = format!(
-            r#"use exact_app::{{Answering, App, Error, Table, Value}};
-use std::rc::Rc;
+            r#"use exact_app::Error;
+#[derive(Default)]
 struct Demo;
 exact_app::export!(Demo: greeting);
-impl App for Demo {{
-    fn open(_: bool) -> Self {{ Demo }}
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {{
-        let source = source.to_owned();
-        Box::pin(async move {{
-            match (source.as_str(), &args[..]) {{
-                ("greeting", []) => Ok(Value::Text("{text}".into())),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }}
-        }})
+impl Demo {{
+    async fn greeting(&self) -> Result<String, Error> {{
+        Ok("{text}".into())
     }}
 }}
 "#
@@ -699,22 +692,18 @@ fn live_ios_server_keeps_the_installed_rust_library() {
         r#"{"app":{"id":"org.example.rustlive","name":"Rust Live"}}"#,
     )
     .unwrap();
-    let library = r#"use exact_app::{Answering, App, Table, Value};
-use std::rc::Rc;
+    let library = r#"use exact_app::Error;
+#[derive(Default)]
 struct Demo;
 exact_app::export!(Demo: echo);
-impl App for Demo {
-    fn open(_: bool) -> Self { Demo }
-    fn call(self: Rc<Self>, _: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async move {
-            let Value::Text(word) = args.into_iter().next().unwrap() else { unreachable!() };
-            #[cfg(target_os = "ios")]
-            {
-                use std::io::Write;
-                std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();
-            }
-            Ok(Value::Text(word))
-        })
+impl Demo {
+    async fn echo(&self, word: String) -> Result<String, Error> {
+        #[cfg(target_os = "ios")]
+        {
+            use std::io::Write;
+            std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();
+        }
+        Ok(word)
     }
 }
 "#;

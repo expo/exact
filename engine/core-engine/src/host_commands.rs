@@ -616,7 +616,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
-            "removeAllRanges" => appkit,
+            "removeAllRanges" => apple,
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]

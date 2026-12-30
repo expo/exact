@@ -114,6 +114,10 @@ impl Asked {
 }
 
 impl<'a> ResourceRows<'a> {
+    pub fn active_ticket(&self, index: usize) -> Option<u64> {
+        self.rows.get(index)?.held.active.map(|cap| cap.ticket())
+    }
+
     pub fn is_actor_read(&self, index: usize) -> bool {
         matches!(self.rows[index].sample.get(), SampleKind::Actor(_))
     }
