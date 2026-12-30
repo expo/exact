@@ -221,8 +221,9 @@ its own, and Linux and the web open the list of words there. A draft is marked a
 - On the web the text goes to a hidden `textarea` at the cursor, which also opens the keyboard of a
   phone. It is in a shadow tree of the canvas's wrapper, because the page removes elements that it
   did not make from its own tree. A browser ends a composition in the same way for a commit and
-  just before a blur, so the commit waits for the next task. `EditContext` would save no code:
-  a browser without it needs the field.
+  just before a blur, so the commit waits for the next task. While the field has the focus by
+  keyboard, the canvas has `data-world-focused`, which the page's `:focus-visible` rules for it also
+  match. `EditContext` would save no code: a browser without it needs the field.
 
 On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
 finger or a pen.

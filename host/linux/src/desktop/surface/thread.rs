@@ -295,12 +295,6 @@ pub struct Message {
     _place: Place,
 }
 #[cfg(all(test, feature = "origin"))]
-impl Inbox {
-    pub fn take_inputs(&self) -> Vec<Input> {
-        self.change(|state| state.inputs.drain(..).map(|(_, input)| input).collect())
-    }
-}
-#[cfg(all(test, feature = "origin"))]
 impl Message {
     pub fn new(text: &str) -> Self {
         Arc::<Inbox>::default().message(text.into())
@@ -367,16 +361,7 @@ fn draw(
                 out.picture(w, h, rgba);
             }
         }
-        if let Some(record) = session.take(Told::Record) {
-            out.say(Said::Record(record));
-        }
-        if let Some(text) = session.take(Told::Description) {
-            out.describe(text);
-        }
-        if let Some(text) = session.take(Told::Caret) {
-            let mut numbers = text.split(' ').filter_map(|number| number.parse().ok());
-            out.caret([(); 3].map(|()| numbers.next().unwrap_or_default()));
-        }
+        tell(|kind| session.take(kind), out);
         messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
@@ -429,6 +414,42 @@ fn snapshot_waits_for_the_draw_after_arguments_even_with_a_picture_in_flight() {
         hidden.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
+}
+
+fn tell(mut take: impl FnMut(Told) -> Option<String>, out: &impl Output) {
+    if let Some(record) = take(Told::Record) {
+        out.say(Said::Record(record));
+    }
+    if let Some(text) = take(Told::Description) {
+        out.describe(text);
+    }
+    if let Some(text) = take(Told::Caret) {
+        let mut numbers = text.split(' ').filter_map(|number| number.parse().ok());
+        out.caret([(); 3].map(|()| numbers.next().unwrap_or_default()));
+    }
+}
+#[cfg(test)]
+#[test]
+fn the_window_hears_where_the_text_cursor_is() {
+    struct Window(std::cell::Cell<[f32; 3]>);
+    impl Output for Window {
+        fn name(&self) -> &str {
+            "typed"
+        }
+        fn say(&self, _: Said) {}
+        fn picture(&self, _: u32, _: u32, _: &[u8]) {}
+        fn describe(&self, _: String) {}
+        fn caret(&self, place: [f32; 3]) {
+            self.0.set(place);
+        }
+    }
+    let window = Window(Default::default());
+    let mut told = Some("40 30.5 20".into());
+    tell(
+        |kind| told.take_if(|_| matches!(kind, Told::Caret)),
+        &window,
+    );
+    assert_eq!(window.0.get(), [40., 30.5, 20.]);
 }
 
 fn messages(

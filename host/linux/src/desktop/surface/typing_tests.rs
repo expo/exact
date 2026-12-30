@@ -7,9 +7,10 @@ use gtk4::{gio, Orientation};
 use std::time::Duration;
 
 /// Drafts に for N and 日本 for a space, which Enter commits. It commits the text of M only after
-/// it has taken the key, and commits its draft when it is reset, as some input methods do.
+/// it has taken the key, and commits its draft when it is reset, as some input methods do. P writes
+/// where its list goes.
 #[derive(Default)]
-pub struct MethodData(RefCell<&'static str>);
+pub struct MethodData(RefCell<&'static str>, Cell<Option<gdk::Rectangle>>);
 glib::wrapper! {
     pub struct Method(ObjectSubclass<MethodData>) @extends gtk4::IMContext;
 }
@@ -47,9 +48,18 @@ impl gtk4::subclass::prelude::IMContextImpl for MethodData {
                 let method = self.obj().clone();
                 glib::idle_add_local_once(move || method.emit_by_name("commit", &[&"も"]));
             }
+            gdk::Key::p => {
+                let [x, y, width, height] =
+                    (self.1.get()).map_or([-1; 4], |at| [at.x(), at.y(), at.width(), at.height()]);
+                let text = format!("{x} {y} {width} {height}");
+                self.obj().emit_by_name::<()>("commit", &[&text]);
+            }
             _ => return false,
         }
         true
+    }
+    fn set_cursor_location(&self, area: &gdk::Rectangle) {
+        self.1.set(Some(*area));
     }
     fn preedit_string(&self) -> (glib::GString, gtk4::pango::AttrList, i32) {
         ((*self.0.borrow()).into(), gtk4::pango::AttrList::new(), 0)
@@ -75,7 +85,7 @@ fn canvas() -> (View, Rc<Live>) {
         held: RefCell::default(),
         composer: Default::default(),
         typing: RefCell::default(),
-        caret: Cell::new(Some([40., 30., 20.])),
+        caret: Cell::default(),
     });
     input::listen(&view, &live);
     live.types(&view, true);
@@ -87,20 +97,15 @@ fn canvas() -> (View, Rc<Live>) {
 async fn hears(live: &Live, wanted: &[&str]) {
     let mut heard = Vec::new();
     for _ in 0..250 {
-        heard.extend(
-            live.inbox
-                .take_inputs()
-                .into_iter()
-                .map(|input| match input {
-                    Input::Draft(text) => format!("draft {text}"),
-                    Input::Commit(text) => format!("commit {text}"),
-                    Input::Key(key) => match key.key {
-                        Value::Character(letter) if key.down => format!("key {letter}"),
-                        _ => format!("{} {}", key.code, key.down),
-                    },
-                    _ => "other".into(),
-                }),
-        );
+        heard.extend(live.inbox.inputs().into_iter().map(|input| match input {
+            Input::Draft(text) => format!("draft {text}"),
+            Input::Commit(text) => format!("commit {text}"),
+            Input::Key(key) => match key.key {
+                Value::Character(letter) if key.down => format!("key {letter}"),
+                _ => format!("{} {}", key.code, key.down),
+            },
+            _ => "other".into(),
+        }));
         if heard.len() >= wanted.len() {
             break;
         }
@@ -128,6 +133,17 @@ fn seeded_an_input_method_drafts_and_commits_once_and_a_key_that_it_takes_is_no_
             &[&word[..], &["key a", "KeyA false", "commit も"]].concat(),
         )
         .await;
+        // The list goes below the canvas until the surface says where its cursor is.
+        hand.key("p").await;
+        hears(&live, &["commit 0 100 1 0"]).await;
+        let (surface, shown) = unbounded();
+        glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));
+        surface
+            .unbounded_send(Shown::Caret([40., 30., 20.]))
+            .unwrap();
+        glib::timeout_future(Duration::from_millis(20)).await;
+        hand.key("p").await;
+        hears(&live, &["commit 40 30 1 20"]).await;
         // The draft ends with the focus, whatever the input method makes of it.
         hand.key("n").await;
         hears(&live, &["draft に"]).await;

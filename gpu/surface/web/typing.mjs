@@ -43,6 +43,11 @@ export function type(canvas,keyTarget,send,caret) {
     canvas.focus({preventScroll:true});
     passing=false;
   };
+  /** Shows the focus on the canvas while the field has it, as the page's rules for it say. */
+  const ring=shown=>{
+    canvas.toggleAttribute('data-world-focused',shown);
+    canvas.style.outline=shown?'auto':'';
+  };
   const place=([left,top,height])=>
     Object.assign(field.style,{left:`${left}px`,top:`${top}px`,height:`${height}px`,bottom:'auto'});
 
@@ -68,7 +73,7 @@ export function type(canvas,keyTarget,send,caret) {
   on(field,'blur',()=>{
     commit('');
     clear();
-    box.style.outline='';
+    ring(false);
   });
   // Select All would leave the mark for the next Copy.
   on(field,'select',()=>{
@@ -81,7 +86,7 @@ export function type(canvas,keyTarget,send,caret) {
   });
   on(canvas,'focus',()=>{
     if(passing)return;
-    if(canvas.matches(':focus-visible'))box.style.outline='auto';
+    ring(canvas.matches(':focus-visible'));
     enter();
   });
   on(canvas,'mousedown',event=>event.preventDefault());
@@ -108,6 +113,7 @@ export function type(canvas,keyTarget,send,caret) {
       const back=focused();
       if(back)pass();
       listeners.abort();
+      ring(false);
       box.remove();
     },
   };

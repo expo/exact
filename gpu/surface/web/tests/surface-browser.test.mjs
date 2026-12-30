@@ -393,7 +393,10 @@ test('the field of a canvas is at its cursor, and Tab goes past both',using('pro
     return page.evaluate(`document.activeElement.dataset.testid??document.activeElement.localName`);
   };
   expect(await tab(0)).toBe('glyphs');
+  const rings=()=>page.evaluate(`['canvas','[data-testid=probe]'].map(it=>getComputedStyle(document.querySelector(it)).outlineStyle)`);
+  expect(await rings()).toEqual(['none','none']);
   expect(await tab(8)).toBe('probe');
+  expect(await rings()).toEqual(['none','solid']);
   expect(await page.evaluate(`${FIELD}?.localName`)).toBe('textarea');
   expect(await tab(8)).toBe('body');
   // Without inputmode the canvas has the keys again.

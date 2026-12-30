@@ -75,10 +75,10 @@ impl Terminal {
         }
         self.grid.cursor = None;
         if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            let cells = self.prompt(columns);
+            let (cells, end) = self.prompt(columns);
             self.grid.cursor = Some(Cursor {
                 row: shown - 1,
-                column: cells.len(),
+                column: end,
                 shape: Shape::Bar,
                 blinks: false,
                 color: INK,
@@ -87,8 +87,8 @@ impl Terminal {
         }
     }
 
-    /// The end of the line that is typed, with room for the cursor after it.
-    fn prompt(&self, columns: usize) -> Vec<Cell> {
+    /// A row with the end of the line that is typed, and the column of the cursor after it.
+    fn prompt(&self, columns: usize) -> (Vec<Cell>, usize) {
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
             let marked = (self.marked[0]..self.marked[1]).contains(&offset);
@@ -97,8 +97,15 @@ impl Terminal {
         });
         let line = "$ ".chars().chain(self.line.chars());
         let mut cells = cells(line.map(|letter| (letter, false)).chain(draft), INK);
-        cells.drain(..(cells.len() + 1).saturating_sub(columns));
-        cells
+        let mut cut = (cells.len() + 1).saturating_sub(columns);
+        // The second cell of a wide letter goes with the first.
+        if cut > 0 && cells[cut - 1].flags & cell_flag::WIDE != 0 {
+            cut += 1;
+        }
+        cells.drain(..cut);
+        let end = cells.len();
+        cells.resize(columns, Cell::default());
+        (cells, end)
     }
 
     /// The prompt stays at the end of the line, so a forward delete has no target.
@@ -369,7 +376,8 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let cells = stage.surface().prompt(5);
+        let (cells, end) = stage.surface().prompt(5);
+        assert_eq!(end, 4);
         let shown = cells.iter().map(|c| (c.glyph, c.flags));
         assert_eq!(
             shown.collect::<Vec<_>>(),
@@ -378,8 +386,30 @@ mod tests {
                 (0, 0),
                 ('é' as u32, cell_flag::UNDERLINE),
                 ('b' as u32, 0),
+                (0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_letter_that_is_cut_leaves_no_half() {
+        let mut stage = stage("rest");
+        stage.input(Input::Edit(&Edit::Commit("日本".into())));
+        let (cells, end) = stage.surface().prompt(4);
+        assert_eq!((cells[0].glyph, end), ('本' as u32, 2));
+    }
+
+    #[test]
+    fn the_prompt_covers_the_line_under_it() {
+        let mut stage = written(100);
+        stage.read(true);
+        for (line, prompt) in [("a longer line", "$ n"), ("another", "$ nn")] {
+            stage.surface().source.log.lock().unwrap().add(line.into());
+            stage.input(Input::Edit(&Edit::Commit("n".into())));
+            stage.run(2 * SECOND).unwrap();
+            let shown = stage.description().unwrap();
+            assert_eq!(shown.trim_end().lines().last(), Some(prompt));
+        }
     }
 
     #[test]

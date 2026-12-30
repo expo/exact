@@ -30,7 +30,9 @@ component ProbeApp:
       if broken:
         canvas surface=broken() error=fail width=200 height=100 aria-label="Broken"
       else:
-        canvas inputmode=(typing ? "text" : "none") surface=probe(tint=0.5, name="é", focused=true) message=hear error=fail width=200 height=100 aria-label="Probe" testId="probe"
+        canvas inputmode=(typing ? "text" : "none") surface=probe(tint=0.5, name="é", focused=true) message=hear error=fail width=200 height=100 aria-label="Probe" testId="probe":
+          :focus-visible:
+            outline="2px solid #ff0000"
       row:
         button "Glyphs" press=say("glyphs") testId="glyphs"
         button "Timer" press=say("timer") testId="timer"
