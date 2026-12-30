@@ -50,7 +50,8 @@ private fun sensor(device: PackageManager) = listOf(
  * no name behind a presence policy yet, so `secret` is refused.
  */
 @SuppressLint("MissingPermission")
-internal suspend fun authenticate(context: ExactModuleContext, reason: String, secret: String?): LocalAuthResult {
+internal suspend fun authenticate(context: ExactModuleContext, reason: String, secret: String?, hold: LocalAuthHold?): LocalAuthResult {
+    require(hold == null) { "Only iOS holds a secret. Leave out `hold`." }
     require(reason.isNotBlank() && reason.toByteArray().size <= 256) { "Give a reason of at most 256 bytes" }
     require(secret == null) { "Android keeps no secret behind a presence policy yet; leave out `secret`" }
     val android = checkNotNull(context.androidContext)

@@ -179,6 +179,8 @@ pub(crate) struct Chunk {
     /// box, or its hole.
     around: Option<Shape>,
     pub instances: Range<u32>,
+    /// Whether they are boxes of colours that nothing shows through.
+    opaque: bool,
     pub group: usize,
     /// The group that decides which layer this is in. A fade is in one layer, with all in it.
     pub mover: usize,
@@ -797,16 +799,19 @@ impl Renderer {
         let (mut bound, mut with, mut has_buffer) = (None, None, false);
         let buffer = Handle::new(buffer, 1);
         let atlas = self.texture.map_or(0, |(index, _)| index);
+        let named = |texels| match texels {
+            Texels::Any => None,
+            Texels::Atlas => Some(atlas),
+            Texels::Picture(index) => Some(index),
+            Texels::Sheet(sheet) => Some(self.sheets[sheet].0),
+        };
         for &(texels, part, Range { start, end }, touched) in draws {
             if within.is_some_and(|within| !meet(touched, within)) {
                 continue;
             }
-            let texture = match texels {
-                Texels::Any => bound.unwrap_or(atlas),
-                Texels::Atlas => atlas,
-                Texels::Picture(index) => index,
-                Texels::Sheet(sheet) => self.sheets[sheet].0,
-            };
+            // A box takes the texture that is bound, or else the first one that will be.
+            let next = || draws.iter().find_map(|(texels, ..)| named(*texels));
+            let texture = named(texels).or(bound).or_else(next).unwrap_or(atlas);
             reads.push(texture);
             let (pipeline, vertices) = part.drawn();
             if with.replace(pipeline) != Some(pipeline) {
@@ -1013,8 +1018,11 @@ impl Renderer {
                 }
                 _ => Cross::none(shown),
             };
+            let kept = chunk.picture().and_then(|key| self.pictures.get(&key));
+            let opaque = chunk.opaque || kept.is_some_and(|kept| kept.opaque);
             for part in parts {
-                into.draw(texels, *part, instances.clone(), &cross);
+                let part = if opaque { part.opaque() } else { *part };
+                into.draw(texels, part, instances.clone(), &cross);
             }
         }
         let sheets = sheets.into_iter().map(Making::finish).collect();
@@ -1174,13 +1182,17 @@ impl Renderer {
         for (nth, entries) in (0..).zip(Part::ENTRIES) {
             let [vertex_entry, fragment_entry] =
                 entries.map(|entry| append(frame, entry.as_bytes()));
+            let mut target = over(format);
+            if nth == Part::OPAQUE {
+                target.blend = None;
+            }
             let pipeline = PipelineDesc {
                 layout: Handle::new(kit, 1),
                 shader: Handle::new(kit, 1),
                 vertex_entry,
                 fragment_entry: Some(fragment_entry),
                 vertices: vec![vertex_layout()],
-                targets: vec![over(format)],
+                targets: vec![target],
                 depth: None,
                 topology: Topology::TriangleStrip,
                 strip_index: None,

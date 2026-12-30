@@ -686,7 +686,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
 
     /// Depth of the nearest reported band's overlap with a box, in layout units.
     pub fn local_safe_area(&self, slot: SlotId) -> Option<[i32; 4]> {
-        self.owner_frame(slot, None)?.safe
+        self.owner_frame(slot, |_| None)?.safe
     }
 
     /// Scroll clearance honors the port's own ignored edges. Keep physical
@@ -694,9 +694,18 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     pub fn port_observation(
         &self,
         slot: SlotId,
-        document: Option<OwnerBlock>,
+        mut document: OwnerBlock,
+        awaits_owner: impl FnOnce(SlotId) -> bool,
     ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
-        let frame = self.owner_frame(slot, document)?;
+        let frame = self.owner_frame(slot, |root| {
+            // Local coordinates cannot locate a sheet in the window. Clear
+            // window measurements before applying reservations along the path.
+            if self.core.is_top_layer(root) && awaits_owner(root) {
+                document.band = [0; 4];
+                document.keyboard = Some(0);
+            }
+            Some(document)
+        })?;
         let owner = frame.owner?;
         let ignored = self.ignored_edges(slot);
         Some(owner.port_terms(frame.rect, frame.safe?, ignored, frame.consumed))
@@ -705,7 +714,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     pub(super) fn owner_frame(
         &self,
         slot: SlotId,
-        document: Option<OwnerBlock>,
+        fallback: impl FnOnce(SlotId) -> Option<OwnerBlock>,
     ) -> Option<OwnerFrame> {
         let saved = &self.state.as_ref()?.split_saved_styles.saved;
         let mut id = slot;
@@ -719,7 +728,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             y += i64::from(bounds.y);
             let reported = saved.get(&id).and_then(SavedPane::holder);
             if reported.is_some() || parent.is_none() {
-                let owner = reported.or(document);
+                let owner = reported.or_else(|| fallback(id));
                 let rect = [x, y, width, height];
                 return Some(OwnerFrame {
                     safe: path.observed(owner, consumed, rect),
