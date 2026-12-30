@@ -754,8 +754,9 @@ struct ChromeBarItemsMain {
     session.snapshot = snap
     let page = RecordingPage()
     let chrome = ExactSceneChrome(node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
-    snap.kids = [21: [22], 22: [25]]
-    snap.kinds[25] = .box
+    snap.kids = [21: [22], 22: [25], 25: [26]]
+    snap.kinds = [25: .box, 26: .image]
+    session.views[26] = UIImageView()
     snap.paints[25] = ExactScenePaint()
     snap.chromeItems[22] = ExactSceneChromeItem(
       node: 22, route: 20, header: 21, ordinal: 0, flags: 0)

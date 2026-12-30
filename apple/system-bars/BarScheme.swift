@@ -48,6 +48,13 @@ import UIKit
   guard let content = page.viewIfLoaded, let stack = nav.viewIfLoaded else { return false }
   let node = UInt32(truncatingIfNeeded: content.tag)
   let style = routeStyle(host, node)
+  // UIKit can install the sheet material after the stack has taken the page's scheme.
+  if #available(iOS 26, *), let entry = host.entryByNode[node], entry.modal_group != 0,
+    let sheet = nav.sheetPresentationController?.presentedView,
+    sheet.overrideUserInterfaceStyle != style
+  {
+    sheet.overrideUserInterfaceStyle = style
+  }
   guard stack.overrideUserInterfaceStyle != style || content.overrideUserInterfaceStyle != style
   else { return false }
   for view in [stack, content] {

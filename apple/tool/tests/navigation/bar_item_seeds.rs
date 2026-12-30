@@ -197,7 +197,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         ),
         (
             "if !applyBarConfirmation(self, scene, id)",
-            "if true",
+            "if applyBarConfirmation(self, scene, id) { style = .plain } else",
             "missing confirmation prominence",
         ),
         (
@@ -247,7 +247,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         ),
         (
             "s.role(id) == .group ? id : group",
-            "group",
+            "group == nil && s.role(id) == .group ? id : group",
             "nested toolbar group lost its boundary",
         ),
         (

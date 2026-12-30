@@ -35,6 +35,7 @@ export const places = {
   // Grey box: lit solids that glow, under the lit post.
   'fixtures/greybox cdylib': { greybox: 'greybox' },
   'fixtures/greybox bin:exact-game-greybox': { 'native-greybox': 'greybox' },
+  'fixtures/greybox example:platform_window': { 'greybox-platform-window': 'greybox' },
   'fixtures/greybox example:virtual_controls': { 'greybox-virtual-controls': 'greybox' },
   'guide lib': { guide: 'guide', 'native-guide': 'guide' },
   'native example:appkit_overlay_tracking': { 'native-overlay-tracking': '' },
