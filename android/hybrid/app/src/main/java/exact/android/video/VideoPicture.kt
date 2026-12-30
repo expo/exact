@@ -1,12 +1,18 @@
 package exact.android
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.Icon
 import android.util.Rational
 import android.view.Surface
 import android.view.TextureView
@@ -31,12 +37,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         PAGE,
         /** Android agreed to a window and has not opened it. */
         ASKED,
+        AUTOMATIC,
         OPEN,
         /** The window is gone, and only a resume or a stop tells whether it grew or closed. */
         LANDING,
     }
 
     private var phase = Phase.PAGE
+    private val pending get() = phase == Phase.ASKED || phase == Phase.AUTOMATIC
     private var node = 0
     private var generation = 0
     private var closing = false
@@ -48,17 +56,19 @@ open class PictureActivity : PlaybackLevelActivity() {
     private lateinit var videos: ExactVideoHost
     private lateinit var scene: SceneState
     private lateinit var page: View
+    private lateinit var pageActive: () -> Boolean
     private lateinit var holdSize: (Boolean) -> Unit
     private lateinit var tell: (node: Int, generation: Int, event: Int, value: String) -> Unit
 
     /** The page's window hears of no size while [holdSize] has the value true. */
     internal fun bindPicture(
-        videos: ExactVideoHost, scene: SceneState, page: View, holdSize: (Boolean) -> Unit,
+        videos: ExactVideoHost, scene: SceneState, page: View, pageActive: () -> Boolean, holdSize: (Boolean) -> Unit,
         tell: (node: Int, generation: Int, event: Int, value: String) -> Unit,
     ) {
         this.videos = videos
         this.scene = scene
         this.page = page
+        this.pageActive = pageActive
         this.holdSize = holdSize
         this.tell = tell
         videos.onFilm = ::filmChanged
@@ -79,7 +89,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         page.post { if (id != 0) request(id) else exit() }
     }
 
-    private fun request(id: Int) {
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (resumed && phase == Phase.PAGE && ::videos.isInitialized && pageActive() && offered) {
+            videos.automaticFilm()?.let { request(it, automatic = true) }
+        }
+    }
+
+    private fun request(id: Int, automatic: Boolean = false) {
         val target = scene.nodes[id] ?: return
         if (target.inert) return
         val film = videos.film(id)
@@ -89,7 +106,11 @@ open class PictureActivity : PlaybackLevelActivity() {
             phase == Phase.LANDING -> "NotAllowedError"
             else -> null
         }
-        if (film == null || error != null) return tell(id, target.generation, FAILED, error.orEmpty())
+        if (film == null || error != null) {
+            if (!automatic) tell(id, target.generation, FAILED, error.orEmpty())
+            return
+        }
+        if (!automatic && phase == Phase.AUTOMATIC) phase = Phase.ASKED
         val away = phase != Phase.PAGE
         if (away && node == id && generation == target.generation) return
         if (phase == Phase.OPEN) tell(node, generation, LEFT, "")
@@ -97,13 +118,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         generation = target.generation
         closing = false
         videos.float(id)
-        if (!away) return enter(film)
+        if (!away) return enter(film, automatic)
+        if (phase == Phase.OPEN) listen()
         filmChanged(film)
         if (phase == Phase.OPEN) tell(node, generation, ENTERED, "")
     }
 
-    private fun enter(film: Film) {
-        phase = Phase.ASKED
+    private fun enter(film: Film, automatic: Boolean) {
+        phase = if (automatic) Phase.AUTOMATIC else Phase.ASKED
         holding = true
         holdSize(true)
         val error = try {
@@ -118,12 +140,13 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun refuse(error: String) {
+        val requested = phase == Phase.ASKED
         phase = Phase.PAGE
         releaseSize()
         videos.land(closed = false)
         // The activity paused on its way to the window, and this video did not.
         if (!resumed) videos.onPause()
-        tell(node, generation, FAILED, error)
+        if (requested) tell(node, generation, FAILED, error)
     }
 
     private fun exit() {
@@ -141,8 +164,10 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun open() {
-        if (phase != Phase.ASKED) return
+        if (!pending) return
         phase = Phase.OPEN
+        listen()
+        videos.film(node)?.let { setPictureInPictureParams(params(it)) }
         focus = currentFocus
         page.visibility = View.GONE
         stage = PictureStage(this, videos::present).also {
@@ -157,9 +182,10 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun leave() {
-        if (phase == Phase.ASKED) return refuse("NotAllowedError")
+        if (pending) return refuse("NotAllowedError")
         if (phase != Phase.OPEN) return
         phase = Phase.LANDING
+        stopListening()
         videos.present(null)
         stage?.let { (it.parent as ViewGroup).removeView(it) }
         stage = null
@@ -191,9 +217,62 @@ open class PictureActivity : PlaybackLevelActivity() {
         if (phase == Phase.OPEN) setPictureInPictureParams(params(film))
     }
 
+    private var controls: Controls? = null
+
+    /** A queued press belongs to one presentation, even if another film takes the window. */
+    private inner class Controls : BroadcastReceiver() {
+        private val key = java.util.UUID.randomUUID().toString()
+        private val play = "$key.play"
+        private val pause = "$key.pause"
+
+        val filter = IntentFilter().apply {
+            addAction(play)
+            addAction(pause)
+        }
+
+        override fun onReceive(context: Context, intent: Intent) {
+            if (controls !== this || phase != Phase.OPEN) return
+            when (intent.action) {
+                play -> videos.playFilm(true)
+                pause -> videos.playFilm(false)
+            }
+        }
+
+        fun action(): RemoteAction {
+            val playing = videos.filmPlaying
+            val label = if (playing) "Pause" else "Play"
+            val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            val intent = Intent(if (playing) pause else play).setPackage(packageName)
+            val press = PendingIntent.getBroadcast(this@PictureActivity, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            return RemoteAction(Icon.createWithResource(this@PictureActivity, icon), label, label, press)
+        }
+    }
+
+    private fun listen() {
+        stopListening()
+        val receiver = Controls()
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, receiver.filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, receiver.filter)
+        }
+        controls = receiver
+    }
+
+    private fun stopListening() {
+        controls?.let { unregisterReceiver(it) }
+        controls = null
+    }
+
+    override fun onDestroy() {
+        stopListening()
+        super.onDestroy()
+    }
+
     private fun params(film: Film): PictureInPictureParams {
         val ratio = Rational(film.width, film.height).coerceIn(NARROWEST, WIDEST)
-        return PictureInPictureParams.Builder().setAspectRatio(ratio).setSourceRectHint(film.place).build()
+        return PictureInPictureParams.Builder().setAspectRatio(ratio).setSourceRectHint(film.place)
+            .setActions(listOfNotNull(controls?.action())).build()
     }
 
     override fun onStart() {
