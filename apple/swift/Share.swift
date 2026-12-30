@@ -81,12 +81,24 @@ extension AppleShareDecoder {
 @MainActor private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 @MainActor private func presentedRouteView(_: some UIView) -> UIView? { nil }
 
+@MainActor private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+
+@MainActor private func templateRenderer<T>(
+  _: T, _: UInt32, _: CGFloat, ready: (UIView) -> Bool
+) -> (() -> UIImage)? { nil }
+
 @MainActor private struct SharePictureSource {
   /// The view that a popover can point at, and the box in it that a picture without a view fills.
   let anchor: (view: UIView, box: CGRect?)
   let render: () -> UIImage
 
   init?(_ host: SessionView, _ id: UInt32, _ window: UIWindow) {
+    if let scene = host.snapshot, let scale = templateScale(scene, id) {
+      guard let draw = templateRenderer(host, id, scale, ready: pictureReady) else { return nil }
+      anchor = (host, nil)
+      render = draw
+      return
+    }
     if let view = host.mountedPictureView(id, in: window) {
       guard pictureReady(view) else { return nil }
       anchor = (view, nil)
@@ -159,6 +171,8 @@ extension AppleShareDecoder.Request {
       guard let image = SharePictureSource(host, id, window) else { return nil }
       images.append(image)
       let (view, box) = image.anchor
+      // An offscreen report can use the detached session view as its anchor.
+      guard view.window === window else { continue }
       if owner == nil { owner = view }
       if source == nil, let shown = visible(view, box, in: window) {
         source = (view, box == nil ? nil : shown)

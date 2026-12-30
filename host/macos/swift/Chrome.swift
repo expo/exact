@@ -34,6 +34,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     // Changes to the scope options or a command's spoken name also refresh the item.
     var detail: String?
     var hasMenu = false
+    var group = MacToolbarGroup()
   }
 
   struct Action: Equatable {
@@ -175,6 +176,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     if let command = macCommandItem(self, toolbar, itemIdentifier) { return command }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue })
     else { return macSidebarDivider(self, itemIdentifier) }
+    if let group = spec.group.item(self, spec) { return group }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     macApplyPriority(item, spec.flags)
@@ -193,9 +195,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
   }
 
   @MainActor func configureAction(_ item: NSToolbarItem, _ spec: ItemSpec, spoken: String? = nil) {
-    let icon = spec.symbolName.flatMap {
-      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
-    }
+    let icon = spec.icon
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
     let busy = isMacToolbarSpinner(spec.symbolName)
@@ -271,6 +271,14 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
       })
     else { return nil }
     return host
+  }
+}
+
+extension MacToolbarHost.ItemSpec {
+  @MainActor var icon: NSImage? {
+    symbolName.flatMap {
+      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: title)
+    }
   }
 }
 
