@@ -67,7 +67,7 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
 #[derive(Default)]
 pub struct Standard {
     #[cfg(feature = "surfaces")]
-    surface: Option<std::sync::Arc<std::fs::File>>,
+    surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
     /// The font files that the plan declares.
@@ -185,7 +185,7 @@ impl Calls for Standard {
 
 impl Sources for Standard {
     #[cfg(feature = "surfaces")]
-    fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
+    fn surface_library(&self) -> Option<exact_windows::SurfaceLibrary> {
         self.surface.clone()
     }
 
@@ -363,18 +363,19 @@ fn web(
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
-    start(runner, |_, _, _, _| Ok(()));
+    start(runner, None, |_, _, _, _| Ok(()));
 }
 
 fn start(
     runner: Runner,
+    embedded: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     #[cfg(windows)]
-    window::main(runner, link);
+    window::main(runner, embedded, link);
     #[cfg(not(windows))]
     {
-        let _ = link;
+        let _ = (embedded, link);
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }

@@ -133,14 +133,14 @@ impl Live {
 }
 
 pub(super) struct Canvases {
-    library: Option<Arc<std::fs::File>>,
+    library: Option<super::SurfaceLibrary>,
     minimized: bool,
     live: Vec<Live>,
     wake: Wake,
 }
 
 impl Canvases {
-    pub fn new(wake: Wake, library: Option<Arc<std::fs::File>>) -> Self {
+    pub fn new(wake: Wake, library: Option<super::SurfaceLibrary>) -> Self {
         Self {
             library,
             minimized: false,
@@ -237,28 +237,23 @@ impl Canvases {
                     .unwrap_or(0);
                 let (live, out) =
                     Live::mount(node, generation, name, args, pans, self.wake.clone());
-                let file = std::env::current_exe()
-                    .map_err(|e| e.to_string())?
-                    .with_file_name("surface.dll");
                 let worker = live.inbox.clone();
                 if self.live.iter().filter(|l| !l.ended).count() >= 4 {
                     out.say(Said::Failed(format!(
                         "At most 4 app surfaces can be mounted at a time. Remove one before showing {:?}.",
                         live.name
                     )));
-                } else {
-                    let library = self.library.clone();
+                } else if let Some(library) = self.library.clone() {
                     std::thread::Builder::new()
                         .spawn(move || {
-                            let checked = || {
-                                library.as_ref().map(|_| ()).ok_or_else(|| {
-                                    "The program has no verified surface.dll.".to_string()
-                                })
-                            };
-                            // SAFETY: The program keeps its verified library open against replacement.
-                            unsafe { thread::run(&file, checked, worker, out) }
+                            // SAFETY: The worker holds the verified file open against replacement.
+                            unsafe { thread::run(&library.0, || Ok(()), worker, out) }
                         })
                         .map_err(|e| e.to_string())?;
+                } else {
+                    out.say(Said::Failed(
+                        "The program has no verified surface.dll.".into(),
+                    ));
                 }
                 self.live.push(live);
                 self.live.last_mut().unwrap()

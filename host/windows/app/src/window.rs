@@ -35,9 +35,16 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
 
 fn load(
     runner: Runner,
+    embedded: Option<&[u8]>,
     named: Option<PathBuf>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
+    if let Some(bytes) = embedded {
+        if named.is_some() {
+            return Err("This executable contains its own app. Omit the package path.".into());
+        }
+        return check_linked(bytes, runner, link);
+    }
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -77,6 +84,7 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
 
 fn run(
     runner: Runner,
+    embedded: Option<&[u8]>,
     (request, package): Asked,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -86,7 +94,7 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, package, |app, plan, page| {
+    let (app, plan, _page) = load(runner, embedded, package, |app, plan, page| {
         link(request, app, plan, page)
     })?;
     let dev = request == Request::Dev;
@@ -113,11 +121,12 @@ fn run(
 
 pub fn main(
     runner: Runner,
+    embedded: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
-    if let Err(error) = request.and_then(|asked| run(runner, asked, link)) {
+    if let Err(error) = request.and_then(|asked| run(runner, embedded, asked, link)) {
         eprintln!("{error}");
         if person {
             alert("This app could not start", &error);

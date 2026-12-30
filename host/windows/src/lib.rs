@@ -151,6 +151,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "surfaces")]
+pub use sources::SurfaceLibrary;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]

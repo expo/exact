@@ -109,13 +109,73 @@ fn verify_libraries(
     Ok(())
 }
 
+#[cfg(any(test, feature = "portable"))]
+fn unpack(
+    cache: &std::path::Path,
+    name: &str,
+    digest: [u8; 32],
+    bytes: &[u8],
+) -> Result<(PathBuf, std::fs::File), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    if Sha256::digest(bytes)[..] != digest {
+        return Err(format!("{name} is damaged. Replace the executable."));
+    }
+    let key: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = cache.join(key);
+    let path = dir.join(name);
+    if !path.exists() {
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&dir)?;
+            let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+            file.write_all(bytes)?;
+            match file.persist_noclobber(&path) {
+                Ok(_) => Ok(()),
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                Err(e) => Err(e.error),
+            }
+        };
+        write().map_err(|e| format!("Cannot cache {}: {e}", path.display()))?;
+    }
+    let held = verify_library(&path, digest)
+        .map_err(|e| format!("{e} Remove {} and try again.", path.display()))?;
+    Ok((path, held))
+}
+
+#[cfg(feature = "portable")]
+fn embedded_library(
+    name: &str,
+    digest: [u8; 32],
+    bytes: &[u8],
+) -> Result<(PathBuf, std::fs::File), String> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("LOCALAPPDATA must be an absolute path")?;
+    unpack(&local.join("Exact/libraries"), name, digest, bytes)
+}
+
+/// Resolve a Rust provider before linking its schema. Workers may live until process exit.
+#[cfg(feature = "portable")]
+pub fn library(name: &str, digest: [u8; 32], bytes: &[u8]) -> Result<String, String> {
+    let (path, held) = embedded_library(name, digest, bytes)?;
+    let path = path
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "The library path needs UTF-8")?;
+    std::mem::forget(held);
+    Ok(path)
+}
+
 /// The entry of the program that the build generates.
 pub fn main(
     runner: Runner,
     identity: &'static str,
     packages: fn() -> Result<Vec<Package>, String>,
     libraries: &[(&str, [u8; 32])],
+    #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
+    #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
     #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
 ) {
     #[cfg(windows)]
@@ -137,17 +197,28 @@ pub fn main(
     );
     #[cfg(not(all(feature = "clipboard-image", windows)))]
     let load = link(identity, packages, folder);
-    crate::start(runner, move |request, app, plan, page| {
-        if request == crate::Request::Verify && !libraries.is_empty() {
+    #[cfg(feature = "portable")]
+    let embedded = Some(embedded);
+    #[cfg(not(feature = "portable"))]
+    let embedded = None;
+    crate::start(runner, embedded, move |request, app, plan, page| {
+        if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
             let program = std::env::current_exe().map_err(|e| e.to_string())?;
             verify_libraries(&program, libraries)?;
         }
         #[cfg(feature = "surfaces")]
         {
-            let file = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .with_file_name("surface.dll");
-            page.surface = Some(verify_library(&file, digest)?.into());
+            #[cfg(feature = "portable")]
+            let library = embedded_library("surface.dll", digest, surface)?;
+            #[cfg(not(feature = "portable"))]
+            let library = {
+                let file = std::env::current_exe()
+                    .map_err(|e| e.to_string())?
+                    .with_file_name("surface.dll");
+                let held = verify_library(&file, digest)?;
+                (file, held)
+            };
+            page.surface = Some(library.into());
         }
         load(app, plan, page)
     });
@@ -188,4 +259,22 @@ fn seeded_verification_requires_every_rust_library_from_this_build() {
     assert!(failure().contains("another build"));
     std::fs::write(&meter, b"meter").unwrap();
     verify_libraries(&program, &files).unwrap();
+}
+
+#[test]
+fn seeded_portable_libraries_ignore_neighbors_and_refuse_substitutions() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("surface.dll");
+    let digest = Sha256::digest(b"meter").into();
+    std::fs::write(&file, b"unrelated").unwrap();
+    let cache = root.path().join("cache");
+    let open = || unpack(&cache, "surface.dll", digest, b"meter");
+    let (path, _) = open().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"unrelated");
+    assert_eq!(std::fs::read(&path).unwrap(), b"meter");
+    drop(open().unwrap());
+    std::fs::write(&path, b"other").unwrap();
+    assert!(open().unwrap_err().contains("another build"));
+    assert!(unpack(&cache, "provider.dll", digest, b"damaged").is_err());
 }

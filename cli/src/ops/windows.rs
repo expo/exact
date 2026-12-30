@@ -168,6 +168,7 @@ impl Package {
         tool: PathBuf,
         release: bool,
         dir: &Path,
+        portable: bool,
     ) -> Result<(PathBuf, SurfaceBuild), String> {
         let Some((stage, plan)) = &self.modules else {
             return Ok((tool, SurfaceBuild::default()));
@@ -176,7 +177,7 @@ impl Package {
         let surface = providers::link(
             root,
             (stage, plan, self.surfaces.as_ref()),
-            (&self.app, self.runner),
+            (&self.app, self.runner, portable.then_some(&self.bytes)),
             release,
             &tool,
             &output,
@@ -239,13 +240,18 @@ pub(super) const COLLECTION: &str = "Windows cannot open an app with a data coll
 fn pack(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
     let path = dir.join(PACKAGE);
     fs::write(&path, &package.bytes).map_err(|e| format!("{}: {e}", dir.display()))?;
+    verify(host, Some(&path))?;
+    Ok(path)
+}
+
+fn verify(host: &Path, package: Option<&Path>) -> Result<(), String> {
     let output = Command::new(host)
         .arg("--verify")
-        .arg(&path)
+        .args(package)
         .output()
         .map_err(|e| e.to_string())?;
     if output.status.success() {
-        return Ok(path);
+        return Ok(());
     }
     Err(format!(
         "the program refused this app. {}",
@@ -483,6 +489,23 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "symbol_archive": null,
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
+    let output = request.cwd.join(
+        request
+            .string("out")
+            .unwrap_or("target/exact-windows/build"),
+    );
+    let portable = output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if portable && (!release || package.modules.is_none()) {
+        return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module or uniform renderer). Use a folder for --out instead.".into());
+    }
+    let dir = if portable {
+        result["product_path"] = json!(output);
+        output.parent().ok_or("Choose a file for --out.")?
+    } else {
+        &output
+    };
     let tool = platform().and_then(|()| package.tool(release));
     if request.flag("plan") {
         let blocker = tool.err();
@@ -496,17 +519,26 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     }
     let tool = tool?;
     let name = package.app.file_name();
-    let output = request.cwd.join(
-        request
-            .string("out")
-            .unwrap_or("target/exact-windows/build"),
-    );
-    let staged = fs::create_dir_all(&output)
-        .and_then(|()| tempfile::Builder::new().prefix(".app-").tempdir_in(&output))
+    let staged = fs::create_dir_all(dir)
+        .and_then(|()| tempfile::Builder::new().prefix(".app-").tempdir_in(dir))
         .map_err(|e| format!("{}: {e}", output.display()))?;
     let built = staged.path().join(&name);
     fs::create_dir(&built).map_err(|e| e.to_string())?;
-    let (host, _) = package.host(&request.cwd, tool, release, &built)?;
+    let (host, _) = package.host(&request.cwd, tool, release, &built, portable)?;
+    if portable {
+        verify(&host, None)?;
+        let program = tempfile::TempPath::try_from_path(host).map_err(|e| e.to_string())?;
+        program.persist_noclobber(&output).map_err(|e| {
+            format!(
+                "Cannot publish {}: {e}. Choose an unused .exe path.",
+                output.display()
+            )
+        })?;
+        return Ok(Outcome::new(
+            result,
+            format!("Share {}. {UNSIGNED}", output.display()),
+        ));
+    }
     let program = stamp(&package, &host, &built)?;
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
@@ -600,7 +632,7 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
         let dir = fs::create_dir_all(&output)
             .and_then(|()| tempfile::Builder::new().prefix("app-").tempdir_in(&output))
             .map_err(|e| format!("{}: {e}", output.display()))?;
-        let (host, surface) = package.host(root, tool, false, dir.path())?;
+        let (host, surface) = package.host(root, tool, false, dir.path(), false)?;
         Ok::<_, String>((package, host, dir, surface))
     };
     if request.flag("once") {

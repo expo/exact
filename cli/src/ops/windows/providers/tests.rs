@@ -218,7 +218,7 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     }
     for surface in [None, Some([1; 32])] {
         let (files, manifest) = super::program(
-            (&stage, false),
+            (&stage, false, false),
             &source,
             package.runner,
             "picture",
@@ -249,7 +249,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
@@ -295,7 +295,7 @@ component App:
     let package = super::super::compile(root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, manifest) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "login",
@@ -355,8 +355,15 @@ fn installed_screenshots_save_to_a_redirected_folder() {
     let package = screenshot_program("fs.read app:/data/shot.png");
     let (stage, _) = package.modules.unwrap();
     let source = contract::root::checkout();
-    let (files, manifest) =
-        super::program((&stage, false), &source, package.runner, "shot", &[], None).unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "shot",
+        &[],
+        None,
+    )
+    .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
@@ -413,5 +420,33 @@ fn redirected_save() {
     assert!(cargo.status().unwrap().success());
     if cfg!(windows) {
         assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
+    }
+}
+
+#[test]
+fn portable_program_includes_only_its_own_package_and_libraries() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
+    let main = |portable| {
+        let (files, _) = super::program(
+            (&stage, false, portable),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &libraries,
+            Some([1; 32]),
+        )
+        .unwrap();
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+    };
+    assert!(!main(false).contains("include_bytes!"));
+    let code = main(true);
+    syn::parse_file(&code).unwrap();
+    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+        assert!(
+            code.contains(&format!("include_bytes!({file:?})")),
+            "{code}"
+        );
     }
 }
