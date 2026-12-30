@@ -35,6 +35,14 @@ pub(super) fn check(car: &CarAppService, libraries: &mut Libraries) {
     }
 }
 
+pub(super) fn check_descriptor(libraries: &mut Libraries) {
+    if libraries.names(APPLICATION) {
+        libraries.refusals.push(format!(
+            "Exact generates {APPLICATION} for carAppService or mediaBrowserService, and a library of the app declares it too. Mark the library element in android/AndroidManifest.xml with tools:node=\"remove\"."
+        ));
+    }
+}
+
 fn filter(category: &str) -> String {
     format!(
         r#"<intent-filter><action android:name="{ACTION}"/><category android:name="androidx.car.app.category.{}"/></intent-filter>"#,
@@ -112,6 +120,7 @@ pub(super) fn metadata(
 pub(crate) fn verify(
     tree: &str,
     file: bool,
+    library_resources: bool,
     manifest: Option<&contract::Manifest>,
     read: impl FnOnce() -> Result<(String, String)>,
 ) -> Result<()> {
@@ -125,9 +134,6 @@ pub(crate) fn verify(
     let browser = manifest.and_then(catalog::name);
     let event = format!(":{NAME}=\"{}\"", catalog::ACTION);
     let mut media = None;
-    if manifest.is_some() && file != (expected.is_some() || browser.is_some()) {
-        return Err(ERROR.into());
-    }
     let mut service = None;
     let mut resource = None;
     let mut level = None;
@@ -231,11 +237,15 @@ pub(crate) fn verify(
     } else if level.is_some() || !permissions.is_empty() {
         return Err(ERROR.into());
     }
-    if !file && resource.is_none() && service.is_none() && media.is_none() {
-        return Ok(());
+    if service.is_none() && media.is_none() {
+        return match resource {
+            Some(_) if library_resources => Ok(()),
+            None if !file => Ok(()),
+            _ => Err(ERROR.into()),
+        };
     }
     let id = resource.ok_or(ERROR)?;
-    if !file || (service.is_none() && media.is_none()) {
+    if !file {
         return Err(ERROR.into());
     }
     let (table, xml) = read()?;

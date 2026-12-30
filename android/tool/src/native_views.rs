@@ -411,6 +411,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
+    if car.is_some() || catalog.is_some() {
+        car::check_descriptor(&mut libraries);
+    }
     if let Some(browser) = catalog {
         browser.check(has_module)?;
     }
@@ -1076,6 +1079,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
+    }
+    if car.is_some() || catalog.is_some() {
+        car::check_descriptor(&mut libraries);
     }
     if let Some(browser) = &catalog {
         browser.check(has_module)?;
