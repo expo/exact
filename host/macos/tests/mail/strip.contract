@@ -1,0 +1,22 @@
+component App:
+  state cards = range(2000)
+  state w = 100
+  state spacing = 14
+  action jump:
+    scrollIntoView("shelf", 1234, inline="start", behavior="instant")
+  action wider:
+    w = 150
+  action space:
+    spacing = 20
+  action insert:
+    cards = [2000].concat(range(2000))
+  view:
+    column width=390:
+      button "Jump" press=jump testId="jump"
+      button "Wider" press=wider testId="wider"
+      button "Space" press=space testId="space"
+      button "Insert" press=insert testId="insert"
+      list id="shelf" testId="shelf" virtualized=true display="flex" height=(w * 1.3) gap=spacing estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
+        for i in cards key=i:
+          view width=w height="100%":
+            input width=w testId=`card-${i}` aria-label=`Card ${i}`

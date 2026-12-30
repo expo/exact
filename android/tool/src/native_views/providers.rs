@@ -28,7 +28,7 @@ pub(super) fn clipboard_sources(schema: &ModuleSchema) -> Vec<(&'static str, Cow
     if schema
         .operations
         .iter()
-        .any(|op| op.name == clipboard::WRITE_IMAGE)
+        .any(|op| op.name == clipboard::WRITE_IMAGE || op.name == local::clipboard::READ_IMAGE)
     {
         let files =
             include_str!("../../../hybrid/app/src/main/java/exact/android/images/AppFiles.kt");

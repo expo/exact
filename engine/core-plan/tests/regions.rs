@@ -296,7 +296,7 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
-fn appkit_windows_only_the_strip_with_a_drop_handler() {
+fn apple_hosts_window_plain_and_reorderable_strips() {
     let source = r#"component App:
   state moved = ""
   action drop(item: string, before: string?):
@@ -310,18 +310,25 @@ fn appkit_windows_only_the_strip_with_a_drop_handler() {
         for i in range(2000) key=i:
           text `${i}` width=90
 "#;
-    let plan = contract::compile(source).unwrap();
-    for (host, column, expected) in [
-        (Host::AppKit, Column::Mac, Some(1)),
-        (Host::UIKit, Column::Ios, None),
+    for (source, expected) in [
+        (source.to_owned(), None),
+        (
+            source.replace("column:", r#"column direction="rtl":"#),
+            Some(1),
+        ),
     ] {
-        let gaps = exact_core_link::DYNAMIC
-            .in_column(column)
-            .admit_on(host, &plan, |_, _| {})
-            .unwrap()
-            .missing;
-        assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
-        assert!(!gaps.contains_key("list.window-policy"));
+        let plan = contract::compile(&source).unwrap();
+        for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
+            let gaps = exact_core_link::DYNAMIC
+                .in_column(column)
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+            if expected.is_none() {
+                assert!(!gaps.contains_key("list.window-policy"));
+            }
+        }
     }
 }
 
