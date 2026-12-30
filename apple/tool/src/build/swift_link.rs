@@ -1129,6 +1129,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.surface_editor {
+        bridge += surface::EDITOR_HEADER;
+    }
     if hooks.canvas_capture {
         bridge += surface::CAPTURE_HEADER;
     }

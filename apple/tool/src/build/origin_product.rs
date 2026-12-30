@@ -101,11 +101,16 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags
 }
 
-pub(super) fn account_actor(sources: &[String], args: &mut Vec<String>) {
+pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<String>) {
     let sources = sources.join("\n");
     args.extend([
         "--features".into(),
-        "account-actor".into(),
+        if sockets {
+            "account-sockets"
+        } else {
+            "account-actor"
+        }
+        .into(),
         "--config".into(),
         format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
         "--config".into(),
@@ -124,6 +129,9 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.app_socket {
+        directory.as_mut_os_string().push("-socket");
+    }
     if !plan.data_actor.is_empty() {
         let key =
             exact_apple_stamp::host_manifest::sha256_hex(plan.data_actor.join("\n").as_bytes());
@@ -187,7 +195,7 @@ pub fn build_target_origin_archive_with_options(
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if account && !plan.data_actor.is_empty() {
-        account_actor(&plan.data_actor, &mut args);
+        account_actor(&plan.data_actor, plan.app_socket, &mut args);
     }
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
@@ -253,6 +261,7 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        app_socket: hooks.app_socket,
         catalogue,
         archive,
         origin,

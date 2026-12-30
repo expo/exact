@@ -11,6 +11,7 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
         let links = |name| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
         assert!(!links("ReminderShows.swift"));
+        assert!(!links("NotificationActions.swift"));
         assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
         assert_eq!(
             links("SettingsProvider.swift"),
@@ -369,6 +370,136 @@ fn quiet_push_requires_routes_and_push_registration() {
     let mut sources = Vec::new();
     package.link_notifications(true, &plan, false, false, &mut registry, &mut sources);
     assert!(sources.is_empty() && registry.is_empty());
+}
+
+#[test]
+fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.providers[0]
+            .sources
+            .iter()
+            .any(|p| p.ends_with("NotificationActions.swift")));
+    }
+    for (host, fix) in [
+        ("web", "Remove actions"),
+        ("android", "Remove actions"),
+        ("linux", "Remove actions"),
+        ("windows", "no notification provider"),
+    ] {
+        let errors = contract::compile_path_ported_for_target(&entry, host)
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{host}: {errors:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(entry).unwrap();
+    let entry = dir.path().join("app.contract");
+    let (_, actions) = source.split_once("actions=").unwrap();
+    let (buttons, _) = actions.split_once(']').unwrap();
+    let wrapped = format!("some({buttons}])");
+    let list = format!("{buttons}]");
+    for (from, to, fix) in [
+        (list.as_str(), "some([])", "type-option-option"),
+        (list.as_str(), wrapped.as_str(), "type-option-option"),
+        (" notificationclick=receive", "", "Bind notificationclick"),
+        (
+            r#"some("Where did you find it?")"#,
+            "none",
+            "textInputButtonTitle",
+        ),
+        (r#"some("Send")"#, r#"some(" ")"#, "textInputButtonTitle"),
+        (r#"title="Reply""#, "title=heard", "literal fields"),
+        (r#"action="reply""#, r#"action="""#, "distinct"),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDefaultActionIdentifier""#,
+            "reserved",
+        ),
+        (
+            r#"action="reply""#,
+            r#"action="com.apple.UNNotificationDismissActionIdentifier""#,
+            "reserved",
+        ),
+        ("actions=", "at=1000, actions=", "Omit at"),
+        ("actions=", r#"daily="08:30", actions="#, "Omit at"),
+        ("actions=", r#"tapUrl="/", actions="#, "Omit at"),
+    ] {
+        fs::write(&entry, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&entry, "ios")
+            .err()
+            .unwrap();
+        assert!(format!("{errors:?}").contains(fix), "{errors:?}");
+    }
+}
+
+#[test]
+fn empty_reply_buttons_keep_the_plain_reminder_provider() {
+    use exact_pkg_notifications::PACKAGE_ID;
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    for actions in ["none", "[]"] {
+        fs::write(
+            &entry,
+            format!(
+                r#"use scheduleLocal from "{PACKAGE_ID}"
+component App:
+  action post:
+    scheduleLocal(id="gate", title="Visitor", actions={actions})
+  view:
+    button "Post" press=post
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["android", "linux", "web", "ios", "macos"] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&entry, host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = match host {
+                "ios" => ios(&plan, dir.path()),
+                "macos" => macos(&plan, dir.path()),
+                _ => continue,
+            }
+            .unwrap();
+            assert!(!packages.providers[0]
+                .sources
+                .iter()
+                .any(|p| p.ends_with("NotificationActions.swift")));
+        }
+    }
+}
+
+#[test]
+fn reply_buttons_accept_static_templates() {
+    let app = root().join("modules/packages/notifications/tests/replies");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = fs::read_to_string(app.join("app.contract")).unwrap();
+    let source = source.replace(r#""Reply""#, "`Reply`").replace(
+        "  action post:",
+        "  action post:\n    scheduleLocal(id=\"later\", title=\"Later\", at=1000, actions=[])",
+    );
+    fs::write(&entry, source).unwrap();
+    contract::compile_path_ported_for_target(&entry, "ios").unwrap();
 }
 
 #[test]
