@@ -27,7 +27,7 @@ use std::{
 
 struct Folders {
     #[cfg(feature = "provider-images")]
-    decoder: Mutex<Option<library::Decode>>,
+    decoder: library::Decoder,
     app: PathBuf,
     package: PathBuf,
 }
@@ -108,6 +108,8 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    /// The path and the build of a library that can have a decoder for pictures.
+    pub(crate) library: Option<(PathBuf, u64)>,
 }
 
 impl Package {
@@ -119,6 +121,7 @@ impl Package {
         Ok(Self {
             schema,
             open: Box::new(open),
+            library: None,
         })
     }
 }
@@ -636,7 +639,12 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { mut schema, open } in packages {
+        for Package {
+            mut schema,
+            open,
+            library: _library,
+        } in packages
+        {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
@@ -659,7 +667,7 @@ impl Services {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
                         #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
+                        decoder: library::Decoder::new(_library),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -668,7 +676,7 @@ impl Services {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
                         #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
+                        decoder: Default::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })

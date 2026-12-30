@@ -126,6 +126,7 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
         vec![Package {
             schema,
             open: Box::new(move || Box::new(Meter(root))),
+            library: None,
         }],
         SessionGrants::default(),
         Some(data.path()),
@@ -190,6 +191,7 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
         let package = Package {
             schema: schema.clone(),
             open: Box::new(|| unreachable!()),
+            library: None,
         };
         let grants = SessionGrants::default();
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -692,6 +694,7 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
         vec![Package {
             schema,
             open: Box::new(|| panic!("presentations must not start a worker")),
+            library: None,
         }],
         SessionGrants::default(),
         None,
@@ -784,7 +787,11 @@ impl Driver {
         grants: SessionGrants,
         open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
     ) -> Self {
-        let package = Package { schema, open };
+        let package = Package {
+            schema,
+            open,
+            library: None,
+        };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
         let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
@@ -1067,6 +1074,7 @@ component App:
             vec![Package {
                 schema,
                 open: Box::new(|| panic!("view commands do not call a service")),
+                library: None,
             }],
             SessionGrants::default(),
             None,
@@ -1170,6 +1178,7 @@ component App:
     let package = Package {
         schema,
         open: Box::new(|| panic!("view commands do not call a service")),
+        library: None,
     };
     let grants = SessionGrants::default();
     let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -1256,6 +1265,7 @@ fn windows_picture_calls_need_a_press_only_to_read() {
         let package = Package {
             schema,
             open: Box::new(|| Box::new(Pictures)),
+            library: None,
         };
         let mut grants = SessionGrants::default();
         grants.allow_capability(grant);

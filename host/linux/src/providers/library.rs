@@ -38,7 +38,12 @@ impl Package {
                 .map_err(|e| e.to_string())?
                 .with_file_name(file)
         };
-        Self::linked(bytes, move || Box::new(Library::new(path, build, window)))
+        let library = Some((path.clone(), build));
+        let open = move || Box::new(Library::new(path, build, window)) as _;
+        Ok(Self {
+            library,
+            ..Self::linked(bytes, open)?
+        })
     }
 }
 
@@ -68,29 +73,44 @@ impl Service for Library {
         args: &Fields,
     ) -> Result<Json, String> {
         if self.module.is_none() {
-            let entry = entry(&self.path).map_err(|reason| {
-                format!(
-                    "{} did not load. Install the app again. ({reason})",
-                    self.path.display()
-                )
-            })?;
-            // SAFETY: this is the entry of a module's library.
-            let module = unsafe { Module::open(entry(), self.build) };
-            let refused = || {
-                format!(
-                    "{} belongs to another build of the app. Open the app again, or install it again.",
-                    self.path.display()
-                )
-            };
-            let module = module.ok_or_else(refused)?;
-            #[cfg(feature = "provider-images")]
-            if let Some(folders) = &context.folders {
-                *folders.decoder.lock().unwrap() = module.interface.decode;
-            }
-            self.module = Some(module);
+            let interface = load(&self.path)?;
+            // SAFETY: a module's library gave this interface.
+            let module = unsafe { Module::open(interface, self.build) };
+            self.module = Some(module.ok_or_else(|| refused(&self.path))?);
         }
         let module = self.module.as_mut().ok_or("the module is not open")?;
         module.call(context, operation, args, self.window)
+    }
+}
+
+fn load(path: &Path) -> Result<*const Interface, String> {
+    let entry = entry(path).map_err(|reason| {
+        format!(
+            "{} did not load. Install the app again. ({reason})",
+            path.display()
+        )
+    })?;
+    // SAFETY: this is the entry of a module's library.
+    Ok(unsafe { entry() })
+}
+
+fn refused(path: &Path) -> String {
+    format!(
+        "{} belongs to another build of the app. Open the app again, or install it again.",
+        path.display()
+    )
+}
+
+/// The interface, unless its library is of another version or `build`.
+///
+/// # Safety
+/// `interface` leads to the interface of a library, in any version.
+unsafe fn checked(interface: *const Interface, build: u64) -> Option<&'static Interface> {
+    unsafe {
+        let same = !interface.is_null()
+            && (&raw const (*interface).version).read() == VERSION
+            && (*interface).build == build;
+        same.then(|| &*interface)
     }
 }
 
@@ -110,13 +130,7 @@ impl Module {
     /// `interface` leads to the interface of a library, in any version.
     unsafe fn open(interface: *const Interface, build: u64) -> Option<Self> {
         unsafe {
-            if interface.is_null()
-                || (&raw const (*interface).version).read() != VERSION
-                || (*interface).build != build
-            {
-                return None;
-            }
-            let interface = &*interface;
+            let interface = checked(interface, build)?;
             let provider = (interface.open)();
             Some(Self {
                 interface,
@@ -330,7 +344,37 @@ fn entry(path: &Path) -> Result<Entry, String> {
 }
 
 #[cfg(feature = "provider-images")]
-pub(super) use interface::Decode;
+use interface::Decode;
+
+/// The decoder in a module's library. A page can need it before it calls the module, so the
+/// first picture loads the library too, without opening the provider.
+#[cfg(feature = "provider-images")]
+#[derive(Default)]
+pub(super) struct Decoder {
+    library: Option<(PathBuf, u64)>,
+    decode: std::sync::OnceLock<Option<Decode>>,
+}
+
+#[cfg(feature = "provider-images")]
+impl Decoder {
+    pub fn new(library: Option<(PathBuf, u64)>) -> Self {
+        Self {
+            library,
+            ..Self::default()
+        }
+    }
+
+    fn get(&self) -> Option<Decode> {
+        *self.decode.get_or_init(|| {
+            let (path, build) = self.library.as_ref()?;
+            let found = load(path).and_then(|interface| {
+                // SAFETY: a module's library gave this interface.
+                unsafe { checked(interface, *build) }.ok_or_else(|| refused(path))
+            });
+            found.inspect_err(|error| eprintln!("{error}")).ok()?.decode
+        })
+    }
+}
 
 #[cfg(feature = "provider-images")]
 impl super::Services {
@@ -361,7 +405,7 @@ impl super::Services {
             decoders.entry(slug.into()).or_insert_with(|| {
                 let folders = Arc::downgrade(folders);
                 Arc::new(move |bytes, cover| {
-                    let decode = (*folders.upgrade()?.decoder.lock().unwrap())?;
+                    let decode = folders.upgrade()?.decoder.get()?;
                     picture(decode, bytes, cover)
                 })
             });
