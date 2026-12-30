@@ -291,8 +291,7 @@ impl GridFrame {
         let range = self.range(item, axis);
         let calc = ctx.tree.calc_table();
         let style = ctx.tree.style(item.node);
-        let sized = !ctx.tree.style(ctx.node).size[1].is_auto()
-            && self.geometry.as_ref().unwrap().basis[1].is_some();
+        let sized = !ctx.tree.style(ctx.node).size[1].is_auto();
         match self.axes[axis].as_mut().unwrap().table.as_deref_mut() {
             Some(TableTracks::Rows(rows)) => {
                 if sized && style.part == Some(BoxPart::TableCell) {

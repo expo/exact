@@ -1111,23 +1111,27 @@ fn a_percentage_in_a_cell_reads_the_height_of_the_cell_or_the_table() {
     let height = |of| Some(px(StylePropId::HEIGHT, of));
     let half = |property| rule(property, StyleValue::Percent(5000));
     let low = Some(px(StylePropId::MIN_HEIGHT, 80));
+    let share = Some(half(StylePropId::HEIGHT));
     let cases = [
         ([None, None, None, None], 0),
         ([height(36), None, None, None], 0),
         ([height(37), None, None, None], 31),
         ([height(80), None, None, None], 74),
-        ([low, None, None, None], 0),
+        ([low.clone(), None, None, None], 0),
         ([None, height(80), None, None], 0),
         ([None, None, height(80), None], 0),
         ([None, None, None, height(80)], 78),
-        ([None, None, None, Some(half(StylePropId::HEIGHT))], 0),
-        (
-            [height(80), None, None, Some(half(StylePropId::HEIGHT))],
-            74,
-        ),
+        ([None, None, None, share.clone()], 0),
+        ([height(80), None, None, share.clone()], 74),
+        ([low.clone(), None, None, share.clone()], 0),
     ];
-    for (at, (rules, basis)) in cases.into_iter().enumerate() {
-        let [table, body, row, cell] = &rules;
+    // A percentage counts as the table's height also if it has no basis.
+    let own = [share.clone(), low].into_iter().flatten().collect();
+    let cases = cases
+        .map(|([table, body, row, cell], basis)| ((Vec::from_iter(table), body, row, cell), basis));
+    let shared = ((own, None, None, share), 74);
+    for (at, (rules, basis)) in cases.into_iter().chain([shared]).enumerate() {
+        let (table, body, row, cell) = &rules;
         let boxes = boxes(&[
             (None, Table, table.as_slice(), 1),
             (Some(0), TableBody, body.as_slice(), 1),
