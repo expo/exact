@@ -111,13 +111,14 @@ impl Scope {
     }
     /// A flat key receives the row separately from its parent's array.
     /// A condition takes no position in it.
-    pub(crate) fn key_arguments(mut self) -> Self {
+    pub(crate) fn key_arguments(mut self, plan: &Plan, parent: &str) -> Self {
+        let width = if indexed(plan) { 2 } else { 1 };
         self.named_key = true;
         let outer = self.frames.iter_mut().rev().skip(1);
         for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
-            *value = Some(format!("a[{}]", i * 2));
+            *value = Some(format!("{parent}[{}]", i * width));
             if let Some(name) = index {
-                *name = format!("a[{}]", i * 2 + 1);
+                *name = format!("{parent}[{}]", i * width + 1);
             }
         }
         self

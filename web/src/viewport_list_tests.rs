@@ -441,3 +441,23 @@ component App:
         assert_eq!(scripts.contains("viewportList(1,"), extra);
     }
 }
+
+#[test]
+fn a_single_text_list_can_get_its_own_patch_after_view_selection() {
+    let compiled = contract::compile(
+        r#"type Window = { width: number }
+component App:
+  resource vp = exactViewport() as shape Window
+  view:
+    column:
+      for i in range(8) key=i:
+        text `${i} of ${vp.width}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert!(enabled(&plan));
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    assert!(!enabled(&plan));
+}

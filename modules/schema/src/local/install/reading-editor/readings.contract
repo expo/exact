@@ -8,8 +8,12 @@ component Editor:
   ], revision=0)
   action edit(value: ReadingDocument):
     doc = value
+  action correct:
+    reading-editor.correctReading(target="sentence", revision=doc.revision, start=7, end=8, reading="せい")
   view:
     column:
-      reading-editor(document=doc, changed=edit, width="100%", height=180)
+      reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
+      if doc.text == "🌱今生の声を生かす":
+        button "Change the second reading to せい" press=correct
       text doc.text
       text doc.readings.length.toString()

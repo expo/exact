@@ -171,9 +171,9 @@ fn a_count_in_that_begins_again_repeats_no_tick() {
 fn a_note_that_is_handed_ends() {
     let mut midi = host();
     let place = |beat| (beat, 128);
-    midi.note(&note(), place(0.), (0., 250.), None).unwrap();
+    midi.note(&note(), place(0.), (0., 250.), false).unwrap();
     // The same key again ends the first note there, until it is taken back.
-    midi.note(&note(), place(1.), (100., 350.), None).unwrap();
+    midi.note(&note(), place(1.), (100., 350.), false).unwrap();
     assert_eq!(times(&midi, &OFF), [100., 350.]);
     midi.retract(20., false);
     assert_eq!(
@@ -188,10 +188,9 @@ fn a_note_that_is_handed_ends() {
 #[test]
 fn a_handed_note_whose_step_has_moved_is_sent_once() {
     let mut midi = host();
-    midi.note(&note(), (1., 128), (500., 750.), None).unwrap();
+    midi.note(&note(), (1., 128), (500., 750.), false).unwrap();
     midi.retract(470., false);
-    midi.note(&note(), (1., 129), (500., 750.), Some(470.))
-        .unwrap();
+    midi.note(&note(), (1., 129), (500., 750.), true).unwrap();
     assert_eq!(times(&midi, &ON), [500.]);
 }
 
@@ -208,22 +207,19 @@ fn a_full_record_ends_its_clock() {
 fn an_edit_sends_a_handed_note_once() {
     let mut midi = host();
     for (beat, at) in [(1., 500.), (2., 1000.)] {
-        midi.note(&note(), (beat, 128), (at, at + 250.), None)
+        midi.note(&note(), (beat, 128), (at, at + 250.), false)
             .unwrap();
     }
     midi.retract(960., false);
-    midi.note(&note(), (2., 128), (980., 1230.), Some(960.))
-        .unwrap();
+    midi.note(&note(), (2., 128), (980., 1230.), true).unwrap();
     assert_eq!(times(&midi, &ON), [500., 1000.]);
     // Another key on that beat is another note.
     let other = Note { key: 38, ..note() };
-    midi.note(&other, (2., 129), (980., 1230.), Some(960.))
-        .unwrap();
+    midi.note(&other, (2., 129), (980., 1230.), true).unwrap();
     assert_eq!(times(&midi, &[0x99, 38, 100]), [980.]);
     // So is the same key of two tracks that the edit adds.
     for id in [256, 384] {
-        midi.note(&note(), (2.1, id), (990., 1230.), Some(960.))
-            .unwrap();
+        midi.note(&note(), (2.1, id), (990., 1230.), true).unwrap();
     }
     assert_eq!(times(&midi, &ON), [500., 1000., 990., 990.]);
 }
