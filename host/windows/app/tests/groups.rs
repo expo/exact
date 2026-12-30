@@ -301,6 +301,67 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
     );
 }
 
+/// The summary takes the focus, although a neighbour outside the section still shows.
+#[test]
+fn a_section_that_closes_in_a_toolbar_gives_the_focus_to_its_summary() {
+    let mut display = open(
+        r#"component App:
+  state unfolded = true
+  action follow(e: ToggleEvent):
+    unfolded = e.newState == "open"
+  action shut:
+    unfolded = false
+  view:
+    row role="toolbar" aria-label="Format":
+      button "Bold"
+      details open=unfolded toggle=follow:
+        summary "More" testId="More"
+        button "Fold" press=shut
+      button "Code"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Bold"),
+            ("ArrowRight", "More"),
+            ("ArrowRight", "Fold"),
+            ("Enter", "More"),
+            ("ArrowRight", "Code"),
+        ],
+    );
+}
+
+#[test]
+fn a_toolbar_in_an_inert_box_keeps_its_tab_stop() {
+    let mut display = open(
+        r#"component App:
+  state off = false
+  action turn:
+    off = !off
+  view:
+    column:
+      column inert=off:
+        row role="toolbar" aria-label="Format":
+          button "Bold"
+          button "Italic"
+      button "Turn" press=turn
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Bold"),
+            ("ArrowRight", "Italic"),
+            ("Tab", "Turn"),
+            ("Enter", "Turn"),
+            ("Tab", "Turn"),
+            ("Enter", "Turn"),
+            ("Tab", "Italic"),
+        ],
+    );
+}
+
 #[test]
 fn a_toolbar_whose_controls_were_all_off_starts_again() {
     let mut display = open(
@@ -418,13 +479,15 @@ fn a_grid_scrolls_with_the_keys_and_not_with_a_row_that_scrolls_away() {
         shown.scrollers.iter().map(|s| s.offset).fold(0., f32::max)
     };
     assert!(offset(&display) > 0.);
-    // The focus leaves with its row, or goes to a row nearby, and the page stays with the wheel.
+    // The focus goes to a row nearby when its row leaves, and the page stays with the wheel.
     let start = offset(&display);
     for turn in 1..40 {
         send(&mut display, Input::Wheel(50, 50, 40.));
         show(&mut display);
         assert_eq!(offset(&display), start + 40. * turn as f32, "turn {turn}");
+        assert!(focused(&display).starts_with("Line "), "turn {turn}");
     }
+    assert_ne!(focused(&display), "Line 11");
 }
 
 #[test]

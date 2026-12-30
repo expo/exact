@@ -111,12 +111,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// Leave one stop of each group among the stops of Tab. Returns the members of the groups.
-    /// Their own `tabindex` counts no more.
-    pub(super) fn group_stops(&self, stops: &mut Vec<u32>) -> HashSet<u32> {
+    /// Their own `tabindex` counts no more. `order` is the page's reading order.
+    pub(super) fn group_stops(&self, order: &[u32], stops: &mut Vec<u32>) -> HashSet<u32> {
         let mut members = HashSet::new();
         let mut entries = Vec::new();
         let mut shown = None;
-        for owner in self.snapshot.all_reading_order() {
+        for &owner in order {
             if !matches!(self.group_role(owner), Role::Toolbar | Role::Grid) {
                 continue;
             }

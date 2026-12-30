@@ -550,7 +550,7 @@ impl<
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
         let mut nodes: Vec<u32> = self.stops(true).iter().map(|stop| stop.0).collect();
         #[cfg(feature = "focus-groups")]
-        let members = self.group_stops(&mut nodes);
+        let members = self.group_stops(&order, &mut nodes);
         let place = |node: u32| {
             let rank = self.tab_index(node).filter(|&index| index > 0);
             #[cfg(feature = "focus-groups")]
