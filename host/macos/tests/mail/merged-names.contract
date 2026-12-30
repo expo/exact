@@ -2,6 +2,9 @@ component App:
   state tasks = 2
   state painted = true
   state hidden = false
+  state muted = false
+  action mute:
+    muted = !muted
   action toggle:
     hidden = !hidden
   action add:
@@ -31,6 +34,12 @@ component App:
           column role="group" aria-label="Bars":
             text "▂▄▆"
         button "Toggle" press=toggle testId="toggle"
+      column role="grid" aria-label="Channels":
+        row role="row":
+          row role="gridcell":
+            button role="image" appearance="none" press=add tabindex=0 aria-hidden=muted aria-label="Volume" testId="volume":
+              text "▮▮▮"
+          button "Mute" role="gridcell" press=mute testId="mute"
       row role="image" background-color="-exact-fill" aria-label=(painted ? "Online" : "") testId="status":
         scroll height=24 aria-label="Activity":
           text "●"

@@ -48,6 +48,13 @@ extension ExactMacAppDelegate {
     let point = window.convertPoint(toScreen: star.convert(center, to: nil))
     precondition(star.accessibilityHitTest(point) as? NSView === rating)
 
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.keyGroups.rank(find("volume"), host.snapshot!) == 0)
+    press("mute")
+    host.rebuildKeyViewLoopIfNeeded()
+    precondition(host.keyGroups.rank(find("volume"), host.snapshot!) == -1)
+    precondition(host.keyGroups.rank(find("mute"), host.snapshot!) == 0)
+
     let signal = wait("Signal")
     precondition(signal.accessibilityRole() == .image && elements(signal).isEmpty)
     host.rebuildKeyViewLoopIfNeeded()
