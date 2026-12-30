@@ -132,8 +132,11 @@ pub(super) fn compile_loaded_once(
     if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
-    let apple = matches!(requested_host, Some("ios" | "macos"));
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
+    let checking = holes_out.is_some();
+    // An untargeted check validates the common plan before checking each named host.
+    let account_actor =
+        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
         requested_host,
@@ -303,7 +306,6 @@ pub(super) fn compile_loaded_once(
         ret.keep_paths(sources.paths());
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
-    let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
         if manifest.json["renderer"] == "uniform"
@@ -486,7 +488,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && apple,
+            account && account_actor,
         )
     };
     let mut finalization_errors = None;

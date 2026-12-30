@@ -349,6 +349,9 @@ fn seeded_data_actor_admission() {
             "  resource a = count() as shape number else empty()\n  resource account",
         ),
     );
+    refused(dir, "macos", "bundled `app.ibc`");
+    fs::remove_file(dir.join("app.ibc")).unwrap();
+    assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
         assert!(findings(dir, &["check", host, "--release"])

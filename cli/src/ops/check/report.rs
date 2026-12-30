@@ -11,6 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    let release = request.flags.get("release") == Some(&true);
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -292,7 +293,6 @@ pub(super) fn check_report(
             }
         }
         let app_dir = map.compiled_app_root();
-        let release = request.flags.get("release") == Some(&true);
         let manifest_file;
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
             // Play's worker takes the icon from `--icon` and sets its own version.
@@ -406,7 +406,7 @@ pub(super) fn check_report(
         };
         refused.extend(unshown.unwrap_or_default());
         let watch = ios
-            .filter(|_| request.flags.get("release") != Some(&true))
+            .filter(|_| !release)
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
         let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
         let watch = watch.and_then(|result| match result {
@@ -980,8 +980,7 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            if let Err(message) = check_rust_app_code(app_dir, None, None, request.flag("release"))
-            {
+            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             }
         }
