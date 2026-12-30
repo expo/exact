@@ -798,10 +798,15 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
-        if own.config.hover_look {
-            hover_look::emit(companion, &mut header, &mut registry);
-            sources.swift(true, "hover/HoverLook");
-        }
+        hover_look::emit_uikit(
+            own.config.hover_look,
+            own.config.focus_look,
+            companion,
+            hooks.scene_content,
+            &mut sources,
+            &mut header,
+            &mut registry,
+        );
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");

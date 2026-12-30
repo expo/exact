@@ -1770,7 +1770,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | State | Hosts |
 | --- | --- |
 | `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and `background-color`, with [limits on colour roles](styles.md#states). Android and Linux draw every row but `box-shadow` and `outline`. |
-| `:focus-visible` | Web, macOS and Linux. macOS draws the same rows as `:hover` on a keyboard stop. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
+| `:focus-visible` | Web, iOS, macOS and Linux. iOS and macOS draw `opacity`, `scale` and `background-color` on a keyboard stop. iOS also draws a [solid outline](styles.md#states). Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |

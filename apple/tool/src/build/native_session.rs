@@ -520,6 +520,7 @@ impl Host {
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -666,10 +667,15 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
-        }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");

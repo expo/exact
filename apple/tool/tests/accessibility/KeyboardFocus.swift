@@ -51,6 +51,37 @@ extension AccessibilityChecks {
         failures.append("Expected only day \(chosen) to have Tab priority")
       }
     }
+    func paint(_ title: String, _ rgb: [UInt8], outline: Bool = false) {
+      guard let item = control(title), let parent = item.superview else {
+        return failures.append("Missing \(title)")
+      }
+      window.layoutIfNeeded()
+      CATransaction.flush()
+      let box = item.frame
+      func pixel(_ x: CGFloat) -> [UInt8] {
+        let context = CGContext(
+          data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.translateBy(x: -floor(box.minX + x), y: -floor(box.midY))
+        parent.layer.presentation()?.render(in: context)
+        return Array(
+          UnsafeBufferPointer(
+            start: context.data!.assumingMemoryBound(to: UInt8.self), count: 3))
+      }
+      let fill = pixel(14)
+      if fill != rgb {
+        failures.append("\(title) at step \(step) expected \(rgb), drew \(fill)")
+      }
+      if outline {
+        let edge = pixel(box.width * 0.1 - 2)
+        if edge != [255, 0, 255] || item.focusEffect != nil {
+          failures.append(
+            "\(title) expected a scaled magenta outline, drew \(edge), effect \(String(describing: item.focusEffect))"
+          )
+        }
+      }
+    }
     func press(_ title: String) {
       readerBeforePress =
         UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
@@ -125,6 +156,21 @@ extension AccessibilityChecks {
         failures.append("Expected one Right on day 3, heard \(heard ?? "nothing")")
       }
       priority("3", "1")
+      paint("3", [0, 255, 0], outline: true)
+      guard let card = control("3"),
+        let hover = card.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
+        let observer = window.gestureRecognizers?.first(where: { $0.name == "exact.focus" })
+      else {
+        failures.append("Missing hover or touch observer")
+        return finish()
+      }
+      hover.entered = host.deliverHover(card, entered: true)
+      paint("3", [0, 255, 0], outline: true)
+      observer.touchesBegan([UITouch()], with: UIEvent())
+      paint("3", [0, 0, 255])
+      hover.entered = false
+      host.deliverHover(card, entered: false)
+      paint("3", [255, 0, 0])
       guard focus("1") else {
         failures.append("Could not focus the first grid cell")
         return finish()
@@ -148,6 +194,8 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputRightArrow, "3")
       move(UIKeyCommand.inputRightArrow, "3")
       move(UIKeyCommand.inputDownArrow, "6")
+      paint("3", [255, 0, 0])
+      paint("6", [0, 255, 0], outline: true)
       move(UIKeyCommand.inputLeftArrow, "5")
       move(UIKeyCommand.inputHome, "4")
       move(UIKeyCommand.inputEnd, "6")
@@ -166,23 +214,51 @@ extension AccessibilityChecks {
       for name in ["Visit", "Action", "Tile"] where !focus(name) {
         failures.append("Could not focus \(name)")
       }
-      guard focus("Lock") else {
-        failures.append("Could not focus Lock")
+      if control("Tile")?.focusEffect != nil {
+        failures.append("An outline alone should replace the system effect")
+      }
+      guard focus("Ungroup") else {
+        failures.append("Could not focus Ungroup")
         return finish()
       }
-      press("Lock")
-    case 11...14:
-      let name = ["Fade", "Block", "Hide", "Ungroup"][step - 11]
-      expect(name)
+      fallthrough
+    case 11...15:
+      let name = ["Lock", "Fade", "Block", "Hide", "Disable", "Ungroup"][step - 10]
+      if step > 10 {
+        expect(name)
+        paint(name, [255, 0, 0])
+      }
+      if name == "Ungroup" {
+        // The headless simulator has no hardware Tab key. Deliver its heading after
+        // UIFocusSystem has moved to the target and check the presentation layer.
+        let item = control(name)
+        host.updateKeyboardLook(system.focusedItem, heading: .next)
+        CATransaction.flush()
+        if item?.layer.presentation()?.opacity != 0.5 || item?.focusEffect != nil {
+          failures.append("Tab should dim Ungroup and outline none should remove the ring")
+        }
+      } else {
+        guard
+          let home = host.gridCommands?.first(where: {
+            $0.input == UIKeyCommand.inputHome && $0.modifierFlags.isEmpty
+          })
+        else {
+          failures.append("No Home command at step \(step)")
+          return finish()
+        }
+        host.moveGrid(home)
+        paint(name, [0, 255, 0])
+        if control(name)?.focusEffect == nil { failures.append("Missing system ring on \(name)") }
+      }
       press(name)
-    case 15:
+    case 16:
       if control("Ungroup")?.focusGroupIdentifier != nil
         || control("Ungroup")?.focusGroupPriority == .prioritized
       {
         failures.append("Kept the Tab group after the grid became a group")
       }
       press("Sheet")
-    case 16:
+    case 17:
       guard !host.dialogues.moving, focus("Remove") else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
       press("Remove")

@@ -39,6 +39,75 @@ pub struct Look {
     ink: Option<StyleValue>,
     pub opacity: Option<f32>,
     pub scale: Option<[f32; 2]>,
+    #[cfg(all(exact_focus_look, target_os = "ios"))]
+    pub outline: Option<Outline>,
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub width: f32,
+    pub offset: f32,
+    /// The control's tint for AccentColor.
+    pub colour: Option<[u32; 2]>,
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
+fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
+    let mut line = None;
+    let mut width = Some(3.);
+    let mut offset = Some(0.);
+    let mut colour = Some(None);
+    for id in row.bindings.iter() {
+        let b = plan.binding(id);
+        let Some(
+            style @ (StyleId::OutlineStyle
+            | StyleId::OutlineWidth
+            | StyleId::OutlineOffset
+            | StyleId::OutlineColor),
+        ) = b.style_id()
+        else {
+            continue;
+        };
+        let value = crate::literal_value(plan, &b)?;
+        let length = || {
+            value
+                .as_number()
+                .map(|n| n as f32)
+                .or_else(|| crate::computed::parse_pixel_length_open(value.as_str()?))
+                .filter(|n| n.is_finite())
+        };
+        match style {
+            StyleId::OutlineStyle => {
+                line = Some(match value.as_str()? {
+                    "solid" => true,
+                    "none" | "hidden" => false,
+                    _ => return None,
+                })
+            }
+            StyleId::OutlineWidth => width = length().filter(|n| *n >= 0.),
+            StyleId::OutlineOffset => offset = length(),
+            StyleId::OutlineColor => {
+                colour = match value.as_str()? {
+                    "AccentColor" => Some(None),
+                    text => crate::backdrops::backdrop_color(plan, text).map(Some),
+                }
+            }
+            _ => {}
+        }
+    }
+    if !line? || width == Some(0.) {
+        return Some(Outline {
+            width: 0.,
+            offset: 0.,
+            colour: None,
+        });
+    }
+    Some(Outline {
+        width: width?,
+        offset: offset?,
+        colour: colour?,
+    })
 }
 
 /// The look of one node.
@@ -121,7 +190,10 @@ pub struct Looks {
 impl Looks {
     /// `None` where no block of the state `held` writes anything that a native host draws.
     fn new(p: &Plan, parse: StyleLink, held: u8) -> Option<Self> {
-        if !crate::draws_look(p, held) {
+        let draws = crate::draws_look(p, held);
+        #[cfg(all(exact_focus_look, target_os = "ios"))]
+        let draws = draws || (held == 2 && crate::uikit_focus_looks(p));
+        if !draws {
             return None;
         }
         let owner = p.look_owner();
@@ -135,6 +207,10 @@ impl Looks {
                 ..Look::default()
             };
             let mut looks = vec![bare];
+            #[cfg(all(exact_focus_look, target_os = "ios"))]
+            if held == 2 && owner == row.node.0 {
+                looks[0].outline = outline(p, &row);
+            }
             #[cfg(exact_dials)]
             let mut dialed = vec![];
             for id in row.bindings.iter() {

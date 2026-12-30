@@ -300,6 +300,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             box_edges: false,
             scroll_clip: false,
             hover_look: false,
+            focus_look: false,
             scroll_zoom: false,
             image_fade: false,
             localized: mask & 8192 != 0,

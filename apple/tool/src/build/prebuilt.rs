@@ -250,6 +250,7 @@ impl Recipe {
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
             (shared || app.hover_look, "exact_hover_look"),
+            (shared || app.focus_look, "exact_focus_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
             (shared || app.image_fade, "exact_image_fade"),
             (shared || app.inset_clip, "exact_inset_clip"),

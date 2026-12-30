@@ -967,6 +967,7 @@ extension SessionView {
     #endif
     refreshButtonMenus(self)
     settleRoundedClips(self, touched, ancestors, frameSet, revision)
+    refreshKeyboardLook(self, frameSet)
     return autofocus
   }
 
@@ -1102,3 +1103,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
 @inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
+
+@MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}
