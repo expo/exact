@@ -932,3 +932,68 @@ fn a_keyed_reveal_moves_the_list_to_its_row() {
     window.click(10., 140.);
     assert_eq!(top(&window), 40 * 30 + 5);
 }
+
+#[test]
+fn group_recovery_on_wayland() {
+    let mut window = Window::open(recovery::EXAMPLE, 1);
+    window.host.window_focus(true);
+    let target = |host: &Model, title: &str| {
+        host.frame
+            .controls
+            .iter()
+            .find(|c| c.meta.test_id.as_deref() == Some(title))
+            .unwrap()
+            .target
+    };
+    for (from, to) in recovery::MOVES {
+        if from == "File 6" {
+            let files = target(&window.host, "files");
+            window.host.scroll_to(files, 1000.);
+            window.paint();
+            assert!(window.host.top(files) > 0);
+        }
+        let hit = Hit::Control(target(&window.host, from));
+        window.host.focus(Some(hit));
+        window.host.activate(hit);
+        window.next();
+        assert_eq!(
+            window.host.focused,
+            Some(Hit::Control(target(&window.host, to))),
+            "{from}"
+        );
+    }
+    assert_eq!(window.host.top(target(&window.host, "tools")), 0);
+
+    let bold = Hit::Control(target(&window.host, "bold"));
+    window.host.focus(Some(bold));
+    window.host.activate(bold);
+    window.host.window_focus(false);
+    window.next();
+    assert_eq!(window.host.focused, None);
+}
+
+#[test]
+fn a_hidden_control_outside_a_group_keeps_the_focus() {
+    let source = r#"component App:
+  state unread = false
+  action hide:
+    unread = true
+  view:
+    column:
+      button "Hide" testId="hide" aria-hidden=unread press=hide
+      button "Other"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    let controls = &window.host.frame.controls;
+    let hide = controls
+        .iter()
+        .find(|c| c.meta.test_id.as_deref() == Some("hide"))
+        .unwrap();
+    let hit = Hit::Control(hide.target);
+    window.host.focus(Some(hit));
+    window.host.activate(hit);
+    window.next();
+    assert!(window.host.frame.controls.iter().any(|c| c.hidden));
+    assert_eq!(window.host.focused, Some(hit));
+}

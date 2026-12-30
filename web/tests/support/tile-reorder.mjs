@@ -60,6 +60,38 @@ export function registerTileReorder(build, visit, cli) {
         await scroll(60 * 40);
         await drag('row-57','row-59',38);
         await page.getByText('row-57/end',{exact:true}).waitFor();
+        // The drag outlives the window that its row was mounted in.
+        await scroll(0);
+        const list = await page.locator('#pins').boundingBox();
+        await page.getByTestId('row-1').hover();
+        await page.mouse.down();
+        await page.mouse.move(list.x+4,list.y+list.height-4,{steps:8});
+        await page.waitForFunction(() => document.getElementById('pins').scrollTop > 1200);
+        await page.mouse.up();
+        await page.getByText(/^row-1\/(row-(3[4-9]|[45][0-9])|end)$/).waitFor();
+        // The list follows a row that the arrow keys move out of view.
+        await scroll(0);
+        const grip = page.getByTestId('row-2');
+        await grip.focus();
+        await page.keyboard.press('Space');
+        const shown = () => page.evaluate(async () => {
+          for (let i=0; i<2; i++) await new Promise(requestAnimationFrame);
+          const list = document.querySelector('#pins').getBoundingClientRect();
+          const row = document.activeElement.closest('[role=option]').getBoundingClientRect();
+          return row.top>list.top-1 && row.bottom<list.bottom+1;
+        });
+        const step = async (key, count) => {
+          for (let i=0; i<count; i++) {
+            await page.keyboard.press(key);
+            expect(await shown(),key+' '+i).toBe(true);
+          }
+        };
+        await step('ArrowDown',10);
+        // Keys can arrive faster than frames.
+        for (let i=0; i<22; i++) await page.keyboard.press('ArrowDown');
+        await step('ArrowUp',10);
+        await page.keyboard.press('Enter');
+        await page.getByText('row-2/row-25',{exact:true}).waitFor();
       }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     }, 60000);
     test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
@@ -246,6 +278,85 @@ component App:
       await page.keyboard.press('ArrowRight');
       await page.keyboard.press('Enter');
       await page.getByText('a/c',{exact:true}).waitFor({timeout:3000});
+    }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
+  },60000);
+  test('the rows make way again when the list changes under a held row', async () => {
+    const list = (id, layout) => `      list id="${id}" ${layout} reorderdrop=drop width=200:
+        for row in rows key=row:
+          row width=200 height=40:
+            column reorderFor="${id}" touch-action="none" aria-label=\`Move \${row}\` testId=\`${id}-\${row}\` width=200:
+              text row
+`;
+    const source = `component App:
+  state rows = range(10).map(i => \`r\${i}\`)
+  state result = "none"
+  action others:
+    rows = ["r8", "r0", "r1", "r2", "r4", "r5", "r6", "r7", "r3", "r9"]
+  action held:
+    rows = ["r0", "r2", "r3", "r4", "r5", "r6", "r7", "r1", "r8", "r9"]
+  action gone:
+    rows = rows.filter(row => row != "r1")
+  action reset:
+    rows = range(10).map(i => \`r\${i}\`)
+    result = "none"
+  action drop(item: string, before: string?):
+    result = item + "/" + (match before { case some(other) => other, case none => "end" })
+  view:
+    row align-items="flex-start":
+${list('windowed','virtualized=true height=480 estimated-item-height=40')}${list('tiles','virtualized=false display="grid" grid-template-columns="200px"')}      column:
+        button "Others" press=others testId="others"
+        button "Held" press=held testId="held"
+        button "Gone" press=gone testId="gone"
+        button "Reset" press=reset testId="reset"
+        text result testId="result"
+`;
+    const {result,out} = build('changed-order',source,false);
+    expect(result.exitCode,result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto(url.href);
+      await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+      const change = name => page.getByTestId(name).evaluate(button => button.click());
+      // The rows around the held one, and what each empty slot is before.
+      const layout = list => page.evaluate(async list => {
+        for (let i=0; i<4; i++) await new Promise(requestAnimationFrame);
+        const rows = [...document.querySelectorAll(`[data-testid^="${list}-"]`)]
+          .filter(el => el.getAttribute('aria-pressed')!=='true')
+          .map(el => [el.dataset.testid.slice(list.length+1), Math.round(el.getBoundingClientRect().top)])
+          .sort((a,b) => a[1]-b[1]);
+        const top = Math.round(document.getElementById(list).getBoundingClientRect().top);
+        return {steps:rows.map(([,y],i) => y-(i ? rows[i-1][1] : top-40)),
+          gap:rows.find(([,y],i) => y-(i ? rows[i-1][1] : top-40)===80)?.[0]};
+      }, list);
+      for (const list of ['windowed','tiles']) for (const by of ['pointer','key']) for (const what of ['others','held','gone']) {
+        const at = `${list} ${by} ${what}`;
+        const grip = page.getByTestId(`${list}-r1`);
+        if (by==='pointer') {
+          await grip.hover();
+          await page.mouse.down();
+          const box = await grip.boundingBox();
+          await page.mouse.move(box.x+100,box.y+180,{steps:6});
+        } else {
+          await grip.press('Space');
+          for (let i=0; i<4; i++) await page.keyboard.press('ArrowDown');
+        }
+        expect((await layout(list)).gap,at).toBe('r6');
+        await change(what);
+        const {steps,gap} = await layout(list);
+        // A change ends the drag of a tile, whose path the old order measured.
+        if (what==='gone' || list==='tiles') {
+          expect(steps,at).toEqual(Array(what==='gone' ? 9 : 10).fill(40));
+          if (by==='pointer') await page.mouse.up();
+          expect(await page.getByTestId('result').textContent(),at).toBe('none');
+        } else {
+          expect(steps.toSorted(),at).toEqual([...Array(8).fill(40),80]);
+          if (by==='pointer') await page.mouse.up();
+          else await page.keyboard.press('Enter');
+          await page.getByText(`r1/${gap}`,{exact:true}).waitFor({timeout:3000});
+        }
+        await change('reset');
+        expect((await layout(list)).steps,at).toEqual(Array(10).fill(40));
+      }
     }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
   },60000);
 }

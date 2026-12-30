@@ -5,11 +5,6 @@ use exact_layout_block::configure_button_content;
 
 #[test]
 fn button_contents_and_host_measured_sizing_have_distinct_offers() {
-    let bytes = std::mem::size_of::<exact_layout_block::ButtonFrame>();
-    assert!(
-        bytes <= 4 * std::mem::size_of::<usize>(),
-        "button frame held {bytes} bytes"
-    );
     for sizing in [
         LeafSizing::Block { em: [10, 1] },
         LeafSizing::Replaced {
@@ -76,6 +71,125 @@ fn painted_button_incremental_layout_equals_fresh() {
     }
 }
 
+/// A line with a box of 9 by 33 and a button or a box around it.
+struct Line {
+    job: LayoutSession,
+    root: NodeKey,
+    beside: NodeKey,
+    button: NodeKey,
+    on_line: NodeKey,
+}
+
+impl Line {
+    fn new(around: Option<Display>, button: BoxStyle) -> Self {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        let mut beside = sized(9., 33.);
+        beside.display = Display::InlineBlock;
+        let beside = tree.insert(Some(root), beside);
+        let around = around.map(|display| {
+            let style = BoxStyle { display, ..block() };
+            tree.insert(Some(root), style)
+        });
+        let style = button;
+        let button = tree.insert(around.or(Some(root)), style.clone());
+        let mut solvers = registry();
+        exact_layout_flex::register_flex(&mut solvers);
+        exact_layout_grid::register_grid(&mut solvers);
+        exact_layout_columns::register_columns(&mut solvers);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+        let mut line = Self {
+            job,
+            root,
+            beside,
+            button,
+            on_line: around.unwrap_or(button),
+        };
+        line.restyle(style);
+        line
+    }
+
+    /// Lays the page out in one turn, with this style of the button.
+    fn restyle(&mut self, style: BoxStyle) {
+        self.job.begin_txn();
+        self.job.txn_set_style(self.button, style);
+        let slices = LayoutCheckpoints::default();
+        let roots = [(self.root, space(300), Solver::Block)];
+        let mut task = self.job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !self.job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    }
+
+    /// How far the button's box on the line stands below the top of the box beside it.
+    fn top(&self) -> LayoutUnit {
+        let root = self.job.accepted_fragment(self.root).unwrap();
+        let [button, beside] = [self.on_line, self.beside].map(|node| {
+            let root = self.job.arena().get(root);
+            let mut placed = root.children.iter();
+            let at = placed.find(|c| self.job.arena().get(c.fragment).node == node);
+            at.unwrap().offset.y
+        });
+        button - beside
+    }
+}
+
+fn padded_button(display: Display, top: f32, bottom: f32) -> BoxStyle {
+    let mut style = BoxStyle {
+        display,
+        padding: [top, 10., bottom, 10.].map(LengthValue::Px),
+        ..block()
+    };
+    configure_button_content(&mut style).unwrap();
+    style
+}
+
+/// A line aligns a button without a line in it at the end of its content box. Around any other box
+/// the button counts as a box without a baseline. Chromium's numbers; Firefox gives an inline flex
+/// or grid button the place of the second kind.
+#[test]
+fn a_line_aligns_an_empty_button_at_its_content() {
+    use Display::{Block, Flex, Grid, InlineBlock, InlineFlex, InlineGrid};
+    for display in [InlineBlock, InlineFlex, InlineGrid] {
+        let button = padded_button(display, 4., 7.);
+        assert_eq!(Line::new(None, button).top(), px(29), "{display:?}");
+    }
+    let mut columns = padded_button(InlineBlock, 4., 7.);
+    columns.column_style_mut().count = std::num::NonZeroU16::new(2);
+    assert_eq!(Line::new(None, columns).top(), px(29));
+    for around in [InlineBlock, InlineFlex, InlineGrid] {
+        for display in [Block, Flex, Grid] {
+            let button = padded_button(display, 4., 7.);
+            let top = Line::new(Some(around), button).top();
+            assert_eq!(top, px(22), "{display:?} in {around:?}");
+        }
+    }
+}
+
+#[test]
+fn a_line_follows_the_padding_of_an_empty_button() {
+    for display in [
+        Display::InlineBlock,
+        Display::InlineFlex,
+        Display::InlineGrid,
+    ] {
+        let button = |top, bottom| {
+            let mut style = padded_button(display, top, bottom);
+            // The padding moves the content in a box of the same size.
+            style.box_sizing = BoxSizing::BorderBox;
+            style.size = [LengthValue::Px(40.), LengthValue::Px(20.)];
+            style
+        };
+        let mut line = Line::new(None, button(4., 7.));
+        assert_eq!(line.top(), px(20));
+        line.restyle(button(7., 4.));
+        assert_eq!(line.top(), px(17), "{display:?}");
+    }
+}
+
 #[cfg(debug_assertions)]
 fn placements(job: &mut LayoutJob, root: NodeKey) -> u32 {
     job.start(root, space(500), Solver::Block).unwrap();
@@ -129,47 +243,26 @@ fn painted_button_counts_each_translation_once_per_layout() {
 #[cfg(debug_assertions)]
 mod fitted {
     use super::*;
-    use exact_layout_block::{BlockFrame, ButtonFrame};
+    use exact_layout_block::BlockFrame;
 
-    /// A registry whose frame for `button` is a fitted button frame, which
-    /// counts each frame it builds for another box (a question no cache
-    /// answered); `repeat` is the excess-work seed: the button's frame is
-    /// built twice over.
+    /// A registry that counts each frame it builds for another box than `button` (a question no
+    /// cache answered); `repeat` is the excess-work seed: the button's content is laid out twice.
     fn fitted_registry(
         button: NodeKey,
         repeat: bool,
         built: std::rc::Rc<std::cell::Cell<u32>>,
     ) -> SolverRegistry {
-        let base = registry();
-        let (flex, grid) = (base.flex, base.grid);
-        base.with_configured_factory(move |q| {
-            let make =
-                |kind: &QuestionKind| Box::new(BlockFrame::new(kind)) as Box<dyn SolverFrame>;
-            // A flex or grid button is fitted around its own solver's frame.
-            if q.node == button && matches!(q.solver, Solver::Flex | Solver::Grid) {
-                let factory = if q.solver == Solver::Flex { flex } else { grid };
-                let node = q.node;
-                return Some(Ok(Box::new(ButtonFrame::new(&q.kind, true, move |kind| {
-                    factory(node, kind)
-                }))));
-            }
+        registry().with_configured_factory(move |q| {
             if q.solver != Solver::Block {
                 return None;
             }
+            let frame = Box::new(BlockFrame::new(&q.kind));
             if q.node != button {
                 built.set(built.get() + 1);
-                return Some(Ok(make(&q.kind)));
+            } else if repeat {
+                let again = Some(Box::new(BlockFrame::new(&q.kind)) as Box<dyn SolverFrame>);
+                return Some(Ok(Box::new(Twice { again, frame })));
             }
-            let frame: Box<dyn SolverFrame> = if repeat {
-                Box::new(ButtonFrame::new(&q.kind, true, move |kind| {
-                    Ok(Box::new(Twice {
-                        again: Some(make(kind)),
-                        frame: make(kind),
-                    }) as Box<dyn SolverFrame>)
-                }))
-            } else {
-                Box::new(ButtonFrame::new(&q.kind, true, move |kind| Ok(make(kind))))
-            };
             Some(Ok(frame))
         })
     }

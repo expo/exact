@@ -1354,6 +1354,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .to_str()
                 .unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/TimelineNames.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/UIKitTimeline.swift"),
             repo_root()
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()

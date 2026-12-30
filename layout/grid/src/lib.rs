@@ -6,6 +6,7 @@ extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use exact_layout::no_std_prelude::{self, *};
+mod box_geometry;
 mod contribution;
 mod geometry;
 mod lanes;
