@@ -245,6 +245,7 @@ extension SessionView {
       failures.append("recycled reader kept the horizontal layout")
     }
     let scene = host.snapshot!
+    let original = (scene.style, scene.words)
     reader.frame = CGRect(x: 0, y: 0, width: 110, height: 140)
     for (words, mode, clamp) in [
       ("H 😀/H", SceneKernelWhiteSpace.prewrap, 0), ("H H H 😀", .preline, 1),
@@ -310,6 +311,8 @@ extension SessionView {
           "two lines at \(height) got reader \(used), label \(fitted), text \(reader.text ?? "")")
       }
     }
+
+    (scene.style, scene.words) = original
 
     // The pill leaves no room for the larger word on the clamped line.
     let runs = [
