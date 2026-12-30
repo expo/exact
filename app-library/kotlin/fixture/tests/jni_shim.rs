@@ -82,10 +82,7 @@ fn ask_sync(
     });
     rx.recv_timeout(LONG)
         .expect("call answered")
-        .map(|val| match val {
-            exact_library_carrier::AnswerValue::Bytes(bytes) => Value::from_bytes(&bytes).unwrap(),
-            exact_library_carrier::AnswerValue::Table(_) => panic!("expected Value answer"),
-        })
+        .map(|bytes| Value::from_bytes(&bytes).unwrap())
 }
 
 /// Runs all isolated JNI shim assertions sequentially in one process so process-wide JNI state
@@ -361,14 +358,14 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
         let turn_rc = unsafe { (lib.turn)(a2, &events, &mut work) };
         unsafe { (lib.release)(a2) };
 
-        // 7. Invalid view_count (overflowing jint or non-zero with null views) is rejected safely.
+        // 7. Bounded view_count (> EXACT_RECORDS) is rejected without dereferencing `views`.
         let huge = abi::Batch {
             records: abi::Bytes {
                 data: std::ptr::null(),
                 length: 0,
             },
             views: std::ptr::null(),
-            view_count: usize::MAX,
+            view_count: abi::limit::RECORDS + 1,
         };
         let huge_rc = unsafe { (lib.turn)(a2, &huge, &mut work) };
         unsafe { (lib.close)(a2) };

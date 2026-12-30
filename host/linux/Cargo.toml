@@ -212,8 +212,8 @@ slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
 focus-groups = ["pointing"]
-# Checkboxes and switches for a window that paints itself (LLP 1271.002).
-toggles = ["exact-core-engine/painted-range"]
+# Checkboxes, switches and colour inputs for a window that paints itself (LLP 1271.002).
+toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
 contrast = []
 # What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).
@@ -261,7 +261,8 @@ clipboard-paste = ["clipboard-read", "dep:exact-pkg-clipboard", "exact-linux-api
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
-providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linux-api/providers"]
+providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
+provider-images = ["services", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
 services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]

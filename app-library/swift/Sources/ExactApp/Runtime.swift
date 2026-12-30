@@ -24,56 +24,13 @@ internal func currentRuntimeOnTurnThread() -> Runtime? {
   return runtime
 }
 
-/// Maximum records emitted per batch before continuing in the next turn with `EXACT_AGAIN`.
-private let maxRecordsPerBatch = 4_096
-
-/// 8-byte aligned table buffer handed to Exact via `EXACT_ANSWER_VIEW` with a nonzero handle and
-/// freed when Exact calls `exactDropViewCallback` from any thread (including after `close`).
-internal final class OwnedTableBox {
-  let pointer: UnsafeMutableRawPointer
-  let length: Int
-
-  init(copying bytes: [UInt8]) {
-    let allocBytes = max(bytes.count, 1)
-    let raw = UnsafeMutableRawPointer.allocate(byteCount: allocBytes, alignment: 8)
-    if !bytes.isEmpty {
-      bytes.withUnsafeBytes { src in
-        if let base = src.baseAddress {
-          raw.copyMemory(from: base, byteCount: bytes.count)
-        }
-      }
-    }
-    self.pointer = raw
-    self.length = bytes.count
-  }
-
-  var data: UnsafePointer<UInt8> {
-    UnsafePointer(pointer.assumingMemoryBound(to: UInt8.self))
-  }
-
-  deinit {
-    pointer.deallocate()
-  }
-}
-
-/// An outgoing answer, failure, table handoff, or HTTP send waiting for a batch.
+/// An outgoing answer, failure, or HTTP send waiting for a batch with room for it.
 private struct WorkItem {
-  enum Payload {
-    case record([Value])
-    case answerTable([UInt8])
-    case answerHandle(UInt64, Kept?)
-  }
-
   let call: UInt64
   let request: UInt64?
-  var payload: Payload
+  var fields: [Value]
   let body: [UInt8]?
   let timeout: HTTP.Timeout?
-}
-
-private enum OutView {
-  case body([UInt8])
-  case ownedTable(OwnedTableBox)
 }
 
 /// O(1) amortized FIFO deque with front push-back for batch overflow.
@@ -135,7 +92,7 @@ private final class OutBuffer {
     freeAll()
   }
 
-  func prepare(records: [UInt8], views inputViews: [OutView]) -> exact_batch {
+  func prepare(records: [UInt8], bodies inputBodies: [[UInt8]]) -> exact_batch {
     releaseBodies()
 
     if records.count > recordsCapacity {
@@ -152,34 +109,26 @@ private final class OutBuffer {
       }
     }
 
-    if inputViews.count > viewsCapacity {
+    if inputBodies.count > viewsCapacity {
       viewsData?.deallocate()
-      let newCap = max(inputViews.count, 8)
+      let newCap = max(inputBodies.count, 8)
       viewsData = UnsafeMutablePointer<exact_view>.allocate(capacity: newCap)
       viewsCapacity = newCap
     }
 
-    if !inputViews.isEmpty, let viewsPtr = viewsData {
-      bodies.reserveCapacity(inputViews.count)
-      for (index, item) in inputViews.enumerated() {
-        switch item {
-        case .body(let body):
-          if body.isEmpty {
-            viewsPtr[index] = exact_view(handle: 0, bytes: exact_bytes(data: nil, length: 0))
-          } else {
-            let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: body.count)
-            _ = buf.initialize(from: body)
-            bodies.append(buf)
-            viewsPtr[index] = exact_view(
-              handle: 0,
-              bytes: exact_bytes(data: UnsafePointer(buf.baseAddress), length: body.count)
-            )
-          }
-        case .ownedTable(let box):
-          let handle = UInt64(UInt(bitPattern: Unmanaged.passRetained(box).toOpaque()))
+    if !inputBodies.isEmpty, let viewsPtr = viewsData {
+      bodies.reserveCapacity(inputBodies.count)
+      for (index, body) in inputBodies.enumerated() {
+        if body.isEmpty {
+          bodies.append(UnsafeMutableBufferPointer(start: nil, count: 0))
+          viewsPtr[index] = exact_view(handle: 0, bytes: exact_bytes(data: nil, length: 0))
+        } else {
+          let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: body.count)
+          _ = buf.initialize(from: body)
+          bodies.append(buf)
           viewsPtr[index] = exact_view(
-            handle: handle,
-            bytes: exact_bytes(data: box.data, length: box.length)
+            handle: 0,
+            bytes: exact_bytes(data: UnsafePointer(buf.baseAddress), length: body.count)
           )
         }
       }
@@ -190,8 +139,8 @@ private final class OutBuffer {
         data: records.isEmpty ? nil : UnsafePointer(recordsData),
         length: records.count
       ),
-      views: inputViews.isEmpty ? nil : UnsafePointer(viewsData),
-      view_count: inputViews.count
+      views: inputBodies.isEmpty ? nil : UnsafePointer(viewsData),
+      view_count: inputBodies.count
     )
   }
 
@@ -328,14 +277,14 @@ internal final class Runtime: @unchecked Sendable {
       WorkItem(
         call: call,
         request: number,
-        payload: .record([
+        fields: [
           .number(Double(EXACT_SEND)),
           .number(Double(call)),
           .number(Double(number)),
           .text(method),
           .text(url),
           encodedHeaders,
-        ]),
+        ],
         body: body,
         timeout: timeout
       )
@@ -347,9 +296,11 @@ internal final class Runtime: @unchecked Sendable {
     let waiter = Waiter<Kept>()
     if keeping[handle] != nil {
       keeping[handle]?.waiters.append(waiter)
-    } else {
+    } else if keeps.count < Int(EXACT_RECORDS) / 2 {
       keeps.append(handle)
       keeping[handle] = KeepEntry(bytes: bytes, waiters: [waiter])
+    } else {
+      throw ExactError.code("E_MEMORY", "Exact cannot keep another table")
     }
     return try await waiter.wait()
   }
@@ -367,12 +318,12 @@ internal final class Runtime: @unchecked Sendable {
         WorkItem(
           call: call,
           request: nil,
-          payload: .record([
+          fields: [
             .number(Double(EXACT_FAIL)),
             .number(Double(call)),
             .text(code),
             .text(why),
-          ]),
+          ],
           body: nil,
           timeout: nil
         )
@@ -445,26 +396,15 @@ internal final class Runtime: @unchecked Sendable {
     do {
       let value = try await app.app.call(source: source, args: args, tables: tables)
       guard calls[id] != nil else { return }
-      let payload: WorkItem.Payload
-      switch value {
-      case .table(let bytes):
-        payload = .answerTable(bytes)
-      case .tableHandle(let handle):
-        payload = .answerHandle(handle, nil)
-      case .keptTable(let kept):
-        payload = .answerHandle(kept.handle, kept)
-      default:
-        payload = .record([
-          .number(Double(EXACT_ANSWER)),
-          .number(Double(id)),
-          value,
-        ])
-      }
       work.pushBack(
         WorkItem(
           call: id,
           request: nil,
-          payload: payload,
+          fields: [
+            .number(Double(EXACT_ANSWER)),
+            .number(Double(id)),
+            value,
+          ],
           body: nil,
           timeout: nil
         )
@@ -475,12 +415,12 @@ internal final class Runtime: @unchecked Sendable {
         WorkItem(
           call: id,
           request: nil,
-          payload: .record([
+          fields: [
             .number(Double(EXACT_FAIL)),
             .number(Double(id)),
             .text(error.code),
             .text(error.message),
-          ]),
+          ],
           body: nil,
           timeout: nil
         )
@@ -492,12 +432,12 @@ internal final class Runtime: @unchecked Sendable {
         WorkItem(
           call: id,
           request: nil,
-          payload: .record([
+          fields: [
             .number(Double(EXACT_FAIL)),
             .number(Double(id)),
             .text("E_CANCELLED"),
             .text("the call was cancelled"),
-          ]),
+          ],
           body: nil,
           timeout: nil
         )
@@ -767,15 +707,19 @@ internal final class OpenSession {
     }
   }
 
-  /// Encodes outgoing work, chunking very long bursts with `EXACT_AGAIN` while placing no byte
-  /// size limit on native answers, tables, or request bodies.
+  /// Encodes as much work as one batch may hold, splitting the rest across turns with
+  /// `EXACT_AGAIN`.
   private func buildOutput() -> exact_batch {
     recordsScratch.removeAll(keepingCapacity: true)
     recordsScratch.append(UInt8(EXACT_LIST))
     appendLittleEndian(UInt32(0), to: &recordsScratch)
 
     var count = 0
-    var views: [OutView] = []
+    var bodies: [[UInt8]] = []
+    // Reserve one slot for trailing `EXACT_AGAIN` or `EXACT_REOPEN`.
+    let room = Int(EXACT_RECORDS) - 1
+    let maxBytes = Int(EXACT_BYTES)
+    let spare = 64
 
     if !runtime.keeps.isEmpty {
       let keeps = runtime.keeps
@@ -786,78 +730,65 @@ internal final class OpenSession {
       }
     }
 
+    let freed = runtime.shared.drainFree(limit: room - count)
+    for handle in freed {
+      appendControlRecord(UInt8(EXACT_RELEASE), handle: handle, to: &recordsScratch)
+      count += 1
+    }
+
     var more = false
-    var emittedWork = 0
-    while let item = runtime.work.popFront() {
-      if emittedWork >= maxRecordsPerBatch {
+    var bodyBytesTotal = 0
+    while var item = runtime.work.popFront() {
+      let start = recordsScratch.count
+      if item.request != nil {
+        let place: Value =
+          item.body != nil ? .option(.number(Double(bodies.count))) : .option(nil)
+        item.fields.append(place)
+        let encodedTimeout: Value
+        switch item.timeout ?? .idle {
+        case .idle:
+          encodedTimeout = .option(nil)
+        case .none:
+          encodedTimeout = .option(.number(0))
+        case .milliseconds(let ms):
+          encodedTimeout = .option(.number(Double(ms)))
+        }
+        item.fields.append(encodedTimeout)
+      }
+      if !Value.list(item.fields).tryEncode(into: &recordsScratch, depth: 1) {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        runtime.refuse(
+          call: item.call,
+          request: item.request,
+          code: "E_TOO_DEEP",
+          why: "value exceeds maximum nesting depth"
+        )
+        continue
+      }
+      let bodyLength = item.body?.count ?? 0
+      let itemBytes = recordsScratch.count - start + bodyLength
+
+      // Include the 5-byte outer list header so items near the limit fail instead of spinning.
+      if 5 + itemBytes + spare > maxBytes {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        runtime.refuse(call: item.call, request: item.request)
+        continue
+      }
+      if count == room || recordsScratch.count + bodyBytesTotal + bodyLength + spare > maxBytes {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        if item.request != nil {
+          item.fields.removeLast()
+          item.fields.removeLast()
+        }
         runtime.work.pushFront(item)
         more = true
         break
       }
-      let start = recordsScratch.count
-      switch item.payload {
-      case .answerTable(let bytes):
-        let place = views.count
-        views.append(.ownedTable(OwnedTableBox(copying: bytes)))
-        let fields: [Value] = [
-          .number(Double(EXACT_ANSWER_VIEW)),
-          .number(Double(item.call)),
-          .number(Double(place)),
-        ]
-        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
-
-      case .answerHandle(let handle, _):
-        let fields: [Value] = [
-          .number(Double(EXACT_ANSWER_HANDLE)),
-          .number(Double(item.call)),
-          .number(Double(handle)),
-        ]
-        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
-        // Any `Kept` attached to this item drops as `item` leaves scope, pushing `handle` onto
-        // `shared.free` so `EXACT_RELEASE` is emitted below in this same batch.
-
-      case .record(var fields):
-        if item.request != nil {
-          let place: Value =
-            item.body != nil ? .option(.number(Double(views.count))) : .option(nil)
-          fields.append(place)
-          let encodedTimeout: Value
-          switch item.timeout ?? .idle {
-          case .idle:
-            encodedTimeout = .option(nil)
-          case .none:
-            encodedTimeout = .option(.number(0))
-          case .milliseconds(let ms):
-            encodedTimeout = .option(.number(Double(ms)))
-          }
-          fields.append(encodedTimeout)
-        }
-        if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
-          recordsScratch.removeSubrange(start..<recordsScratch.count)
-          runtime.refuse(
-            call: item.call,
-            request: item.request,
-            code: "E_TOO_DEEP",
-            why: "value exceeds maximum nesting depth"
-          )
-          continue
-        }
-        count += 1
-        emittedWork += 1
-        if let body = item.body {
-          views.append(.body(body))
-        }
-      }
-    }
-
-    let freed = runtime.shared.drainFree(limit: Int.max)
-    for handle in freed {
-      appendControlRecord(UInt8(EXACT_RELEASE), handle: handle, to: &recordsScratch)
       count += 1
+      bodyBytesTotal += bodyLength
+      if let body = item.body {
+        bodies.append(body)
+      }
     }
 
     let ready = runtime.shared.endTurn()
@@ -875,7 +806,7 @@ internal final class OpenSession {
       }
     }
 
-    return outBuffer.prepare(records: recordsScratch, views: views)
+    return outBuffer.prepare(records: recordsScratch, bodies: bodies)
   }
 }
 
@@ -906,9 +837,4 @@ internal let exactCloseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Vo
   guard let app else { return }
   let session = Unmanaged<OpenSession>.fromOpaque(app).takeRetainedValue()
   session.close()
-}
-
-internal let exactDropViewCallback: @convention(c) (UInt64) -> Void = { handle in
-  guard handle != 0, let raw = UnsafeRawPointer(bitPattern: UInt(handle)) else { return }
-  Unmanaged<OwnedTableBox>.fromOpaque(raw).release()
 }

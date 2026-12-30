@@ -10,7 +10,9 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
+import android.provider.DocumentsContract as Docs
 import android.provider.OpenableColumns
 import android.view.DragEvent
 import java.io.File
@@ -40,15 +42,25 @@ private const val GENERATION = 7
 
 /** Each file has the last part of its URI as its key, and any name that the provider likes. */
 class Files : ContentProvider() {
-    var opens = 0
-    val names = mutableMapOf<String, String?>()
+    val names = mutableMapOf<String, String?>("root" to "Album")
+    val reads = mutableListOf<String>()
 
-    fun add(key: String, name: String?, text: String = key): Uri {
+    val tree = Docs.buildTreeDocumentUri(FILES, "root")
+    var listingExtras: Bundle? = Bundle()
+    val children = mutableMapOf<String, List<String>>()
+
+    fun photo(key: String, name: String) {
+        register(Docs.buildDocumentUriUsingTree(tree, key), key, name, key)
+    }
+
+    fun add(key: String, name: String?, text: String = key): Uri =
+        register(Uri.parse("content://$FILES/$key"), key, name, text)
+
+    private fun register(uri: Uri, key: String, name: String?, text: String): Uri {
         names[key] = name
-        val uri = Uri.parse("content://$FILES/$key")
-        // Without a file descriptor, whose shadow `DocumentsTest` replaces in the same process.
+        // Avoid the file descriptor shadow that DocumentsTest replaces in this process.
         shadowOf(context!!.contentResolver).registerInputStreamSupplier(uri) {
-            opens++
+            reads.add(key)
             if (key == "broken") throw FileNotFoundException(key)
             text.byteInputStream()
         }
@@ -56,8 +68,27 @@ class Files : ContentProvider() {
     }
 
     override fun onCreate() = true
-    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor =
-        MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
+        if (uri.lastPathSegment == "children") {
+            return object : MatrixCursor(columns!!) {
+                override fun getExtras() = listingExtras
+            }.apply {
+                for (key in children.getValue(Docs.getDocumentId(uri))) {
+                    val mime = when {
+                        key in children -> Docs.Document.MIME_TYPE_DIR
+                        key == "null" -> null
+                        key == "empty" -> ""
+                        key == "note" -> "text/plain"
+                        else -> "image/png"
+                    }
+                    newRow().add(Docs.Document.COLUMN_DOCUMENT_ID, key.ifEmpty { null })
+                        .add(OpenableColumns.DISPLAY_NAME, names.getOrDefault(key, key))
+                        .add(Docs.Document.COLUMN_MIME_TYPE, mime)
+                }
+            }
+        }
+        return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+    }
 
     override fun getType(uri: Uri) = when {
         uri.lastPathSegment == "csv" -> "text/csv; charset=utf-8"
@@ -120,16 +151,17 @@ class FilePickerTest {
     }
 
     /** What a scene with the input does to the state. */
-    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION) {
-        val node = SceneNode(INPUT).apply {
+    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION, folder: Boolean = false) {
+        val node = scene.nodes.getOrPut(INPUT) { SceneNode(INPUT) }.apply {
             kind = KIND_BUTTON
             flags = FLAG_PRESSABLE
+            inert = false
             this.generation = generation
             text = accept
             label = "Import"
         }
-        scene.nodes[INPUT] = node
-        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (multiple) 32 else 0)
+        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        flags.putInt((if (folder) 512 else 0) or (if (multiple) 32 else 0))
         scene.readFileInput(node, flags.flip() as ByteBuffer)
         scene.reconcileFileInputs()
     }
@@ -164,6 +196,160 @@ class FilePickerTest {
     }
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
+
+    private fun album() {
+        mount("image/*", folder = true)
+        assertEquals("Choose folder", scene.nodes.getValue(INPUT).text)
+        picker.open(INPUT, GENERATION)
+        val intent = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
+        assertNull(intent.type)
+    }
+
+    @Test fun aFolderFiltersAtEveryDepthAndOrdersByUtf16Path() {
+        provider.children["root"] = listOf("note", "last", "2026", "first")
+        provider.children["2026"] = listOf("a", "note", "root")
+        provider.photo("a", "a.png")
+        provider.photo("last", "\uE000.png")
+        provider.photo("first", "🌙.png")
+        album()
+        mount(".csv", folder = true)
+        choose(provider.tree)
+        val records = delivered()
+        assertEquals(listOf(
+            listOf("Album/2026/a.png", "image/png", "1"),
+            listOf("Album/🌙.png", "image/png", "5"),
+            listOf("Album/\uE000.png", "image/png", "4"),
+        ), records.map { it.drop(1) })
+        assertEquals(listOf("a", "first", "last"), records.map { copy(it.first()).readText() })
+    }
+
+    @Test fun closingTheChooserDiffersFromChoosingAFolderWithoutMatches() {
+        provider.children["root"] = listOf("note")
+        album()
+        picker.answer(Activity.RESULT_CANCELED, null)
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(listOf(FILE_CANCEL) to "", listOf(PICKED_INPUT, PICKED_CHANGE) to "\u0000"), sent)
+        assertTrue(copies.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun aProviderCanOmitExtrasButCannotDeliverAPartialListing() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        for (extra in listOf(
+            Bundle().apply { putBoolean(Docs.EXTRA_LOADING, true) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "Offline") },
+        )) {
+            provider.listingExtras = extra
+            album()
+            choose(provider.tree)
+            assertEquals(listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
+        assertTrue(provider.reads.isEmpty())
+        for (extra in listOf(null, Bundle().apply { putString(Docs.EXTRA_ERROR, null) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "") })) {
+            provider.listingExtras = extra
+            mount("image/*", folder = true)
+            picker.open(INPUT, GENERATION)
+            choose(provider.tree)
+            assertEquals("Album/a.png", delivered().single()[1])
+        }
+        assertEquals("Import, a.png", scene.nodes.getValue(INPUT).label)
+        mount("")
+        assertEquals("Import, Choose file", scene.nodes.getValue(INPUT).label)
+    }
+
+    @Test fun anAlbumNeedsItsOwnName() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        for (name in listOf(null, "", " ", ".", "..", "Album/")) {
+            provider.names["root"] = name
+            album()
+            choose(provider.tree)
+            assertEquals(name, listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun anImageWithoutAProviderTypeUsesItsExtension() {
+        shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("png", "image/png")
+        provider.children["root"] = listOf("null", "empty", "note")
+        provider.photo("null", "a.PNG")
+        provider.photo("empty", "b.png")
+        provider.photo("note", "c.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf("Album/a.PNG", "Album/b.png"), delivered().map { it[1] })
+        assertTrue(delivered().all { it[2] == "image/png" })
+    }
+
+    @Test fun aFolderNameCannotAddAnEmptyOrParentPathComponent() {
+        val keys = listOf("a", "b", "c", "d", "e")
+        provider.children["root"] = keys
+        for ((key, name) in keys.zip(listOf(".", "..", "", null, "folder/"))) {
+            provider.names[key] = name
+            provider.children[key] = listOf("$key.png")
+            provider.photo("$key.png", "$key.png")
+        }
+        album()
+        choose(provider.tree)
+        assertEquals(keys.map { "Album/file/$it.png" }, delivered().map { it[1] })
+    }
+
+    @Test fun unfilteredFilesCanLackATypeOrUsableName() {
+        provider.children["root"] = listOf("null")
+        provider.photo("null", "unnamed/")
+        mount("", folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree)
+        assertEquals(listOf("Album/file", "application/octet-stream", "4"), delivered().single().drop(1))
+    }
+
+    @Test fun anEntryWithoutAnIdFailsTheWholeSelection() {
+        provider.children["root"] = listOf("a", "")
+        provider.photo("a", "a.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun multipleStillChoosesOneTree() {
+        mount("", multiple = true, folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree, provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun theFolderLimitIsCheckedBeforeOpeningFiles() {
+        provider.photo("1.png", "1.png")
+        provider.children["root"] = (1..10001).map { "$it.png" }
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "too-many-files", sent.single())
+        assertNull(ShadowToast.getLatestToast())
+        takes = false
+        album()
+        choose(provider.tree)
+        assertEquals("Choose a folder with at most 10,000 matching files.", ShadowToast.getTextOfLatestToast())
+        assertTrue(provider.reads.isEmpty())
+        assertEquals(0, left())
+    }
+
+    @Test fun oneFailedReadDiscardsTheWholeAlbum() {
+        provider.children["root"] = listOf("a", "broken")
+        provider.photo("a", "a.png")
+        provider.photo("broken", "b.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf("a", "broken"), provider.reads)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertEquals(0, left())
+    }
 
     private val calls = mutableListOf<Pair<Int, Int>>()
     private val values = mutableListOf<String>()
@@ -222,7 +408,7 @@ class FilePickerTest {
         assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
         awaitFileWork()
         assertEquals(listOf(33, 34, 35), calls.map { it.second })
-        assertEquals(0, provider.opens)
+        assertTrue(provider.reads.isEmpty())
     }
 
     @Test fun anAcceptedDropSurvivesDetachingItsCanvas() {
@@ -380,7 +566,7 @@ class FilePickerTest {
         assertEquals(0, left())
         denied = false
         drag(csv)
-        assertEquals(0, provider.opens)
+        assertTrue(provider.reads.isEmpty())
         assertEquals(listOf(33, 34, 35), sent.flatMap { it.first })
         assertEquals(0, left())
         drag(broken)

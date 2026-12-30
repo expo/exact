@@ -156,7 +156,7 @@ impl<
         #[cfg(feature = "toggles")]
         if matches!(
             self.kind(node),
-            Some(exact_scene::Kind::Select | exact_scene::Kind::File)
+            Some(exact_scene::Kind::Select | exact_scene::Kind::File | exact_scene::Kind::Color)
         ) {
             self.opened = Some(node);
             return Ok(());

@@ -224,6 +224,14 @@ pub(super) fn stage(
     if app.app_code.is_some() {
         identity.push_str(" app-code");
     }
+    stage.provider_images = !stage.libraries.is_empty()
+        && plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    if stage.provider_images {
+        identity.push_str(" images");
+    }
     let digest = match uniform {
         true => stage.identity(&format!("{identity} uniform")),
         false => stage.identity(&identity),
@@ -431,8 +439,14 @@ pub(super) fn link(
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
-        let hash = digest(&folder.join(&file))?;
-        libraries.push((file, hash));
+        let path = folder.join(&file);
+        let (hash, decoder) = if stage.provider_images {
+            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
+        } else {
+            (digest(&path)?, None)
+        };
+        libraries.push((file, hash, decoder));
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");
@@ -470,7 +484,7 @@ pub(super) fn link(
         }
         for name in libraries
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|(name, ..)| name.as_str())
             .chain(surfaces.map(|_| "surface.dll"))
         {
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -571,7 +585,7 @@ fn program(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
@@ -589,7 +603,7 @@ fn program_for(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
@@ -636,11 +650,20 @@ fn program_for(
             extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
         }
     }
+    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if stage.provider_images && !decoders.is_empty() {
+        feature.push_str(r#", "provider-images""#);
+        extra_args.push_str(&format!(", &{decoders:?}"));
+    }
+    let libraries: Vec<_> = libraries
+        .iter()
+        .map(|(name, hash, _)| (name, hash))
+        .collect();
     if !libraries.is_empty() {
         lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
         if portable {
             lookup.push_str("match name {\n");
-            for (name, digest) in libraries {
+            for (name, digest) in &libraries {
                 lookup.push_str(&format!(
                     "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
                 ));

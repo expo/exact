@@ -62,6 +62,8 @@ impl LayoutJob {
             any_standing: _, // As conservative: only ever set.
             stands_anew: _,  // Only what is kept longer rests on it.
             any_widths: _,   // As conservative: only ever set.
+            first_env: _,    // Only what `several_envs` is set by.
+            several_envs: _, // As conservative: only ever set.
             #[cfg(debug_assertions)]
                 forgotten: _,
             #[cfg(debug_assertions)]
