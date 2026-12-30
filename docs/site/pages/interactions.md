@@ -1622,32 +1622,49 @@ On iOS and macOS, a context menu can act on the selected rows too. Name the menu
 
 ```contract
 component App:
+  state cards: string[4] = ["A", "B", "C", "D"]
   state selected: string[] = ["C", "A", "B"]
+  state pending: string[4] = []
   state locked = false
   action toggleLock():
     locked = !locked
+  action clear:
+    selected = []
   state saved = "-"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
+  action ask(e: ListActionEvent):
+    pending = e.keys.slice(0, 4)
+    showModal("confirm")
+  action remove:
+    cards = cards.filter(card => !pending.includes(card))
   view:
     column padding=24:
       text `Archived [${saved}]`
       button "Lock" press=toggleLock
+      button "Clear" press=clear
       column id="actions" role="menu" popover="auto":
         button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
           image "symbol:sf/archivebox" alt=""
           text "Archive"
+        button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
-        for card in ["A", "B", "C", "D"] key=card:
-          scroll width="100%" height=56 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
-            row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start" testId=card:
+        for card in cards key=card:
+          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start":
               text card
+      dialog id="confirm" role="alertdialog" aria-label=`Delete ${pending.join(",")}?`:
+        text "This cannot be undone."
+        button "Delete" press=remove destructive=true commandfor="confirm" command="close"
+        button "Cancel" commandfor="confirm" command="close"
 ```
 
 - Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
 - Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
 - On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row.
-- On iOS and macOS, swipe B to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- VoiceOver offers each enabled menu action once on the row, including Delete on the other swipe edge. It uses the same keys as the context menu. Lock removes the actions.
+- Press Clear to empty the selection, then focus B with VoiceOver and choose Delete from the Actions rotor. The alert asks “Delete B?” once. Cancel returns to B. Confirming moves to C, or to the preceding row if you delete the last one. Save `e.keys` when you open the alert so the confirmation acts on the rows it names.
 - Put the `scroll` directly inside the list’s `for`. Each ID in `SwipeActions` names a button beside the content or, if none matches, a direct child of the list’s menu. Give that menu button a literal ID, a title, an optional symbol and a `ListActionEvent` handler. The web, Android, Linux and Windows do not support this bound list.
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
 - On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
