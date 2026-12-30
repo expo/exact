@@ -87,7 +87,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-inline-controls", link::plan_uses_inline_controls),
     ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
-    ("--has-key-routes", features::routes_keys),
+    ("--has-key-routes", link::android_key_routes),
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
     ("--has-keyframes", link::plan_uses_entry_keyframes),
@@ -99,6 +99,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
     ("--has-list-strip", features::lists::uses_strip),
+    ("--has-list-transitions", |plan| {
+        link::plan_uses_box_lists(plan) && features::presentation::uses_list_transition(plan)
+    }),
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
@@ -132,7 +135,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
-    ("--has-pointer-events", features::pointer_events),
+    ("--has-pointer-events", link::android_pointer_events),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
@@ -239,6 +242,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-video-poster", native_tables::video_poster),
+    ("--has-video-start", native_tables::video_start),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--has-window-requests", features::window_requests_required),

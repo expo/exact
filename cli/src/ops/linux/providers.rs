@@ -41,11 +41,11 @@ impl Sources {
                 out.stage.app_icon(&schema, "exact_linux::providers")?;
                 continue;
             }
-            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_PNG, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
-            out.image |= calls(WRITE_IMAGE);
+            out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
             out.paste |= calls(READ_IMAGE);
-            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || calls(WRITE_IMAGE);
+            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
@@ -447,6 +447,28 @@ component App:
             }
         }
     }
+}
+
+#[test]
+fn an_app_that_copies_png_bytes_links_the_picture_writer_and_packs_no_picture() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests/picture");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract", "app.ts"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    fs::create_dir(root.join("assets")).unwrap();
+    let badge = fixture.join("../image/assets/badge.png");
+    fs::copy(badge, root.join("assets/badge.png")).unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    super::tests::open(&app, &plan, root).unwrap();
+    let (sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    assert!(sources.rich && sources.image && !sources.paste);
+    assert!(app.images.photos.get("assets/badge.png").is_none());
 }
 
 #[test]
@@ -934,6 +956,7 @@ pub(super) fn link(
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }
+    let turns = exact_core_plan::plan_reads_orientation(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
@@ -942,6 +965,8 @@ pub(super) fn link(
             sources.clipboard,
             sources.clipboard || sources.rich || sources.paste,
         ),
+        // It links a client of the X server.
+        ("orientation", turns, turns),
     ] {
         if feature {
             features.push_str(&format!(r#"", "{name}"#));

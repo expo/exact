@@ -39,6 +39,7 @@ pub mod regions;
 pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
+pub mod videos;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -62,7 +63,7 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
     request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
@@ -205,8 +206,8 @@ use window::{command_control, interactions, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -305,6 +306,7 @@ fn describe_inner(
         profile.validate(&app, plan)?;
     }
     admit::<true, true>(&mut app, plan)?;
+    videos::held(root, plan)?;
     Ok(app)
 }
 
@@ -349,6 +351,21 @@ mod gestures;
 use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
+
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
@@ -483,6 +500,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -548,8 +568,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(unsupported(p, &missing).into());
+        return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
+    decorations(p)?;
+    videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
         transfers::validate(p)?;
@@ -798,7 +821,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
         }
-        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
+        let ignored = |id: &exact_plan::BindingsId| {
+            let b = p.binding(*id);
+            surfaces::ignores(app, kind, &b) || videos::takes(p, &n, &b)
+        };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
             && !control
@@ -855,7 +881,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 && kind == NodeType::Canvas)
         {
             if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
-                return Err(VIDEO_REFUSAL.into());
+                return Ok(());
             }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
@@ -1222,6 +1248,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar

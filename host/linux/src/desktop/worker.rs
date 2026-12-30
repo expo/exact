@@ -82,6 +82,8 @@ pub(super) struct Control {
     pub document: Option<Box<reader::Packet>>,
     #[cfg(feature = "surfaces")]
     pub drawn: Option<Box<surface::Packet>>,
+    #[cfg(feature = "videos")]
+    pub video: Option<Box<video::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
@@ -224,6 +226,8 @@ pub(super) struct Frame {
     pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    #[cfg(feature = "videos")]
+    pub seeks: Vec<(u32, f64)>,
     /// Such a frame carries nothing else.
     #[cfg(feature = "surfaces")]
     pub drawn: Vec<surface::Pass>,
@@ -287,6 +291,8 @@ pub(super) struct Channels {
     pub streams: String,
     pub settings: Option<settings::Store>,
     pub seen: appearance::Seen,
+    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
+    pub turns: Option<turn::Door>,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
     pub commands: bool,
@@ -295,6 +301,18 @@ pub(super) struct Channels {
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
+}
+
+impl Channels {
+    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
+    /// its server. Call this before the first page opens, so that its first requests know the turn.
+    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
+        if exact_core_plan::plan_reads_orientation(plan) {
+            if let Some(door) = self.turns.take() {
+                self.seen.turn = door.follow();
+            }
+        }
+    }
 }
 
 mod start;
@@ -323,6 +341,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(not(feature = "uniform"))]
             scale: _,
         whole,
+        turns: _,
         drain_on_close,
         #[cfg(feature = "event-streams")]
             streams: _,
@@ -401,6 +420,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "videos")]
+        let mut seeks = Vec::new();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
         let mut hold = None;
@@ -541,7 +562,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
-                        action @ (Action::Appearance(_) | Action::Screen(_)) => seen.hear(&action),
+                        action
+                        @ (Action::Appearance(_) | Action::Screen(_) | Action::Turned(_)) => {
+                            seen.hear(&action)
+                        }
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -576,6 +600,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    // An update can bring the first read of the orientation.
+                    let now = host.surface().engine.viewport_sample().preferences;
+                    seen.turn = now & exact_plan::orientation::SCREEN;
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;
@@ -616,6 +643,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
+            }
+            #[cfg(feature = "videos")]
+            {
+                seeks.extend(host.take_seeks());
+                changed |= !seeks.is_empty();
             }
             let surface = host.surface();
             let scope = (
@@ -869,6 +901,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     #[cfg(feature = "reader")]
                     asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "videos")]
+                    seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
                     parts,
@@ -1009,6 +1043,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "videos")]
+                Action::Played(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "notifications")]
                 Action::Reminder(_) => {
                     host.input(action)?;
@@ -1060,7 +1099,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
+                action @ (Action::Appearance(_)
+                | Action::Screen(_)
+                | Action::Turned(_)
+                | Action::Page(_)) => {
                     seen.hear(&action);
                     continue;
                 }

@@ -241,6 +241,33 @@ changing the saved order. After a move, apply the most recent page state,
 including the default button for Return. An empty arrangement still offers
 Customize Toolbar while the page offers commands.
 
+Window buttons can also declare menu commands (LLP 1253.001 D1). For
+example, `-exact-menu="view"` keeps Show Inspector in the View menu
+when a person removes its toolbar button. Use the key window’s target
+and checked state for the menu. Each window’s toolbar and overflow menu
+reflect its own scene. When a native dialog covers the toolbar, disable
+its commands in the menu bar and the Dock. Release their shortcuts
+so standard commands can use them. A submenu follows its opener even
+when the opener has no keyboard shortcut.
+
+AppKit supplies an unchecked overflow entry for a plain image item.
+When the command is pressed, give the item a button and a checked
+overflow entry. Keep the button pressed until the scene changes, even
+if a click has no effect. When the command turns off, AppKit can supply
+both again.
+
+Include search alongside the window commands in the default set so a
+reset leaves the field editor attached. Give the palette a separate preview.
+Copying the live item can end editing. Keep search out of the saved
+commands and the list of items a person can drag into the toolbar.
+
+`window_commands_follow_the_inspector_and_keep_search_editing` toggles
+one section through the View menu, the window button and the disclosure
+heading. It checks the editor, query and caret after restoring the default
+set in an offscreen window. `toolbar_commands_follow_the_key_window_and_its_dialogs`
+checks a symbol button and a submenu while disabled, under a dialog and
+after switching windows.
+
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
 and search, change its title and press Archive for a different message in
 each window. Both checks verify the order and display mode after relaunch.
@@ -380,6 +407,12 @@ the file so running apps retain their existing mappings. If the cache is
 unavailable, keep the read-only memory mapping. The primary window releases
 the last delivery reply at first pixel. A framed update borrows its expanded
 bytes only for the duration of the native call.
+
+A direct release that reads either refusal field in `exactDelivery()`
+links the Apple refusal reader and lists it among its signed capabilities.
+Each window observes the delegate's check and stops observing when it retires.
+Only the primary window starts the check. The `mac_push` test serves a damaged
+file for a signed update, relaunches and then serves the intact file.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -542,6 +575,7 @@ release window and a virtualized list on the worker.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as `Picked` records for copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address counts as part of the image when parsing the readable string with Foundation produces the pasteboard URL. Ignore case only in the hexadecimal digits of percent escapes. For example, `café.png` matches both `caf%C3%A9.png` and `caf%c3%a9.png`. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable Paste from the advertised file and picture types. Read the contents when the user chooses Paste. Copy on a serial queue off the main thread, so a large file cannot hold up typing. Register the copies with the session before the event, so the handler can pass a path to a module. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **HTML in a paste.** On macOS and iOS, decode `public.html` as UTF-8 unless a byte order mark selects little-endian or big-endian UTF-16. Omit the UTF-16 mark from `e.html`. Leave `e.html` as `none` for Paste and Match Style, an invalid encoding or a fragment over 1 MiB on the pasteboard or in UTF-8. This leaves the editor's own insertion unchanged.
+   - **Paste into a list.** A bound list with `paste=` accepts first responder even when empty. A click below the rows of a bound list, or anywhere in an empty one that has `paste=`, focuses it, because AppKit gives that click to the clip view and moves no focus. Edit > Paste delivers `ClipboardEvent.text` and, for a copy from the same session, the requested `items` (LLP 1172.008.000 §3.7). An editor in a row keeps the standard editing commands. The list paste window checks both responders and replacement of the pasteboard contents.
    - **HTML on macOS.** Report `ClipboardEvent.html` only for a single pasteboard item. AppKit joins the plain strings of several items with newlines but returns HTML from only the first item that offers it. For several items, report `none` so a handler can use the full `text`. The paste window checks two links and a pair in which only the second item offers HTML.
    - **Paste in UIKit.** `apple/scene` holds what both hosts share: the copies, their registration and their `Picked` records, the order of one editor's pastes, the browser address rule and the HTML. An item counts as a file when one of its types has a filename extension and is neither text nor a URL. Beside a file's address, text counts too. An item with a file's address, or whose suggested name is the text on the pasteboard, is a copied file and reaches the handler with that text. Any other file counts only without text of its own, as on AppKit. Offer Paste and Paste and Match Style when the pasteboard has a file type other than text, because a plain UIKit editor does not offer it for an image. That check reads only the types. Start every read inside the reader's own paste, so the system does not ask for permission. A picture keeps its format. A file keeps the last path component of the name its app suggests, with the extension of its type if it lacks one. Without text beside a copied file, UIKit gives its address or its contents as the text, so leave that out of the event. Report nothing while the editor has marked text. If a copy fails, or the other app does not answer within 60 seconds, delete the copies, play the error haptic and report nothing. An alert's field belongs to UIKit, so refuse the handler there, as on password, search and recipient inputs, in a Canvas and in an Origin app. `cargo test -p exact-apple-tool --test paste -- --include-ignored` pastes text, HTML, a picture and files from another app on a simulator, in a release and a development build.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
@@ -769,6 +803,8 @@ On UIKit, `removeAllRanges()` clears selectable paragraphs, groups and shaped la
 Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
+
+AppKit rounds the descent of text to whole points. On a selectable line with a font gap, round the baseline offset’s descent and both edges of an inline pill to that grid (LLP 1172.001 E11). A fractional descent can deepen every line. Position the label from the top of the pill so that rounding the bottom leaves the ink on the baseline.
 
 The reader makes no autoresizing constraints. The text around it has none, so
 in a window that uses any, AppKit would size that text to zero to satisfy

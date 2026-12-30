@@ -1,5 +1,8 @@
 [package]
 name = "exact-game-physics-3d"
+# Add new suites to tests/all.rs. Keep self-re-executing and allocator suites separate, and suites that
+# a command selects together with the library's tests or in both physics crates.
+autotests = false
 description = "Deterministic spatial rigid-body simulation."
 edition.workspace = true
 license.workspace = true
@@ -32,3 +35,23 @@ crate-type = ["cdylib"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(physics_sweep_progress)', 'cfg(physics_profile)', 'cfg(physics_lanes_check)', 'cfg(physics_sources_fixture)', 'cfg(physics_tiles_only)', 'cfg(physics_heights_only)', 'cfg(physics_collision_fixture)', 'cfg(physics_added_symbol)', 'cfg(physics_surface_fixture)', 'cfg(physics_query_fixture)', 'cfg(physics_prism_fixture)', 'cfg(physics_point_hull_fixture)', 'cfg(physics_heightfield_fixture)'] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "drawn"
+path = "tests/drawn.rs"
+
+[[test]]
+name = "retained_allocation"
+path = "tests/retained_allocation.rs"
+
+[[test]]
+name = "source_ground"
+path = "tests/source_ground.rs"
+
+[[test]]
+name = "tumble"
+path = "tests/tumble.rs"

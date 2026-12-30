@@ -56,6 +56,8 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
+mod paste;
 #[cfg(feature = "artwork")]
 pub use artwork::Artwork;
 #[cfg(feature = "fields")]
@@ -772,7 +774,10 @@ pub enum Input {
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
-    Physical(&'static str, bool),
+    Physical(display::surface_worker::Key),
+    /// What points from now on and the modifiers with it, in the flags of a surface's point.
+    #[cfg(feature = "surfaces")]
+    Pointing(u8),
     #[cfg(feature = "surfaces")]
     BlurCanvas,
     /// A key that types a character, outside a field.
@@ -1015,6 +1020,17 @@ impl<C: Sources> Display<C> {
         let prepare = uniform::measure;
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        // The first requests of the page can depend on the turn of the display.
+        #[cfg(all(windows, feature = "appearance"))]
+        let prepare = {
+            let turn = targets.look.turn();
+            move |engine: &mut _| {
+                prepare(engine);
+                if let Some(turn) = turn {
+                    display::host::turn(engine, turn);
+                }
+            }
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),

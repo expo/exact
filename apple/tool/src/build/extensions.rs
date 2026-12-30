@@ -42,7 +42,14 @@ fn plain_files(path: &Path, output: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn inspect(path: &Path, simulator: bool) -> Result<String> {
+#[derive(Debug)]
+pub struct Compiled {
+    pub(super) path: PathBuf,
+    pub(super) id: String,
+    pub(super) executable: String,
+}
+
+fn inspect(path: &Path, simulator: bool) -> Result<(String, String)> {
     plain_files(path, None)?;
     let bytes = read_no_follow(&path.join("Info.plist")).map_err(|e| e.to_string())?;
     let info = Value::from_reader(std::io::Cursor::new(bytes))
@@ -68,19 +75,26 @@ fn inspect(path: &Path, simulator: bool) -> Result<String> {
     }
     macho::verify_ios_extension(&binary, executable, simulator)
         .map_err(|error| error.to_string())?;
-    Ok(id.to_owned())
+    Ok((id.to_owned(), executable.to_owned()))
 }
 
-pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: bool) -> Result<()> {
+/// Return the signing inputs from the selected products while validating their plists.
+pub fn check(
+    root: &Path,
+    manifest: &contract::Manifest,
+    app: &str,
+    simulator: bool,
+) -> Result<Vec<Compiled>> {
+    let mut compiled = Vec::new();
     let json = &manifest.json;
     let mut names = BTreeSet::new();
     let mut ids = BTreeSet::new();
-    let widgets = json.pointer("/host/ios/widgetBundle").is_some()
-        || ["widgets", "controls", "live_activities"]
-            .iter()
-            .any(|key| json[*key].get(0).is_some());
     for (present, file, suffix) in [
-        (widgets, widgets::EXTENSION, "widgets"),
+        (
+            actor::has_widget_bundle(manifest),
+            widgets::EXTENSION,
+            "widgets",
+        ),
         (
             json.get("share_target").is_some(),
             share_target::EXTENSION,
@@ -91,6 +105,9 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
             names.insert(apfs_fold(file));
             ids.insert(format!("{app}.{suffix}").to_ascii_lowercase());
         }
+    }
+    if json.get("watch").is_some() {
+        ids.insert(manifest.watch_bundle_id(app).to_ascii_lowercase());
     }
     for name in paths(manifest, simulator) {
         let problem = |why: String| Failure::check(format!("host.ios.extensions: {name}: {why}"));
@@ -106,7 +123,7 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
                 "Another extension uses {file}. Rename the product."
             )));
         }
-        let id = inspect(&path, simulator).map_err(|e| problem(e.to_string()))?;
+        let (id, executable) = inspect(&path, simulator).map_err(|e| problem(e.to_string()))?;
         if !id.starts_with(&format!("{app}."))
             || exact_apple_stamp::plist::validate_bundle_id(&id).is_err()
         {
@@ -116,11 +133,45 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
         }
         if !ids.insert(id.to_ascii_lowercase()) {
             return Err(problem(format!(
-                "Another extension uses {id}. Choose a unique CFBundleIdentifier."
+                "Another bundle uses {id}. Choose a unique CFBundleIdentifier."
             )));
         }
+        compiled.push(Compiled {
+            path: file.into(),
+            id,
+            executable,
+        });
     }
-    Ok(())
+    Ok(compiled)
+}
+
+/// Use the signing projections before a profile supplies the team and App ID prefix.
+/// Compiled extensions request no groups.
+pub fn app_groups(
+    manifest: &contract::Manifest,
+    id: &str,
+    compiled: Vec<Compiled>,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+    let app = Entitlements::new(manifest, id, SdkTarget::Simulator, false, false, false);
+    let mut bundles = std::collections::BTreeMap::new();
+    for extension in
+        publication::declared_extensions(&app, manifest, false, compiled, SdkTarget::Simulator)
+            .into_values()
+    {
+        bundles.insert(
+            extension.entitlements.application_identifier,
+            extension.entitlements.application_groups,
+        );
+    }
+    if manifest.json.get("watch").is_some() {
+        let watch = app.watch_app(manifest);
+        bundles.insert(watch.application_identifier, watch.application_groups);
+    }
+    if !bundles.is_empty() || !app.application_groups.is_empty() {
+        bundles.insert(app.application_identifier, app.application_groups);
+    }
+    bundles
 }
 
 fn copy_product(root: &Path, name: &str, to: &Path) -> Result<()> {

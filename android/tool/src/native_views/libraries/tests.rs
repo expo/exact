@@ -307,7 +307,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
                  'res/../escape.xml', 'libs/empty.jar',
                  'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb',
-                 'res/layout/shader.glsl', 'res/raw/shader.other.glsl']:
+                 'res/xml/assist.png', 'res/layout/shader.glsl', 'res/raw/shader.other.glsl']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
 class Stream(io.BytesIO):
@@ -426,6 +426,7 @@ fn seeded_aar_resource_path() {
         "res/layout/card",
         "res/layout/card.binarypb",
         "res/raw/info.other.binarypb",
+        "res/xml/assist.png",
         "res/layout/shader.glsl",
         "res/raw/shader.other.glsl",
     ] {
@@ -661,7 +662,7 @@ fn read(libs: &mut Libraries, package: &str, elements: &str) {
 fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
     let libs = selected(app, inputs)?;
     exact_module_schema::android::assemble_android_manifest(
-        &crate::hybrid_verify::hybrid_manifest(29),
+        &crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK),
         &libs.approvals.selected,
     )
 }

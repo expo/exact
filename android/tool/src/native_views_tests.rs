@@ -32,6 +32,84 @@ fn compile_app(
 }
 
 #[test]
+fn target_sdk_stages_a_plain_manifest_and_guards_discovery() {
+    let config = serde_json::json!({
+        "app":{"id":"com.exact.test","name":"Test"},
+        "host":{"android":{"targetSdkVersion":37}}
+    });
+    let (dir, plan, _) = compile_app(
+        &config.to_string(),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    let app = dir.path().join("app");
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains(r#"android:targetSdkVersion="37""#), "{xml}");
+
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.clone()),
+        unstripped_android: Some("android.so".into()),
+        ..Default::default()
+    };
+    let expected = crate::hybrid_verify::resolve_expectations(&opts).unwrap();
+    let apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            (
+                "classes.dex",
+                &minimal_dex("Lexact/android/ExactActivity;"),
+                0,
+            ),
+            (
+                "assets/app.plan",
+                crate::hybrid_verify_tests::minimal_plan_bytes(),
+                0,
+            ),
+            ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
+        ],
+        true,
+    );
+    let mut tools = MockTools::plain(&expected.package, false);
+    let error = verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap_err();
+    assert!(error.contains("targetSdk must be 37"), "{error}");
+    tools.badge = tools
+        .badge
+        .replace("targetSdkVersion:'36'", "targetSdkVersion:'37'");
+    verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
+
+    let mut invalid = config;
+    for packages in [
+        serde_json::json!(["@exact/local-network"]),
+        serde_json::json!({"@exact/local-network":{}}),
+    ] {
+        invalid["packages"] = packages;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        let why = contract::Manifest::read(&app).unwrap_err();
+        assert!(
+            why.contains("host.android.targetSdkVersion")
+                && why.contains("@exact/local-network")
+                && why.contains("36"),
+            "{why}"
+        );
+    }
+    invalid["packages"] = serde_json::json!([]);
+    for value in [
+        serde_json::json!(35),
+        serde_json::json!(38),
+        serde_json::json!("37"),
+        serde_json::json!(37.0),
+    ] {
+        invalid["host"]["android"]["targetSdkVersion"] = value;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        assert!(contract::Manifest::read(&app)
+            .unwrap_err()
+            .contains("targetSdkVersion"));
+    }
+}
+
+#[test]
 fn source_link_stages_the_custom_tab_only_when_reached() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("staged");
@@ -1214,17 +1292,18 @@ fun main() {
     val field = Account::class.java.getDeclaredField("login").apply { isAccessible = true }
     field.set(account, Login("reader", "test"))
     val url = "https://example.org/me"
-    check(entry.authorization("auth.access_token", url) == "Bearer test")
+    check(entry.authorization("auth.access_token", url)?.value() == "Bearer test")
     check(entry.authorization("other", url) == null)
     check(entry.authorization("auth.access_token", "https://other.example/me") == null)
     val login = Login("reader", "test", 100)
     val resource = "https://example.org/books"
-    check(login.authorization(resource, "https://EXAMPLE.org:443/me", 99) == "Bearer test")
-    check(login.authorization(resource, resource, 100) == null)
-    check(Login().authorization(resource, resource, 1) == null)
+    check(login.allows(resource, "https://EXAMPLE.org:443/me"))
+    check(login.value(99) == "Bearer test")
+    check(login.value(100) == null)
+    check(Login().value(1) == null)
     for (url in listOf("https://example.org:444/", "http://example.org/",
         "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
-        check(login.authorization(resource, url, 1) == null)
+        check(!login.allows(resource, url))
     }
 }
 "#,

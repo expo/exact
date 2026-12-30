@@ -14,22 +14,7 @@ const ACTION: &str = "androidx.car.app.CarAppService";
 pub(super) const BASE: &str = "dev.exact.car.PoiCarAppService";
 const SOURCE: &str = include_str!("PoiCarAppService.kt");
 pub(crate) const FILE: &str = "res/xml/automotive_app_desc.xml";
-const LIBRARY: &str = "androidx.car.app:app";
-
-/// Before Gradle runs, check the configurations that the SDK export can select.
-pub(super) fn locked(lock: &str) -> bool {
-    lock.lines().any(|row| {
-        let Some((module, configurations)) = row.split_once('=') else {
-            return false;
-        };
-        module
-            .rsplit_once(':')
-            .is_some_and(|(id, version)| id == LIBRARY && !version.is_empty())
-            && configurations
-                .split(',')
-                .any(|name| matches!(name, "releaseRuntimeClasspath" | "runtimeClasspath"))
-    })
-}
+pub(super) const LIBRARY: &str = "androidx.car.app:app";
 
 /// `config` is app.json as it stands. Only an app with this key has the whole file checked here.
 pub(super) fn declared(app: &Path, config: &serde_json::Value) -> Result<Option<CarAppService>> {
@@ -40,22 +25,16 @@ pub(super) fn declared(app: &Path, config: &serde_json::Value) -> Result<Option<
     Ok(manifest.car_app_service())
 }
 
-/// Whether `component` is the service of this key. No other service is exported without a
-/// permission.
-pub(super) fn is_service(component: &Component) -> bool {
-    component.element == "service"
-        && component
-            .attributes
-            .get("exported")
-            .is_some_and(|v| v == "true")
-        && !component.attributes.contains_key("permission")
-}
-
 pub(super) fn check(car: &CarAppService, libraries: &mut Libraries) {
     if !libraries.has_car_library {
         libraries.refusals.push(format!(
             "host.android.carAppService names {} and no module of the app has the Car App Library. Add {LIBRARY}-projected to modules/<slug>/android/SDK, or the AARs of its lockfile to modules/<slug>/android, in the module that has this class. Import a call or a view of that module in the app.",
             car.name
+        ));
+    }
+    if libraries.names(APPLICATION) {
+        libraries.refusals.push(format!(
+            "host.android.carAppService writes {APPLICATION}, and a library of the app declares it too. Mark the element in android/AndroidManifest.xml with tools:node=\"remove\", or remove carAppService from app.json."
         ));
     }
 }
@@ -109,6 +88,7 @@ pub(super) fn metadata(car: &CarAppService, resources: &Path) -> Result<BundleCo
 pub(crate) fn verify(
     tree: &str,
     file: bool,
+    library_resources: bool,
     manifest: Option<&contract::Manifest>,
     read: impl FnOnce() -> Result<(String, String)>,
 ) -> Result<()> {
@@ -119,9 +99,6 @@ pub(crate) fn verify(
     const NAME: &str = "name(0x01010003)";
     const ERROR: &str = "The APK disagrees with host.android.carAppService. Rebuild the APK.";
     let expected = manifest.and_then(contract::Manifest::car_app_service);
-    if manifest.is_some() && file != expected.is_some() {
-        return Err(ERROR.into());
-    }
     let mut service = None;
     let mut resource = None;
     let mut level = None;
@@ -188,14 +165,19 @@ pub(crate) fn verify(
             _ => {}
         }
     }
-    if !file && service.is_none() && resource.is_none() && level.is_none() && permissions.is_empty()
-    {
-        return Ok(());
+    // Without a service, the descriptor is one that a library of the app brings.
+    if expected.is_none() && service.is_none() && level.is_none() && permissions.is_empty() {
+        return match resource {
+            Some(_) if library_resources => Ok(()),
+            None if !file => Ok(()),
+            _ => Err(ERROR.into()),
+        };
     }
     let (name, category) = service.ok_or(ERROR)?;
     let level = level.ok_or(ERROR)?;
     let id = resource.ok_or(ERROR)?;
     if !file
+        || manifest.is_some() && expected.is_none()
         || !(1..=8).contains(&level)
         || !permissions.into_iter().eq(permission(&category))
         || expected.is_some_and(|car| {

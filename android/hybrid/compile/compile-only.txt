@@ -79,6 +79,7 @@ LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 ListStripStubKt.class
+ListTransitionsStubKt.class
 LiveUpdateStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
@@ -160,6 +161,7 @@ VideoAlphaStubKt.class
 VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
+VideoStartStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WidgetValuesStubKt.class

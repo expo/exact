@@ -1,6 +1,5 @@
-#[path = "common/encode.rs"]
-mod encode;
-mod models;
+use crate::common::encode;
+use crate::models;
 
 use exact_game_asset::catalogue::Catalogue;
 use exact_game_asset::model_picture::{Encoding, EncodingSet, Mips};

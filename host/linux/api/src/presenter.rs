@@ -6,8 +6,6 @@ use super::{interactions, opens_browser, App, Interactions, Payload, Plan, Provi
 use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
-pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
-
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
 pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
@@ -21,6 +19,8 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
 }
 
 pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
+
+pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
@@ -46,6 +46,8 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
     handlers.any(|h| h.event == exact_plan::EventKind::Selectionchange)
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
+
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
@@ -75,6 +77,11 @@ pub const CLOCK: &str = "+clock";
 
 pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
 
+/// Ends the protocol of a presenter that reads how the display is turned.
+pub const ORIENTATION: &str = "+orientation";
+
+pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
+
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
@@ -94,7 +101,7 @@ pub fn clock(app: &App, plan: &Plan) -> bool {
         && super::origin::needs_clock(plan)
 }
 
-pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
+pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
     let names = missing
         .keys()
         .map(String::as_str)
@@ -107,14 +114,12 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
+        super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
         advice.push_str(hint.trim_end_matches('.'));
-    }
-    if exact_core_link::plan_uses_video(plan) {
-        return format!("{VIDEO_REFUSAL} {advice}.");
     }
     format!("{advice}.")
 }
@@ -648,7 +653,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v21/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v22/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST

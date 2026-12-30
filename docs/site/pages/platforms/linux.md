@@ -64,6 +64,12 @@ An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters w
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
 ```
 
+An app that reads [`orientationType` or `orientationAngle`](../../../@main/modules/BUILTINS.md) needs presenters with the `orientation` feature, which adds up to 170 KB to every app you build. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
+```
+
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
 
 ```sh
@@ -96,6 +102,51 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+
+## Play a video
+
+A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app. This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
+
+```contract
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=240 height=320
+      button "Wave" press=wave
+```
+
+[Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
+
+- Write `src` as a literal or a choice of literals below `assets/`. `exact build linux` copies the files beside `app`, so keep them together.
+- `exact check linux` refuses a web address, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
+- A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
+- An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
+
+The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
+```
+
+Every app that you build with these presenters then needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
+
+```sh
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
 
 ## Put an icon in the panel
 
@@ -239,9 +290,11 @@ component App:
     text letters
 ```
 
-Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.
+Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address.
 
 The service must refuse a request without the header, allow no other site to send it through CORS, and check that `Host` is its own address. The header is no password: any program on the computer can send it.
+
+For a [page read](../contract.md#read-a-resource) over HTTPS or loopback HTTP, a `GET` can also send headers such as `header "Authorization" "Bearer {token}"`. Declare `token: string` on the source and pass the token when you call it. The window supplies `Accept` and follows no redirects. `exact check` refuses `{secret:…}` on an ordinary read and refuses these extra headers with `POST` and `PATCH`.
 
 ## Draw an app into your own program's picture
 
@@ -340,10 +393,10 @@ A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pix
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
 
-For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live` and `signed-network` even for next-launch updates. They enable `signed-updates` automatically.
+For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation
 ```
 
 Choose one mode under `host.linux.updates` in `app.json`. In `nextLaunch` mode, the app uses a verified update the next time it starts.

@@ -18,6 +18,7 @@ pub(super) fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    groups: &mut Value,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
@@ -55,31 +56,40 @@ pub(super) fn check_standalone(
     }
     let root = map.compiled_app_root();
     if host == "ios" {
+        let mut compiled = Vec::new();
         if let Some((manifest, _)) = map
             .admitted_manifest()
             .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
         {
             if !source_ios {
-                return Err("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs and use `--sdk simulator` or `--sdk device --unsigned`. Sign device bundles separately.".into());
-            }
-            if signed {
-                return Err("For host.ios.extensions, run `exact build ios --sdk device --unsigned` and sign compiled extensions separately before signing the app.".into());
+                return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
             }
             let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
                 .ok_or("Set app.id before using host.ios.extensions.")?;
             let sdk = if request.verb == "build" {
-                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
             } else {
                 exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
                     .map_err(|error| error.message)?
             };
-            exact_apple_tool::build::extensions::check(
+            compiled = exact_apple_tool::build::extensions::check(
                 root,
                 manifest,
                 id,
                 sdk == exact_apple_stamp::SdkTarget::Simulator,
             )
             .map_err(|error| error.to_string())?;
+        }
+        if request.verb == "check" || flag("plan") {
+            if let Some((manifest, _)) = map.admitted_manifest() {
+                let id =
+                    exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+                let bundles =
+                    exact_apple_tool::build::extensions::app_groups(manifest, id, compiled);
+                if !bundles.is_empty() {
+                    *groups = json!(bundles);
+                }
+            }
         }
     }
     use exact_apple_tool::build::app_code;

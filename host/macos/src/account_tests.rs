@@ -96,19 +96,22 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
 
 /// A collection's session takes no window readings, so its rows keep the authored fallback.
 #[test]
-fn a_macos_collection_keeps_the_fallback_of_its_container_margins() {
+fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
     use super::{compile_presented_app, MacosAppConfig};
-    for name in ["release", "fixtures/local"] {
+    for name in ["fixtures/local", "release"] {
         let app = tempfile::tempdir().unwrap();
         let notes = super::root().join("apps/notes").join(name);
         fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
         let source = fs::read_to_string(notes.join("app.contract")).unwrap();
         let view = "    column gap=8:\n";
         assert!(source.contains(view), "{name}");
-        let row =
-            r#"      row padding-inline-start="var(--exact-container-margins-inset-start, 16px)":"#;
         let path = app.path().join("app.contract");
-        let heading = format!("{view}{row}\n        text \"Notes\"\n");
+        let heading = format!(
+            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
+        text "Notes" border-radius="-exact-concentric"
+      view height=80 border-radius="max(24px, -exact-concentric)"
+"#
+        );
         fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
@@ -116,8 +119,10 @@ fn a_macos_collection_keeps_the_fallback_of_its_container_margins() {
         let mut config = MacosAppConfig::load(app.path()).unwrap();
         let selected = presented.select(&mut config, true);
         assert!(selected.origin);
+        let (_, swift) = super::emit_links(&selected);
+        assert!(!swift.contains("class WindowCorners"));
         assert!(
-            !selected.viewport && !selected.archive_plan.mac_margins,
+            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
             "{name}"
         );
     }
@@ -1007,6 +1012,55 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
             }
         }
     }
+}
+
+#[test]
+fn account_actor_requires_one_development_window() {
+    use super::compile_presented_app;
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_with(dir, "draftText = \"again\"");
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    fs::write(manifest, json.to_string()).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "let n = 0; export function visit(draft: string): number { return ++n }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(&path).unwrap()
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()");
+    fs::write(&path, &source).unwrap();
+    let compiled = compile_presented_app(dir, None, false).unwrap();
+    assert!(compiled.account.is_some());
+    let mut config = super::MacosAppConfig::load(dir).unwrap();
+    let mut selected = compiled.select(&mut config, false);
+    selected.archive_plan.data_actor = vec!["visit".into()];
+    assert!(!super::host_sources(&selected, dir, false)
+        .iter()
+        .any(|p| p.ends_with("ActorHTTP.swift")));
+    let manifest = contract::Manifest::read(dir).unwrap();
+    assert!(
+        super::admit_manifest(manifest, &compiled.plan, false, true, true)
+            .unwrap_err()
+            .contains("dataActor")
+    );
+    fs::write(
+        path,
+        source.replace(
+            "draftText = \"again\"",
+            "openWindow(path(\"notes\"), reuse=false)",
+        ),
+    )
+    .unwrap();
+    let error = compile_presented_app(dir, None, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("single window"), "{error}");
 }
 
 #[test]

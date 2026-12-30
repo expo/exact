@@ -7,7 +7,7 @@ final class AppViewport {
   private struct Sample: Equatable {
     let size: CGSize
     let zoom: CGFloat
-    let font = Float(NSFont.systemFontSize)
+    var font = Float(NSFont.systemFontSize)
     let insets: SIMD4<Float>
     let window: WindowSample
   }
@@ -57,6 +57,7 @@ final class AppViewport {
     }
     guard let window = view.window,
       window.contentView === view || pageBesideSidebar(window) === view
+        || previewPage(window) === view
     else { return }
     let full = keepsMacTitleBar(window, cover) || cover || window.hasHiddenWindowButtons
     guard window.styleMask.contains(.fullSizeContentView) != full else { return }
@@ -82,16 +83,19 @@ final class AppViewport {
     let points = macSessionInsets(view) ?? view.safeAreaInsets
     let safe = readsNativeChain ? points : view.pageZoom.insets(points)
     let edges = SIMD4(Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left))
-    let next = Sample(
+    var next = Sample(
       size: size, zoom: view.pageZoom.factor, insets: edges,
       window: source.sample(view, safe: points, view.pageZoom))
+    if let font = previewFont(view) { next.font = font }
     let changed = next != last
-    var result: Int32 = 0
-    if changed {
+    var result = reportWindowCorners(view, session)
+    if result >= 0 && changed {
       view.updateWindowTextScale()
       let insets = ExactSafeAreaInsets(top: edges.x, right: edges.y, bottom: edges.z, left: edges.w)
-      result = next.window.report(session, Float(size.width), Float(size.height), next.font, insets)
-      if result >= 0 { last = next }
+      let resized = next.window.report(
+        session, Float(size.width), Float(size.height), next.font, insets)
+      if resized >= 0 { last = next }
+      if resized != 0 { result = resized }
     }
     if result == -2 {
       // A full worker queue leaves the last accepted sample unchanged.
@@ -113,6 +117,12 @@ final class AppViewport {
     if changed && result == 0 { refreshNavigationInsets(view) }
     return result
   }
+}
+
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func reportWindowCorners<T>(_: T, _: UnsafeMutableRawPointer) -> Int32 {
+  0
 }
 
 @inline(__always) private func needsMarginSample<T>(_: T) -> Bool { false }

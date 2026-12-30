@@ -71,6 +71,30 @@ impl AppLibraries {
     }
 }
 
+#[cfg(feature = "host-load")]
+/// Handle to a dynamically loaded `exact_library_app` entry point whose library image stays mapped
+/// for the lifetime of the process so its static ABI table remains valid (LLP 1279 D2).
+#[derive(Clone, Copy)]
+pub struct DynamicEntry(abi::Entry);
+
+#[cfg(feature = "host-load")]
+/// Loads `exact_library_app` from a freshly built host shared library (`dylib`/`so`/`dll`).
+pub fn load_dynamic_entry(path: &std::path::Path) -> Result<DynamicEntry, String> {
+    // SAFETY: `path` was built by `exact-library-build` for this host and exports
+    // `exact_library_app` matching `abi::Entry`. Forgetting `lib` keeps the image mapped until
+    // process exit so `&'static abi::Library` remains sound.
+    unsafe {
+        let lib =
+            libloading::Library::new(path).map_err(|e| format!("load {}: {e}", path.display()))?;
+        let sym = lib
+            .get::<abi::Entry>(b"exact_library_app\0")
+            .map_err(|e| format!("exact_library_app in {}: {e}", path.display()))?;
+        let entry = *sym;
+        std::mem::forget(lib);
+        Ok(DynamicEntry(entry))
+    }
+}
+
 /// One session's open compiled libraries and in-flight calls.
 pub struct Libraries<Cap> {
     open: Vec<(Library, Carrier)>,
@@ -82,6 +106,8 @@ pub struct Libraries<Cap> {
     /// The calls that a library has, by ticket: which library, its number there, and the capability.
     asked: BTreeMap<u64, (usize, u64, Cap)>,
     answered: Arc<Answered>,
+    /// When true, each installed carrier wakes `answered.wake` when its worker finishes a turn.
+    notify_idle: bool,
     /// Ends the services of each library as the session closes, though a library's own thread can
     /// still be in a turn.
     _closes: Vec<Box<dyn Any + Send>>,
@@ -131,8 +157,15 @@ impl<Cap> Libraries<Cap> {
                 answers: Mutex::default(),
                 wake: Box::new(wake),
             }),
+            notify_idle: false,
             _closes: Vec::new(),
         }
+    }
+
+    /// Wakes the session whenever a carrier worker finishes all pending turns (used by hostless
+    /// test settlement without adding idle wakes to production hosts).
+    pub fn notify_on_idle(&mut self) {
+        self.notify_idle = true;
     }
 
     /// Computes table layouts for installed library sources from `plan`.
@@ -207,10 +240,52 @@ impl<Cap> Libraries<Cap> {
         for library in loaded {
             let (services, closes) = services(grants)?;
             self._closes.push(Box::new(closes));
-            let carrier = Carrier::start(library.clone(), services);
+            let carrier = if self.notify_idle {
+                let answered = self.answered.clone();
+                Carrier::start_with_idle(
+                    library.clone(),
+                    services,
+                    Arc::new(move || (answered.wake)()),
+                )
+            } else {
+                Carrier::start(library.clone(), services)
+            };
             self.open.push((library, carrier));
         }
         Ok(())
+    }
+
+    /// Opens a dynamically loaded library returned by [`load_dynamic_entry`] with `grants` and
+    /// `expected_sources` (newline-separated, empty when unchecked).
+    #[cfg(feature = "host-load")]
+    pub fn install_loaded<S, F, C>(
+        &mut self,
+        entry: DynamicEntry,
+        grants: &str,
+        expected_sources: &str,
+        services: impl FnMut(&str) -> Result<(F, C), String>,
+    ) -> Result<(), String>
+    where
+        S: Services + 'static,
+        F: FnOnce(Replies) -> S,
+        C: Any + Send,
+    {
+        let entries = [entry.0];
+        let app = AppLibraries {
+            entries: entries.as_ptr(),
+            count: entries.len(),
+            grants: abi::Bytes {
+                data: grants.as_ptr(),
+                length: grants.len(),
+            },
+            sources: abi::Bytes {
+                data: expected_sources.as_ptr(),
+                length: expected_sources.len(),
+            },
+        };
+        // SAFETY: `entry` came from `load_dynamic_entry`, `entries`/`grants`/`expected_sources`
+        // live across `install`, and `Platform::NONE` is valid on non-Android hosts.
+        unsafe { self.install(&app, &abi::Platform::NONE, services) }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -315,8 +390,35 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
+    /// Closes every open library and stops its requests so the next call opens fresh. Waiting
+    /// calls still in `asked` receive the closing failure unless dropped by [`Self::retain`].
+    pub fn reset(&mut self, why: &str) {
+        for (_, carrier) in &self.open {
+            carrier.reset(why);
+        }
+    }
+
+    /// Looks up the capability of an active call by its carrier call id.
+    pub fn cap_for_call(&self, call_id: u64) -> Option<&Cap> {
+        self.asked
+            .values()
+            .find_map(|(_, id, cap)| (*id == call_id).then_some(cap))
+    }
+
     pub fn idle(&self) -> bool {
         self.asked.is_empty() && self.failed.is_empty()
+    }
+
+    /// Whether any installed carrier worker currently has queued messages or an active turn.
+    pub fn is_busy(&self) -> bool {
+        self.open.iter().any(|(_, carrier)| carrier.is_busy())
+    }
+
+    /// Whether any active call is not yet parked (or a queued answer has not been drained yet).
+    pub fn has_unparked(&self, is_parked: impl Fn(&Cap) -> bool) -> bool {
+        !self.failed.is_empty()
+            || !self.answered.answers.lock().unwrap().is_empty()
+            || self.asked.values().any(|(_, _, cap)| !is_parked(cap))
     }
 }
 

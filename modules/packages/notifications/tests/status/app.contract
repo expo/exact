@@ -1,0 +1,33 @@
+use notificationStatus, NotificationStatus, requestNotificationPermission, scheduleLocal from "@exact/notifications"
+type Page = { hasFocus: bool }
+
+routes nav:
+  home "/" Home:
+    batch "/imports/:id" Batch
+
+component App:
+  resource page = exactPage() as shape Page
+  resource permission = notificationStatus() as shape NotificationStatus
+  mutation answer as shape NotificationStatus refreshes permission
+  action ask:
+    send answer = requestNotificationPermission()
+  action checkAgain:
+    refresh permission
+  task returned when page.hasFocus key=page.hasFocus:
+    change(checkAgain)
+  view:
+    column padding=80:
+      text permission.state
+      if permission.state == "prompt":
+        button "Allow" press=ask
+      outlet
+
+component Home:
+  action remind(id: string):
+    scheduleLocal(id=id, title="Cards ready", tapUrl=path("batch", id))
+  view:
+    button "Remind" press=remind("42")
+
+component Batch(id: string):
+  view:
+    text `Import ${id}`
