@@ -87,6 +87,8 @@ struct State {
     closed: bool,
     /// The window has yet to paint the last picture.
     unpainted: bool,
+    /// The surface has a turn, or its last one asked for the next frame.
+    busy: bool,
     /// Messages that the app has yet to hear.
     said: usize,
 }
@@ -189,6 +191,12 @@ impl Inbox {
     pub fn closed(&self) -> bool {
         self.state().closed
     }
+    /// Whether the window shows what the surface draws for all that it was passed, and no
+    /// further frame is due at once.
+    pub fn resting(&self) -> bool {
+        let state = self.state();
+        !(state.busy || state.asked || state.unpainted) && state.inputs.is_empty()
+    }
     pub fn push(&self, input: Input) {
         self.change(|state| {
             if state.closed {
@@ -242,6 +250,7 @@ impl Inbox {
             if draws || !state.inputs.is_empty() {
                 let inputs = std::mem::take(&mut state.inputs);
                 state.messages = (0, 0);
+                state.busy = true;
                 // Whatever came in can ask for a draw.
                 state.asked = can.is_none();
                 // A read queued during this draw belongs to a later turn.
@@ -321,6 +330,7 @@ fn draw(
 ) -> Result<(), String> {
     let mut session = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()))?;
     let mut due = Some(0);
+    let mut moves = false;
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
             match input {
@@ -337,6 +347,7 @@ fn draw(
         if let Some((([w, h], scale), period)) = turn.draw {
             let began = inbox.now();
             let (picture, again) = session.frame([w, h], scale, began, period);
+            moves = matches!(again, Again::Frame);
             #[cfg(feature = "surface-snapshots")]
             {
                 completed = Some(([w, h], picture.map(Arc::<[u8]>::from)));
@@ -364,8 +375,28 @@ fn draw(
         if let Some((size, picture)) = completed {
             inbox.complete(size, picture);
         }
+        inbox.state().busy = moves;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_rests_once_the_window_shows_its_last_arguments() {
+    let inbox = Inbox::default();
+    inbox.push(Input::Args(vec![40]));
+    assert!(!inbox.resting());
+    inbox.resize(([1, 1], 1.));
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    // The turn took the arguments and has yet to draw them.
+    assert!(!inbox.resting());
+    inbox.state().unpainted = true;
+    inbox.state().busy = false;
+    assert!(!inbox.resting());
+    inbox.painted(1);
+    assert!(inbox.resting());
+    inbox.push(Input::Args(vec![75]));
+    assert!(!inbox.resting());
 }
 
 impl Inbox {

@@ -974,6 +974,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(not(feature = "warp"))]
             post(Input::Expose);
         }
+        #[cfg(feature = "authored-tests")]
+        observations::HOLD => {
+            // Paint what a removed field uncovered. The engine reads the request after that.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+            let mut event = targets.capture(Input::Tick);
+            event.hold = Some(wparam);
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]
         appearance::RESCALE => {

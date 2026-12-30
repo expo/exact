@@ -863,6 +863,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
+    /// The number of a test driver's request to keep the window still.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    hold: Option<usize>,
     window: Targets,
     version: u64,
 }

@@ -21,6 +21,22 @@ pub(crate) fn text(
     Some(format!("expected text {target:?} to be {value:?}, {found}"))
 }
 
+/// `saved` and `pixels` are equal crops, with `channels` bytes in a pixel and `row` pixels in a
+/// row. `width` is that of the crop in the step, whose pixels the message counts.
+pub(crate) fn screenshot(
+    (target, name, tolerance): (&str, &str, u8),
+    (saved, pixels): (&[u8], &[u8]),
+    (row, channels): (usize, usize),
+    width: u32,
+) -> Option<String> {
+    let mut bytes = saved.iter().zip(pixels);
+    let pixel = bytes.position(|(a, b)| a.abs_diff(*b) > tolerance)? / channels;
+    let [x, y] = [pixel % row, pixel / row].map(|n| n * width as usize / row);
+    Some(format!(
+        "screenshot {target:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {tolerance}"
+    ))
+}
+
 pub(crate) fn name(step: &Step, read: Result<String, String>) -> Option<String> {
     let Step::ExpectName { target, value, .. } = step else {
         unreachable!("only a name check reads a name")
