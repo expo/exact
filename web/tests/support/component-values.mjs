@@ -195,15 +195,17 @@ component App:
   });
 
   test('only a document that can show a template retries its image', () => {
-    const pages = (name, render) => markApp(build, name, `routes nav:
-  home "/"${render}
-  more "/more"${render}
+    const pages = (name, follow) => markApp(build, name, `routes nav:
+  home "/" render=build
+  more "/more" render=build
 component App:
   state n = 0
   action count:
     n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
   view:
-    column:
+    column${follow}:
       link "More" href="/more"
       if top(nav).name == "home":
         ${literal}
@@ -214,12 +216,13 @@ component App:
       'app.json': JSON.stringify({app:{id:'dev.exact.badges', name:'Badges'}, web_image_templates:{stamp:'assets/stamp.svg'}}),
       'assets/stamp.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="4" cy="8" r="3"/></svg>',
     });
-    const app = pages('separate-icon', ' render=build');
+    const app = pages('separate-icon', '');
     expect(app.read('index.html')).toContain('retryMasks');
     expect(app.read('index.html')).not.toContain('removeAttributeNode');
     expect(app.read('more/index.html')).toContain('removeAttributeNode');
-    // Both routes share this document, and the first shows no template.
-    expect(pages('shared-icon', '').read('index.html')).toContain('removeAttributeNode');
+    // Following the link mounts the template in the first document.
+    const shared = pages('shared-icon', ' navigationKey="main" navigate=follow');
+    expect(shared.read('index.html')).toContain('removeAttributeNode');
   });
 
   test('inline symbols in split views need no file retry listener', () => {
