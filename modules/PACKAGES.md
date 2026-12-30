@@ -28,8 +28,8 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. The same iOS, macOS, Android and Linux
-  apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
+  apps, can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -57,8 +57,9 @@ a host that cannot link these providers.
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision). On iOS, macOS
-  and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
+  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
+  Android apps without collections can find faces with `detectFaces`. On iOS,
+  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -88,7 +89,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
+with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -896,8 +898,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. Every host except Windows supports
-[`readImage`](#paste-a-picture).
+All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -923,6 +924,12 @@ only its nonblank `text`. The session keeps its `type` and `data` private.
 Start the type with `x-exact/`, followed by one or more ASCII letters,
 digits or characters from `-._+`, as in `x-exact/card`. All fields together
 can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
+
+On iPad and macOS, give a bound list a `paste=` action that takes a
+`ClipboardEvent`. Command-V delivers the original items in order through
+`e.items` while the session's copy is still on the pasteboard. For text
+from another app, `e.items` is empty and `e.text` holds the public text.
+The paste action needs no clipboard read grant.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
@@ -1015,8 +1022,8 @@ picture is ready, the later one stays and `writePng` fails.
 
 #### Paste a picture
 
-On iOS, macOS, Android, Linux and the web, `readImage` reads a copied picture in a
-button press. It needs the `clipboard.read` grant.
+Call `readImage` from a button press to paste a picture. In `app.json`, list
+`@exact/clipboard` in `packages` and `clipboard.read` in `grants`.
 
 ```contract
 use readImage, ClipboardImage from "@exact/clipboard"
@@ -1041,8 +1048,15 @@ component App:
 The first picture on the clipboard becomes a PNG without the place, dates and
 other data of the file. `ClipboardImage` gives its `path`, its `type`
 (`image/png`), and its `width` and `height` in pixels after rotation. All four
-fields are absent when there is no picture. On Linux and the web, a copied file
-is not a picture unless the app that copied it also offers its pixels.
+fields are absent when there is no picture. On Windows, Linux and the web,
+a copied file counts only if the app that copied it also offers its pixels.
+
+On Windows, keep the app in front while it pastes. Exact tries PNG, JPEG,
+WebP and Windows bitmaps in that order. If one format is damaged, it tries
+the next format of the same copy. If the other app takes more than five
+seconds to supply a format, the call fails with `UNAVAILABLE`. Another press
+while that app is still preparing the picture also gives `UNAVAILABLE`.
+Switching away before the picture is ready gives `PermissionDenied`.
 
 On Android, press Paste while the window has focus. The other app must
 offer an `image/*` clip with a `content://` address. Exact reads the picture
@@ -1056,9 +1070,11 @@ Give `path` to `image`. It lasts until the window or page closes, so do not
 save it. On the web it is a `blob:` address, and on the other hosts it is below
 `app:/tmp/picked/`.
 
-A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
-[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
-pasted pictures and 512 MiB of them.
+Both the input and the resulting PNG must fit in 64 MiB and 64 million
+pixels. A window on Windows or Linux keeps at most 512 pasted pictures
+and 512 MiB of them. The limits for displaying a picture are lower. On
+Windows, `image` shows up to 32 MiB, 8192 pixels per side and 16 megapixels.
+See also the [Linux display limits](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved).
 
 On the web, `readImage` reads at once, as Safari requires. It does not wait for
 a copy that has not finished, even one that the same action started. A refused
@@ -1095,7 +1111,7 @@ component App:
 |---|---|
 | iOS, macOS, Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
-| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
+| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, one below `app:/data/`, or a path from `readImage` in this window |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
 Windows puts a bitmap on the clipboard and composites transparent pixels

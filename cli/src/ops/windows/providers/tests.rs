@@ -175,6 +175,52 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
     }
 }
 
+fn guide_block(start: &str) -> &'static str {
+    include_str!("../../../../../modules/PACKAGES.md")
+        .split("\n```")
+        .filter_map(|part| part.split_once('\n'))
+        .map(|(_, code)| code)
+        .find(|code| code.starts_with(start))
+        .unwrap()
+}
+
+#[test]
+fn a_picture_paste_links_only_the_reader_and_needs_a_read_grant() {
+    let source = contract::root::checkout();
+    let fixture = source.join("modules/packages/clipboard/tests/paste-picture");
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        guide_block("use readImage,"),
+    )
+    .unwrap();
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    let read = &schema.operations[0];
+    assert_eq!(read.name, "readImage");
+    assert!(read.requires_user_activation && read.requires_foreground);
+    let (_, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "picture",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("clipboard-read-image"));
+    assert!(!manifest.contains("clipboard-image"));
+
+    let write = fixture.with_file_name("image").join("app.json");
+    fs::copy(write, app.path().join("app.json")).unwrap();
+    let error = super::super::compile(app.path(), false).err().unwrap();
+    assert!(error.contains("clipboard.read"), "{error}");
+}
+
 #[test]
 fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -187,6 +233,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
         serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
     assert_eq!(schema.operations.len(), 1);
     assert_eq!(schema.operations[0].name, "writeImage");
+    assert!(stage.clipboard_write_image && !stage.clipboard_read_image);
 }
 
 #[test]
@@ -767,25 +814,16 @@ fn reader_links_only_the_services_it_grants() {
 fn pixels_need_the_modules_clipboard_grant() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let guide = include_str!("../../../../../modules/PACKAGES.md");
-    let block = |start| {
-        guide
-            .split("\n```")
-            .filter_map(|part| part.split_once('\n'))
-            .map(|(_, code)| code)
-            .find(|code| code.starts_with(start))
-            .unwrap()
-    };
     let module = root.join("modules/snip");
     fs::create_dir_all(module.join("windows")).unwrap();
     fs::write(
         module.join("windows/lib.rs"),
-        block("use super::api::{write_rgba"),
+        guide_block("use super::api::{write_rgba"),
     )
     .unwrap();
-    fs::write(root.join("app.contract"), block("use copySelection ")).unwrap();
+    fs::write(root.join("app.contract"), guide_block("use copySelection ")).unwrap();
     fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/snip"],"grants":["clipboard.write"]}"#).unwrap();
-    let declaration = block("module:\n  requires clipboard.write\n  async copySelection");
+    let declaration = guide_block("module:\n  requires clipboard.write\n  async copySelection");
     for granted in [false, true] {
         let source = if granted {
             declaration.to_owned()

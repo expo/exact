@@ -109,6 +109,21 @@ pub(crate) fn key_flags<const SELECT: u32>(
         });
     }
     let rest = flags & !HEARS;
+    // Android checks for a listener before moving focus from a button.
+    // Keep this separate from FIELDKEY, which also gives a focusable box the keyboard.
+    #[cfg(exact_focus_groups)]
+    let rest = rest
+        | if hears && !field {
+            // A release-only member needs a held key, but no round trip before moving.
+            flag::FIELDPOLICY
+                | if flags & HEARS == flag::KEYCAPTURE {
+                    flag::KEYCAPTURE
+                } else {
+                    0
+                }
+        } else {
+            0
+        };
     if !hears || !field && own & flag::FOCUSABLE == 0 {
         return rest;
     }
