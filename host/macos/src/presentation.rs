@@ -105,7 +105,11 @@ impl PresentedApp {
             release,
             views,
             self.packages.calls,
-            self.account.is_some(),
+            if self.account.is_some() {
+                select::Session::Account
+            } else {
+                select::Session::App
+            },
             self.packages
                 .declared_widgets()
                 .is_some_and(|w| w.saves_values()),

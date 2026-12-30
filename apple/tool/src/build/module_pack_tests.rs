@@ -638,7 +638,7 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         hooks.development = options.development;
         hooks.select_plan_readers(&plan, &own, own.simulator_checks(options));
         hooks.select_image_readers(&plan, live || dynamic);
-        hooks.select_fixtures(name, options, live);
+        hooks.select_fixtures(name, options, live, &mut Vec::new());
         hooks.select_gestures(&plan, &own, resident.as_ref());
         hooks.owner = swift_hooks::owner_policy(&plan);
         hooks.viewport = hooks.owner.select_geometry(&plan, live, dynamic, false);
