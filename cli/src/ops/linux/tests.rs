@@ -132,12 +132,17 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Script,
         MotionWindow(Window::Script),
         ScriptHttp,
+        AppCode,
+        AppCodeHttp,
+        ScriptAppCode,
+        ScriptAppCodeHttp,
         MotionWindow(Window::ScriptHttp),
         DataTransfer(DataWindow::Script),
         DataTransfer(DataWindow::ScriptHttp),
         Facts,
         TimedFacts,
         TimedCommands,
+        QueryCommands,
         Queries,
         Activities,
         ActivityQueries,
@@ -867,6 +872,13 @@ pub(super) fn open(
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
+        AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
+        ScriptAppCode => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
+        }
+        ScriptAppCodeHttp => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, true).map(drop)
+        }
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
@@ -897,7 +909,9 @@ pub(super) fn open(
             let checksum = bytes.first_chunk().unwrap();
             drawing().decode(&bytes, checksum, worker).map(drop)
         }
-        Queries | TimedQueries => api::live::decode(&bytes, worker, provider).map(drop),
+        Queries | TimedQueries | QueryCommands => {
+            api::live::decode(&bytes, worker, provider).map(drop)
+        }
         Facts | TimedFacts | TimedCommands => api::delivery::decode_for(&bytes, provider).map(drop),
         Live => api::delivery::decode_live(&bytes).map(drop),
         Regions => api::regions::decode(&bytes).map(drop),
@@ -1020,6 +1034,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "",
             "",
         ),
+        (
+            "exact-linux-query-commands",
+            app(&format!("{two}  action clear:\n    removeAllRanges()\n")),
+            "",
+            "",
+        ),
         ("exact-linux-facts", app(told), "", ""),
         (
             "exact-linux-timed-facts",
@@ -1136,7 +1156,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                         let p = plan()?;
                         (drawing().product(root, &p, "sample", None)?, p)
                     }
-                    "exact-linux-queries" | "exact-linux-timed-queries" => {
+                    "exact-linux-queries"
+                    | "exact-linux-timed-queries"
+                    | "exact-linux-query-commands" => {
                         let p = plan()?;
                         (api::live::product(root, &p, false, "sample", None)?, p)
                     }
@@ -1190,7 +1212,10 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
             let named = parts.contains(&(api::CONTEXT, api::CONTEXT_REPAIR));
-            let optional = matches!(runner, "exact-linux-queries" | "exact-linux-timed-queries");
+            let optional = matches!(
+                runner,
+                "exact-linux-queries" | "exact-linux-timed-queries" | "exact-linux-query-commands"
+            );
             assert_eq!(
                 named,
                 optional && extra == "context menu",
@@ -1228,6 +1253,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-provider", "translation"),
         ("exact-linux-local", "translation"),
         ("exact-linux-queries", "context menu"),
+        ("exact-linux-query-commands", "context menu"),
+        ("exact-linux-query-commands", "text command"),
         ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
@@ -1391,6 +1418,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         dev: false,
         world: None,
         surfaces: None,
+        app_code: None,
         streams: String::new(),
         drag_reads: String::new(),
         regions: None,

@@ -6,7 +6,7 @@
 
 use exact_android::app_library::{abi, AppLibraries};
 use exact_android::{FixedMeasure, Session};
-use exact_app::__private::{Answering, App, RawTable as Table, Value};
+use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
 use exact_app::{http, Error};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
@@ -38,7 +38,7 @@ impl App for Probe {
             match (source.as_str(), &args[..]) {
                 ("count", [_]) => {
                     self.asked.set(self.asked.get() + 1);
-                    Ok(Value::Number(self.asked.get().into()))
+                    Ok(Answer::Value(Value::Number(self.asked.get().into())))
                 }
                 ("held", [gate]) => {
                     let turn = |context: &mut std::task::Context<'_>| {
@@ -49,17 +49,20 @@ impl App for Probe {
                         Poll::Pending
                     };
                     poll_fn(turn).await;
-                    Ok(gate.clone())
+                    Ok(Answer::Value(gate.clone()))
                 }
                 ("release", []) => {
                     self.open.set(true);
                     self.waiting.take().into_iter().for_each(Waker::wake);
-                    Ok(Value::Bool(true))
+                    Ok(Answer::Value(Value::Bool(true)))
                 }
                 ("add", [Value::Text(url)]) => {
                     let reply = http::post(url.as_str()).body("milk").send().await?;
                     let text = std::str::from_utf8(&reply.body).unwrap_or("");
-                    Ok(Value::Text(format!("{} {text}", reply.status)))
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{} {text}",
+                        reply.status
+                    ))))
                 }
                 ("burst", [Value::Text(url), Value::Number(n)]) => {
                     let count = *n as usize;
@@ -73,13 +76,13 @@ impl App for Probe {
                             ok += 1;
                         }
                     }
-                    Ok(Value::Number(ok as f64))
+                    Ok(Answer::Value(Value::Number(ok as f64)))
                 }
                 ("crashAfterWrite", [Value::Text(url)]) => {
                     let _ = http::post(url.as_str()).body("milk").send().await?;
                     panic!("lost between write and reply");
                 }
-                ("fromRust", []) => Ok(Value::Text("rust-side".into())),
+                ("fromRust", []) => Ok(Answer::Value(Value::Text("rust-side".into()))),
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })

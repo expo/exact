@@ -755,12 +755,23 @@ fn generated_calls_compile_against_the_listed_host_classes() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
-    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path())]);
+    let widgets = root.join("../hybrid/app/src/main/java/exact/android/WidgetValuesStub.kt");
+    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path()), widgets]);
     let mut list = std::process::Command::new("sh");
     list.args(["-euc", &script[start..start + end]])
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    // The job of an app's own module.
+    let job = dir.path().join("score-tests-job");
+    std::fs::create_dir(&job).unwrap();
+    std::fs::write(
+        job.join("Job.kt"),
+        "package exact.local.score
+fun refresh(job: android.app.job.JobService) = exact.android.saveWidgetValues(job, \"score\", \"[]\")
+",
+    )
+    .unwrap();
     let calls = [
         "location/tests/nearby",
         "media/tests/clip",
@@ -768,10 +779,13 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "photos/tests/choose",
         "photos/tests/find",
         "sensors/tests/page",
+        "score/tests/job",
     ]
     .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
-        stage_package(&root.join("../../modules/packages").join(app), &staged);
+        if staged != job {
+            stage_package(&root.join("../../modules/packages").join(app), &staged);
+        }
         let mut calls = kotlinc();
         calls
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])

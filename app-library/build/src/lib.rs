@@ -4,6 +4,7 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod codegen;
+pub mod desktop;
 pub mod direct;
 mod host_test;
 mod kotlin;
@@ -17,6 +18,9 @@ mod typed_tests;
 pub use c::c_headers;
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use desktop::{
+    build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
+};
 pub use host_test::{build_host_library, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
@@ -852,6 +856,7 @@ impl CrateType {
 
     fn artifact(self, target: &str) -> &'static str {
         match self {
+            Self::StaticLib if target.contains("windows-msvc") => "exact_app_code.lib",
             Self::StaticLib => "libexact_app_code.a",
             Self::Cdylib if target.starts_with("wasm32") => "exact_app_code.wasm",
             Self::Cdylib if target.contains("apple") => "libexact_app_code.dylib",
@@ -1113,5 +1118,12 @@ pub fn run(mut command: Command, what: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = match (stderr.trim().is_empty(), stdout.trim().is_empty()) {
+        (false, _) => stderr.into_owned(),
+        (true, false) => stdout.into_owned(),
+        (true, true) => format!("exited with {}", out.status),
+    };
+    Err(format!("{what}:\n{detail}"))
 }

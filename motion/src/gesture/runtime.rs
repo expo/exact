@@ -91,11 +91,21 @@ pub struct GestureRuntime {
     arena: GestureArena,
     next_program_id: u32,
     programs: BTreeMap<ProgramId, RegisteredProgram>,
-    by_gesture: BTreeMap<GestureId, ProgramId>,
+    by_gesture: GestureIndex,
     feel: Option<PlatformFeel>,
     reorder: super::reorder::ReorderSession,
     /// By node, where a swipe with `commit=` left its element and the authored place it left.
     swiped: BTreeMap<u64, [f64; 2]>,
+}
+
+type GestureIndex = BTreeMap<(u64, GestureId), ProgramId>;
+
+// Gesture IDs preserve registration order within a node. A transform has several IDs.
+fn programs_on(programs: &GestureIndex, node: u64) -> impl Iterator<Item = &ProgramId> {
+    programs
+        .range((node, GestureId(0))..)
+        .take_while(move |((owner, _), _)| *owner == node)
+        .map(|(_, pid)| pid)
 }
 
 impl GestureRuntime {
@@ -157,10 +167,9 @@ impl GestureRuntime {
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
     /// `ScrollPolicy::HandoffScroll` (`LLP 1215.002` D2).
     pub fn handoff_detent_bounds(&self, node: u64) -> Option<(f64, f64)> {
-        self.programs.values().find_map(|reg| match reg {
+        programs_on(&self.by_gesture, node).find_map(|pid| match &self.programs[pid] {
             RegisteredProgram::Single { program, .. }
-                if program.node == node
-                    && program.channel == InputChannel::PanY
+                if program.channel == InputChannel::PanY
                     && program.scroll == ScrollPolicy::HandoffScroll =>
             {
                 match &program.release {
@@ -212,7 +221,7 @@ impl GestureRuntime {
             }
             while self.arena.next_gesture_id > gesture {
                 let id = GestureId(self.arena.next_gesture_id);
-                self.by_gesture.remove(&id);
+                self.by_gesture.remove(&(node, id));
                 self.arena.unregister(id, self.arena.now());
                 self.arena.next_gesture_id -= 1;
             }
@@ -247,7 +256,7 @@ impl GestureRuntime {
                     let gid = self.arena.register(node, spec, scroll)?;
                     self.next_program_id = next;
                     let pid = ProgramId(next);
-                    self.by_gesture.insert(gid, pid);
+                    self.by_gesture.insert((node, gid), pid);
                     self.programs.insert(
                         pid,
                         RegisteredProgram::Recognizer {
@@ -324,7 +333,7 @@ impl GestureRuntime {
                 }
                 let gid = self.arena.register(p.node, spec, p.scroll)?;
                 self.next_program_id = next;
-                self.by_gesture.insert(gid, pid);
+                self.by_gesture.insert((p.node, gid), pid);
                 self.programs.insert(
                     pid,
                     RegisteredProgram::Single {
@@ -364,7 +373,7 @@ impl GestureRuntime {
                     .into_iter()
                     .flatten()
                 {
-                    self.by_gesture.insert(id, pid);
+                    self.by_gesture.insert((p.node, id), pid);
                 }
                 self.programs.insert(
                     pid,
@@ -406,7 +415,7 @@ impl GestureRuntime {
                 active,
                 ..
             } => {
-                self.by_gesture.remove(&gesture_id);
+                self.by_gesture.remove(&(program.node, gesture_id));
                 let _ = self.arena.unregister(gesture_id, now_s);
                 if let Some(a) = active {
                     let fallback = if program.is_swipe() {
@@ -431,7 +440,7 @@ impl GestureRuntime {
                     .into_iter()
                     .flatten()
                 {
-                    self.by_gesture.remove(&id);
+                    self.by_gesture.remove(&(program.node, id));
                     let _ = self.arena.unregister(id, now_s);
                 }
                 if let Some(a) = active {
@@ -445,7 +454,7 @@ impl GestureRuntime {
                 active,
                 ..
             } => {
-                self.by_gesture.remove(&gesture_id);
+                self.by_gesture.remove(&(node, gesture_id));
                 #[cfg(not(all(feature = "pinch", any(not(exact_core_product), exact_pinch))))]
                 let _ = self.arena.unregister(gesture_id, now_s);
                 #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
@@ -493,18 +502,9 @@ impl GestureRuntime {
     /// Cancels and removes every program registered on `node`. Its next swipe still returns to the
     /// authored place, so a host can register other programs.
     pub fn unregister_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
-        let pids: Vec<ProgramId> = self
-            .programs
-            .iter()
-            .filter(|(_, p)| match p {
-                RegisteredProgram::Single { program, .. } => program.node == node,
-                RegisteredProgram::TransformPair { program, .. } => program.node == node,
-                RegisteredProgram::Recognizer { node: n, .. } => *n == node,
-            })
-            .map(|(id, _)| *id)
-            .collect();
         let mut out = Vec::new();
-        for pid in pids {
+        let first = |index: &GestureIndex| programs_on(index, node).next().copied();
+        while let Some(pid) = first(&self.by_gesture) {
             self.unregister_into(pid, engine, &mut out);
         }
         let _ = self.arena.detach_node(node);
@@ -629,19 +629,12 @@ impl GestureRuntime {
         Ok(out)
     }
 
-    /// Returns all nodes currently registered with a `Property::Height` `GestureProgram`.
-    pub fn height_program_nodes(&self) -> Vec<u64> {
-        self.programs
-            .values()
-            .filter_map(|p| match p {
-                RegisteredProgram::Single { program, .. }
-                    if program.property == Property::Height =>
-                {
-                    Some(program.node)
-                }
-                _ => None,
-            })
-            .collect()
+    /// Whether this node has a gesture that controls its height.
+    pub fn has_height_program(&self, node: u64) -> bool {
+        programs_on(&self.by_gesture, node).any(|pid| {
+            matches!(&self.programs[pid], RegisteredProgram::Single { program, .. }
+                if program.property == Property::Height)
+        })
     }
 
     fn apply_arena_event(
@@ -650,7 +643,7 @@ impl GestureRuntime {
         engine: &mut Engine,
         out: &mut Vec<GestureProgramEvent>,
     ) -> Result<(), GestureError> {
-        let Some(&pid) = self.by_gesture.get(&ev.gesture_id) else {
+        let Some(&pid) = self.by_gesture.get(&(ev.node, ev.gesture_id)) else {
             return Ok(());
         };
         let now_s = ev.time_s.max(engine.now());

@@ -234,7 +234,8 @@ pub use sites::{
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub use sites::{
-    color_alpha, needs_color_well, needs_file_picker, needs_slider, needs_stepper, pushes_select,
+    color_alpha, needs_color_well, needs_file_drops, needs_file_picker, needs_slider,
+    needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
 pub mod visibility;
@@ -892,11 +893,14 @@ impl Links {
             || desktop && cfg!(not(exact_core_product))
             || cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
-        let image_errors = apple
+        let error_events = apple
             || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (SURFACES || IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
+                && (cfg!(exact_file_error)
+                    || SURFACES
+                    || IMAGE_NODES
+                    || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;
@@ -1087,7 +1091,7 @@ impl Links {
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
                 .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
                 .or_else(|| metadata(capture && key == "handlers.event.capture"))
-                .or_else(|| metadata(image_errors && key == "handlers.event.error"))
+                .or_else(|| metadata(error_events && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || apple && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))

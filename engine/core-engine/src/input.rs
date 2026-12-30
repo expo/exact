@@ -1226,13 +1226,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.sites.site(session.core(), id),
                     Some((Kind::File, _))
                 );
-                let finder = cfg!(all(exact_host_appkit, exact_mac_file_drops))
-                    && session.reader().get(id).is_some_and(|row| {
-                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
-                            exact_core_plan::file_drop_filter(policy)
-                        }) == Some(true)
-                    });
-                if !file && !finder {
+                let file_target = cfg!(any(
+                    all(exact_host_appkit, exact_mac_file_drops),
+                    exact_android_file_drops
+                )) && session.reader().get(id).is_some_and(|row| {
+                    crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                        exact_core_plan::file_drop_filter(policy)
+                    }) == Some(true)
+                });
+                if !file && !file_target {
                     return Verdict::Dropped;
                 }
                 if !file && !value.is_empty() {

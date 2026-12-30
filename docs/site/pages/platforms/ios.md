@@ -75,6 +75,8 @@ If you built the CLI from an Exact checkout, the first run also builds the modul
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to build and open the web app and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
+When the terminal says that `exact show ios` reads this app, commands you run from a second terminal in the same folder can [read the app you have open](../testing.md#look-inside-the-app-you-have-open). Press `a` in the `exact dev` terminal to let commands press, type, scroll and go back in it too, and press `a` again to stop them. These commands are refused in an app that uses a Swift or Rust provider, including one from a standard package, and in an app that Exact [links whole](#link-the-whole-app-from-a-checkout).
+
 `exact dev ios` uses the iPhone Simulator that is booted, or starts one if none is. If several are booted, it uses the only one that has the app, or else the saved one. If neither decides, it shows a list to pick from in a terminal; elsewhere it stops before it builds anything and lists the Simulators. Name one with `--sim <udid|name>`, which is also saved.
 
 Use `exact dev ios --once` to check that the app builds for the development host. It selects a Simulator and builds a temporary iOS app without booting the Simulator, installing the app or building the web preview. It keeps no app, so one under `.exact/dev-ios` is from an earlier run, unless Exact [linked the whole app](#link-the-whole-app-from-a-checkout) and names its path. To install the new one, leave out `--once`. With `--sim <udid>`, Exact saves the selection only if the build succeeds.
