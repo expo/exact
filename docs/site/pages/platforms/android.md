@@ -34,13 +34,13 @@ exact dev android
 
 It checks the app as `exact check android` does, builds a development APK, installs it and opens the app. With several devices connected, name one in `ANDROID_SERIAL`. The APK is for the first ABI in `host.android.abis` that the device supports, or `arm64-v8a` if the app sets none.
 
-The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. If it fails, the command prints the error and ends. Later builds reuse the host and take seconds. The development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. Later builds reuse the host and take seconds. The development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
 
 When you save an edit, Exact builds and installs the APK again and restarts the app.
 
 - An app with [compiled app code](../rust.md) (`app.rs`, `app.c` or `app.kt`) reopens at the page it showed. Other apps reopen at their starting screen.
 - An edit to compiled app code alone is faster: Exact compiles only that code and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK.
-- If the check or build fails, the terminal shows the error and the installed app stays as it was. Save a fix to try again.
+- If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
 
 Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis` and prints the path of the APK.
 
