@@ -523,18 +523,28 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabKeyView(_ view: NSView?) -> NSView?" => "MacTabStrip.inGroup(view)", "nil";
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
+    let panes = selected.archive_plan.pane_choice;
+    swift_sources!(swift; selected.tab_sidebar || panes => [
+        include_str!("../swift/SidebarPage.swift"),
+        optional(!selected.tab_sidebar, r#"
+@MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
+  window.contentView = MacSidebarPage(page, minimumHeight: window.contentMinSize.height)
+}
+"#)
+    ]);
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
         if selected.archive_plan.mac_sidebar_sections {
             include_str!("../swift/SidebarSections.swift")
         } else {
             "typealias WindowSidebar = MacTabSidebar\n"
-        },
-        optional(!selected.archive_plan.bar_placement, r#"
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  updateMacSidebar(host, snapshot, revision)
-}
-"#)
+        }
+    ]);
+    swift_sources!(swift; (selected.tab_sidebar || panes) && !selected.archive_plan.bar_placement => [
+        "@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {\n",
+        optional(selected.tab_sidebar, "  updateMacSidebar(host, snapshot, revision)\n"),
+        optional(panes, "  host.syncRouteHeader()\n"),
+        "}\n"
     ]);
     let menus = selected.sidebar_menus && selected.context_menus && selected.native_hints;
     swift_sources!(swift; menus => [

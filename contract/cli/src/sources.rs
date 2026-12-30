@@ -59,6 +59,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
+    pub(crate) preview_setup: Option<String>,
     pub(crate) allow_web_options: bool,
     /// Compiled for a session that has neither a host nor a target.
     pub(crate) hostless: bool,
@@ -425,8 +426,9 @@ impl Loader<'_, '_> {
                         crate::modules::service_types(file, json)?;
                         crate::modules::programs(file, json, target)
                     };
+                let mut setup = None;
                 if let Some((name, strings)) = preview {
-                    file = crate::previews::select(&file, name, strings, |base| {
+                    (file, setup) = crate::previews::select(&file, name, strings, target, |base| {
                         let normalized = contract_syntax::normalize_merged(base);
                         finish(base, normalized)
                     })
@@ -473,6 +475,7 @@ impl Loader<'_, '_> {
                     .filter(|m| m.handler.is_some() && m.name != m.declared)
                     .map(|m| (m.declared.clone(), m.name.clone()))
                     .collect();
+                self.sources.preview_setup = setup;
                 self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
@@ -813,6 +816,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             manifest_root: app_root,
             root_given: path.to_path_buf(),
             sources: Sources {
+                preview_setup: None,
                 allow_web_options: false,
                 hostless,
                 tested,
