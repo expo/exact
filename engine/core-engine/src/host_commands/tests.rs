@@ -762,7 +762,11 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
 fn element_commands_name_the_row_whose_action_ran() {
     use crate::failure_tests::{Host, Op};
     let field = cfg!(any(exact_host_appkit, exact_field_commands));
-    let mut calls = vec!["focus(\"field\")", "showPicker(\"file\")"];
+    let picker = cfg!(any(exact_host_appkit, exact_show_picker));
+    let mut calls = vec!["focus(\"field\")"];
+    if picker {
+        calls.push("showPicker(\"file\")");
+    }
     if field {
         calls.extend([
             "selectText(\"field\")",
@@ -814,7 +818,9 @@ fn element_commands_name_the_row_whose_action_ran() {
             })
             .collect();
         let mut expected = vec![field; calls.len() - usize::from(cfg!(exact_host_appkit))];
-        expected[1] = file;
+        if picker {
+            expected[1] = file;
+        }
         assert_eq!(named, expected, "{row}: {calls:?}");
     }
 }
@@ -827,4 +833,93 @@ fn fade_time_is_finite_and_zero_is_immediate() {
     }
     assert_eq!(duration(-0.).to_bits(), 0);
     assert_eq!(duration(200.), 200.);
+}
+
+#[test]
+fn share_template_uses_the_report_width_and_current_data() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r##"component Results:
+  state count = 12
+  action add:
+    count = count + 1
+  view:
+    column width=240:
+      template id="report" width=360 scale=2:
+        Report(count=count)
+      button "Add" press=add testId="add"
+
+component Report(count: number):
+  view:
+    column background-color="white":
+      text `${count} completed` height=30 testId="count"
+      view height=970 background-color="blue"
+      text "Last row" height=30 background-color="red" testId="last"
+"##,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    for op in [Op::Open("/"), Op::Present, Op::Press("add"), Op::Present] {
+        host.apply(&op);
+    }
+    let none = || Value::Option(None);
+    let files = Value::list(vec![Value::str("#report")]);
+    let request = share(&[none(), Value::str("Today"), none(), files], None);
+    host.engine
+        .window
+        .pending_host_commands
+        .push(HostCommand::Share(request));
+    let commands = host.engine.take_host_commands();
+    let [HostCommand::Share(Some(request))] = &commands[..] else {
+        panic!("{commands:?}")
+    };
+    let [report] = request.pictures[..] else {
+        panic!("expected one picture")
+    };
+    let count = host.node("count");
+    let last = host.node("last");
+    let add = host.node("add");
+    let scene = &host.scene;
+    let size = &scene.item(report).unwrap().node;
+    assert_eq!((size.width, size.height), (360., 1030.));
+    assert_eq!(scene.item(add).unwrap().node.y, 0.);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(count).unwrap().1,
+        "13 completed"
+    );
+    assert_eq!(scene.item(last).unwrap().node.y, 1000.);
+    assert!(scene.inert(last));
+}
+
+#[test]
+fn share_template_has_its_own_layout_inside_a_hidden_box_or_scroll() {
+    use crate::failure_tests::{Host, Op};
+    for parent in [
+        r#"column opacity=0"#,
+        r#"column display="none""#,
+        "scroll height=100",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column width=240:
+      {parent} testId="parent":
+        template id="report" width=360:
+          view height=1030 testId="row"
+      button "Share"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let row = host.node("row");
+        let outer = host.node("parent");
+        let report = host.scene.parent(row).unwrap();
+        let bounds = &host.scene.item(report).unwrap().node;
+        assert_eq!((bounds.width, bounds.height), (360., 1030.), "{parent}");
+        if let Some((extent, _)) = host.scene.row::<exact_scene::ScrollExtent>(outer) {
+            assert!(extent.height <= 100. && extent.width <= 240., "{extent:?}");
+        }
+    }
 }

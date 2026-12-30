@@ -196,6 +196,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
+| [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
@@ -512,25 +513,35 @@ base64 without line breaks. To try the clock silently, use `["AAA="]`.
 
 The [practice example](schema/src/local/install/audio/practice.contract)
 reads the bank with `data samples: string[] from "./samples.json"`. It
-places the first sample at 250 and 750 milliseconds in a two-second take.
+plays the first sample at 250 and 750 milliseconds every two seconds.
 
 ```text
-send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+send take = loopSounds(durationMs=2000, samples=samples, cues=[
   SoundCue(sample=0, atMs=250, gain=1),
   SoundCue(sample=0, atMs=750, gain=0.5)
 ])
 ```
 
+Use `scheduleSounds` with the same arguments for a count-in that plays
+once. For a backing groove, `loopSounds` repeats the mixed buffer without
+a gap until you call `stopTransport()` or start another take. The clock
+counts across passes. Once `startClockMs` is available, it stays fixed
+for the loop. For a MIDI note played during this example, its place in
+the bar in milliseconds is `(note.clockMs - startClockMs) % 2000`.
+
 Use 1 to 16 samples totaling at most 128,000 encoded characters and
 1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
 offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
-The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
-finish within it after rounding the start to the nearest frame at 48 kHz.
+Set `durationMs` to 1 through 60,000 whole milliseconds for one pass.
+At 48,000 mono floats per second, a minute takes 11.52 MB per buffer.
+This limit leaves room for the player’s copy and a replacement mix.
+The player rounds each start to the nearest frame at 48 kHz. Each sample
+must finish within the pass.
 An invalid batch leaves a pending or playing take alone.
 
 A successful call replaces the take and returns its number. Take numbers
 increase within a session and may skip values. Read `transportTime()` for
-the take number and its playback position in milliseconds. The clock
+the take number and its playback position in milliseconds. A one-shot take
 holds at the end. `stopTransport()` clears both values to zero. The
 position measures progress through the audio buffer. Output latency
 varies by device and route. `startClockMs` tells when the first frame
@@ -538,7 +549,7 @@ of the take reached the output, on the device's steady clock and as the
 platform reports it. It is `none` until the platform has a reading, a
 few frames into the take, and stays after the end. A very short take,
 or one during which the app was too busy to look, can end without one.
-If playback stalls, the value moves along with the sounds that follow.
+For a one-shot take, this estimate adjusts if playback stalls.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
@@ -1262,7 +1273,7 @@ component App:
 ```
 
 Run `exact check ios --strict` and
-[build and install both apps](../contract/reference/APP-JSON.md#an-apple-watch-app).
+[build and install both apps](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#an-apple-watch-app).
 Use a standalone iPhone app and its paired companion on an arm64 watch running
 watchOS 26 or later. Simulators can run the views. Check authorization and
 sensor readings on a physical pair with HealthKit in the watch profile.
@@ -1649,8 +1660,20 @@ Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text
 and clears a selection in it.
 
+For a vocabulary row, set `singleLine=true`. The label drops whole annotated
+bases at the ellipsis and shows them again when the row widens. It has no
+selection or span actions. Give the button the full expression as its
+accessible name. Let the label shrink so the count keeps its space.
+
+```contract
+button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
+  row width="100%" gap=8 pointer-events="none":
+    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    text "12"
+```
+
 The [example](schema/src/local/install/reading-text/sentence.contract)
-also hides the readings again. On the other hosts `exact check` refuses
+defines `route` and `visit`. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
 
 To edit the sentence in a standalone iOS app, run
@@ -3282,7 +3305,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3779,7 +3802,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -4787,6 +4810,27 @@ Omit `--device` to skip the check for a specific phone. Exact reads the
 team and App ID prefix separately from the profile. It signs only for
 this build. It never registers devices or creates credentials.
 
+For an app with extensions, build from an Exact checkout without a host
+pack. Supply one profile for the app and one for each extension. For
+example, an app with a widget and a share target uses three profiles.
+
+```sh
+exact build ios --sdk device --profile direct \
+  --sign-identity "$IDENTITY" --device "$UDID" \
+  --provisioning-profile app.mobileprovision \
+  --provisioning-profile widgets.mobileprovision \
+  --provisioning-profile share.mobileprovision
+```
+
+Exact matches each profile by its `application-identifier` in any order.
+Use the app’s bundle ID, that ID with `.widgets` for the WidgetKit bundle
+and with `.share` for the share extension. Widgets, controls and Live
+Activities use one WidgetKit bundle. Omit the profile for an extension
+the build leaves out. Each profile must match just one bundle, include
+the same signing certificate and cover the phone you name. If the phone
+is missing from one profile, the error names that bundle. Add the phone
+to that profile and regenerate it before building again.
+
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of
 its own. From an Exact checkout, run
@@ -4801,9 +4845,9 @@ early. Exact decodes the profile without verifying its CMS signature.
 The iPhone verifies the profile at installation and can reject a build
 that passed the local checks.
 
-Exact signs the frameworks first and the app last. It verifies the code
-signatures and reads back the signing certificate, entitlements and
-embedded profile before publishing the app in
+Exact signs nested code before the app. It verifies each signature and
+checks each bundle’s certificate, entitlements and embedded profile
+before publishing the app in
 `.exact/build/ios/device-signed/` or your chosen `--out` directory.
 A failed build leaves the previous output intact. Keep the signed copy
 private because it contains the profile.
@@ -6256,7 +6300,7 @@ bounds count. If two such widgets offer history, Back belongs to the route
 even if only one has a previous page. For a custom view, change the observed
 flag on the main actor. This hook does not add WebKit’s page preview or
 forward gesture, and does not apply to an `iframe` or to other hosts.
-See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+See the [working widget and stack](https://github.com/expo/exact/tree/main/apple/tool/tests/native_views/hosted/).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the

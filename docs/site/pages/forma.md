@@ -86,7 +86,7 @@ iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a 
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-On iOS, macOS, Android and Linux, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. The `scale` of a child that the block names takes a number only.
+A number token can also set the `opacity` and `scale` of an `:active` block on the web, iOS, macOS, Android and Linux, and `-exact-press-opacity` on those four native hosts. The `scale` of a child that the block names takes a number only.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
@@ -343,7 +343,7 @@ exact set-style card --property padding --value 16
 exact set-token roundness --value 16px
 ```
 
-`set-style` adds or replaces a literal on the element with that test ID in `app.contract`. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
+`set-style` adds or replaces a literal on the element with that test ID, in the Contract file that declares it. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
 
 `set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range. On the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value.
 

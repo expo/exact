@@ -168,8 +168,7 @@ fn self_only_style_change(
     prev_size: Option<LayoutSize>,
     calc: &CalcTable,
 ) -> bool {
-    if old_s.leaf_sizing == crate::LeafSizing::Button
-        || old_s.aspect_ratio.is_some()
+    if old_s.aspect_ratio.is_some()
         // A fieldset reads the legend's alignment when placing it.
         || (old_s.part == Some(BoxPart::RenderedLegend)
             && old_s.grid_container.legacy_text_align != new_s.grid_container.legacy_text_align)

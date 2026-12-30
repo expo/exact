@@ -76,10 +76,20 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
                 ]
             }
             name => {
-                let text = edge(name);
+                let text = match name {
+                    "bare" if column == Column::Mac => Edge::Text {
+                        size: exact_schema::TEXT_STYLE_BODIES[body],
+                        line: None,
+                        laid: None,
+                    },
+                    "bare" => edge("body"),
+                    _ => edge(name),
+                };
                 // On macOS a text style never gives the line box of another size.
                 let height = match text {
-                    Edge::Text { size, line, .. } if line.is_some() || column == Column::Ios => {
+                    Edge::Text { size, line, .. }
+                        if line.is_some() || column == Column::Ios || name == "bare" =>
+                    {
                         face.text_height(size, scale)
                     }
                     _ => swiftui[3].parse().unwrap(),
@@ -109,7 +119,7 @@ fn the_mac_table_is_what_swiftui_does() {
     let binary = probe(directory.path(), "macosx", "macos26.0");
     let printed = Command::new(binary).output().unwrap().stdout;
     let printed = String::from_utf8(printed).unwrap();
-    assert_eq!(compare(&printed, MACOS, Column::Mac), (49, vec![]));
+    assert_eq!(compare(&printed, MACOS, Column::Mac), (51, vec![]));
     // The iPhone's font has other extents.
     assert!(!compare(&printed, IOS, Column::Mac).1.is_empty());
 }
@@ -122,7 +132,7 @@ fn the_ios_table_is_what_swiftui_does_at_every_text_size() {
     let binary = probe(directory.path(), "iphonesimulator", "ios26.0-simulator");
     let device = Simulator::fresh_named("system-spacing").unwrap();
     let printed = simctl(&["spawn", &device.id, binary.to_str().unwrap()]).unwrap();
-    assert_eq!(compare(&printed, IOS, Column::Ios), (12 * 73, vec![]));
+    assert_eq!(compare(&printed, IOS, Column::Ios), (12 * 76, vec![]));
 }
 
 /// The table needs the display's scale, and each kind of build opens its session another way.

@@ -25,7 +25,7 @@ typedef struct {
 
 pub fn emit(companion: bool, header: &mut String, swift: &mut String) {
     let prefix = if companion { "exact_images" } else { "exact" };
-    *header += ROW;
+    emit_paint(header, swift);
     *header += &format!(
         "const ExactSceneHoverFeedback *{prefix}_snapshot_hover_look(const void *, uint32_t);\n"
     );
@@ -36,6 +36,10 @@ func hoverLook(_ scene: Snapshot, _ id: UInt32) -> ExactSceneHoverFeedback? {{
 }}
 "#
     );
+}
+
+pub fn emit_paint(header: &mut String, swift: &mut String) {
+    *header += ROW;
     *swift +=
         include_str!("../../../hover/HoverPaint.swift").trim_start_matches("import QuartzCore\n");
 }

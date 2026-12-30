@@ -18,7 +18,9 @@ pub use android_url::android_open_url;
 mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
+pub use appkit::{
+    appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs, uikit_vertical_refusals,
+};
 mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
@@ -50,12 +52,12 @@ mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
     admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
-    check_android_commands, check_android_source_plan, clipboard_writer, each_uikit_style, emit,
-    emit_android, emit_appkit, emit_appkit_development, emit_apple_product, emit_apple_with_sites,
-    emit_images, emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours,
-    emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals,
-    linked_styles, paint_refusal, refused_filter, uikit_filter_repair, uikit_paint_repair,
-    unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
+    app_manifest, check_android_commands, check_android_source_plan, clipboard_writer,
+    each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development, emit_apple_product,
+    emit_apple_with_sites, emit_images, emit_images_tier2, emit_module_development, emit_native,
+    emit_native_with_colours, emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates,
+    length_refusals, linked_styles, paint_refusal, refused_filter, uikit_filter_repair,
+    uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
     PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
     ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
     MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
@@ -164,6 +166,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             exact_core_plan::vocab::PropId::ConfirmLeave as u16,
         ),
         visit_visible: plan.covered_slot().is_some(),
+        swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
     }
 }
@@ -248,6 +251,12 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+fn authored_swipes(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
 /// Whether any code calls `formatNumber` with `"file"`: its style, no code and a format locale.
@@ -499,6 +508,9 @@ fn link_product<const EMIT: bool>(
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
+    if any || authored_swipes(p) {
+        out.push_str(exact_plan::code_links::SWIPE_GROUPS);
+    }
     if any || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
@@ -674,6 +686,9 @@ fn link_product<const EMIT: bool>(
         let mut selectors = String::new();
         if public_account {
             selectors.push_str(".with_public_account()");
+            if !exact_core_plan::secret_header_names(p).is_empty() {
+                selectors.push_str(".with_accounts()");
+            }
         }
         let mut families = p.resources.iter().filter(|r| r.each.len != 0);
         if families.any(|r| p.fetch_named(p.str(r.source)).is_none()) {
@@ -748,7 +763,8 @@ fn link_product<const EMIT: bool>(
     let groups =
         selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
     let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
-    let vertical = host == AdmissionHost::AppKit && (any || has("style.writing_mode"));
+    let vertical = matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit)
+        && (any || has("style.writing_mode"));
     let restart = has("command.restartSession");
     let native =
         if !restart && !vertical && native_mask == 0 && !paragraphs && !groups && !sheet_headers {
@@ -842,8 +858,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || host == AdmissionHost::UIKit
-                && (has("command.openURL.reply") || has("command.canOpenURL"))
+            || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)

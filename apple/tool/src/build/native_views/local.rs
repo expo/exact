@@ -31,9 +31,9 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 
-#[path = "local_widgets.rs"]
-mod widgets;
-pub use widgets::MacWidgets;
+#[path = "local_mac.rs"]
+mod mac;
+pub use mac::{macos, macos_mapped, MacWidgets};
 
 #[derive(Debug, Default)]
 pub struct Packages {
@@ -49,7 +49,8 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
-    launch_file: bool,
+    pub launch_file: bool,
+    pub(super) mac_viewers: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -224,22 +225,6 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Ios)
 }
 
-pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    macos_mapped(plan, app, None)
-}
-
-pub fn macos_mapped(
-    plan: &Plan,
-    app: &Path,
-    map: Option<&contract::SourceMap>,
-) -> Result<Packages, String> {
-    let mut packages = check_macos(plan, app, map).map_err(messages)?;
-    packages.documents = contract::Manifest::read(app)?
-        .host("macos")
-        .contains_key("document");
-    Ok(packages)
-}
-
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
     match resolve(plan, app, target)?.receipt {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -338,9 +323,8 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        result.mac_widgets = widgets::package(app, plan, map).map_err(general)?;
         result
-            .check_widget_scheme("protocol_handlers", result.routes.keys())
+            .select_mac_handlers(app, plan, map)
             .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -394,6 +378,8 @@ mod notifications;
 
 #[path = "local_packages.rs"]
 mod packages;
+#[path = "local_sharing.rs"]
+mod sharing;
 use packages::resolve_packages;
 
 /// The app links one defining image for shared SDK types. A package is its own
@@ -950,71 +936,6 @@ impl Packages {
             }
         }
         Ok(None)
-    }
-
-    pub fn macos_icloud(&self, id: &str, development: bool) -> BTreeMap<String, serde_json::Value> {
-        let mut signed = BTreeMap::new();
-        for (name, container) in &self.signing_grants {
-            Entitlements::add_grant(&mut signed, name, id, container.as_deref(), development);
-        }
-        signed
-    }
-
-    pub fn refuses_dev_host(&self) -> bool {
-        self.apple_sign_in
-            || local::ICLOUD_GRANTS
-                .iter()
-                .any(|name| self.signing_grants.contains_key(*name))
-    }
-
-    /// A Mac app needs a provisioning profile for these entitlements.
-    pub fn needs_profile(&self) -> bool {
-        self.refuses_dev_host()
-            || self.passkey_domain.is_some()
-            || self
-                .declared_widgets()
-                .is_some_and(|w| w.requires_secrets())
-    }
-
-    pub fn can_reuse_host(&self) -> bool {
-        !self.providers.is_empty() && self.can_register() && !self.launches()
-    }
-
-    fn can_register(&self) -> bool {
-        !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
-            && !self.playback_level
-            // The host imports the provider for the path of a tap.
-            && !self.reminder_paths && !self.notification_shows
-            // The app links the coordinator that this module reaches.
-            && !self.has_module("ExactBackground")
-            && !self.has_module("ExactLoginItem")
-            && self.push_handlers.is_empty()
-            && self.spotlight.is_none()
-            && self.legacy.is_empty()
-            && self.legacy_root.is_none()
-    }
-
-    pub(in crate::build) fn has_swift_packages(&self) -> bool {
-        self.graph.has_packages()
-    }
-
-    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
-    /// Rust module or the `#include` of a shader can name files that neither folder has.
-    pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
-        let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
-        self.shares_compiler_work()
-            && self.graph.shaders.is_empty()
-            && self.providers.iter().all(|provider| {
-                provider.library.is_none()
-                    && inside(&provider.directory)
-                    && provider.sources.iter().all(inside)
-            })
-    }
-
-    /// SwiftPM keeps its own checkout and build directory with the app.
-    pub fn shares_compiler_work(&self) -> bool {
-        self.legacy.is_empty() && self.legacy_root.is_none() && !self.graph.has_packages()
     }
 
     pub fn attach_development(

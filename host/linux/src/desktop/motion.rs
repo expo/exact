@@ -193,6 +193,8 @@ pub(super) trait Play {
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
     /// its siblings, with all `parts` in it.
     fn leave(&self, target: Target, root: Widget, parts: Vec<Native>);
+    /// These menus are open, and each hides with the boxes around it.
+    fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>);
     /// Every box of the frame is placed. It shows this revision.
     fn commit(&self, revision: u64);
     /// Tell the app when what the last frame started on each element has ended. Each ticket comes
@@ -203,6 +205,57 @@ pub(super) trait Play {
 }
 
 pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
+
+/// An open menu. The window lifts it out of the boxes around it, which can still hide it.
+pub(super) struct Lifted {
+    root: Target,
+    /// Each of these boxes, and whether its style shows it.
+    around: Vec<(u64, bool)>,
+}
+
+impl Lifted {
+    pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Vec<Self> {
+        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        let menus = surface.view.menus.into_iter();
+        let open = menus.flat_map(|m| m.stack.iter().chain(m.hint.as_deref()));
+        open.filter_map(|b| {
+            let around = companion.hiders(scene, b.root.node).filter_map(|id| {
+                let style = companion.node(id)?.motion.as_ref()?;
+                let generation = scene.item(id)?.node.generation;
+                Some((numbered(generation, id), style.visible != Some(false)))
+            });
+            let around: Vec<_> = around.collect();
+            let root = Target {
+                visit,
+                node: b.root.node,
+                generation: b.root.generation,
+            };
+            (!around.is_empty()).then_some(Self { root, around })
+        })
+        .collect()
+    }
+}
+
+/// The widget of a menu that a box around it can hide.
+struct Veiled {
+    widget: Widget,
+    around: Vec<(u64, bool)>,
+    /// The app keeps it from a screen reader, also while it is visible.
+    unread: bool,
+}
+
+impl Veiled {
+    /// A frame gives the widget its state again, so what is hidden hides again after each.
+    fn hide(&self, hidden: bool) {
+        if !hidden && self.widget.is_child_visible() {
+            return;
+        }
+        self.widget.set_child_visible(!hidden);
+        self.widget.set_can_focus(!hidden);
+        let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+        native::spoken(&self.widget).update_state(&[state]);
+    }
+}
 
 pub(super) struct Moved {
     widget: Widget,
@@ -478,6 +531,7 @@ struct State {
     boxes: HashMap<u64, Moved>,
     /// The dragged elements that an animation follows.
     sources: std::collections::HashSet<u64>,
+    menus: Vec<Veiled>,
     still: bool,
     /// Only for an app with an action that awaits a motion.
     ends: Option<Box<Ends>>,
@@ -524,7 +578,19 @@ impl State {
                 moved |= shown.turn(&self.engine, *key);
             }
         }
+        self.veil();
         moved
+    }
+
+    /// Hide each menu that a box around it hides now. The style answers for a box without a record.
+    fn veil(&self) {
+        for menu in &self.menus {
+            let hides = |(key, visible): &(u64, bool)| {
+                let moved = self.boxes.get(key);
+                moved.map_or(!visible, |m| m.hidden.is_some())
+            };
+            menu.hide(menu.around.iter().any(hides));
+        }
     }
 
     fn show(&mut self, key: u64) {
@@ -629,6 +695,7 @@ pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player
             engine,
             boxes: HashMap::new(),
             sources: Default::default(),
+            menus: Vec::new(),
             still,
             ends: ends.map(|input| Box::new(Ends::new(input))),
         }),
@@ -823,6 +890,7 @@ impl Player {
             state.animate(key);
             state.show(key);
         }
+        state.veil();
         state.report();
         drop(state);
         discard(gone);
@@ -1030,6 +1098,24 @@ impl Play for Rc<Player> {
         state.report();
     }
 
+    fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>) {
+        let mut state = self.state.borrow_mut();
+        let menus = menus.into_iter().filter_map(|menu| {
+            let native = widgets.get(&menu.root)?;
+            Some(Veiled {
+                widget: native.widget.clone(),
+                around: menu.around,
+                unread: native.unread(),
+            })
+        });
+        let last = std::mem::replace(&mut state.menus, menus.collect());
+        for old in last {
+            if state.menus.iter().all(|menu| menu.widget != old.widget) {
+                old.hide(false);
+            }
+        }
+    }
+
     fn commit(&self, revision: u64) {
         let mut state = self.state.borrow_mut();
         let State {
@@ -1077,6 +1163,7 @@ impl Play for Rc<Player> {
         if let Some(ends) = ends {
             ends.commit(revision);
         }
+        state.veil();
         state.report();
         drop(state);
         drop(gone);

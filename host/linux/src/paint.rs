@@ -624,18 +624,10 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
-/// The dialog with this `id`. Another element can have the same text as its `testId`.
-pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
-    companion.nodes.iter().find_map(|(&node, m)| {
-        let dialog = m.semantic_tag.as_deref() == Some("dialog");
-        (dialog && m.id.as_deref() == Some(id)).then_some(node)
-    })
-}
-
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
     let open = companion.open_modals.iter();
-    open.filter_map(|id| dialog(companion, id))
+    open.filter_map(|id| companion.dialog(id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -971,7 +963,11 @@ fn node<'scene, const HARDWARE: bool>(
             .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if hovers && !navigation.inert(snapshot, view.companion, id) {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.

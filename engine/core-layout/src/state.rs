@@ -12,7 +12,7 @@ impl CoreLayoutDriver {
 
     /// Every member of the driver, each named here so that a member added later is
     /// written or stated before this compiles: every box's record, the roots in order,
-    /// the boxes placed outside their parent, the button rules, the slots by key, the
+    /// the boxes placed outside their parent, the slots by key, the
     /// shared styles and the turn's own state; then the job. Not written: the text
     /// source and the count of host questions, each set anew by every flush.
     pub fn state_text(&self) -> String {
@@ -23,7 +23,6 @@ impl CoreLayoutDriver {
             roots,
             top_layer: _, // Read from the boxes, and one that has left stays until a commit.
             abs_nodes,
-            buttons,
             measurer: _,
             asked: _,
             txn_active,
@@ -125,14 +124,9 @@ impl CoreLayoutDriver {
             })
             .collect();
         slots.small_sort();
-        let mut rules = Vec::new();
-        if let Some(map) = buttons {
-            rules.extend(map.borrow().iter().map(|(key, rule)| (*key, *rule)));
-        }
-        rules.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
@@ -254,7 +248,7 @@ impl super::NodeMeta {
             return None;
         };
         let travel = bounds.overflow_width.saturating_sub(bounds.width);
-        let scrolls = self.kind == LayoutKind::Scroll && self.style.scrolls_left();
+        let scrolls = self.kind.is_scroll() && self.style.scrolls_left();
         (travel > 0 && scrolls).then_some(travel)
     }
     /// Where a scroll view that moves its content sideways shows it: the distance from the
@@ -270,8 +264,7 @@ impl super::NodeMeta {
         } else {
             across
         };
-        (self.kind == LayoutKind::Scroll && sideways)
-            .then_some((port.left.into(), port.width.into()))
+        (self.kind.is_scroll() && sideways).then_some((port.left.into(), port.width.into()))
     }
     pub(crate) fn root(
         space: Option<Constraints>,

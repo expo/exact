@@ -411,7 +411,7 @@ export const sections: NavSection[] = [
         route: 'platformWindows',
         path: '/docs/platforms/windows',
         source: 'site/pages/platforms/windows.md',
-        description: 'Compile an app to a plan and open it in the Windows preview, a Win32 window drawn by the CPU painter.',
+        description: 'Run an app in a Win32 window, package it for Windows and save files to the user’s Screenshots folder.',
       },
       {
         route: 'platformTerminal',

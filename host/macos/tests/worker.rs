@@ -240,7 +240,13 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
+        assert_eq!(
+            header.contains("exact_mac_recovery_order"),
+            linked,
+            "{attr}"
+        );
         assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
         assert_eq!(
             swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
@@ -462,18 +468,37 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
 #[test]
 fn open_url_links_independently_of_anchors_and_window_controls() {
     let config = MacosAppConfig::defaults_for("Links");
-    for (action, enabled) in [
-        (r#"openURL("https://example.test/")"#, true),
-        ("blur()", false),
+    for (action, enabled, answers, queries) in [
+        (r#"openURL("https://example.test/")"#, true, false, false),
+        (r#"openURL("reader:1", "link")"#, true, true, false),
+        (r#"canOpenURL("reader:1", "link")"#, true, true, true),
+        ("blur()", false, false, false),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  action run:\n    {action}\n  view:\n    button press=run:\n      text \"Run\"\n"
+            "component App:\n  action run:\n    {action}\n  view:\n    button id=\"link\" press=run:\n      text \"Run\"\n"
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.host_commands && !selected.no_std);
         assert!(!selected.hrefs && !selected.window_commands);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("NSWorkspace.shared.open("), enabled);
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.open("),
+            enabled && !queries
+        );
+        assert_eq!(
+            swift.contains("NSWorkspace.OpenConfiguration()"),
+            answers && !queries
+        );
+        assert_eq!(swift.contains("SceneNativeEvent.urlresult"), answers);
+        assert_eq!(swift.contains("class MacWindowPage"), queries);
+        assert!(!swift.contains("window_page("));
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.urlForApplication"),
+            queries
+        );
+        if answers {
+            assert!(selected.captured.unwrap().shown && selected.native_events);
+        }
         assert_eq!(swift.contains("text.unicodeScalars.append("), enabled);
         assert!(swift.contains("mutating func consume(_ host: SessionView"));
         assert!(!swift.contains("func appHrefValue("));

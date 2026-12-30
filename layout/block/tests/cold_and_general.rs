@@ -9,12 +9,16 @@ mod asked_again;
 mod baseline_rows;
 #[path = "cold_and_general/block_items.rs"]
 mod block_items;
+#[path = "cold_and_general/buttons.rs"]
+mod buttons;
 #[path = "cold_and_general/calculations.rs"]
 mod calculations;
 #[path = "cold_and_general/captions.rs"]
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/content_alignment.rs"]
+mod content_alignment;
 #[path = "cold_and_general/content_columns.rs"]
 mod content_columns;
 #[path = "cold_and_general/empty_containers.rs"]
@@ -67,6 +71,8 @@ mod scroll;
 mod sheets;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
+#[path = "cold_and_general/tables.rs"]
+mod tables;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]

@@ -207,6 +207,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
   180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
   With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+  An item of a given width makes such a grid wider there, as each column is rounded up: an item of 67 units of 1/64 px
+  across `1fr 1fr 1fr` gives 69 units in Chromium, and 67 here and with `repeat(3, 1fr)` in Chromium. Firefox gives
+  67.2 with both, as it counts in 1/60 px.
+- Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
+  across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
   `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
@@ -449,3 +454,9 @@ A block with a height of its own in a box with `-webkit-line-clamp` is cut to th
 (`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the
 box is 44px high at two lines of 16px. Chromium and Firefox keep the block's height, which makes 53px.
 Only the layout tests build a `ClampFrame`; core-layout does not.
+
+Under `align-items: last baseline`, a block whose last child is a wrapping flex row or a grid of several rows
+offers that child's first line. Chromium and Firefox take its last. In a grid 300px wide with two `1fr` columns, a
+block around a wrapping row of four boxes of 40 by 10px stands beside a flex row around a box of 9 by 33px: the
+grid is 43px high here and 33px in both browsers. In a line of text it is the other way round: there the child's
+first line counts, here and in both browsers (36 pages). An app cannot ask for this: Contract has no `last baseline`.

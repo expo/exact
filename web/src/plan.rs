@@ -477,6 +477,7 @@ pub(crate) struct Facts {
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
+    pub(crate) keys_match: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) pane_frames: OnceCell<bool>,
@@ -551,6 +552,11 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+    }
+
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,

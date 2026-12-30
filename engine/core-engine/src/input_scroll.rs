@@ -232,10 +232,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// the live offset moves there. Returns whether a laid-out list has the row.
     #[cfg(feature = "display-list-seek")]
     pub fn mount_list_row(&mut self, args: &[Value]) -> bool {
+        let covered = self.covered_lists();
         let Some(session) = self.session.as_mut() else {
             return false;
         };
-        let mounted = crate::host_commands::reveal(session, args).is_some();
+        // A keyed row names its list and the row around it, so the action's own row is not needed.
+        let mounted = crate::host_commands::reveal(session, args, &[], &covered).is_some();
         if mounted {
             self.view.forget_frames();
             self.view.status.changed(false);
@@ -259,16 +261,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row
-    /// when the same list occurs more than once. Returns the list, the top of the row, and the
-    /// offsets that show the row at the start and at the end.
+    /// when the same list occurs more than once. A list on the open screen comes before one on
+    /// a covered screen. Returns the list, the top and bottom of the row, and the offsets that
+    /// show the row at the start and at the end.
     pub fn display_row(
         &self,
         list: &str,
         key: &exact_plan::Value,
         outer: Option<&exact_plan::Value>,
-    ) -> Option<(u32, f64, [f64; 2])> {
-        let (slot, top, edges) = self.session.as_ref()?.row_edges(list, key, outer)?;
-        Some((self.view.numbers.held(slot)?, top, edges))
+    ) -> Option<(u32, [f64; 2], [f64; 2])> {
+        let name = exact_core_plan::ListName {
+            id: list,
+            covered: &self.covered_lists(),
+        };
+        let (slot, row, edges) = self.session.as_ref()?.row_edges(name, key, outer)?;
+        Some((self.view.numbers.held(slot)?, row, edges))
+    }
+
+    /// The lists on the screens under the open one.
+    pub(crate) fn covered_lists(&self) -> Vec<SlotId> {
+        let lists = self.session.as_ref().map(Session::virtualized_list_slots);
+        let held = |&slot: &SlotId| self.view.numbers.held(slot);
+        let covered = |slot: &SlotId| held(slot).is_some_and(|node| self.covers(*slot, node));
+        lists.into_iter().flatten().filter(covered).collect()
     }
 
     /// A list's logical row count and end tolerance, for a host's native inset rules.

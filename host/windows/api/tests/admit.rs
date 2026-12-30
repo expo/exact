@@ -42,6 +42,26 @@ fn hello() -> (exact_windows_api::App, Plan) {
     (describe(&root, false).unwrap(), plan)
 }
 
+/// Only a compile for Windows judged that no request of Windows needs the page's server.
+#[test]
+fn a_plan_for_windows_can_keep_a_path_of_the_web_page() {
+    let mut p = plan(
+        r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+    );
+    assert!(refused(&p).contains("Windows cannot send `GET /items`"));
+    p.bind_page_target("windows").unwrap();
+    assert_eq!(refused(&p), "");
+}
+
 #[test]
 fn a_grading_button_keeps_its_two_captions() {
     let p = plan(
@@ -72,7 +92,11 @@ fn seeded_a_textarea_accepts_rows() {
 
 #[test]
 fn a_text_app_uses_the_smallest_program() {
-    assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
+    let (mut app, plan) = hello();
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Plain);
+    // The program that is compiled for such an app is the standard one with the renderer.
+    app.uniform = true;
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
 }
 
 /// The plain program never asks Windows for the person's languages.
@@ -534,7 +558,7 @@ component App:
     extra.types[port.0 as usize].fields.len = 2;
     assert!(refused(&extra).contains("exactGeometry"));
     let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
-    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
+    assert!(refused(&plan(&mixed)).contains("only `scroll.visibleKeys`"));
 }
 
 #[test]

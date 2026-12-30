@@ -1135,6 +1135,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.gesture.swiperight", r#"Add `gesture="swipe(right)"` to the element with `swiperight`. Use `swipe(both)` for both directions"#),
         #[cfg(not(exact_core_product))]
+        ("handlers.hover-pointer", "Only the web, macOS and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone, or add `e: HoverEvent` on iOS for the element’s size and position."),
+        #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
         ("handlers.select-target", "On Linux, `select` works on a `textarea` with `markup=\"markdown\"`, whose formats it reports. Remove `select` from any other field"),
@@ -1156,8 +1158,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.eager-cross-size", "Give the list a positive fixed width, let it fill a root flex row with `flex=1` or `width=\"100%\"`, or give its keyed block row a positive minimum width without horizontal margins, translation or scaling"),
         ("list.content-alignment", "Start the list content at its block start instead of aligning overflowing rows to the center or end"),
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
-        ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
-        ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.window-flex-percentage-height", "This can be a percentage, and the `row` around it has no height. Give that `row` a `height`, or make this a number. Put a calculation in a `derive`, and write a number from a record as `photo.height + 0`"),
+        ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes. A number is no percentage: put a calculation in a `derive`, and write a number from a record as `photo.height + 0`"),
         ("list.row-percentage-width", "Give each item of a horizontal virtualized list a fixed width, `width=\"100%\"`, or no width so that its content sets it"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),

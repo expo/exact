@@ -11,7 +11,8 @@ use crate::plist::{
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
 use exact_core_plan::{
-    node_bindings, AdmissionHost, BindingKey, ComponentCache, Mounts, StyleOptOuts,
+    native_tables::NativeTables, node_bindings, AdmissionHost, BindingKey, ComponentCache, Mounts,
+    StyleOptOuts,
 };
 use exact_module_schema::closure::{
     check_ota_containment, ArtifactKind, ArtifactSurfaceSet, SurfaceEntry,
@@ -41,24 +42,26 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
-pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
+pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
-    if (sdk == SdkTarget::Device) != unsigned {
-        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+    if (sdk == SdkTarget::Device) != device_build {
+        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build with WidgetKit or a share extension, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.".into());
     }
     Ok(sdk)
 }
 
-/// The standalone linker uses the manifest's identity and leaves device signing to the caller.
+/// The standalone linker uses the manifest's identity.
 pub fn standalone_plan(
     request: &exact_op::Request,
 ) -> Result<(SdkTarget, exact_op::Outcome), String> {
-    let sdk = standalone_sdk(request.string("sdk"), request.flag("unsigned"))?;
+    let sdk = standalone_sdk(
+        request.string("sdk"),
+        request.flag("unsigned") || request.string("sign-identity").is_some(),
+    )?;
     if [
         "bundle-id",
         "version",
         "build-number",
-        "sign-identity",
         "store-input",
         "expect",
         "notary-profile",
@@ -304,6 +307,9 @@ fn classify_compiled(
     let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
+        if let Some((_, message)) = unlinked_template(&plan) {
+            contract_reason(&mut reasons, "share_template_unlinked", message);
+        }
         let unused = unused_local_packages(req.app_dir, &manifest, &packages, map.used_elsewhere());
         let pictures_missing =
             !template.clipboard_pictures && exact_core_plan::copy_image_required(&plan);
@@ -568,6 +574,14 @@ fn classify_compiled(
         let older = needs_link || host.engine != "interim";
         if older && !host.native_tabs && exact_core_link::plan_uses_native_tab_bar(full) {
             unsupported("tab_bar_unsupported", "UITabBarController");
+        }
+        if !host.vertical_text
+            && full
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::WritingMode))
+        {
+            unsupported("vertical_text_unlinked", "`writing-mode`");
         }
         if !host.system_bars && system_bars(full) {
             unsupported("system_bars_unlinked", "UIKit system bar");
@@ -1114,6 +1128,13 @@ fn classify_plan(
             "Build from source to link the window counter for `exactFrames()`.",
         );
     }
+    for refusal in exact_core_link::uikit_vertical_refusals(plan) {
+        contract_reason(
+            reasons,
+            "uikit_style_unsupported",
+            format!("{}. {}", refusal.message, refusal.repair),
+        );
+    }
     if !template.scroll_phase_and_flash
         && (exact_core_plan::geometry_scroll_phase(plan)
             || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"))
@@ -1224,6 +1245,15 @@ fn classify_plan(
         );
     }
     let core = template.engine == "core";
+    if !core {
+        for name in exact_core_plan::music_without_host(plan) {
+            contract_reason(
+                reasons,
+                "music_unlinked",
+                format!("Remove `{name}` from the Contract. The simulator host cannot run it."),
+            );
+        }
+    }
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
     if template.has_vector_reader() && crate::vectors::needed(plan) {
         if let Err(err) = crate::vectors::bake(plan) {
@@ -1255,11 +1285,11 @@ fn classify_plan(
             "Build from source to measure a select or checkbox before layout.",
         );
     }
-    if crate::kinds::date_button(plan) {
+    if !template.date_metrics && crate::kinds::date_button(plan) {
         contract_reason(
             reasons,
             "date_metrics_required",
-            "Build from source to measure the localized date button before layout.",
+            "This host lacks localized date button measurements. Update the iOS host pack or build from source.",
         );
     }
     if exact_core_plan::needs_button_metrics(plan) {
@@ -1309,8 +1339,9 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = exact_core_link::dynamic_window(column, template.has_image_reader())
+    let mut links = exact_core_link::dynamic_window(column, template.has_image_reader())
         .with_clipboard_writer(template.clipboard_writer);
+    links.native = Some(&const { NativeTables::DYNAMIC.with_vertical_text() });
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();

@@ -245,12 +245,12 @@ pub(crate) struct State<E: Engine> {
     pub(super) design: Option<PathBuf>,
     /// The design file's bytes before the session's first edit and after its last.
     pub(super) kept: Option<(Vec<u8>, Vec<u8>)>,
-    /// The app's directory, whose source typed edits write; and that source's tracked bytes
-    /// across typed edits.
+    /// The app's directory, whose Contract files typed edits write.
     pub(super) app: Option<PathBuf>,
     /// How the session compiles the app.
     pub(super) mode: crate::test_driver::CompileMode,
-    source: Option<TrackedFile>,
+    /// The tracked bytes of each file that a typed edit wrote.
+    typed: BTreeMap<PathBuf, TrackedFile>,
     selection: selection::History,
     pub(super) authored: std::cell::OnceCell<Option<Result<crate::authored::Sources, String>>>,
     source_shifts: Vec<(usize, crate::authored::Shift)>,
@@ -378,7 +378,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             kept: None,
             app: app.map(Path::to_path_buf),
             mode: crate::test_driver::CompileMode::Development,
-            source: None,
+            typed: BTreeMap::new(),
             selection: Default::default(),
             authored: Default::default(),
             source_shifts: vec![],
@@ -576,6 +576,36 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestClock(step) => {
                 Answer::TestClock(self.require_test().and_then(|()| self.advance_test(step)))
             }
+            Op::TestSound {
+                src,
+                at,
+                gain,
+                ends,
+                rate,
+                pan,
+                by,
+            } => {
+                return Ok(Answer::TestSound(self.require_test().and_then(|()| {
+                    let engine = self.engine.read_engine();
+                    let hits = engine
+                        .sequence_hits()
+                        .ok_or("`expect sound` needs an app with a `sequence`. Without one, the hostless test records no sounds.")?;
+                    let close = |expected: Option<f64>, value: f64| {
+                        expected.is_none_or(|n| (n - value).abs() < 1e-6)
+                    };
+                    Ok(hits.iter().any(|hit| {
+                        hit.src == src
+                            && close(at, hit.at)
+                            && close(gain, hit.gain)
+                            && close(ends, hit.ends)
+                            && close(rate, hit.rate)
+                            && close(pan, hit.pan)
+                            // A loop that still plays has not ended in any way.
+                            && by.as_ref()
+                                .is_none_or(|how| hit.ends.is_finite() && how == hit.by)
+                    }))
+                })));
+            }
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
                     self.require_test()
@@ -760,7 +790,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.journal_call_at(op, None);
     }
 
-    fn journal_call_at(&mut self, op: Op, source: Option<SourceEdit>) {
+    fn journal_call_at(&mut self, op: Op, source: Option<(PathBuf, SourceEdit)>) {
         let edit = matches!(
             op,
             Op::SetStyle { .. } | Op::Sync(Question::SetToken { .. })
@@ -1059,42 +1089,39 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         restore: Option<&str>,
     ) -> Result<Answer, Refused> {
-        let edits = |op: &Op| {
+        let designs = |op: &Op| {
             matches!(
                 op,
                 Op::Sync(_)
-                    | Op::SetStyle { .. }
                     | Op::Studio {
                         op: exact_studio::api::Op::Edit { .. },
                         ..
                     }
             )
         };
-        if !self.between.iter().filter_map(|(_, r)| r.call()).any(edits) {
+        let mut calls = self.between.iter().filter_map(|(_, r)| r.call());
+        let designed = calls.any(designs);
+        let typed: BTreeSet<_> = (self.between.iter())
+            .filter_map(|(_, record)| Some(record.source()?.0.clone()))
+            .collect();
+        if !designed && typed.is_empty() {
             return self.rebuild_with_session(n, cursor, restore, None, None);
         }
         let not = |message: String| Refused::new(Code::NotReproduced, message);
         let outside = "the session's edits changed its app, and a session outside the app's `.exact` directory keeps no copy of it";
-        let source = self.app.as_ref().map(|app| app.join("app.contract"));
-        let kept = self
-            .kept
-            .clone()
-            .map(|(opened, written)| TrackedFile::UnchangedOutside { opened, written });
-        let kinds = [
-            (false, self.design.clone(), kept),
-            (true, source, self.source.clone()),
-        ];
+        let design = designed.then(|| {
+            let kept = self.kept.clone();
+            let kept =
+                kept.map(|(opened, written)| TrackedFile::UnchangedOutside { opened, written });
+            (false, self.design.clone(), kept)
+        });
+        let typed = typed.into_iter().map(|path| {
+            let kept = self.typed.get(&path).cloned();
+            (true, Some(path), kept)
+        });
         // Each file an edit wrote: as opened, as last written, and as the replay starts.
         let mut files = vec![];
-        for (typed, path, kept) in kinds {
-            if !self
-                .between
-                .iter()
-                .filter_map(|(_, r)| r.call())
-                .any(|op| edits(op) && typed == matches!(op, Op::SetStyle { .. }))
-            {
-                continue;
-            }
+        for (typed, path, kept) in design.into_iter().chain(typed) {
             let Some(path) = path else {
                 return Err(not(outside.into()));
             };
@@ -1113,7 +1140,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return Err(changed());
             }
             let at = if typed {
-                self.source_at(&opened, cursor).map_err(not)?
+                self.source_at(&path, &opened, cursor).map_err(not)?
             } else {
                 opened.clone()
             };
@@ -1132,10 +1159,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let now = std::fs::read(&path).unwrap_or_default();
             if typed {
-                self.source = Some(TrackedFile::UnchangedOutside {
-                    opened,
-                    written: now,
-                });
+                let written = now;
+                self.typed
+                    .insert(path, TrackedFile::UnchangedOutside { opened, written });
             } else {
                 self.kept = Some((opened, now));
             }

@@ -3,6 +3,13 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+mod segment;
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+mod sequence;
+#[cfg(exact_engine_development)]
+pub(crate) use sequence::STALLED;
+
 #[derive(Debug, PartialEq)]
 pub enum Op {
     Play {
@@ -30,14 +37,36 @@ pub enum Op {
     Dropped(&'static str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) notes: Option<Notes>,
     next: u64,
     voices: Vec<Voice>,
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    transport: Option<sequence::Transport>,
+    /// Whether the app is in the background.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    hidden: bool,
 }
 
+/// What a recorder needs to know of the latest operations and a player does not.
+#[cfg(exact_engine_development)]
+#[derive(Clone, Default)]
+pub(crate) struct Notes {
+    pub(crate) impacts: Vec<(u64, &'static str)>,
+    /// Voices that an edit of the sequence retracted.
+    pub(crate) edited: Vec<u64>,
+    /// Voices that a later one of their group cut, and when.
+    pub(crate) cut: Vec<(u64, f64)>,
+}
+
+#[derive(Clone)]
 struct Voice {
     id: u64,
+    /// The beat of the sequence step that this voice plays.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    beat: Option<f64>,
     group: String,
     start: f64,
     cut: f64,
@@ -67,6 +96,14 @@ impl Voice {
     fn active(&self, t: f64) -> bool {
         self.start <= t && t < self.cut && self.position(t).0 > 0.
     }
+
+    /// Whether this is a sequence's step still to start, which no sound command changes.
+    fn awaits_beat(&self, _now: f64) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        return self.beat.is_some() && self.start > _now;
+        #[cfg(any(exact_core_no_std, exact_core_product))]
+        false
+    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -75,6 +112,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Drain after commit. Keep the table through reload and call [Voices::end] at teardown.
     pub fn take_sounds(&mut self, voices: &mut Voices) -> Vec<Op> {
         let mut ops = Vec::new();
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        let sample = (!self.plan.sequences.is_empty())
+            .then(|| self.read_live_now())
+            .flatten();
         if let Some(session) = self.session.as_mut() {
             let now = session.now();
             if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
@@ -90,6 +131,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let page = route.and_then(|(routes, value)| routes.top_visit(value));
                 voices.apply(&self.plan, now, page, &name, &args, &mut ops);
             }
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if !self.plan.sequences.is_empty() || voices.transport.is_some() {
+                let now = sample.unwrap_or(now);
+                voices.sequence(&self.plan, now, session.sequence_inputs(), &mut ops);
+                self.timing.arm.sequence_at = voices.next_sequence_wake();
+            }
         }
         ops
     }
@@ -97,6 +144,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
 impl Voices {
     pub fn end(&mut self, now: f64) -> Vec<Op> {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        {
+            self.transport = None;
+        }
         self.voices
             .drain(..)
             .filter(|v| v.start > now || v.active(now))
@@ -177,7 +228,7 @@ impl Voices {
         self.voices.retain(|v| v.start > now || v.active(now));
         if !play {
             self.voices.retain_mut(|v| {
-                if group.is_some_and(|g| g != v.group) {
+                if group.is_some_and(|g| g != v.group) || v.awaits_beat(now) {
                     return true;
                 }
                 let id = v.id;
@@ -234,6 +285,8 @@ impl Voices {
         let rate = rate.unwrap_or(1.);
         let v = Voice {
             id,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            beat: None,
             group: group.into(),
             start: at,
             cut,
@@ -267,6 +320,10 @@ impl Voices {
             if same(w) && w.start <= at && at < w.cut {
                 w.cut = at;
                 ops.push(Op::End { id: w.id, at });
+                #[cfg(exact_engine_development)]
+                if let Some(notes) = &mut self.notes {
+                    notes.cut.push((w.id, at));
+                }
                 return w.start < at;
             }
             true
@@ -284,6 +341,10 @@ impl Voices {
         });
         if cut.is_finite() {
             ops.push(Op::End { id, at: cut });
+            #[cfg(exact_engine_development)]
+            if let Some(notes) = &mut self.notes {
+                notes.cut.push((id, cut));
+            }
         }
         self.voices.push(v);
     }

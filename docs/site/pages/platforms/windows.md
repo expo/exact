@@ -234,6 +234,21 @@ The icon is the button's first `image` or `svg`. A `symbol:` image takes the col
 
 While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
 
+To add **Start at login**, run `exact module install login-item`. Import
+`loginItem`, `LoginItem` and `setLoginItem` from `"@exact/login-item"`. Read
+`resource login = loginItem() as shape LoginItem` and bind the menu row's
+`aria-checked` to `login.enabled` once `current(login)` is true. From the
+row's press action, send `setLoginItem(enabled=!login.enabled)`.
+
+Windows starts the registered executable with its tray window hidden.
+Wait for `current(login)` and check `!login.launchedAtLogin` before starting
+work such as a screen capture. Changing the setting leaves the launch reason
+alone. Opening an already running app brings its window forward.
+
+The setting tracks registration for this user and executable. Turn it off
+before moving the executable. Windows can also block a registered app in
+**Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -345,7 +360,38 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
+To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
+
+```rust
+let file = cx.open_granted_file(args.string("source")?)?;
+let input = std::io::BufReader::new(file);
+```
+
+Pass `input` to your PNG decoder. The file is read-only. Drop the decoder when you have the pixels so that its handle won’t keep the file alive after `releaseScreens()`.
+
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+
+### Save an existing screenshot
+
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. Write `fs.write screenshots:/` exactly as shown, with one space. The file must already exist in the app’s data folder.
+
+```contract
+use saveScreenshot from "local/screenshots"
+
+component App:
+  mutation result as shape string
+  action save:
+    send result = saveScreenshot(path="app:/data/shot.png", destination="screenshots:/Shot.png")
+  view:
+    column:
+      button "Save" press=save disabled=pending(result)
+      if failed(result):
+        text "Save failed"
+      else:
+        text (result ?? "")
+```
+
+Windows supplies the current Screenshots folder on each save, including when it points to OneDrive. Give `destination` a single file name after `screenshots:/`. The result is `"saved"` for a new file or `"exists"` if the name was taken. The first file stays intact. Other errors fail the mutation.
 
 ### Mark a region
 
@@ -427,6 +473,7 @@ $to.Dispose(); $copy.Dispose()
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
+| Canvas | [Save a Rust surface as a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot`. The `capture` event reports the path and pixel dimensions or an error. |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
@@ -734,7 +781,7 @@ The module numbers its files, because the page does not notice a change under th
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
-`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
 
 An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
 

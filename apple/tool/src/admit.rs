@@ -66,8 +66,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
-        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
+        ("command.canOpenURL", "Check the link in a standalone iOS or macOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS or macOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -815,6 +815,15 @@ const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `m
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     refusals.extend(keyboard_context_refusal(plan));
+    if has_world {
+        if let Some((key, message)) = classify::unlinked_template(plan) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(key.into()),
+                message: message.into(),
+                ..Default::default()
+            });
+        }
+    }
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {

@@ -10,7 +10,7 @@ use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
-use crate::paint::{dialog, field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
+use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
 #[cfg(feature = "hints")]
 pub use exact_core_engine::terminal_menus::Binding;
@@ -55,6 +55,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
@@ -273,12 +274,12 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
-    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
     #[cfg(feature = "list-seek")]
-    ScrollWithin([u64; 2]),
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -436,6 +437,8 @@ pub struct Host<
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
     pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -608,6 +611,11 @@ impl<
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
+    }
+
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
     }
 
     #[cfg(feature = "app-surfaces")]
@@ -836,6 +844,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -913,6 +929,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
@@ -1033,10 +1055,10 @@ impl<
             }
         }
         self.apply_aims();
-        #[cfg(feature = "commands")]
+        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
-            self.open_pickers(commands);
+            self.resolved_commands(commands);
         }
         Ok(())
     }
@@ -1184,7 +1206,7 @@ impl<
     ) -> Result<bool, String> {
         self.prevented = false;
         let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| dialog(&self.companion, id));
+        let dialog = top.and_then(|id| self.companion.dialog(id));
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
             .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
@@ -1252,7 +1274,8 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
     }
@@ -1377,52 +1400,6 @@ impl<
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
-    }
-
-    /// GTK keeps the live offset and reports only travel the engine observes.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        self.engine.scroll_quiet_interval(node)
-    }
-
-    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if self.has_scroller(node) && self.post_scroll(node, position) {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    fn has_scroller(&self, node: u32) -> bool {
-        self.presented
-            .as_ref()
-            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
-    }
-
-    fn moves_observers(&self, _node: u32) -> bool {
-        #[cfg(feature = "desktop")]
-        return self.engine.scroll_moves_observers(_node);
-        #[cfg(not(feature = "desktop"))]
-        false
-    }
-
-    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
-        // A queued offset can already be covered by the latest refill.
-        // A second, shorter step could otherwise retire visible rows.
-        if self
-            .scroll_quiet_interval(node)
-            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
-        {
-            // The rows stay, and what reads the offset still follows it.
-            let moved = self.engine.move_quiet_window(node, position.offset);
-            if moved || !self.moves_observers(node) {
-                return false;
-            }
-        }
-        self.engine.post(Event::Scroll {
-            node,
-            motion: ScrollMotion::Offset(position.offset),
-            position: Some(position),
-        });
-        true
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

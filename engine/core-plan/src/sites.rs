@@ -552,9 +552,9 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
 
 /// Whether code computes the `translate` of a box.
 pub fn computes_translate(p: &Plan) -> bool {
-    let mut bindings = p.bindings.iter();
-    bindings
-        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+    p.bindings
+        .unique_iter()
+        .any(|b| b.is_style(StyleId::Translate) && crate::literal_value(p, &b).is_none())
 }
 
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
@@ -571,7 +571,7 @@ pub fn writes_system_spacing(p: &Plan) -> bool {
 }
 
 fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
             && (crate::result_has(p, b.expr, |s| s == exact_schema::spacing::NAME)
                 || computed(b.expr))
@@ -724,6 +724,16 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
     p.str(r.source) == "exactViewport" && fields.iter().any(reads)
 }
 
+/// Whether a font size can follow a reference style's custom font metrics.
+pub fn scales_font(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let scaled = word_test(p, |word| {
+        word.trim_start()
+            .split_once('(')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("-exact-scaled"))
+    });
+    move |b| b.is_style(StyleId::FontSize) && scaled(&b)
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
     let gap = word_test(p, |word| {
@@ -848,8 +858,18 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
             && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
     }) && !clip_choice(p, n)
 }
+pub(super) fn report_scale(tag: &str) -> Option<u32> {
+    match tag {
+        "template" => Some(1),
+        "template@2x" => Some(2),
+        "template@3x" => Some(3),
+        _ => None,
+    }
+}
+
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
-    if n.node_type != NodeType::View as u8 {
+    let scrolls = [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type);
+    if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
     let (mut tag, mut popover, mut sticky) = (None, false, false);
@@ -863,10 +883,19 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         }
     }
     match tag {
-        Some("dialog") => Some(LayoutKind::Dialog),
-        _ if popover && !sticky => Some(LayoutKind::Popover),
-        Some(tag) => table_tag(tag),
-        None => None,
+        // The popover layout gives the report its own containing block, even
+        // under display:none. Only the popover property opens a window.
+        Some(tag) if cfg!(exact_out_of_flow) && report_scale(tag).is_some() => {
+            Some(LayoutKind::Popover)
+        }
+        Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
+        _ if popover && !sticky => Some(if scrolls {
+            LayoutKind::ScrollPopover
+        } else {
+            LayoutKind::Popover
+        }),
+        Some(tag) if !scrolls => table_tag(tag),
+        _ => None,
     }
 }
 fn table_tag(tag: &str) -> Option<LayoutKind> {
@@ -1303,24 +1332,16 @@ pub(super) fn progress(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     {
         return None;
     }
-    let mut determinate = false;
-    for b in node_bindings(p, n) {
-        if b.is_prop(PropId::Value) || b.is_prop(PropId::Start) {
-            if may_emit_none(&p.code_at(b.expr)) {
-                return None;
-            }
-            determinate = true;
-        }
-    }
+    // The host shows the activity indicator in the bar's box while a computed value is `none`.
+    let determinate = node_bindings(p, n).any(|b| {
+        (b.is_prop(PropId::Value) || b.is_prop(PropId::Start))
+            && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
+    });
     Some(if determinate {
         LayoutKind::ProgressBar
     } else {
         LayoutKind::Progress
     })
-}
-
-fn may_emit_none(code: &[u8]) -> bool {
-    exact_plan::bytecode::instructions(code).any(|step| step.map_or(true, |i| i.op == Opcode::None))
 }
 
 /// The kind a node mounts as, before a text binding is read: a native button, a
@@ -1336,7 +1357,8 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| progress(p, n))
             .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
-        Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::View | NodeType::ScrollView) => view_kind(p, n),
+        Some(NodeType::List) if LISTS => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };

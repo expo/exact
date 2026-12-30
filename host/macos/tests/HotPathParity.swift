@@ -35,6 +35,8 @@ let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
+func sampleMacScrollTimeline(_: NSView?) {}
+func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }
 let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
@@ -295,6 +297,13 @@ func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
 final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
+func isMacSidebarBacking(_: NSView) -> Bool { false }
+struct MacSidebarLists {
+  func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
+}
+extension SessionView {
+  var sidebarLists: MacSidebarLists { MacSidebarLists() }
+}
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macInStatusBar(_ s: Snapshot, _ id: UInt32) -> Bool { false }

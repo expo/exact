@@ -216,8 +216,8 @@ component App
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
 - An item checked off (a to-do, a shopping list) is a `button role="checkbox"` that draws its
-  own circle, as below, never a switch. iOS refuses a plain `input type="checkbox"`; the other
-  hosts draw their own checkbox for it. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
+  own circle, as below, never a switch. For a plain `input type="checkbox"` every host draws
+  its own checkbox. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
   chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
@@ -715,7 +715,8 @@ component App
   `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
   or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
-  rows of your own drawing, which are no cells.
+  rows of your own drawing, which are no cells. On iOS and macOS `"sidebar"` is the list that a
+  split's first page names in `navigationScroll`.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is
@@ -2118,8 +2119,8 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The element needs something of its own to draw, such as a
-`background-color`: a box that only arranges its children is refused. The web rejects a picture outside
+screen. iOS and macOS can also draw a column that only arranges its
+children. The web rejects a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
@@ -2145,6 +2146,49 @@ component App:
       button "Share Card" press=shareCard
       button "Share Link" press=shareLink
 ```
+
+In a standalone iOS app, use a `template` to share a report without
+displaying it. Put the report component inside the template and style
+the component itself.
+
+```contract
+component Results:
+  state count = 12
+  action send:
+    share(title="Today", files=["#report"])
+  view:
+    column width=240:
+      template id="report" width=360 scale=2:
+        Report(count=count)
+      button "Share" press=send
+
+component Report(count: number):
+  view:
+    column background-color="white":
+      text `${count} completed`
+      text "Last row"
+```
+
+The report follows the current data and takes its height from its children.
+It stays out of the window and the accessibility tree and takes no space
+in a scroller. You can share it even when a parent is hidden.
+
+Give the template a literal ID and width in points (1 to 8192).
+Set `scale` to 1 (the default), 2 or 3 pixels per point. Here the picture
+is 720 pixels wide. The width times the scale must fit in 16,384 pixels.
+The share fails if the report is empty, an image is still loading, or the
+picture exceeds 16,384 pixels in height or 16,777,216 pixels in total.
+Use `preview="#report"` to show the report while sharing text or a link.
+
+On iOS 17 and later the report inherits the app’s appearance and text
+size. On iOS 16, use explicit colours and font sizes if they must match
+the screen.
+
+Build from source without a collection, Canvas or world. To introduce a
+template in an update, first ship a binary that includes one. Prebuilt
+hosts and other platforms refuse `template`. In a shared view, guard it
+with `if page.platform == "ios":`. On macOS and Android, share a visible
+element instead.
 
 With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
 learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.

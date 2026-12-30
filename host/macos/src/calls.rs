@@ -183,7 +183,7 @@ pub(crate) fn compile_mapped(
         sources = exact_core_plan::app_sources(signatures);
         sources.retain(|name| !elsewhere.contains(name));
     }
-    let types = contract::typescript_exporting(signatures, None, &elsewhere)?;
+    let mut types = contract::typescript_exporting(signatures, None, &elsewhere)?;
     let env = exact_apple_tool::mac_widgets::public_env(map)?;
     let manifest = crate::build::mapped_manifest(dir, map)?;
     // The fallback bundle identifier comes from the folder name, which two apps can share.
@@ -191,6 +191,7 @@ pub(crate) fn compile_mapped(
     let id = app["app"].get("id").unwrap_or(&app["id"]);
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    manifest.declare_actor_reads(signatures, &mut types);
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {
@@ -280,6 +281,14 @@ void exact_mac_calls_close(void *);
         swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
 "#);
+    }
+    if selected.embedded_session {
+        swift_sources!(swift; archive.app_modules => [r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+  host.pumpAppModules()
+  pumpEmbeddedCalls(host)
+}
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { pumpEmbeddedCalls(host) }\n");
+        return;
     }
     if !calls {
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");

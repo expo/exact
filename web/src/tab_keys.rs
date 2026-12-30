@@ -686,6 +686,10 @@ fn install(script: Script, fragment: bool) -> String {
             "(()=>{{const root={root},rules={};",
             rules(script)
         ));
+        // `left` is the element whose next focusin leaves a menu waiting: a focus action can open the
+        // menu before its own focusin, and a window can return focus to the same button.
+        // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
+        // An opening that the app cancels puts back what it replaced.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),

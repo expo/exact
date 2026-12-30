@@ -25,6 +25,7 @@ mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
 pub(crate) mod assets;
+pub use assets::named_files;
 pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;
@@ -174,7 +175,9 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_session_with_jobs, check_source, test_sources_build};
+pub use admission::{
+    check_options, check_session, check_session_with_jobs, check_source, test_sources_build,
+};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -808,6 +811,9 @@ fn prepare_inner(
         })
         .transpose()?;
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
+    if static_pages::ignores_shell(&plan) {
+        plan.facts.route_options.client_shell = false;
+    }
     let routed = routes::enabled(&plan) && snapshot.is_none();
     if routed {
         regions::admit_stack_entry(&mut plan)?;
@@ -921,10 +927,9 @@ fn prepare_inner(
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
     if uses_sdui {
-        collected
-            .site_head
-            .check_screens()
-            .map_err(input_error("Keep only metadata and discovery links"))?;
+        collected.site_head.check_screens().map_err(input_error(
+            "Keep only metadata, discovery links and scripts from assets/ files",
+        ))?;
     }
     let preview_script = preview_head.contains("<script").then_some(&*preview_head);
     census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
@@ -1190,20 +1195,6 @@ fn prepare_inner(
         &collected.head_sources,
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if uses_sdui {
-        let mut workers = plan.facts.modules.workers;
-        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
-        sdui::publish::attach(
-            &document_files,
-            &mut files,
-            expr::dataset::has_custom_properties(&plan),
-            plan.facts.motion.links_wasm()
-                || plan.facts.app_module.links_wasm()
-                || plan.facts.replies.reads(),
-            workers,
-        )
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
-    }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
@@ -1220,6 +1211,22 @@ fn prepare_inner(
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
+    }
+    if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
+        // A script of the app also runs in the default not-found page.
+        let not_found = String::from("404.html");
+        let scripted = collected.head_sources.active() && !document_files.contains(&not_found);
+        sdui::publish::attach(
+            document_files.iter().chain(scripted.then_some(&not_found)),
+            [&preview_head, &collected.head],
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+            plan.facts.links_wasm() || plan.facts.replies.reads(),
+            workers,
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if census.agent_manifest && options.fragment.is_none() && !census.edit_only {
         agent_manifest::attach(&compiled, &mut files, &collected.fingerprints)?;
@@ -1317,7 +1324,7 @@ fn prepare_inner(
         })
         .transpose()?;
     let reader = plan.facts.replies.reads();
-    let head_policies = if collected.head_sources.active() && !census.edit_only {
+    let head_policies = if collected.head_sources.active() && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {
@@ -1339,7 +1346,7 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
+                plan.facts.links_wasm(),
                 plan.facts.modules.workers,
                 &collected.head_sources,
             )

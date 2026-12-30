@@ -82,6 +82,7 @@ pub(super) fn runs(
                 start: title.len() as i32,
                 end: 0,
                 hears,
+                crosses: hears && meta.is_some_and(|m| layers::crosses(m)),
                 paint: paint.unwrap_or_default(),
             });
         }

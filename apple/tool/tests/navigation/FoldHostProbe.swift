@@ -190,7 +190,8 @@ final class SessionView: UIView {
 
   init(
     frame: CGRect, identity: UInt64 = 1, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     super.init(frame: frame)
   }

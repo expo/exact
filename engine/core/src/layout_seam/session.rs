@@ -437,7 +437,7 @@ impl SessionInputs {
         })
     }
     pub fn session(self) -> CoreSession {
-        self.with_links(Some(read_border), Some(named::NAMED_STYLES))
+        self.with_links(Some(read_border), Some(named::SCALED_STYLES))
     }
     /// Link only the readers for the plan's borders and named text styles.
     pub fn with_links(
@@ -578,9 +578,9 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
-    /// Whether a host scrolls this node. A clipped box has scroll bounds too, but nothing moves it.
+    /// Whether a host scrolls this node.
     pub fn is_scroller(&self, id: SlotId) -> bool {
-        matches!(self.layout.row(id), Ok(row) if row.kind == LayoutKind::Scroll)
+        matches!(self.layout.row(id), Ok(row) if row.kind.is_scroll())
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
@@ -657,6 +657,16 @@ impl CoreSession {
     fn share_text_source(&mut self) {
         if let Some(driver) = self.layout_links.driver.as_deref_mut() {
             driver.set_text_source(&self.layout_links.text);
+        }
+    }
+
+    /// Records the layout that the host shows. Called before texts answer otherwise at the same
+    /// environment revision: the turn that measures them again would settle it with their new
+    /// answers.
+    #[cfg(exact_host_appkit)]
+    pub fn settle_layout(&mut self) {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.settle();
         }
     }
 

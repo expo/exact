@@ -337,6 +337,8 @@ pub struct PointerHandlers {
     pub cancel: bool,
     /// `touch-action="none"`: a finger on the element scrolls nothing.
     pub keeps_touch: bool,
+    /// Its `hover` action takes a `PointerEvent`.
+    pub crosses: bool,
 }
 
 #[cfg(feature = "pointer-events")]
@@ -565,6 +567,14 @@ impl TerminalCompanion {
 
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    /// The dialog with this `id`. Another element can have the same `id` or `testId`.
+    pub fn dialog(&self, id: &str) -> Option<u32> {
+        self.nodes.iter().find_map(|(&node, m)| {
+            let dialog = m.semantic_tag.as_deref() == Some("dialog");
+            (dialog && m.id.as_deref() == Some(id)).then_some(node)
+        })
     }
 
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]

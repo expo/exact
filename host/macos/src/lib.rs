@@ -17,6 +17,7 @@ mod links_materials;
 mod links_menus;
 mod links_optional;
 mod links_router;
+mod links_toolbar;
 mod links_window;
 mod menu_titles;
 mod native_views;
@@ -178,6 +179,9 @@ pub struct MacosAppConfig {
     /// Link every expression for signed updates. The build sets it, not `app.json` alone.
     #[serde(skip)]
     pub any_expression: bool,
+    /// The world of a `canvas` that names none.
+    #[serde(skip)]
+    pub default_world: Option<String>,
     #[serde(default)]
     pub transport_security: TransportSecurity,
     /// Literal keys from `host.macos.infoPlist`.
@@ -302,6 +306,9 @@ impl MacosAppConfig {
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         config.uniform = value["renderer"] == "uniform";
+        // The build refuses an invalid `worlds`.
+        let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
+        config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -463,6 +470,7 @@ impl MacosAppConfig {
             app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
+            default_world: None,
             transport_security: TransportSecurity::default(),
             info_keys: BTreeMap::new(),
             launch: Vec::new(),

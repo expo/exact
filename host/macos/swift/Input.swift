@@ -12,7 +12,8 @@ extension SessionView {
 
   func keyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
     guard let node = snapshot.node(id), node.flags & SceneFlag.disabled == 0,
-      let view = sequentialKeyView(id, kind: node.kind), view.acceptsFirstResponder,
+      !sidebarLists.holds(id), let view = sequentialKeyView(id, kind: node.kind),
+      view.acceptsFirstResponder,
       view.window === owner, !view.isHiddenOrHasHiddenAncestor,
       node.width > 0 && node.height > 0 || (view as? SceneLinkTextView)?.inlineBox != nil
     else { return nil }
@@ -24,6 +25,11 @@ extension SessionView {
   func traverseContent(from view: NSView, forward: Bool) -> Bool {
     rebuildKeyViewLoopIfNeeded()
     guard let owner = macInputWindow(self) else { return false }
+    func select(_ target: NSView) -> Bool {
+      guard owner.makeFirstResponder(target) else { return false }
+      macKeyboardLook(self, target)
+      return true
+    }
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
@@ -32,7 +38,7 @@ extension SessionView {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
-      return owner.makeFirstResponder(target)
+      return select(target)
     }
     // A selection and an explicitly focused negative rank are outside the cycle.
     guard let snapshot else { return false }
@@ -53,7 +59,7 @@ extension SessionView {
     }
     guard let target = contentStop(beside: id, in: snapshot, owner, forward: forward)
     else { return false }
-    return owner.makeFirstResponder(target)
+    return select(target)
   }
 
   /// The next stop in reading order from a node that is outside the cycle.
@@ -153,7 +159,8 @@ extension SessionView {
 
   // One viewport hit serves both hover and the cursor (LLP 1252 D3).
   func updatePointerTarget(
-    windowPoint: NSPoint, motion: NSEvent? = nil, resting: Bool = false, in pane: NSView? = nil
+    windowPoint: NSPoint, motion: NSEvent? = nil, entry: NSEvent? = nil, resting: Bool = false,
+    in pane: NSView? = nil
   ) {
     if pane == nil { clearAppPointedPopover(self) }
     let hit = contentHit(at: windowPoint, in: pane)
@@ -161,7 +168,7 @@ extension SessionView {
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
-    updateHover(hit, windowPoint)
+    updateHover(hit, windowPoint, motion ?? entry)
     let handle = blockHover.move(hit, windowPoint)
     if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
@@ -204,11 +211,16 @@ extension SessionView {
     if appControlClick(self, event, sender), contextClick(event) { return true }
     let handled = pointerInput.route(self, event, from: sender)
     // Pointer down can present a sheet before the hover hit.
-    if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
+    if macosHasHover,
+      event.type == .leftMouseDown
+        || (macHoverPointer
+          && (event.type == .leftMouseDragged || event.type == .rightMouseDragged
+            || event.type == .otherMouseDragged)),
+      event.belongs(to: sender),
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
       clearAppPointedPopover(self)
-      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow)
+      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow, event)
     }
     return handled
   }
@@ -216,7 +228,7 @@ extension SessionView {
   override func mouseEntered(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     guard appPointedPopover(self) != nil else { return }
-    updatePointerTarget(windowPoint: event.locationInWindow)
+    updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
     currentCursor.set()
   }
 
@@ -225,11 +237,11 @@ extension SessionView {
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
   }
 
-  func leavePointer() {
+  func leavePointer(_ event: NSEvent? = nil) {
     pointerInput.leaveHover()
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
-    updateHover(nil)
+    updateHover(nil, event?.locationInWindow ?? .zero, event)
     blockHover.move(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
@@ -237,13 +249,13 @@ extension SessionView {
   override func mouseExited(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     guard appPointedPopover(self) == nil else { return }
-    leavePointer()
+    leavePointer(event)
     currentCursor.set()
   }
 
   override func cursorUpdate(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
-    updatePointerTarget(windowPoint: event.locationInWindow)
+    updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
   }
 
   override func rightMouseDown(with event: NSEvent) {
@@ -639,6 +651,7 @@ final class ExactWindow: NSWindow {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
     if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
+    if accepted { syncMacSidebarFocus(self) }
     syncAppEditorKeys(self)
     return accepted
   }
@@ -692,3 +705,5 @@ final class ExactWindow: NSWindow {
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
 @inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func macKeyboardLook<T>(_: T, _: NSView) {}
