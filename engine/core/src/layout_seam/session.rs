@@ -578,6 +578,9 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
+    pub fn is_top_layer(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind.is_top_layer())
+    }
     /// Whether a host scrolls this node.
     pub fn is_scroller(&self, id: SlotId) -> bool {
         matches!(self.layout.row(id), Ok(row) if row.kind.is_scroll())
