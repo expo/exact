@@ -275,9 +275,10 @@ pub fn bundle_local_esm(
     req: &crate::BuildRequest<'_>,
     modules: &[&str],
     maps: Option<&mut Vec<crate::SourceMap>>,
+    direct: Option<&crate::direct::DirectSurface>,
 ) -> Result<String, BuildError> {
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage = crate::web::check_snapshot(tools, req, &mut snapshot, None)?;
+    let stage = crate::web::check_snapshot_with_direct(tools, req, &mut snapshot, None, direct)?;
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {

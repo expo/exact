@@ -605,3 +605,16 @@ fn hover_reports_the_pointer() {
         );
     }
 }
+
+#[test]
+#[ignore = "edits a kept row in an active AppKit window unless EXACT_MAIL_VISIBLE=0"]
+fn kept_field_holds_its_marked_text() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "KeepMounted",
+            include_str!("keep-mounted.contract"),
+            include_str!("KeepMountedWindow.swift"),
+        );
+    }
+}

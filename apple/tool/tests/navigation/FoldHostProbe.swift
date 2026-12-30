@@ -164,6 +164,7 @@ final class SessionView: UIView {
   var controllers: [UInt64: UIViewController] = [:]
   var top: CGFloat = 106
   func accessibleContent(_ id: UInt32?) -> [Any] { [] }
+  func framePage(_ id: UInt32) -> Bool { true }
   func entryContent(_ entry: ProbeEntry) -> CGRect {
     controllers[entry.visit]!.view.bounds.inset(
       by: UIEdgeInsets(top: top, left: 20, bottom: 34, right: 10))
