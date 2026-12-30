@@ -274,3 +274,24 @@ fn seeded_updates_read_box_lengths_and_reject_a_damaged_inset() {
     let why = product!(ANY, &damaged).err().unwrap();
     assert!(why.contains("style.value-unlinked"), "{why}");
 }
+
+#[test]
+fn seeded_an_updated_region_keeps_its_literal_colour() {
+    const ANY: Links = include!(concat!(env!("OUT_DIR"), "/any-region.any.rs"));
+    let source = include_str!("../fixtures/any-region.contract")
+        .replace(r#"text "inside""#, r#"text "inside" color="rgb(1, 2, 3)""#);
+    let plan = contract::compile(&source).unwrap();
+    let mut engine = product!(ANY, &plan).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    scene
+        .apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    let label = scene
+        .all_reading_order()
+        .into_iter()
+        .find(|&id| scene.name(id).as_deref() == Some("inside"))
+        .unwrap();
+    let ink = scene.row::<exact_scene::TextColour>(label);
+    assert_eq!(ink.map(|(colour, _)| colour.light), Some(0x010203ff));
+}

@@ -966,6 +966,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         }
         out.push_str("        _ => None, } })");
     }
+    // An update can move any linked literal into a conditional or keyed row.
+    // Mount it with the same reader that admitted it.
+    baked |= update_lengths && !p.regions.is_empty();
     if !baked && !exact_core_plan::baked::mounts_any(p, &table_choices) {
         let fallback = selected(
             update_lengths,

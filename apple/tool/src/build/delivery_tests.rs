@@ -381,8 +381,15 @@ fn a_scroll_release_can_credit_the_first_safe_area_padding_in_an_update() {
     )
     .unwrap();
     let source = app.join("app.contract");
-    fs::write(&source, "component App:\n  view:\n    scroll height=400 viewport-fit=\"cover\":\n      text \"Today\"\n").unwrap();
-    for any in [false, true] {
+    let cover = "component App:\n  view:\n    scroll height=400 viewport-fit=\"cover\":\n      text \"Today\"\n";
+    let editor =
+        "component App:\n  view:\n    scroll height=400:\n      textarea aria-label=\"Notes\"\n";
+    for (view, any, credit) in [
+        (cover, false, false),
+        (cover, true, true),
+        (editor, true, false),
+    ] {
+        fs::write(&source, view).unwrap();
         let mut manifest = serde_json::json!({"app":{"id":"org.example.scroll","name":"Scroll"}});
         if any {
             manifest["host"] = serde_json::json!({"ios":{"updates":{"expressions":"any"}}});
@@ -402,7 +409,11 @@ fn a_scroll_release_can_credit_the_first_safe_area_padding_in_an_update() {
             "scrollPaddingHook",
             "refreshUnpublishedPadding",
         ] {
-            assert_eq!(links.contains(&format!("func {hook}(")), any, "{hook}");
+            assert_eq!(
+                links.contains(&format!("func {hook}(")),
+                credit,
+                "{hook} for {view}"
+            );
         }
     }
 }

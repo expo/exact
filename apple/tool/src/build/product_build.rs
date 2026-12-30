@@ -255,7 +255,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        if own.config.any_expression && scroll {
+        // Only a release with viewport-fit can take a covering scroll view in an update.
+        if own.config.any_expression
+            && scroll
+            && selection::native_property(&plan, &[exact_schema::PropId::ViewportFit])
+        {
             owner.insets.padding = true;
             owner.insets.scroll_credit = true;
             owner.insets.dynamic_padding = true;
