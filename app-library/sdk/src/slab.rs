@@ -29,6 +29,9 @@ pub unsafe trait Row: Sized {
     /// `row_bytes` must be `Self::ROW_STRIDE` bytes from a valid IBSL v1 table whose string `pool`
     /// is valid UTF-8 and whose string spans lie on UTF-8 boundaries in `pool`.
     unsafe fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a>;
+
+    /// Copies one borrowed row view into an owned `Self` record.
+    fn to_owned(row: Self::Ref<'_>) -> Self;
 }
 
 /// Zero-copy typed view of an IBSL v1 table borrowing its backing slice for the call or turn.
@@ -47,6 +50,7 @@ pub unsafe trait Row: Sized {
 ///     unsafe fn row<'a>(row_bytes: &'a [u8], _: &'a [u8]) -> f64 {
 ///         exact_app::slab::read_f64(row_bytes, 0)
 ///     }
+///     fn to_owned(_: f64) -> Self { Order }
 /// }
 ///
 /// thread_local! {
@@ -74,6 +78,7 @@ pub unsafe trait Row: Sized {
 ///     const HAS_NULL_MASK: bool = false;
 ///     type Ref<'a> = ();
 ///     unsafe fn row<'a>(_: &'a [u8], _: &'a [u8]) {}
+///     fn to_owned(_: ()) -> Self { S }
 /// }
 /// let _ = Rows::<S>::open(&[]);
 /// ```

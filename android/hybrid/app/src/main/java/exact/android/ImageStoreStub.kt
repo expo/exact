@@ -15,7 +15,9 @@ data class ImageDemandSpec(
     val heightPx: Int,
     val fit: Int,
     val priority: Int,
-)
+) {
+    var away = 0f
+}
 
 /**
  * Zero-cost no-op `ImageStore` stub compiled into Android APKs that declare no images (`P9`, `LLP 1240.003` D4).
@@ -29,10 +31,11 @@ class ImageStore(
 ) {
     fun drainReadyUrls(@Suppress("UNUSED_PARAMETER") out: MutableList<String>) {}
     fun onTrimMemory(@Suppress("UNUSED_PARAMETER") level: Int) {}
-    fun hasAll(@Suppress("UNUSED_PARAMETER") revision: Long) = false
+    fun hasAll(@Suppress("UNUSED_PARAMETER") revision: Long, @Suppress("UNUSED_PARAMETER") scrolled: Float) = false
     fun syncSceneNodes(
         @Suppress("UNUSED_PARAMETER") liveSpecs: List<ImageDemandSpec>,
         @Suppress("UNUSED_PARAMETER") revision: Long,
+        @Suppress("UNUSED_PARAMETER") scrolled: Float,
     ) {}
     fun getOrFetch(
         @Suppress("UNUSED_PARAMETER") url: String,
@@ -45,7 +48,10 @@ class ImageStore(
         @Suppress("UNUSED_PARAMETER") reqWidthPx: Int,
         @Suppress("UNUSED_PARAMETER") reqHeightPx: Int,
         @Suppress("UNUSED_PARAMETER") fit: Int,
+        @Suppress("UNUSED_PARAMETER") asks: Boolean,
     ): Bitmap? = null
+    fun looking(@Suppress("UNUSED_PARAMETER") block: () -> Unit) {}
+    fun evicted(): String? = null
     fun give(@Suppress("UNUSED_PARAMETER") url: String) {}
     fun takeBack(@Suppress("UNUSED_PARAMETER") url: String) {}
     fun shutdown() {}

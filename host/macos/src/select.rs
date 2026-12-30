@@ -307,6 +307,7 @@ selection_flags! {
         popover_anchor: true from selection::mac_popover_anchor(plan),
         popover_rect: true from selection::popover_rect(plan),
         box_transforms: true from exact_core_link::plan_uses_box_lists(plan),
+        list_transitions: true derived(base.archive_plan.box_transforms && base.list_transitions),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
@@ -579,9 +580,10 @@ selection_flags! {
         status_items: true,
         status_panels: true,
         search_menu: true,
-        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, false),
+        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
+        page_menus: true from menu_popovers(plan, menus::Placement::Page),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
-        menu_groups: true => "macMenuGroups" from menu_groups(plan),
+        menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -720,6 +722,7 @@ selection_flags! {
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
+        list_transitions: true => "macListTransitions" from presentation::uses_list_transition(plan),
         layout_transitions: true,
         height_transitions: true from presentation::uses_height_transition(plan),
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]) || exact_core_plan::hover_looks(plan),
@@ -890,9 +893,17 @@ impl SelectedPlan {
             || (self.picked_files && self.archive_plan.paste)
     }
 
+    /// Whether a button of the page can open a pull-down menu.
+    pub(crate) fn opens_page_menus(&self) -> bool {
+        self.page_menus && self.dialogs && self.native_hints
+    }
+
     pub(crate) fn collects_menu_rows(&self) -> bool {
         self.native_hints
-            && (self.context_menus || self.menu_submenus || (self.status_items && self.dialogs))
+            && (self.context_menus
+                || self.page_menus
+                || self.menu_submenus
+                || (self.status_items && self.dialogs))
     }
 
     pub(crate) fn worker_needs_faces(&self) -> bool {
@@ -1363,7 +1374,7 @@ pub(crate) fn select_with_modules(
     s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
     s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
-    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, true);
+    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, menus::Placement::Status);
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =

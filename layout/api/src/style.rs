@@ -563,7 +563,9 @@ pub struct BoxStyle {
     pub absolute_clearance: LayoutSides,
     /// Bitmask (top=1, right=2, bottom=4, left=8) of positioned insets that
     /// already reference the cleared safe area and should credit clearance once.
-    pub inset_credit: u8,
+    /// In a row or cell of a table, also what the parts around it contain
+    /// ([`BoxStyle::ROW_CONTAINS`]).
+    pub positioned_flags: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
 }
@@ -616,7 +618,7 @@ impl Default for BoxStyle {
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
             absolute_clearance: LayoutSides::default(),
-            inset_credit: 0,
+            positioned_flags: 0,
             resolved_deps: SubtreeDeps::default(),
         }
     }
