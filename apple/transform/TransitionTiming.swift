@@ -214,4 +214,4 @@ func crossingRows(
   return moved
 }
 
-@inline(__always) private func transferMotion<T>(_: T) {}
+@inline(__always) func transferMotion<T>(_: T) {}

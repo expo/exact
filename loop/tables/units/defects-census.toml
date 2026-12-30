@@ -332,6 +332,8 @@ paths = [
     "secrets/tests",
     "semantics/difftest/tests",
     "semantics/vm-extract/tests",
+    "services/authority/tests",
+    "services/http/tests",
     "session/api/tests",
     "session/host/tests",
     "session/ios/src/control_session_tests.rs",

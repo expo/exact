@@ -618,3 +618,11 @@ owner = "auths6"
 [[owner]]
 path = "sdui"
 owner = "engine"
+
+[[owner]]
+path = "services/authority"
+owner = "runner"
+
+[[owner]]
+path = "services/http"
+owner = "runner"

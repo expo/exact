@@ -392,14 +392,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         include_str!("../swift/AccessSets.swift")
     ] else include_str!("../swift/NoAccessSets.swift"));
     if selected.archive_plan.mac_key_groups {
-        header.push_str(
-            r#"typedef struct {
-    uint32_t row, count;
-    double left, right;
-} ExactFocusCell;
-size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
-"#,
-        );
+        header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
@@ -409,6 +402,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   return hints.map { $0.flags & (1 << 6) != 0 } ?? false
 }
 "#,
+        include_str!("../../../apple/scene/FocusGroup.swift"),
         include_str!("../swift/GroupKeys.swift")
     ] else r#"struct MacKeyGroups {
   static let enabled = false

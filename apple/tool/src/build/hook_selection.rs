@@ -279,10 +279,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
-            "list-selection/ListMenu",
-        );
+        self.list_menus =
+            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
+        if self.list_menus {
+            sources.group("list-selection", &["ListMenu", "ListActionRows"]);
+        }
         let previews = menus
             && contexts
             && self.hrefs
@@ -468,6 +469,14 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(
+            development && app == "list-menu",
+            "tool/tests/gestures/list-menu/ListActions",
+        );
+        sources.swift(
+            simulator && development && app == "keyboard-focus",
+            "tool/tests/accessibility/KeyboardFocus",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -477,9 +486,11 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "sidebar-disclosure"
+                | "keyboard-focus"
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"
+                | "list-menu"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"

@@ -259,7 +259,7 @@ pub(super) fn link_and_finalize(
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell"];
-        hooks.field_decorations, "field decorations", "DecoratedTextArea.swift, DecoratedField.swift and FieldSpans.swift" => ["DecoratedTextArea", "fieldSpans", "applyDecorations", "FieldPaintCompletion", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
+        hooks.field_decorations, "decorations", "DecoratedTextArea.swift, DecoratedField.swift, DecoratedLabel.swift and FieldSpans.swift" => ["labelHighlights", "DecoratedTextArea", "fieldSpans", "applyDecorations", "FieldPaintCompletion", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         !ctx.own.config.event_streams.is_empty(), "event_streams", "EventStreams.swift" => ["EventStreams"];
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
@@ -292,6 +292,7 @@ pub(super) fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
+        hooks.list_transitions, "a transition of a transform list", "ListTransition.swift" => ["transitionList", "ListPath"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];

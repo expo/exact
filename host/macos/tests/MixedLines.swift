@@ -5,6 +5,13 @@ let macosHasLinks = false
 enum SceneFlag { static let pressable: UInt32 = 1 }
 enum Role { case text, link }
 struct RunRoom: Hashable {}
+struct MacHighlights: Hashable {
+  init() {}
+  init(_: SessionView, _: Snapshot, _: UInt32) {}
+  var isEmpty: Bool { true }
+  func collapse(_: String, to _: String) {}
+  func apply(_: NSMutableAttributedString, _: Bool) {}
+}
 struct MacRunPill: Hashable { static var none: Self { Self() } }
 enum MacPillRun { static let key = NSAttributedString.Key("pill") }
 func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }

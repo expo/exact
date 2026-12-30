@@ -41,6 +41,8 @@ internal object UniformNative {
     @JvmStatic external fun forget(view: Long, source: String)
     @JvmStatic external fun face(view: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
+    /** Drops the pixels of a picture. [missing] names it when they are wanted again. */
+    @JvmStatic external fun drop(view: Long, source: String)
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
@@ -646,6 +648,7 @@ internal class UniformPage {
             val url = UniformNative.missing(view) ?: break
             host.images.takeBack(url)
             given.remove(url)
+            for (id in host.scene.imageNodesByUrl[url].orEmpty()) host.scene.nodeById(id)?.let { host.imageBitmap(it) }
         }
         givePictures(host)
     }
@@ -660,13 +663,19 @@ internal class UniformPage {
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
         given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
-        for ((url, nodes) in scene.imageNodesByUrl) {
-            val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
-                .maxByOrNull { it.width } ?: continue
-            if (given.getOrDefault(url, 0) >= picture.width) continue
-            val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
-            UniformNative.picture(view, url, bytes)
-            given[url] = picture.width
+        while (true) {
+            val url = host.images.evicted() ?: break
+            if (given.remove(url) != null) UniformNative.drop(view, url)
+        }
+        host.images.looking {
+            for ((url, nodes) in scene.imageNodesByUrl) {
+                val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
+                    .maxByOrNull { it.width } ?: continue
+                if (given.getOrDefault(url, 0) >= picture.width) continue
+                val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
+                UniformNative.picture(view, url, bytes)
+                given[url] = picture.width
+            }
         }
     }
 

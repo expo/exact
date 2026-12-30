@@ -494,7 +494,7 @@ fn parse_presence_object(val: &Value, ctx: &str) -> Result<Presence, String> {
     let obj = val
         .as_object()
         .ok_or_else(|| format!("{ctx} must be a JSON object"))?;
-    deny_unknown_keys(obj, &["policy", "optional", "platform"], ctx)?;
+    deny_unknown_keys(obj, &["policy", "optional", "platform", "hold"], ctx)?;
     let policy = require_str(obj, "policy", ctx)?;
     let mut words: Vec<String> = vec![policy.to_string()];
     if let Some(opt) = obj.get("optional") {
@@ -515,6 +515,12 @@ fn parse_presence_object(val: &Value, ctx: &str) -> Result<Presence, String> {
                 .ok_or_else(|| format!("{ctx}.platform entries must be strings"))?;
             words.push(s.to_string());
         }
+    }
+    if let Some(hold) = obj.get("hold") {
+        let hold = hold
+            .as_str()
+            .ok_or_else(|| format!("{ctx}.hold must be a string such as \"5m\""))?;
+        words.push(format!("hold={hold}"));
     }
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     presence_words(&refs)

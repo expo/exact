@@ -38,3 +38,4 @@ exact-game-clips-indexed.workspace = true
 exact-game-glb.workspace = true
 exact-game-physics-3d.workspace = true
 exact-game-post.workspace = true
+exact-gpu-device.workspace = true

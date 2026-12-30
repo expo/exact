@@ -10,6 +10,9 @@
       "fingerprint",
       "iris"
     ],
+    "LocalAuthHold": [
+      "foreground"
+    ],
     "LocalAuthMethod": [
       "biometry",
       "passcode"
@@ -36,6 +39,14 @@
       ],
       "name": "authenticate",
       "options": {
+        "hold": {
+          "optional": true,
+          "type": "option<enum<foreground>>",
+          "wire": {
+            "kind": "named",
+            "name": "LocalAuthHold"
+          }
+        },
         "reason": {
           "optional": false,
           "type": "string",
