@@ -3,36 +3,11 @@
 //! 2. `native::app_text` scans `.mjs` and `.js` helper files alongside `.ts`/`.contract`/`.rs`
 //! 3. Forma single-param dial-only `when` range checks are not bypassed by `forma-dial-inert`
 
-use std::path::PathBuf;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("exact3-llp1245-w2-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
-    }
-
-    fn write(&self, rel: &str, text: &str) -> PathBuf {
-        let path = self.0.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, text).unwrap();
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::folder::Folder;
 
 #[test]
 fn source_graph_includes_packages_imported_only_by_app_ts() {
-    let dir = TempDir::new("implicit-sources");
+    let dir = Folder::new();
     dir.write(
         "package.json",
         r#"{"name":"app","private":true,"dependencies":{"@fixture/clip":"1.0.0"}}"#,
@@ -87,7 +62,7 @@ fn source_graph_includes_packages_imported_only_by_app_ts() {
 
 #[test]
 fn app_text_scans_mjs_and_js_helpers_while_skipping_build_dirs() {
-    let dir = TempDir::new("native-app-text");
+    let dir = Folder::new();
     dir.write("app.contract", "component App\n  view\n    text \"hi\"\n");
     dir.write(
         "helpers/device.mjs",
@@ -102,7 +77,7 @@ fn app_text_scans_mjs_and_js_helpers_while_skipping_build_dirs() {
     dir.write("dist/bundle.mjs", "ignoredDistCall();\n");
     dir.write(".git/hook.js", "ignoredGitCall();\n");
 
-    let text = contract::native::app_text(&dir.0);
+    let text = contract::native::app_text(&dir);
     assert!(
         text.contains("writeCalendarEvent"),
         "expected .mjs helper to be scanned by app_text, got:\n{text}"
@@ -546,7 +521,7 @@ component Card(title: string):
 
 #[test]
 fn undeclared_data_words_do_not_hide_later_type_or_lower_or_manifest_refusals() {
-    let dir = TempDir::new("data-words-alongside-errors");
+    let dir = Folder::new();
     dir.write("app.json", r#"{"app":{"id":"com.example.d","name":"D"}}"#);
     let path = dir.write(
         "app.contract",

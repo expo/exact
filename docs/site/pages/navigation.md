@@ -629,24 +629,24 @@ column toolbarPlacement="sidebar":
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
 - The web, Android, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
-On iPadOS 18 and later only, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+On macOS and iPadOS 18 or later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
 ```text
 column toolbarPlacement="sidebar":
   header:
     text "Profile"
-  section aria-label="Decks":
+  section id="decks" aria-label="Decks":
     for d in decks key=d.id:
       link d.name href=path("deck", d.id)
   footer:
     text "Last sync today"
   row role="toolbar" toolbarPlacement="bottom":
-    button "Account" press=account
+    button "Account" aria-keyshortcuts="Mod+J" press=account
 ```
 
 - The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
 - The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
-- All three show only while the sidebar of a wide iPad window is open. An iPhone never shows them. Repeat an important control, such as Account, in a page.
+- Hiding the sidebar removes its controls from the focus order. On Mac, Command-J still opens Account. On iPad the shortcut works only while the sidebar is visible. Repeat Account on the page for people using the top bar or an iPhone.
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
