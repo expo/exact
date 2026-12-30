@@ -869,16 +869,7 @@ pub fn apple_provider(
                 &[("core", &["callEvents"])],
                 include_bytes!("../../../registry/declarations/calls.json"),
             ),
-            login_item::PACKAGE_ID => linked_slice(
-                plan,
-                id,
-                login_item::schema(),
-                &[(
-                    "core",
-                    &["loginItem", "setLoginItem", "openLoginItemSettings"],
-                )],
-                include_bytes!("../../../registry/declarations/login-item.json"),
-            ),
+            login_item::PACKAGE_ID => login_item::provider(plan, id),
             vision::PACKAGE_ID => linked_slice(
                 plan,
                 id,

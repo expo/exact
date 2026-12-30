@@ -234,6 +234,21 @@ The icon is the button's first `image` or `svg`. A `symbol:` image takes the col
 
 While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
 
+To add **Start at login**, run `exact module install login-item`. Import
+`loginItem`, `LoginItem` and `setLoginItem` from `"@exact/login-item"`. Read
+`resource login = loginItem() as shape LoginItem` and bind the menu row's
+`aria-checked` to `login.enabled` once `current(login)` is true. From the
+row's press action, send `setLoginItem(enabled=!login.enabled)`.
+
+Windows starts the registered executable with its tray window hidden.
+Wait for `current(login)` and check `!login.launchedAtLogin` before starting
+work such as a screen capture. Changing the setting leaves the launch reason
+alone. Opening an already running app brings its window forward.
+
+The setting tracks registration for this user and executable. Turn it off
+before moving the executable. Windows can also block a registered app in
+**Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:

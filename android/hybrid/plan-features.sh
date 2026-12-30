@@ -14,6 +14,7 @@ read_plan_features() {
         has_background_layers:--has-background-layers \
         has_background_playback:--has-background-playback= \
         has_border_patterns:--has-border-patterns \
+        has_box_lists:--has-box-lists \
         has_shadows:--has-box-shadows \
         has_bundle_version:--has-bundle-version \
         has_button_value:--has-button-value \

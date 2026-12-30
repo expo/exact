@@ -21,7 +21,8 @@ makes a parameterized route's pages at build time only from a `pages=` list.
 ## Serving
 
 `exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
-`dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
+`dist/`. `exact build web --plan` reports source errors without writing the site, and
+`exact dev` serves it locally on loopback with live reload. From a checkout,
 either command with `--json > dist.json` followed by
 `bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
 per-document Content Security Policy (see `web/AUTHORING.md`). Add

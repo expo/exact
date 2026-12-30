@@ -71,6 +71,10 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let picture = (tag == "template")
+            .then(|| checks::picture_template(attrs, children, *span, &mut t))
+            .transpose()?;
+        let attrs = picture.as_ref().unwrap_or(attrs);
         let (player_attrs, player_children) = media::sources(
             (tag, parent_tag),
             !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
@@ -654,6 +658,8 @@ impl Lowerer<'_> {
         let expanded = relative.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
+        let keyed = self.keyed_by_visit(first, expanded, scope)?;
+        let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {

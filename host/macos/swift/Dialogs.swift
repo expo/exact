@@ -340,7 +340,7 @@ final class MacDialogHost {
       leavePopover(page)
     } else {
       pointedPopover = (page, window.convertPoint(toScreen: event.locationInWindow))
-      host.updatePointerTarget(windowPoint: event.locationInWindow, in: page)
+      host.updatePointerTarget(windowPoint: event.locationInWindow, entry: event, in: page)
     }
   }
 
@@ -615,7 +615,7 @@ final class MacDialogHost {
       // A button of the page's header shows as an item in the title bar.
       let item =
         fixed == nil && macosHasNavChrome
-        ? presenter?.toolbar?.items.first { $0.tag != 0 && $0.tag == invoker.map(Int.init) } : nil
+        ? macToolbarAnchor(presenter?.toolbar, invoker, requireEnabled: explicit) : nil
       if let fixed {
         anchor = fixed
       } else if let item, let presenter {

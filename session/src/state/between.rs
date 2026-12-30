@@ -1,11 +1,13 @@
 use crate::api::{Op, TestOrientation};
 use exact_engine_api::{Arrival, SafeAreaInsets, SegmentRect, Verdict, Viewport, ViewportFold};
+use std::path::PathBuf;
 
 pub(crate) enum Between {
     Call {
         op: Op,
         edit: Option<String>,
-        source: Option<SourceEdit>,
+        /// The file that a style edit wrote, and where.
+        source: Option<(PathBuf, SourceEdit)>,
     },
     Resize(Op, Option<Arrival>),
     ResetPresentation,
@@ -25,6 +27,13 @@ impl Between {
         match self {
             Self::Call { op, .. } | Self::Resize(op, _) => Some(op),
             Self::ResetPresentation | Self::Reread | Self::RereadAccount => None,
+        }
+    }
+
+    pub(super) fn source(&self) -> Option<&(PathBuf, SourceEdit)> {
+        match self {
+            Self::Call { source, .. } => source.as_ref(),
+            _ => None,
         }
     }
 

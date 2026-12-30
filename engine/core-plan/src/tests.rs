@@ -683,7 +683,8 @@ component App:
             let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
             assert_eq!(
                 drawn,
-                (host == AdmissionHost::Gtk || apple) && cfg!(not(exact_core_product))
+                (matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || apple)
+                    && cfg!(not(exact_core_product))
             );
         } else {
             expected.remove("style.transform");

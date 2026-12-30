@@ -347,6 +347,20 @@ pub(crate) fn on_node(
     mut row: Lowered,
 ) -> Result<Lowered, String> {
     let node = plan.node(id);
+    if kind == EventKind::Hover
+        && node
+            .handlers
+            .iter()
+            .any(|id| plan.hover_pointer(plan.handler(id)))
+    {
+        row.carried = if node.node_type == exact_kernel_style::NodeType::Text as u8
+            && plan.names_character()
+        {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"])
+        } else {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
+        };
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());
@@ -720,6 +734,7 @@ pub(crate) fn runtime_for_plan(
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             drop_tokens: DropTokens::of(plan),
+            hover_pointer: plan.handlers.iter().any(|h| plan.hover_pointer(h)),
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -776,12 +791,17 @@ fn runtime_for(
         let intersect = select_template(intersect, "windows", hooks.window_rows);
         removal.push_str(&compact_script(&intersect));
     }
-    if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
+    if pointers
+        || (hover && hooks.hover_pointer)
+        || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu))
+    {
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        let payload = payload.replace("/*optional*/", &hooks.pointer_fields);
+        let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
-        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
+        removal.push_str(&payload);
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     if pointers {
