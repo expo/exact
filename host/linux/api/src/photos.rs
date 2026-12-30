@@ -242,13 +242,16 @@ mod tests {
         fs::File::create(assets.join("large.png"))
             .and_then(|file| file.set_len(33 << 20))
             .unwrap();
-        let link = |to: &str, name: &str| {
-            std::os::unix::fs::symlink(sample.join(to), assets.join(name)).unwrap();
-        };
-        link("assets", "linked");
-        link("assets/badge.png", "other.png");
-        link("app.json", "notes.txt");
-        link("gone", "missing");
+        #[cfg(unix)]
+        {
+            let link = |to: &str, name: &str| {
+                std::os::unix::fs::symlink(sample.join(to), assets.join(name)).unwrap();
+            };
+            link("assets", "linked");
+            link("assets/badge.png", "other.png");
+            link("app.json", "notes.txt");
+            link("gone", "missing");
+        }
         let entry = app.join("app.contract");
         let copy = fs::read_to_string(&entry).unwrap();
         for source in [copy.as_str(), DRAG] {
@@ -264,8 +267,11 @@ mod tests {
             let left = [
                 ("assets/damaged.png", "damaged"),
                 ("assets/large.png", "32 MiB"),
+                #[cfg(unix)]
                 ("assets/linked", "symbolic link"),
+                #[cfg(unix)]
                 ("assets/missing", "symbolic link"),
+                #[cfg(unix)]
                 ("assets/other.png", "symbolic link"),
             ];
             assert_eq!(held.left_out().len(), left.len(), "{:?}", held.left_out());

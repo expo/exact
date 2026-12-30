@@ -6,7 +6,7 @@ use contract_syntax::{
 };
 use contract_types::{Scope, Ty};
 use exact_plan::{asm::Asm, ArmsId, DerivesId, NodesId};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, Hasher};
 
 #[derive(Default, Clone, Copy)]
@@ -29,6 +29,12 @@ impl Hasher for FnvHasher {
         self.0
     }
 
+    // Instance ids and span coordinates arrive as words. Mix each in one step.
+    #[inline]
+    fn write_u32(&mut self, word: u32) {
+        self.0 = (self.0 ^ u64::from(word)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         let mut hash = self.0;
@@ -44,11 +50,19 @@ impl Hasher for FnvHasher {
 // an unusually deep dependency stays substituted instead of spending them.
 pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
+// Most expressions cannot name a shared body. A collision here only sends
+// another span through the exact (instance, span) lookup.
+fn span_bit(span: Span, words: usize) -> (usize, u64) {
+    let line = span.line.wrapping_mul(31).wrapping_add(span.source_id);
+    let at = line.wrapping_mul(131).wrapping_add(span.col) as usize;
+    ((at / 64) % words, 1 << (at % 64))
+}
+
 pub(super) struct Sharing<'a> {
     pub(super) mutation_arms: BTreeSet<u32>,
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
-    thunk_spans: HashSet<Span, FnvBuildHasher>,
+    thunk_spans: Vec<u64>,
     rows: Vec<Option<(DerivesId, Ty, usize)>>,
     active: BTreeSet<usize>,
     body_depths: Vec<usize>,
@@ -85,11 +99,11 @@ impl<'a> Sharing<'a> {
                 thunks.len(),
                 FnvBuildHasher,
             );
-        let mut thunk_spans =
-            HashSet::<Span, FnvBuildHasher>::with_capacity_and_hasher(thunks.len(), FnvBuildHasher);
+        let mut thunk_spans = vec![0; thunks.len()];
         for (i, thunk) in thunks.iter().enumerate() {
             let span = thunk.expr.span();
-            thunk_spans.insert(span);
+            let (word, bit) = span_bit(span, thunk_spans.len());
+            thunk_spans[word] |= bit;
             let candidates = by_inst_span.entry((thunk.instance, span)).or_default();
             // Equivalent declarations in one instance are one body. Registering
             // each alias would let an active body call an equivalent sibling.
@@ -465,7 +479,7 @@ impl Lowerer<'_> {
         e: &Expr,
         scope: &Scope,
     ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
-        if self.sharing.active.len() >= MAX_SHARED_DEPTH || self.sharing.by_inst_span.is_empty() {
+        if self.sharing.active.len() >= MAX_SHARED_DEPTH || self.sharing.thunk_spans.is_empty() {
             return Ok(None);
         }
         let span = e.span();
@@ -480,7 +494,9 @@ impl Lowerer<'_> {
                 }
             }
         }
-        if !self.sharing.thunk_spans.contains(&span) {
+        let spans = &self.sharing.thunk_spans;
+        let (word, bit) = span_bit(span, spans.len());
+        if spans[word] & bit == 0 {
             return Ok(None);
         }
         // Walk from the current instance outward to the root, probing only
@@ -499,13 +515,11 @@ impl Lowerer<'_> {
                             continue;
                         }
                         let owner = match self.sharing.thunks[i].owner {
-                            Owner::Root | Owner::Instance => {
-                                Some((None, self.sharing.root_scope.clone()))
-                            }
+                            Owner::Root | Owner::Instance => Some((None, &self.sharing.root_scope)),
                             Owner::Arm { tag, arm } => self
                                 .arm_scopes
                                 .get(&(tag, arm))
-                                .map(|(id, s)| (Some(*id), s.clone())),
+                                .map(|(id, s)| (Some(*id), s)),
                         };
                         if let Some((owner, own_scope)) = owner {
                             found = Some((i, owner, own_scope));
@@ -536,13 +550,11 @@ impl Lowerer<'_> {
                         continue;
                     }
                     let Some((owner, own_scope)) = (match self.sharing.thunks[i].owner {
-                        Owner::Root | Owner::Instance => {
-                            Some((None, self.sharing.root_scope.clone()))
-                        }
+                        Owner::Root | Owner::Instance => Some((None, &self.sharing.root_scope)),
                         Owner::Arm { tag, arm } => self
                             .arm_scopes
                             .get(&(tag, arm))
-                            .map(|(id, s)| (Some(*id), s.clone())),
+                            .map(|(id, s)| (Some(*id), s)),
                     }) else {
                         continue;
                     };
@@ -556,7 +568,7 @@ impl Lowerer<'_> {
                     else {
                         continue;
                     };
-                    if !same_reads(e, scope, &own_scope, cut, &mut Vec::new()) {
+                    if !same_reads(e, scope, own_scope, cut, &mut Vec::new()) {
                         continue;
                     }
                     found = Some((i, owner, own_scope));
@@ -582,6 +594,7 @@ impl Lowerer<'_> {
             }
             return Ok(Some((*row, ty.clone())));
         }
+        let own_scope = own_scope.clone();
         let thunk = &self.sharing.thunks[i];
         let (arm, instance) = (self.sharing.arm, self.sharing.instance);
         self.sharing.active.insert(i);

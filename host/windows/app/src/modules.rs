@@ -333,7 +333,8 @@ pub fn main(
     #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
-    #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
+    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+    _clipboard: &'static [u8],
     #[cfg(feature = "queries")] names: &'static [&'static str],
     #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
 ) {
@@ -341,20 +342,26 @@ pub fn main(
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
-    #[cfg(all(feature = "clipboard-image", windows))]
+    #[cfg(all(
+        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        windows
+    ))]
     let load = link_page(
         identity,
         move |page| {
             let mut linked = packages()?;
             let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
-            linked.push(Package::linked(clipboard, move || {
-                Box::new(exact_windows::clipboard::Pictures(art))
+            linked.push(Package::linked(_clipboard, move || {
+                Box::new(exact_windows::clipboard::Pictures::new(art))
             })?);
             Ok(linked)
         },
         folder,
     );
-    #[cfg(not(all(feature = "clipboard-image", windows)))]
+    #[cfg(not(all(
+        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        windows
+    )))]
     let load = link(identity, packages, folder);
     #[cfg(feature = "portable")]
     let embedded = Some(embedded);
