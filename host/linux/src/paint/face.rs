@@ -212,6 +212,18 @@ pub(super) fn face<const HARDWARE: bool>(
                 }
                 return CONTROL_RADII;
             }
+            #[cfg(feature = "toggles")]
+            if kind == Kind::Color {
+                let value = field_value(view.snapshot, view.companion, view.typed, id);
+                let ink = faded(crate::host::choosing::colour(value), alpha);
+                let inside = grid.rect(bounds.inset([4; 4]));
+                let queue = |quads: &mut Vec<Quad>| solid(quads, inside, SQUARE, clip, ink);
+                if !HARDWARE || !batch.as_deref_mut().is_some_and(queue) {
+                    finish::<HARDWARE>(frame, batch, native);
+                    frame.fill(inside, SQUARE, clip, ink);
+                }
+                return CONTROL_RADII;
+            }
             let label = if cfg!(feature = "toggles") && kind == Kind::File {
                 view.typed
                     .get(&id)

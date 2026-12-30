@@ -239,7 +239,12 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
                     && flags.contains(&"exact_native"),
                 "exact_later_rows",
             ),
+            (plan.uikit.bundled_plan, "exact_bundled_plan"),
             (plan.uikit.delivery_check, "exact_delivery_check"),
+            (
+                plan.appkit_host && plan.any_expression,
+                "exact_check_update",
+            ),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
@@ -551,6 +556,7 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
+    pub(super) bundled_plan: bool,
     pub(super) delivery_check: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,
