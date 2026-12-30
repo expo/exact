@@ -5,6 +5,8 @@ struct WorldMotion {
   private lazy var sensor = CMMotionManager()
   private var reading: WorldShake?
 
+  var available: Bool { mutating get { sensor.isAccelerometerAvailable } }
+
   mutating func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {
     guard generation != (reading?.generation ?? 0) else { return }
     reading = nil

@@ -779,8 +779,9 @@ cargo run -p exact-windows --features reads,fields -- target/feed.plan
 Enable `web-pictures` to show images named by URL as well. It includes
 `reads` and follows the same address rule. Pictures use
 [their own workers](src/web_pictures.rs), so they cannot delay a
-source. A picture is requested once while it is on screen. The window
-keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+source. A picture is requested once while it is mounted, and decoded when
+it is less than a view away. The window keeps up to 64 MiB of files and
+32 MiB of decoded pictures for rows that scroll near or back. A
 failed picture is tried again after ten seconds at the earliest. A
 display whose `Sources` supplies `preview` keeps that provider.
 
