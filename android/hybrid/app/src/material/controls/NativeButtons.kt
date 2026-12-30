@@ -106,6 +106,8 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
 
     fun attach() = press.attach(canvas, scene.focus)
 
+    fun faceFor(node: SceneNode): View? = faces[node.id]?.takeIf { it.node() === node }
+
     /** Match the views to the scene. The canvas calls this before it draws. */
     fun sync() {
         // Removing a focused view can itself move focus. Read the command first.
@@ -177,6 +179,9 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             isFocusable = true
             standFor(nodeId)
+            if (FOCUS_GROUPS) setOnFocusChangeListener { _, focused ->
+                canvas.rememberGroup(if (focused) nodeId else 0)
+            }
             setOnClickListener {
                 release?.invoke()
                 release = null

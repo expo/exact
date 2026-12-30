@@ -1,6 +1,5 @@
 package exact.android
 
-import android.content.Context
 import android.view.View
 import java.nio.ByteBuffer
 
@@ -10,16 +9,10 @@ internal object FocusNative {
     @JvmStatic external fun order(cells: ByteArray, focused: Int): IntArray
 }
 
-abstract class GroupCanvas(context: Context) : PointerCanvas(context) {
-    override fun requestChildFocus(child: View, focused: View) {
-        super.requestChildFocus(child, focused)
-        (this as ExactCanvasView).rememberGroup(focused.tag as? Int ?: 0)
-    }
-}
-
 private const val GRID = 35
 private const val TOOLBAR = 85
 private const val ROW = 61
+private const val ALERTDIALOG = 8
 private const val DIALOG = 24
 private const val RADIOGROUP = 59
 private const val GRIDCELL = 36
@@ -30,7 +23,7 @@ private data class Member(val id: Int, val generation: Int)
 private fun SceneNode.member() = Member(id, generation)
 private val SceneNode.group get() = role == GRID || role == TOOLBAR
 private val SceneNode.boundary get() =
-    group || role == ROLE_TABLIST || role == ROLE_MENU || role == RADIOGROUP || role == DIALOG
+    group || role == ROLE_TABLIST || role == ROLE_MENU || role == RADIOGROUP || role == DIALOG || role == ALERTDIALOG
 
 /** The identities and cell bounds must outlive a revision that reuses the scene nodes. */
 private class Group(val owner: Member, val controls: List<Member>, val cells: ByteArray, val index: Int)
@@ -44,8 +37,10 @@ internal open class FocusGroups {
     fun focusButton(canvas: ExactCanvasView, id: Int): Boolean {
         val node = canvas.scene.nodes[id]?.takeIf(canvas.stops::available) ?: return false
         if (!NATIVE_CONTROLS || KEY_SURFACES && node.takesKeys) return canvas.stops.takeButton(id)
+        // Material creates a face only for a button in sight. Keep trying the old row otherwise.
+        if (id !in canvas.exposedAccessibilityIds()) return false
         pending = null
-        canvas.findViewWithTag<View>(id)?.let { return it.requestFocus() }
+        canvas.buttons?.faceFor(node)?.let { return it.requestFocus() }
 
         // Commands arrive before the new button views. Try once when those views match the scene.
         previous = null
@@ -112,13 +107,14 @@ internal open class FocusGroups {
             if (node.isAxHidden || node !== group && node.boundary) return
             val line = if (node.role == ROW) node.id else row
             val box = when {
-                place == null -> null
+                place == null || node.role == ROW -> null
+                cell != null -> cell
                 line != 0 && (node.role == GRIDCELL || node.role == COLUMNHEADER || node.role == ROWHEADER) -> {
                     if (!place.resolve(canvas.scene, node, canvas.renderRootOverride, canvas.density, canvas::restingTransform)) return
                     val bounds = place.around(0f, 0f, node.shownWidth, node.shownHeight)
                     Cell(line, node.id, bounds.left, bounds.right)
                 }
-                else -> cell
+                else -> null
             }
             if ((group.role == TOOLBAR || box != null) && canvas.stops.available(node)) {
                 controls.add(node.member())

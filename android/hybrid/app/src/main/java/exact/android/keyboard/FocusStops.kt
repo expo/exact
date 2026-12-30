@@ -18,7 +18,7 @@ private const val FLAG_PASSED_BY = 1 shl 16
  * A canvas whose elements Tab and the arrow keys reach one by one. The canvas has Android's focus for the
  * element that has it, and offers a view without a look for each, which Android's focus search finds.
  */
-abstract class StopCanvas(context: Context) : GroupCanvas(context) {
+abstract class StopCanvas(context: Context) : PointerCanvas(context) {
     internal val stops = FocusStops(this)
 
     override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {

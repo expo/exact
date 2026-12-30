@@ -9,6 +9,10 @@ import android.view.KeyEvent
 import android.view.KeyEvent.*
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.After
@@ -223,13 +227,102 @@ abstract class FocusStopCases {
         toolbar()
         repeat(3) { move(View.FOCUS_FORWARD) }
         assertEquals(5, focused())
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        update()
+        var focusEvents = 0
+        page.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) focusEvents++
+                return super.onRequestSendAccessibilityEvent(host, child, event)
+            }
+        }
+        val nodes = canvas.accessibilityNodeProvider
+        assertTrue(nodes.performAction(3, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+        assertEquals(1, focusEvents)
         for ((gone, next) in listOf(5 to 6, 6 to 4)) {
             scene.nodes.remove(gone)
             val bar = scene.nodes.getValue(11)
             bar.children = bar.children.filter { it != gone }.toIntArray()
             update()
             assertEquals(next, focused())
+            assertEquals(1, focusEvents)
+            assertTrue(nodes.createAccessibilityNodeInfo(3)!!.isAccessibilityFocused)
         }
+    }
+
+    @Test fun focusWaitsForAReplacementButton() {
+        toolbar()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(6).generation++
+        fields.moveFocus(canvas, 6, false)
+        update()
+        assertEquals(6, focused())
+    }
+
+    @Test fun focusWaitsForAButtonThatReplacesAKeyStop() {
+        toolbar()
+        val target = scene.nodes.getValue(6)
+        target.flags = FLAG_PRESSABLE or KEYS
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        target.flags = FLAG_PRESSABLE
+        fields.moveFocus(canvas, 6, false)
+        update()
+        assertEquals(6, focused())
+    }
+
+    @Test fun recoveryInAScrolledToolbarReachesAButtonInSight() {
+        toolbar()
+        scene.nodes.getValue(11).apply {
+            kind = KIND_SCROLL
+            flags = FLAG_SCROLLS
+            height = 80f
+            contentHeight = 160f
+            scrollY = 40f
+        }
+        update()
+        assertFalse(6 in canvas.exposedAccessibilityIds())
+        assertTrue(4 in canvas.exposedAccessibilityIds())
+        fields.moveFocus(canvas, 4, false)
+        assertEquals(4, focused())
+        assertEquals(5, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(5).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        val target = if (NATIVE_CONTROLS) 4 else 6
+        assertEquals(target, focused())
+        assertTrue(target in canvas.exposedAccessibilityIds())
+    }
+
+    @Test fun returningToTheCanvasFromAFieldDoesNotRestoreTheToolbar() {
+        toolbar()
+        repeat(4) { move(View.FOCUS_FORWARD) }
+        assertEquals(6, focused())
+        assertEquals(LAST, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(6).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        assertTrue(canvas.requestFocus())
+        update()
+        assertEquals(null, focused())
+    }
+
+    @Test fun recoveryStopsAtAnAlertDialog() {
+        toolbar()
+        node(12).apply {
+            role = 8
+            parentId = 11
+            children = intArrayOf(5)
+            y = 80f
+        }
+        scene.nodes.getValue(5).apply {
+            parentId = 12
+            y = 0f
+        }
+        scene.nodes.getValue(11).children = intArrayOf(3, 4, 12, 6)
+        update()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        assertEquals(6, focused())
     }
 
     @Test fun aHiddenButtonUsesThePreviousOrderEvenIfTheOthersMove() {
@@ -287,7 +380,7 @@ abstract class FocusStopCases {
     @Test fun aLaterFocusCancelsARequestWaitingForTheButton() {
         toolbar()
         val target = scene.nodes.getValue(6)
-        target.flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
+        target.flags = FLAG_PRESSABLE or FLAG_DISABLED
         update()
         target.flags = FLAG_PRESSABLE
         fields.moveFocus(canvas, 6, false)
@@ -363,9 +456,11 @@ abstract class FocusStopCases {
 
     @Test fun aScrolledRowUsesTheColumnOnScreen() = removeRow(200f, 5)
 
-    @Test fun scrollingBetweenRevisionsChangesTheColumn() = removeRow(200f, 5, local = true)
+    @Test fun scrollingBetweenRevisionsChangesTheColumn() = removeRow(160f, 5, local = true)
 
-    private fun removeRow(scroll: Float, expected: Int, local: Boolean = false) {
+    @Test fun aNestedCellKeepsTheOuterColumn() = removeRow(0f, 6, nested = true)
+
+    private fun removeRow(scroll: Float, expected: Int, local: Boolean = false, nested: Boolean = false) {
         toolbar()
         scene.nodes.getValue(11).apply {
             role = 35
@@ -387,6 +482,23 @@ abstract class FocusStopCases {
                 y = 0f
             }
         }
+        if (nested) {
+            scene.nodes.getValue(12).children = intArrayOf(3, 14)
+            scene.nodes.getValue(3).width = 100f
+            node(14).apply {
+                role = 36
+                parentId = 12
+                children = intArrayOf(4)
+                x = 100f
+                y = 0f
+                width = 300f
+            }
+            scene.nodes.getValue(4).apply {
+                parentId = 14
+                x = 0f
+                width = 80f
+            }
+        }
         update()
         move(View.FOCUS_FORWARD)
         assertEquals(4, move(View.FOCUS_FORWARD))
@@ -394,22 +506,25 @@ abstract class FocusStopCases {
             scene.nodes.getValue(12).apply {
                 kind = KIND_SCROLL
                 flags = FLAG_SCROLLS
-                width = 200f
+                width = 400f - scroll
                 contentWidth = 400f
             }
-            if (local) update()
+            if (local) {
+                update()
+                assertEquals("Before scrolling", 4, focused())
+            }
             val row = scene.nodes.getValue(12)
             row.scrollX = scroll
             if (local) canvas.scrolledLocally(row) else update()
         }
         scene.nodes.getValue(11).children = intArrayOf(13)
-        for (id in listOf(12, 3, 4)) scene.nodes.remove(id)
+        for (id in listOf(12, 3, 4, 14)) scene.nodes.remove(id)
         update()
         assertEquals(expected, focused())
     }
 }
 
-/** The engine's replies for the two layouts above. Check what the host sends it. */
+/** The engine's replies for the layouts above. Check what the host sends it. */
 @Implements(value = FocusNative::class, isInAndroidSdk = false)
 class GroupOrder {
     companion object {
@@ -419,9 +534,11 @@ class GroupOrder {
                 assertEquals(1, focused)
                 assertEquals(13, data.getInt(48))
                 assertEquals(200f, data.getFloat(56), 0f)
-                return if (data.getFloat(24) == 0f) intArrayOf(0, 2, 3) else intArrayOf(0, 3, 2)
+                val center = (data.getFloat(24) + data.getFloat(28)) / 2f
+                return if (center <= 200f) intArrayOf(0, 2, 3) else intArrayOf(0, 3, 2)
             }
             return when (cells.size / 16 to focused) {
+                4 to 3 -> intArrayOf(2, 1, 0)
                 4 to 2 -> intArrayOf(3, 1, 0)
                 2 to 0 -> intArrayOf(1)
                 3 to 1 -> intArrayOf(2, 0)
