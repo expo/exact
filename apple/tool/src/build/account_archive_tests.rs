@@ -169,6 +169,7 @@ fn route_motion_and_restoration_select_both_origin_archives_and_their_cache_fold
     for enabled in [false, true] {
         let mut hooks = swift_hooks::SwiftHooks::default();
         hooks.route_motion = enabled;
+        hooks.owner.insets.opening_display = enabled;
         hooks.state_only_scene = !enabled;
         let (_, ordinary) = origin_product::command(
             out.path(),
@@ -181,6 +182,12 @@ fn route_motion_and_restoration_select_both_origin_archives_and_their_cache_fold
             origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        assert_eq!(
+            account
+                .iter()
+                .any(|arg| arg.contains("exact_account_display")),
+            enabled
+        );
         for args in [ordinary, account] {
             let at = args.iter().position(|arg| arg == "--target-dir").unwrap();
             let folder = Path::new(&args[at + 1])

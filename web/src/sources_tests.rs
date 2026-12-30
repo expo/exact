@@ -238,6 +238,45 @@ component App:
 }
 
 #[test]
+fn each_record_in_a_list_uses_the_same_field_decoders() {
+    let compiled = contract::compile(
+        r#"type Label = { text: string }
+type Item = { label: Label, other: Label, visible: bool = true }
+component App:
+  resource items = load() as shape Item[]
+  view:
+    text items.length.toString()
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let ty = plan.resources[0].ty;
+    let app = super::decode_app(&plan, ty, "items", Some("1")).unwrap();
+    let json = super::decode(&plan, ty, "v", None).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+        const fields = new Set();
+        const count = read => (value, table, app, ...rest) => {{
+          fields.add(rest[0] ?? table);
+          return read(value, table, app, ...rest);
+        }};
+        $fields = count($fields);
+        $record = count($record);
+        for (const decode of [v=>{app},v=>{json}]) {{
+          fields.clear();
+          const rows = decode([
+            {{label:{{text:'a'}},other:{{text:'b'}}}},
+            {{label:{{text:'c'}},other:{{text:'d'}},visible:false}}
+          ]);
+          if (JSON.stringify(rows) !== '[[["a"],["b"],true],[["c"],["d"],false]]') throw Error(rows);
+          if (fields.size !== 2) throw Error('field tables: ' + fields.size);
+        }}"#,
+        super::helpers(&plan),
+        super::APP_FIELDS,
+    ));
+}
+
+#[test]
 fn app_records_give_inherited_fields_and_json_gives_only_its_own() {
     let source = r#"type Row = { id: string, constructor: string, toString: string?, pin: bool = true, last: string }
 component App:

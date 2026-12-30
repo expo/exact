@@ -426,7 +426,8 @@ than the beta still needs that reason answered.
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
-  analyzer during Android recording. Muting on Android remains outside it.
+  analyzer during Android recording. The owner released live preview settings
+  and recording capabilities on Android and the web. Muting on Android remains outside it.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
@@ -473,7 +474,8 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
   for Swift modules in standalone iOS apps with `notifications.push`
-  (LLP 1209.003 D2). Other hosts still refuse the requirement.
+  (LLP 1209.003 D2). The same waiver releases `pushmessage` for silent
+  pushes in standalone iOS apps with one window. Other hosts refuse it.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
