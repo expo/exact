@@ -57,12 +57,9 @@ func normalBox(_ line: CTLine) -> (above: CGFloat, below: CGFloat)? {
   return strut || fonts.contains(where: needsLineBox) ? lineBox(fonts) : nil
 }
 
-@inline(__always) private func atomAdvances<T>(_ text: T, within _: CGFloat) -> T { text }
-
-/// Without the pill's advance Core Text can substitute a font for the attachment character.
-func lineAdvances(_ text: NSAttributedString, within width: CGFloat) -> NSAttributedString {
-  text.containsAttachments(in: NSRange(0..<text.length)) ? atomAdvances(text, within: width) : text
-}
+@inline(__always) func lineAdvances(_ text: some NSAttributedString, within _: CGFloat)
+  -> NSAttributedString
+{ text }
 
 /// The fonts of all of `text`. Only text beyond ASCII can need others than its own.
 func lineFonts(_ text: NSAttributedString) -> [CTFont] {

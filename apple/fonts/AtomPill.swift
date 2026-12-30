@@ -364,6 +364,11 @@ extension NSMutableAttributedString {
   }
 }
 
+/// Without the pill's advance Core Text can substitute a font for the attachment character.
+func lineAdvances(_ text: NSAttributedString, within width: CGFloat) -> NSAttributedString {
+  text.containsAttachments(in: NSRange(0..<text.length)) ? atomAdvances(text, within: width) : text
+}
+
 /// The paragraph as Core Text measures it, which reads no attachment's width.
 func atomAdvances(_ paragraph: NSAttributedString) -> NSAttributedString {
   atomAdvances(paragraph, within: .infinity)

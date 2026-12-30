@@ -416,14 +416,14 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        sources.swift(
-            self.font_lines
-                && (self.growing_textarea
-                    || sources
-                        .iter()
-                        .any(|p| p.ends_with("selection/SelectableParagraph.swift"))),
-            "fonts/EditorLines",
-        );
+        if self.font_lines {
+            let reader = sources
+                .iter()
+                .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
+            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
+            sources.swift(self.growing_textarea, "fonts/EditorLines");
+            sources.swift(reader, "fonts/ReaderLayout");
+        }
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

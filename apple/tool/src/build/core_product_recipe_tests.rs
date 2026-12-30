@@ -551,18 +551,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let fonts = dir.path().join("assets/fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
-    for (style, named, reader) in [
-        (r#"font-style="italic""#, false, false),
-        (r#"font-family="ui-serif""#, false, false),
-        (r#"font-family="Georgia, serif""#, true, false),
-        (r#"font-family="ui-serif" user-select="text""#, false, true),
-        (
-            r#"font-family="Georgia, serif" user-select="text""#,
-            true,
-            true,
-        ),
+    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
+    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
+    let both = format!("column:\n      {area}\n      {reader}");
+    let generic = r#"text "Title" font-family="ui-serif""#;
+    let generic_reader = format!(r#"{generic} user-select="text""#);
+    let generic_area = area.replace("Poppins", "ui-serif");
+    let named_label = r#"text "Title" font-family="Georgia, serif""#;
+    for (view, named, editor, selection) in [
+        (area, true, true, false),
+        (reader, true, false, true),
+        (both.as_str(), true, true, true),
+        (named_label, true, false, false),
+        (generic, false, false, false),
+        (generic_reader.as_str(), false, false, false),
+        (generic_area.as_str(), false, false, false),
+        (r#"text "Title" font-style="italic""#, false, false, false),
     ] {
-        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        let source = format!("component App:\n  view:\n    {view}\n");
         let app = contract::compile(&source).unwrap();
         for reload in [false, true] {
             let mut sources = Vec::new();
@@ -576,22 +582,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
                 &Selected::of(&BuildAction::Link),
             )
             .unwrap();
+            hooks.growing_textarea = reload || crate::selection::growing_textarea(&app);
             hooks.select_editors(false, false, &mut sources);
-            let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
-            assert_eq!(
-                links("fonts/EditorLines.swift"),
-                reload || named && reader,
-                "{style}"
-            );
-            assert!(links("fonts/FontsHost.swift"));
-            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
-                assert_eq!(links(rule), reload || named, "{style}");
+            for (file, expected) in [
+                ("fonts/FontsHost.swift", true),
+                ("fonts/NormalBox.swift", named),
+                ("fonts/NormalLine.swift", named),
+                ("fonts/EditorLines.swift", editor),
+                ("fonts/ReaderLayout.swift", selection),
+                ("fonts/LayoutLines.swift", editor || selection),
+            ] {
+                let linked = sources.iter().any(|path| path.ends_with(file));
+                assert_eq!(linked, reload || expected, "{view} {file}");
             }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);
             let worker = swift.contains("func workerNormalLine");
-            assert_eq!(worker, reload || named, "{style}");
+            assert_eq!(worker, reload || named, "{view}");
         }
     }
 }

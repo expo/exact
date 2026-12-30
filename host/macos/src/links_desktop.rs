@@ -518,9 +518,15 @@ struct TextLanguage: Hashable {}
             include_str!("../swift/InlineSymbols.swift")
         ),
     ));
+    let reader = selected.text_selection && selected.native_hints;
+    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
+        optional(reader, include_str!("../../../apple/fonts/ReaderLayout.swift"))
+    ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
-        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+        optional(reader, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
@@ -584,7 +590,7 @@ extension SceneLinkTextView {
   @inline(__always) func textChanged(_ view: SceneTextView) {}
 }
 "#);
-    swift_sources!(swift; selected.text_selection && selected.native_hints => [
+    swift_sources!(swift; reader => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         if selected.selectable_articles {
             concat!(

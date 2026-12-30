@@ -31,6 +31,7 @@ fn line_sources(entry: &str) -> [String; 8] {
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
             "fonts/NormalBox",
+            "fonts/LayoutLines",
             "fonts/EditorLines",
             "fonts/NormalLine",
             "fonts/LineRoom",
@@ -77,6 +78,7 @@ fn inline_and_selectable_line_boxes() {
     }
     let apple = repo_root().join("apple");
     for file in [
+        "fonts/ReaderLayout",
         "fonts/AtomPill",
         "fonts/NoAtomPress",
         "fonts/ShownWords",
