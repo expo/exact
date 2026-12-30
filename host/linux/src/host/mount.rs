@@ -153,6 +153,8 @@ impl<
             awaiting_display: false,
             #[cfg(feature = "surfaces")]
             messages: Vec::new(),
+            #[cfg(feature = "surface-snapshots")]
+            captures: Vec::new(),
             presented: None,
             focus: None,
             scroll: HashMap::new(),
