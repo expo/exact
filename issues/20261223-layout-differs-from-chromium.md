@@ -240,6 +240,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
   `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- In a space of no given size, a `0fr` track sizes a `1fr` beside it by its base size (CSS Grid 2 §12.7), as in
+  Chromium. Firefox leaves it out.
+- A box with a ratio in a row that becomes higher than the box: the columns are sized again with the width that
+  follows from the row, as in Chromium. Firefox keeps the first columns.
 - Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
   across it takes its width from the ratio of a box in it.
 

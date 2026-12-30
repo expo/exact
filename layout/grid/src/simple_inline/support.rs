@@ -380,7 +380,10 @@ pub(super) fn fits_unwrapped(
 /// carried from those before it, or counts as wider. A minimum of that width holds the column
 /// (CSS Grid 2 §12.7.1).
 #[cold]
-fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]) -> bool {
+pub(super) fn exceeds_share(
+    cols: &[crate::tracks::Track],
+    spanned: &[crate::tracks::Track],
+) -> bool {
     use crate::tracks::{add_fr_weight, exceeds_fr_share, Track};
     let width = |col: &Track| i64::from(col.base.raw());
     let shares = |col: &&Track| col.weight() > 0 && !col.fr_frozen;
