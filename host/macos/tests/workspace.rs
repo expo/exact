@@ -892,6 +892,24 @@ component Article:
     }
 }
 
+#[test]
+fn only_a_sidebar_list_links_its_selection_and_keys() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let sidebar = include_str!("mail/sidebar-list.contract");
+    for (style, linked) in [("sidebar", true), ("inset-grouped", false)] {
+        let source = sidebar.replace("listStyle=\"sidebar\"", &format!("listStyle=\"{style}\""));
+        let plan = contract::compile(&source).unwrap();
+        let config = MacosAppConfig::defaults_for("Library");
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        for name in [
+            "class MacSidebarLists",
+            "var acceptsFirstResponder: Bool { selects }",
+        ] {
+            assert_eq!(swift.contains(name), linked, "{style}: {name}");
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "exercises a divider in an offscreen AppKit window"]
