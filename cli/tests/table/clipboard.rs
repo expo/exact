@@ -226,6 +226,35 @@ export async function linked(): Promise<boolean> {
     }
 }
 
+#[test]
+fn app_ts_copies_png_bytes_with_the_grant() {
+    let entry = include_bytes!("../../../modules/packages/clipboard/tests/picture/app.contract");
+    let manifest = include_str!("../../../modules/packages/clipboard/tests/picture/app.json");
+    let script = include_bytes!("../../../modules/packages/clipboard/tests/picture/app.ts");
+    let check = |host: &str, manifest: &str| {
+        let files = [
+            ("app.json", manifest.as_bytes()),
+            ("app.contract", &entry[..]),
+            ("app.ts", &script[..]),
+        ];
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        (out.exit_code, format!("{:?}", out.findings))
+    };
+    let ungranted = manifest.replace(r#""clipboard.write""#, "");
+    for host in ["android", "ios", "linux", "web"] {
+        let (code, report) = check(host, manifest);
+        assert_eq!(code, 0, "{host}: {report}");
+        let (code, report) = check(host, &ungranted);
+        assert_ne!(code, 0, "{host}");
+        assert!(report.contains("clipboard.write"), "{host}: {report}");
+    }
+    for host in ["macos", "windows"] {
+        let (code, report) = check(host, manifest);
+        assert_ne!(code, 0, "{host}");
+        assert!(report.contains("writePng"), "{host}: {report}");
+    }
+}
+
 const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");
 const COPY_CONFIG: &[u8] =
     include_bytes!("../../../modules/packages/clipboard/tests/sensitive/app.json");

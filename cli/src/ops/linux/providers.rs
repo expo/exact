@@ -450,6 +450,28 @@ component App:
 }
 
 #[test]
+fn an_app_that_copies_png_bytes_links_the_picture_writer_and_packs_no_picture() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests/picture");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract", "app.ts"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    fs::create_dir(root.join("assets")).unwrap();
+    let badge = fixture.join("../image/assets/badge.png");
+    fs::copy(badge, root.join("assets/badge.png")).unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    super::tests::open(&app, &plan, root).unwrap();
+    let (sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    assert!(sources.rich && sources.image && !sources.paste);
+    assert!(app.images.photos.get("assets/badge.png").is_none());
+}
+
+#[test]
 fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

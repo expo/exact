@@ -281,6 +281,46 @@ pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
     (plan, bytes, grants)
 }
 
+/// What the build makes of the `app.ts` of `modules/packages/clipboard/tests/picture`. `writePng`
+/// gives its bytes beside the text of the call.
+#[cfg(all(feature = "script", feature = "clipboard-image"))]
+pub(crate) fn picture_module() -> Vec<u8> {
+    let app = include_str!("../../../../modules/packages/clipboard/tests/picture/app.ts");
+    let samples: Vec<_> = app.lines().filter(|line| line.starts_with("const ")).collect();
+    let bundle = samples.join("\n") + r#"
+const pending = new Map();
+function writePng({ png }) {
+    return new Promise((resolve, reject) => {
+        __exact_turn_host("@open", "");
+        const args = JSON.stringify({ png: __exact_turn_host("@give", png) });
+        pending.set(__exact_turn_host("@exact/clipboard#writePng", args), [resolve, reject]);
+    });
+}
+export async function copyPicture(sample) {
+    const data = sample === "unreadable" ? unreadable : picture;
+    const png = Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
+    if (sample === "invalid") png[0] = 0;
+    try { await writePng({ png }); return "Copied"; }
+    catch (error) { return error.code ?? error.message; }
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, id, kind, body] = /^(\d+):(.)(.*)$/.exec(text);
+    const [resolve, reject] = pending.get(id);
+    if (kind === "+") resolve(JSON.parse(body));
+    else {
+        const [, code, message] = kind === "!" ? /^(\S*) (.*)$/.exec(body) : [, undefined, body];
+        reject(Object.assign(new Error(message), { code }));
+    }
+    return true;
+}
+"#;
+    exact_js_ibex_compile::compile_module("app.ts", &bundle)
+        .unwrap()
+        .bytes
+}
+
 /// The schema and the grants of the clipboard calls of the app in `root`.
 #[cfg(feature = "clipboard-read")]
 pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionGrants) {
