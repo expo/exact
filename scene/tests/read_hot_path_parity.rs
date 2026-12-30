@@ -197,3 +197,32 @@ fn paint_order_and_hit_match_reference_with_plain_sorted_tied_and_unsorted_ranks
         }
     }
 }
+
+#[cfg(not(exact_core_no_std))]
+#[test]
+fn a_missing_last_child_leaves_the_next_branch_in_its_parents_frame() {
+    let item = |node, children| Item { node: Node { node, y: 10., ..Node::default() }, children };
+    let tables = Tables {
+        roots: vec![1],
+        items: vec![item(1, vec![2, 4]), item(2, vec![3]), item(3, vec![]), item(4, vec![])],
+        ..Tables::default()
+    };
+    let (frames, _) = tables.action_frames::<true, _>([0.; 2], |node| {
+        let (parent, name, down) = match node.node {
+            1 => (None, None, 3.),
+            2 => (Some(1), None, 5.),
+            3 => return None,
+            _ => (Some(1), Some("next".into()), 0.),
+        };
+        Some(exact_scene::Mounted {
+            key: node.node,
+            parent,
+            name,
+            travel: [0., down],
+            stand: exact_scene::Stand::Parent,
+            #[cfg(not(any(exact_native, exact_core_product)))]
+            pose: None,
+        })
+    });
+    assert_eq!(frames["next"][1], 17.);
+}

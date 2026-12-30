@@ -613,6 +613,7 @@ fn shared_dimensions_are_read_once_without_sharing_descendant_counts() {
         ..Default::default()
     });
     let root = tree.insert_box(None, absolute.clone(), None::<&mut fn(NodeKey)>);
+    tree.calc.insert(CalcExpression::default());
     for _ in 0..12 {
         let row = tree.insert_box(Some(root), absolute.clone(), None::<&mut fn(NodeKey)>);
         let child = tree.insert_box(Some(row), relative.clone(), None::<&mut fn(NodeKey)>);

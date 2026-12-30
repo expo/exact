@@ -174,7 +174,7 @@ fn nodes(
         match context.project(census, id, node, part) {
             Err(why) => return Err(why),
             Ok((node_scope, content, finish)) => {
-                let inner_scope = node_scope.as_ref().unwrap_or(scope);
+                let inner_scope = node_scope.as_deref().unwrap_or(scope);
                 let content = match content {
                     Some(value) => Content::Inline(value),
                     None => Content::Children(nested(

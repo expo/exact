@@ -738,6 +738,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             && origin.is_none()
             && !main_thread_host
             && !flags.nav_chrome
+            && !own.config.confirm_leave
             && !owner.element_scroll
             && !canvas
             && !companion
@@ -773,6 +774,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
             sources.sdk_swift(opening, "swift/ControllerBar", &sdk)?;
             sources.swift(owner.samples_bands(), "swift/NativeChain");
+        }
+        if own.config.confirm_leave {
+            header += "uint64_t exact_session_departure(void *);\nbool exact_session_answer_departure(void *, uint64_t, bool);\n";
+            sources.swift(true, "departure/Departure");
         }
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;

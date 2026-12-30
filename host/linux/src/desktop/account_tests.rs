@@ -7,6 +7,9 @@ use std::sync::Mutex;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich", feature = "script"))]
 #[path = "account_tests/clipboard.rs"]
 mod clipboard;
+#[cfg(feature = "videos")]
+#[path = "account_tests/video.rs"]
+mod video;
 
 #[test]
 fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
