@@ -2618,7 +2618,7 @@ output = '''
     "permits_native_code_ota": { "type": "boolean" },
     "state": { "enum": ["blocked", "prepared", "exported"] },
     "store": { "type": "object" },
-    "signing": { "enum": ["local-test"] },
+    "signing": { "enum": ["local-test", "keystore"] },
     "format": { "enum": ["apk", "aab", "ipa"] },
     "blockers": { "type": "array", "items": { "type": "string" } },
     "distributable": { "type": ["boolean", "null"] },

@@ -145,6 +145,12 @@ mod root_margin;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
+#[cfg(any(
+    all(exact_native, exact_field_decorations),
+    feature = "field-decorations"
+))]
+#[path = "native/decorations.rs"]
+mod decorations;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
@@ -260,8 +266,8 @@ pub use publication::HeldLooks;
 pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
-    TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
+    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack};

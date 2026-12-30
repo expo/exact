@@ -28,8 +28,8 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. The same iOS, macOS, Android and Linux
-  apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
+  apps, can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -57,7 +57,9 @@ a host that cannot link these providers.
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision).
+  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
+  Android apps without collections can find faces with `detectFaces`. On iOS,
+  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -87,7 +89,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
+with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -111,7 +114,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Read barcodes and text and find faces in a picture | Refused |
+| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -501,18 +504,19 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-three calls. Android supports only `detectFaces` and bundles the offline
+four calls. The web supports `cropImage`. Android supports `detectFaces` and bundles the offline
 ML Kit detector only when you call it.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
-On Apple hosts you can also pass a photo ID from
-`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
+On iOS you can pass the string from `takePhoto` while the viewfinder
 still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the paths that Vision may read
 requires a new binary.
 
 | Operation | Options | Result |
 |---|---|---|
+| `cropImage` | `image: string`, `crop: VisionBox` | Temporary PNG path (`string`) |
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
@@ -533,7 +537,7 @@ component App:
     button "Scan" press=scan()
 ```
 
-Each call returns `width` and `height` after turning the picture upright and
+Each detector returns `width` and `height` after turning the picture upright and
 reducing its longer side to at most 4096 pixels. Each item in `barcodes`,
 `faces` or `lines` has a `boundingBox` with `x`, `y`, `width` and `height`
 in those pixels, measured from the top left. Barcodes and lines also have
@@ -571,12 +575,13 @@ those on a device or a Mac.
 
 This app for iOS and macOS refuses a photo without a face, with half a face at
 the edge, or with the head turned, raised or leaning by more than 25 degrees.
-It shows an accepted photo cropped to the face. Add `@exact/photos` and
-`@exact/vision` to `packages`. It needs no grant.
+It previews a square around the face and uploads that square when the visitor
+agrees. Add `@exact/photos` and `@exact/vision` to `packages`. The picker and
+the crop need no file grant. The upload needs the grants in `app.ts` below.
 
 ```contract
 use pickMedia, PhotoAsset from "@exact/photos"
-use detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
+use cropImage, detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
 
 fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
 fn level(angle: number) -> bool = angle >= -25 && angle <= 25
@@ -618,24 +623,66 @@ component App:
                 elif !frontal(face):
                   text "Look straight at the camera."
                 else:
-                  Portrait(src=photo, box=face.boundingBox, width=page.width)
+                  Portrait(src=photo, box=face.boundingBox, width=page.width, height=page.height)
               none:
                 text "No face found."
           none:
             text "The photo must show a whole face."
 
-component Portrait(src: string, box: VisionBox, width: number):
-  derive side = 1.5 * max(box.width, box.height)
+component Portrait(src: string, box: VisionBox, width: number, height: number):
+  derive side = min(min(width, height), 1.5 * max(box.width, box.height))
+  derive left = max(0, min(width - side, box.x + (box.width - side) / 2))
+  derive top = max(0, min(height - side, box.y + (box.height - side) / 2))
   derive scale = 240 / side
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=VisionBox(x=left, y=top, width=side, height=side))
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
   view:
-    box position="relative" width=240 height=240 overflow="hidden" border-radius=120:
-      image src alt="Visitor" position="absolute" width=(width * scale) left=((side / 2 - box.x - box.width / 2) * scale) top=((side / 2 - box.y - box.height / 2) * scale)
+    column:
+      box position="relative" width=240 height=240 overflow="hidden":
+        image src alt="Visitor" position="absolute" width=(width * scale) left=(0 - left * scale) top=(0 - top * scale)
+      if pending(cropped) || pending(status):
+        text "Sending…"
+      else:
+        button "Send portrait" press=prepare
+        if failed(cropped) || failed(status):
+          text "Could not send the portrait."
+        elif (status ?? 0) > 0:
+          text `HTTP ${status ?? 0}`
 ```
 
-The crop changes only what the screen shows. The file keeps the whole photo.
+Use the same rectangle for the preview and `cropImage`. The call includes
+every pixel the rectangle touches. It rejects an empty rectangle or one
+outside the upright picture with `invalidArgument`. The original stays
+unchanged. Pass the temporary path to `exactBodyFrom` while the session
+is open. Only the path passes through app code.
 
-On Android, grant `fs.read app:/tmp` to run this example on a photo from
-`pickMedia` or to check the path from `takeStillPhoto` before discarding it.
+In `app.ts`, replace the upload origin in both places with your own.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = "net.fetch https://uploads.example.com\nfs.read app:/tmp/picked"
+export function sendPhoto(path: string): number {
+  return fetch("https://uploads.example.com/visitor", {
+    method: "PUT", headers: {"Content-Type": "image/png"}, exactBodyFrom: path
+  }).status
+}
+```
+
+On the web, supply the rectangle yourself. Use the same `cropImage` call
+with the picked photo ID or a saved file under `app:/data` or `app:/cache`.
+Enable `"modules": ["app-sources"]` in `app.json` and make `sendPhoto`
+asynchronous. For a same-origin upload use `net.fetch self` and return
+`(await fetch("/visitor", {method: "PUT", exactBodyFrom: path})).status`.
+The browser keeps the PNG in memory until sign-out or the page closes.
+
+On Android, grant `fs.read app:/tmp` to check a photo from `pickMedia`
+or the path from `takeStillPhoto` before discarding it.
 For a saved photo under `app:/data`, grant `fs.read app:/data` and use
 [the visitor example](packages/vision/tests/visitor/app.contract).
 To catch a blink, ask for another photo when either available eye probability
@@ -851,8 +898,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. Every host except Windows supports
-[`readImage`](#paste-a-picture).
+All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -878,6 +924,12 @@ only its nonblank `text`. The session keeps its `type` and `data` private.
 Start the type with `x-exact/`, followed by one or more ASCII letters,
 digits or characters from `-._+`, as in `x-exact/card`. All fields together
 can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
+
+On iPad and macOS, give a bound list a `paste=` action that takes a
+`ClipboardEvent`. Command-V delivers the original items in order through
+`e.items` while the session's copy is still on the pasteboard. For text
+from another app, `e.items` is empty and `e.text` holds the public text.
+The paste action needs no clipboard read grant.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
@@ -970,8 +1022,8 @@ picture is ready, the later one stays and `writePng` fails.
 
 #### Paste a picture
 
-On iOS, macOS, Android, Linux and the web, `readImage` reads a copied picture in a
-button press. It needs the `clipboard.read` grant.
+Call `readImage` from a button press to paste a picture. In `app.json`, list
+`@exact/clipboard` in `packages` and `clipboard.read` in `grants`.
 
 ```contract
 use readImage, ClipboardImage from "@exact/clipboard"
@@ -996,8 +1048,15 @@ component App:
 The first picture on the clipboard becomes a PNG without the place, dates and
 other data of the file. `ClipboardImage` gives its `path`, its `type`
 (`image/png`), and its `width` and `height` in pixels after rotation. All four
-fields are absent when there is no picture. On Linux and the web, a copied file
-is not a picture unless the app that copied it also offers its pixels.
+fields are absent when there is no picture. On Windows, Linux and the web,
+a copied file counts only if the app that copied it also offers its pixels.
+
+On Windows, keep the app in front while it pastes. Exact tries PNG, JPEG,
+WebP and Windows bitmaps in that order. If one format is damaged, it tries
+the next format of the same copy. If the other app takes more than five
+seconds to supply a format, the call fails with `UNAVAILABLE`. Another press
+while that app is still preparing the picture also gives `UNAVAILABLE`.
+Switching away before the picture is ready gives `PermissionDenied`.
 
 On Android, press Paste while the window has focus. The other app must
 offer an `image/*` clip with a `content://` address. Exact reads the picture
@@ -1011,9 +1070,11 @@ Give `path` to `image`. It lasts until the window or page closes, so do not
 save it. On the web it is a `blob:` address, and on the other hosts it is below
 `app:/tmp/picked/`.
 
-A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
-[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
-pasted pictures and 512 MiB of them.
+Both the input and the resulting PNG must fit in 64 MiB and 64 million
+pixels. A window on Windows or Linux keeps at most 512 pasted pictures
+and 512 MiB of them. The limits for displaying a picture are lower. On
+Windows, `image` shows up to 32 MiB, 8192 pixels per side and 16 megapixels.
+See also the [Linux display limits](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved).
 
 On the web, `readImage` reads at once, as Safari requires. It does not wait for
 a copy that has not finished, even one that the same action started. A refused
@@ -1050,7 +1111,7 @@ component App:
 |---|---|
 | iOS, macOS, Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
-| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
+| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, one below `app:/data/`, or a path from `readImage` in this window |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
 Windows puts a bitmap on the clipboard and composites transparent pixels
@@ -1320,8 +1381,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
-  `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a

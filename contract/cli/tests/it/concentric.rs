@@ -19,7 +19,7 @@ const FOLLOWING: [&str; 7] = [
 
 #[test]
 fn native_targets_fit_a_corner_and_the_others_say_what_to_write() {
-    let files = crate::diagnostics::App::new("concentric");
+    let files = crate::diagnostics::App::new();
     for (index, style) in FOLLOWING.into_iter().enumerate() {
         let source = app(style);
         let path = files.write(&format!("app{index}.contract"), &source);

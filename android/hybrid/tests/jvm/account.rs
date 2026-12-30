@@ -1,4 +1,5 @@
-//! Send the account provider's answer through the activity to the HTTP backend.
+//! Send requests through the activity to the HTTP backend: with the account provider's answer, and
+//! after the settings of the same action.
 use super::*;
 
 #[test]
@@ -11,6 +12,9 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
     let host = root.join("hybrid/app/src/main/java/exact/android");
     let account = fs::read_to_string(root.join("tool/src/native_views/Account.kt")).unwrap();
     let replies = fs::read_to_string(host.join("OwnerReplies.kt")).unwrap();
+    let settings = fs::read_to_string(host.join("settings/Settings.kt")).unwrap();
+    let settled = &settings[settings.find("fun ExactActivity.settingsSaved").unwrap()
+        ..settings.find("internal class SettingsNative").unwrap()];
     // Stand in for the browser, network and elapsed clock. Keep the exchange,
     // subject check, ticket settlement and dispatch in the same JVM.
     let login = &account[account.find("internal class Login").unwrap()
@@ -19,13 +23,18 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
         [account.find("private fun exchange").unwrap()..account.find("private fun read(").unwrap()];
     let dispatch = &replies[replies.find("fun ExactActivity.dispatchHttp").unwrap()..];
     let source = format!(
-        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = exchange(\"code\")\n{exchange}}}\nprivate {dispatch}",
+        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = exchange(\"code\")\n{exchange}}}\nprivate {settled}private {dispatch}",
         include_str!("AccountTest.kt")
     )
     .replace("internal class Account(", "private class Account(val provider: ExactModuleContext,")
     .replace("android.os.SystemClock.elapsedRealtime()", "provider.now");
     let seeds = [
         ("real", "", ""),
+        (
+            "settings first",
+            " && priority == HTTP_PRIORITY_HIGH",
+            " && false",
+        ),
         ("substitution", "key to bearer", "key to value"),
         (
             "rewritten origin",

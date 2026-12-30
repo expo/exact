@@ -1043,12 +1043,18 @@ export async function welcome() {
 }"#,
     )
     .unwrap();
-    let error = build(Options::development(true)).err().unwrap();
+    build(Options::development(true)).unwrap();
+    let script = app.path().join("app.ts");
+    let reader = fs::read_to_string(&script)
+        .unwrap()
+        .replace("exact:http", "exact:fetch");
+    fs::write(&script, reader).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
     assert!(
-        error.contains("fetch") && error.contains("declared HTTP"),
-        "{error}"
+        why.contains("exact:fetch") && why.contains("exact:http"),
+        "{why}"
     );
-    fs::remove_file(app.path().join("app.ts")).unwrap();
+    fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
 

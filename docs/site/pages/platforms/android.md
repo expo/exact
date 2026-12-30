@@ -32,13 +32,34 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. An emulator needs a 64-bit Arm system image. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
 The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+
+### Sign with your own key
+
+Android installs an update only if [the same key](https://developer.android.com/studio/publish/app-signing#considerations) signed it. An APK that people install directly needs a key that you keep. Make one once, outside the folder of the app, and back it up.
+
+```sh
+mkdir -p ../keys
+keytool -genkeypair -keystore ../keys/myapp.p12 -alias myapp -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Set the keystore, the alias and the password, then build. A relative path starts at the folder of the app.
+
+```sh
+export EXACT_STORE_KEYSTORE=../keys/myapp.p12 EXACT_STORE_ALIAS=myapp
+read -rs EXACT_STORE_PASSWORD && export EXACT_STORE_PASSWORD
+exact build android --profile app-drop
+```
+
+Set `EXACT_KEY_PASSWORD` too if the key has a password of its own. The build checks the key before it compiles anything. `--release` uses the key as well. A development build keeps the test key, and so does every build without these settings. A phone that has the app with the test key needs it uninstalled first, which deletes its data.
+
+If you already set these variables for Play, the same upload key signs your direct APKs. With `--json`, a build reports `"signing": "keystore"` for your key and `"signing": "local-test"` for the test key. Play signs the APKs it delivers with the app signing key. When that key differs from the upload key, a Play install and a direct install cannot update each other.
 
 ## Keep a secret
 
@@ -161,7 +182,7 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 
 - `webkitdirectory` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` of `transform` or `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.

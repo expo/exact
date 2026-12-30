@@ -191,7 +191,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
-| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
+| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, macOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS and macOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
@@ -251,6 +251,11 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
+- For an Android app that already supplies camera frames, use the
+  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
+  worker. It fills the same buffer from unmirrored images. The head turns
+  relative to the camera. The eyes stay at identity and tongue weight stays
+  zero. The installed `face-tracking` provider still requires iOS.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -686,15 +691,15 @@ alone cannot start keyframes on a beat.
 
 ### Read notes from a MIDI keyboard
 
-Run `exact module install midi` for standalone iOS, Android or web and
+Run `exact module install midi` for standalone iOS, macOS, Android or web and
 add `device.midi` to `grants` in `app.json`. The app decides which
-keyboards to hear and reads the notes at its own pace. Each note carries
+keyboards to hear and reads at its own pace. Each message carries
 the time that the MIDI driver gave it, so the pace does not change the
 score.
 
 The [play-along example](schema/src/local/install/midi/play-along.contract)
 starts a take of the [audio module](#schedule-short-sounds) and shows how
-far into the take each note was played.
+far into the take each note and sustain pedal change occurred.
 
 ```text
 task listen when open:
@@ -705,7 +710,7 @@ action read:
     send heard = readMidi()
 ```
 
-Keep the `pending(heard)` test. A read takes the waiting notes with it, and
+Keep the `pending(heard)` test. A read takes the waiting messages with it, and
 a second `send` drops the answer to the first.
 
 - `openMidi()` answers `granted`, `denied` or `unavailable`. Call it from
@@ -717,7 +722,7 @@ a second `send` drops the answer to the first.
   could. It stays connected until `disconnectInput(id=…)`. Connect as many
   as you like. Declare the mutation `queue`, or a second `send` cancels a
   connection that is still opening.
-- `readMidi()` returns the inputs that are present now and the notes since
+- `readMidi()` returns the current `inputs` and the `notes` and `controls` since
   the last read. A note has its `input`, a `channel` from 1 to 16, a `note`
   from 0 to 127, where 60 is middle C, a `velocity`, `down` and `clockMs`.
 - `closeMidi()` stops all of it.
@@ -731,14 +736,41 @@ while you read. An audio module installed before this field was added
 needs the new files. Take `local/audio` out of `packages`, move
 `modules/audio` away and install it again.
 
-Up to 512 notes wait for a read. Later ones are left out and counted in
-`missed`. Treat every held note as released when `missed` is not zero.
+For sustain, filter the control changes as in the example.
+
+```contract
+state pedals: MidiControl[4] = []
+action hear:
+  match heard:
+    some(read):
+      pedals = pedals.concat(read.controls.slice(0, 512).filter(c => c.controller == 64)).slice(-4)
+    none:
+      status = "Cannot read"
+```
+
+Each change carries `input`, `channel`, `clockMs`, `controller` and `value`.
+Controller and value range from 0 to 127. For controller 64, a value of
+64 or more means pedal down. Defer releases on that input and channel
+until the pedal comes up. To replay a read in arrival order, process each
+control after `notesBefore` notes from that read. Keep controls with the
+same count in list order, even when their timestamps match.
+
+Up to 512 notes and control changes combined wait for a read. Later ones
+are counted in `missed`. Release all notes and pedals if `missed` is nonzero.
+Clear pedal state for any input that disappears or disconnects.
 When a keyboard is unplugged or disconnected during a held note, the read
 returns one release for each key still down, with a velocity of zero.
 
-The module lists USB keyboards, and Bluetooth keyboards that the system
-is already connected to. It does not pair a Bluetooth keyboard, send MIDI or
-report pedals and other controllers.
+Pair a Bluetooth keyboard through the system or your own module. Keep
+reading while pairing. Once the platform exposes a MIDI input, it appears
+in `read.inputs` just like a USB keyboard. Call `connectInput(id=input.id)`
+for the new entry. A Bluetooth bond alone may expose no MIDI port. On
+Android, keep the device from `MidiManager.openBluetoothDevice` open
+while using it. On the web, only inputs exposed by Web MIDI are visible.
+
+To update an earlier installation, save your edits, move `modules/midi`
+aside, remove `local/midi` from `packages` and install again. Include
+`"controls": []` in test answers that have no control changes.
 
 ### Hear the microphone
 
@@ -3934,7 +3966,8 @@ then removes one library’s permission request.
 ```
 
 A library query can name a package, a provider or an intent with one literal action.
-Inside `<application>`, copy a literal `<meta-data>` name and value or a
+Inside `<application>`, copy a `<meta-data>` with a literal value or an
+[XML file](#name-an-xml-file-in-the-manifest), or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode`, `android:theme`,
@@ -4224,6 +4257,43 @@ to match:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Name an XML file in the manifest
+
+Android reads some settings from an XML file that a `<meta-data>` names, such as
+those of an
+[accessibility service](https://developer.android.com/guide/topics/ui/accessibility/service#service-config).
+Put the file under `res/xml/` in an Android library of the module and name it in
+both copies of the `<service>`:
+
+```xml
+<service android:name="exact.local.assist.AssistService"
+         android:exported="true"
+         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+  <intent-filter>
+    <action android:name="android.accessibilityservice.AccessibilityService"/>
+  </intent-filter>
+  <meta-data android:name="android.accessibilityservice"
+             android:resource="@xml/assist"/>
+</service>
+```
+
+A `<meta-data>` of the application can name a file too. Android Auto shows the
+[message notifications](https://developer.android.com/training/cars/communication/notification-messaging)
+of an app whose descriptor says `<automotiveApp><uses name="notification"/></automotiveApp>`.
+Write the element inside `<application>` in the library's manifest and in the
+app’s `android/AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="com.google.android.gms.car.application"
+           android:resource="@xml/automotive_app_desc"/>
+```
+
+The app approves the exact `@xml/<name>` in its manifest for a locked
+dependency or an AAR that ships beside the module’s Kotlin files or is
+built by its Gradle project. Only application and service metadata can use
+`android:resource`. An app with [car screens](#show-screens-on-android-auto)
+uses the descriptor the build writes for it.
 
 ### Show screens on Android Auto
 
@@ -5071,7 +5141,9 @@ Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
-This APK uses a local test key. Use it on test devices. The Play profile
+This APK uses a local test key unless you
+[sign with your own key](https://exact.expo.dev/docs/platforms/android#sign-with-your-own-key).
+Use one with the test key on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.
 
@@ -5108,7 +5180,7 @@ The same command signs an app linked from source, including an app with
 checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
 `host.ios.bundleId`, use that ID for the profile.
 
-Supply one profile for the app and one for each generated extension. For
+Supply one profile for the app and one for each extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -5128,8 +5200,12 @@ the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
 to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
-their profiles. For compiled extensions in `host.ios.extensions`, use
-`--unsigned` and sign each extension externally before signing the app.
+their profiles.
+
+For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+in place of the share target, replace `share.mobileprovision` with the
+profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
+product. Exact signs the copy in the app and leaves the original untouched.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of

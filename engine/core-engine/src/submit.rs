@@ -519,6 +519,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         target: Target,
         id: exact_core::SlotId,
         up: bool,
+        group: bool,
         event: (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -559,8 +560,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.view.is_active_modal_slot(&reader, slot)
         });
         let own = bubble.first().map(|entry| entry.0) == Some(id);
-        // An element that listens only for the release leaves the press to its parents.
-        let passes = up || session.handler(id, EventKind::Keyup).is_some();
+        // After Android moves focus in a group, the destination can have no
+        // listener of its own. The surrounding listener still hears the press.
+        let passes = up || group || session.handler(id, EventKind::Keyup).is_some();
         if capture.is_empty() && !own && (!passes || bubble.is_empty()) {
             return Verdict::Dropped;
         }
