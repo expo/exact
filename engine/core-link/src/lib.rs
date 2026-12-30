@@ -27,7 +27,7 @@ mod atoms;
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
-pub use decorations::check_decorations;
+pub use decorations::{check_decorations, check_node_decorations};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
