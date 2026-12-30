@@ -53,6 +53,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
     guard ownsScene(session) else { return session.configuration }
+    prepareRenderer(application)
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -242,6 +243,7 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
+@MainActor private func prepareRenderer(_: some UIApplication) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
