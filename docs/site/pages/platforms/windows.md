@@ -78,7 +78,7 @@ exact build windows --release --out Meter.exe
 .\Meter.exe --verify
 ```
 
-This builds one unsigned executable instead of a folder and zip. It reads the app from memory. Windows loads native libraries from files, so the program caches its embedded DLLs under `%LOCALAPPDATA%\Exact\libraries` by SHA-256 and checks each copy before use. It needs no files beside it. You can delete the cache when the apps are closed.
+This builds one unsigned executable instead of a folder and zip. It reads the app from memory. Windows loads native libraries from files, so the program caches its embedded DLLs under `%LOCALAPPDATA%\Exact\libraries` by SHA-256 and checks each copy before use. It restores damaged copies from the executable and refuses links and junctions in the cache. It needs no files beside it. You can delete the cache when the apps are closed.
 
 ## Build Hello from source
 

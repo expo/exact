@@ -390,7 +390,7 @@ fn program(
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
     }
     if !libraries.is_empty() {
-        lookup.push_str("fn library(name: &str) -> Result<String, String> {\n");
+        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
         if portable {
             lookup.push_str("match name {\n");
             for (name, digest) in libraries {

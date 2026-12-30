@@ -281,13 +281,49 @@ fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> 
 /// The longest that Windows can read a new program after its first run.
 const SCAN: Duration = Duration::from_secs(60);
 
+fn scan_wait() -> impl FnMut() -> bool {
+    let end = Instant::now() + SCAN;
+    move || {
+        std::thread::sleep(Duration::from_millis(50));
+        Instant::now() < end
+    }
+}
+
+// A scanner can hold the program after verification. Windows reports either access
+// denied or a sharing violation (32) until the scanner closes its handle.
+fn scanning(error: &io::Error) -> bool {
+    cfg!(windows)
+        && (error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32))
+}
+
 /// Move `from`, which the build alone uses. Windows' own services and virus scanners read a
 /// program after its first run. No move succeeds meanwhile, so try again while `wait` allows.
 fn settle(from: &Path, to: &Path, mut wait: impl FnMut() -> bool) -> io::Result<()> {
     loop {
         match fs::rename(from, to) {
-            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied && wait() => (),
+            Err(e) if scanning(&e) && wait() => (),
             done => return done,
+        }
+    }
+}
+
+fn unused(path: &Path) -> String {
+    format!("{} is in use. Choose an unused .exe path.", path.display())
+}
+
+fn publish_exe(host: PathBuf, output: &Path, mut wait: impl FnMut() -> bool) -> Result<(), String> {
+    let mut program = tempfile::TempPath::try_from_path(host).map_err(|e| e.to_string())?;
+    loop {
+        match program.persist_noclobber(output) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if e.error.kind() == io::ErrorKind::AlreadyExists
+                    || output.symlink_metadata().is_ok() =>
+            {
+                return Err(unused(output))
+            }
+            Err(e) if scanning(&e.error) && wait() => program = e.path,
+            Err(e) => return Err(format!("Cannot publish {}: {e}", output.display())),
         }
     }
 }
@@ -352,11 +388,7 @@ fn publish(
         fs::rename(dest, aside.path().join("app")).map_err(busy)?;
         old = Some(aside);
     }
-    let end = Instant::now() + SCAN;
-    let mut wait = || {
-        std::thread::sleep(Duration::from_millis(50));
-        Instant::now() < end
-    };
+    let mut wait = scan_wait();
     let moved = settle(built, dest, &mut wait).map_err(|e| (e, dest));
     let moved = moved.and_then(|()| {
         let Some((made, at)) = archive else {
@@ -482,6 +514,35 @@ pub(super) fn build(request: &Request) -> Outcome {
 
 fn build_inner(request: &Request) -> Result<Outcome, String> {
     let release = request.flag("release");
+    let output = request.cwd.join(
+        request
+            .string("out")
+            .unwrap_or("target/exact-windows/build"),
+    );
+    let portable = output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if output
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(".exe"))
+    {
+        return Err("Choose a name before .exe.".into());
+    }
+    if portable {
+        if let Some(parent) = output.ancestors().skip(1).find(|p| p.exists()) {
+            if !parent.is_dir() {
+                return Err(format!(
+                    "{} is not a directory. Choose a folder for the executable.",
+                    parent.display()
+                ));
+            }
+        }
+        match output.symlink_metadata() {
+            Ok(_) => return Err(unused(&output)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("{}: {e}", output.display())),
+        }
+    }
     let package = compile(&request.cwd, false)?;
     let (mode, runner) = match package.modules {
         Some(_) => ("local-cargo", providers::PROGRAM.into()),
@@ -498,21 +559,16 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "symbol_archive": null,
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
-    let output = request.cwd.join(
-        request
-            .string("out")
-            .unwrap_or("target/exact-windows/build"),
-    );
-    let portable = output
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
     if portable && (!release || package.modules.is_none()) {
         return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module or uniform renderer). Use a folder for --out instead.".into());
     }
+    let name = package.app.file_name();
+    let bundle = output.join(&name);
     let dir = if portable {
         result["product_path"] = json!(output);
         output.parent().ok_or("Choose a file for --out.")?
     } else {
+        result["product_path"] = json!(bundle.join(format!("{name}.exe")));
         &output
     };
     let tool = platform().and_then(|()| package.tool(release));
@@ -527,7 +583,6 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         return Ok(Outcome::new(result, text));
     }
     let tool = tool?;
-    let name = package.app.file_name();
     let staged = fs::create_dir_all(dir)
         .and_then(|()| tempfile::Builder::new().prefix(".app-").tempdir_in(dir))
         .map_err(|e| format!("{}: {e}", output.display()))?;
@@ -536,13 +591,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     let (host, _) = package.host(&request.cwd, tool, release, &built, portable)?;
     if portable {
         verify(&host, None)?;
-        let program = tempfile::TempPath::try_from_path(host).map_err(|e| e.to_string())?;
-        program.persist_noclobber(&output).map_err(|e| {
-            format!(
-                "Cannot publish {}: {e}. Choose an unused .exe path.",
-                output.display()
-            )
-        })?;
+        publish_exe(host, &output, scan_wait())?;
         return Ok(Outcome::new(
             result,
             format!("Share {}. {UNSIGNED}", output.display()),
@@ -550,7 +599,6 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     }
     let program = stamp(&package, &host, &built)?;
     let program = program.file_name().unwrap().to_owned();
-    let bundle = output.join(&name);
     let made = release.then(|| zip(&built)).transpose()?;
     let archive = archive(&bundle);
     let moved = made.as_deref().map(|made| (made, archive.as_path()));
@@ -562,7 +610,6 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         result["archive"] = json!(archive);
     }
     result["bundle"] = json!(bundle);
-    result["product_path"] = json!(program);
     Ok(Outcome::new(result, text))
 }
 
@@ -680,6 +727,77 @@ fn watch(root: &Path) -> InputWatch {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn portable_publish_preserves_a_late_arrival() {
+        let dir = tempfile::tempdir().unwrap();
+        let built = dir.path().join("built.exe");
+        let dest = dir.path().join("Meter.exe");
+        fs::write(&built, "new").unwrap();
+        fs::write(&dest, "original").unwrap();
+        assert!(publish_exe(built, &dest, || panic!())
+            .unwrap_err()
+            .contains("unused"));
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portable_publish_waits_for_a_scanner() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let built = dir.path().join("built.exe");
+        let dest = dir.path().join("Meter.exe");
+        fs::write(&built, "new").unwrap();
+        let mut scan = Some(
+            fs::File::options()
+                .read(true)
+                .share_mode(1)
+                .open(&built)
+                .unwrap(),
+        );
+        publish_exe(built, &dest, || scan.take().is_some()).unwrap();
+        assert_eq!(fs::read(dest).unwrap(), b"new");
+    }
+
+    #[test]
+    fn portable_output_requires_release_cargo_and_an_unused_file() {
+        let root = contract::root::checkout().join("apps");
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Meter.EXE");
+        let plan = |app: &str, out: &Path, release: bool| {
+            let mut args = vec![
+                "build".into(),
+                "windows".into(),
+                "--plan".into(),
+                "--out".into(),
+                out.display().to_string(),
+            ];
+            if release {
+                args.push("--release".into());
+            }
+            let (_, request) =
+                crate::parse::parse(&crate::grammar(), &args, &root.join(app)).unwrap();
+            build_inner(&request).map(|outcome| outcome.result)
+        };
+        let meter = |out: &Path| plan("surface-meter", out, true);
+        assert!(plan("surface-meter", &exe, false)
+            .unwrap_err()
+            .contains("--release"));
+        assert!(plan("hello", &exe, true).unwrap_err().contains("Cargo"));
+        assert_eq!(meter(&exe).unwrap()["product_path"], json!(exe));
+        assert_eq!(
+            meter(dir.path()).unwrap()["product_path"],
+            json!(dir.path().join("Meter/Meter.exe"))
+        );
+        fs::write(&exe, b"original").unwrap();
+        assert!(meter(&exe).unwrap_err().contains("unused"));
+        assert!(meter(&exe.join("nested.exe")).is_err());
+        assert!(meter(&dir.path().join(".exe")).is_err());
+        let folder = dir.path().join("folder.exe");
+        fs::create_dir(&folder).unwrap();
+        assert!(meter(&folder).unwrap_err().contains("unused"));
+    }
 
     #[test]
     fn seeded_a_download_needs_an_app_id_at_check_time() {

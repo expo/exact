@@ -309,6 +309,41 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
     check_linked(bytes, runner, |_, _, _| Ok(()))
 }
 
+#[cfg(any(windows, test))]
+fn load(
+    runner: Runner,
+    embedded: Option<&[u8]>,
+    named: Option<PathBuf>,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(App, Plan, Standard), String> {
+    if let Some(bytes) = embedded {
+        if named.is_some() {
+            return Err("This executable contains its own app. Omit the package path.".into());
+        }
+        return check_linked(bytes, runner, link);
+    }
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    check_linked(&bytes, runner, link)
+}
+
+#[test]
+fn portable_load_uses_only_the_embedded_package() {
+    use exact_windows_api::{admit, describe, encode, Art};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
+    let app = describe(&root, false).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Meter\"\n").unwrap();
+    let runner = admit(&plan, &app).unwrap();
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let read = |named| load(runner, Some(&bytes), named, |_, _, _| Ok(()));
+    assert_eq!(read(None).unwrap().0.id, app.id);
+    assert!(read(Some("other.exact".into()))
+        .err()
+        .unwrap()
+        .contains("Omit the package path"));
+}
+
 /// As [`check`], for a program that adds its own parts to the page.
 pub fn check_linked(
     bytes: &[u8],

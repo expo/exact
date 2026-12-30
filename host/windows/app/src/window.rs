@@ -1,12 +1,9 @@
 //! The Windows side of a packaged app.
-use crate::{check_linked, folder, request, Asked, Request, Standard, PACKAGE};
+use crate::{folder, load, request, Asked, Request, Standard};
 use exact_plan::Plan;
 use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
-use std::{
-    io::{Read, Write},
-    path::PathBuf,
-};
+use std::io::{Read, Write};
 
 /// Take the app's folder. When a window of the app is already open, bring it
 /// forward instead. A window that is closing frees the folder soon.
@@ -31,24 +28,6 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err("Another copy of this app is still finishing. Try again in a moment.".into())
-}
-
-fn load(
-    runner: Runner,
-    embedded: Option<&[u8]>,
-    named: Option<PathBuf>,
-    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
-) -> Result<(App, Plan, Standard), String> {
-    if let Some(bytes) = embedded {
-        if named.is_some() {
-            return Err("This executable contains its own app. Omit the package path.".into());
-        }
-        return check_linked(bytes, runner, link);
-    }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    check_linked(&bytes, runner, link)
 }
 
 fn report(window: Window) {
