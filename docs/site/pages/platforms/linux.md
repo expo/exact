@@ -324,7 +324,7 @@ A new build is in a new folder. For the builds of a project in the folder `notes
 
 A service on the same computer can require a header, so that an ordinary web page cannot use it. Give the app's request the `X-Exact-Loopback-Client` header:
 
-```text
+```contract
 source inbox() -> string:
   url "http://127.0.0.1:4100/inbox"
   header "X-Exact-Loopback-Client" "mail-reader"
