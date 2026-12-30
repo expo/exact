@@ -227,7 +227,11 @@ fn seeded_emitter_omissions_fail_the_same_census() {
             .expect("seed must be refused")
             .remove(0);
         assert!(refusal.message.contains("Unaccounted"), "{refusal:?}");
-        assert!(refusal.message.contains(key), "{refusal:?}");
+        let matched = refusal.message.contains(key)
+            || key
+                .strip_prefix("binding ")
+                .is_some_and(|id| refusal.message.contains(&format!(":{id}")));
+        assert!(matched, "{refusal:?}");
         println!("seed refused: {}", refusal.message);
     }
 }
@@ -455,11 +459,14 @@ component App:
         request.development = development;
         let (raw, map) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
         let plan = crate::plan::Plan::new(&raw);
-        let count = (plan.nodes.iter())
-            .flat_map(|node| node.bindings.iter())
-            .find(|id| crate::active::depends(&plan, plan.binding(*id).expr))
+        let (node_id, count) = (plan.nodes.iter().enumerate())
+            .flat_map(|(idx, node)| {
+                let node_id = exact_plan::NodesId(idx as u32);
+                node.bindings.iter().map(move |id| (node_id, id))
+            })
+            .find(|(_, id)| crate::active::depends(&plan, plan.binding(*id).expr))
             .unwrap();
-        let key = format!("binding {}", count.0);
+        let key = crate::census::binding_key(node_id, count);
         let documents = [("/", "index.html"), ("/other", "other/index.html")]
             .map(|(url, file)| (url.to_owned(), file.to_owned()));
         let mut census = Census::default();
@@ -571,10 +578,11 @@ fn publication_reports_the_selected_site_closure() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let complete = |closure: &serde_json::Value| {
-        plan.nodes.iter().all(|n| {
+        plan.nodes.iter().enumerate().all(|(idx, n)| {
+            let node = exact_plan::NodesId(idx as u32);
             n.bindings
                 .iter()
-                .all(|b| closure.get(format!("binding {}", b.0)).is_some())
+                .all(|b| closure.get(crate::census::binding_key(node, b)).is_some())
                 && n.handlers
                     .iter()
                     .all(|h| closure.get(format!("handler {}", h.0)).is_some())
@@ -582,7 +590,14 @@ fn publication_reports_the_selected_site_closure() {
     };
     assert!(complete(&result.result["closure"]), "{}", result.result);
     let mut seeded = result.result["closure"].clone();
-    seeded.as_object_mut().unwrap().remove("binding 0");
+    let first_binding = seeded
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.starts_with("binding "))
+        .unwrap()
+        .clone();
+    seeded.as_object_mut().unwrap().remove(&first_binding);
     assert!(
         !complete(&seeded),
         "an omitted closure entry must fail the same coverage check"
@@ -634,4 +649,71 @@ component App:
         "expected resource-to-derive fix hint, got: {:?}",
         d.fixes
     );
+}
+
+#[test]
+fn shared_binding_id_across_unshown_and_emitted_nodes_succeeds_in_census() {
+    let source = r#"component App:
+  state n = 0
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      if n >= 0:
+        text "Same" padding=8
+      if n < 0:
+        text "Same" padding=8
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let (mut compiled, map) =
+        contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let text_nodes: Vec<usize> = compiled
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| {
+            n.node_type == exact_kernel_style::NodeType::Text as u8 && n.bindings.len > 0
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        text_nodes.len() >= 2,
+        "expected at least two text nodes with bindings"
+    );
+    let shared_range = compiled.nodes.to_mut()[text_nodes[0]].bindings;
+    compiled.nodes.to_mut()[text_nodes[1]].bindings = shared_range;
+    let plan = crate::plan::Plan::new(&compiled);
+    let shared: Vec<_> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.bindings == shared_range)
+        .collect();
+    assert!(
+        shared.len() >= 2,
+        "expected at least two distinct nodes sharing a BindingsId range"
+    );
+    // Simulate one node being unshown ("build") and its sibling sharing the same BindingsId being emitted ("script").
+    let mut census = Census::default();
+    census.plan(&plan);
+    let unshown_node = exact_plan::NodesId(shared[0].0 as u32);
+    census.unshown(unshown_node, &shared[0].1);
+    for (idx, node) in plan.nodes.iter().enumerate() {
+        let nid = exact_plan::NodesId(idx as u32);
+        if nid == unshown_node {
+            continue;
+        }
+        for b in node.bindings.iter() {
+            census.record(crate::census::binding_key(nid, b), "script");
+        }
+        for h in node.handlers.iter() {
+            census.record(format!("handler {}", h.0), "script");
+        }
+    }
+    census
+        .finish(&plan, true, &[], &map, &request.app)
+        .expect("shared BindingsId across unshown and emitted nodes must not collide");
+    // Also verify full production preparation succeeds end-to-end.
+    assert!(prepare_recorded(&request, &mut Census::default()).is_ok());
 }

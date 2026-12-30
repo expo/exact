@@ -281,6 +281,7 @@ fn compared(plan: &Plan, arm: ArmsId) -> Option<Rows> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ButtonLabel {
+    pub(crate) node: NodesId,
     pub(crate) text: BindingsId,
     pub(crate) native_display: bool,
     pub(crate) fixed: bool,
@@ -365,13 +366,14 @@ pub(crate) fn plain_label(plan: &Plan, site: NodesId, tag: &str) -> Option<Butto
             };
             for (index, node) in plan.view_nodes().filter(|(_, n)| n.arm == Some(arm)) {
                 let button = NodesId(index as u32);
-                if let Some(text) = sole_text(plan, button, &node) {
+                if let Some((text_node, text)) = sole_text(plan, button, &node) {
                     if fixed && fixed_label(plan, &node, text).is_none() {
                         continue;
                     }
                     labels.insert(
                         button,
                         ButtonLabel {
+                            node: text_node,
                             text,
                             fixed,
                             native_display: native_display(plan, &node),
@@ -389,7 +391,7 @@ pub(crate) fn sole_text(
     plan: &Plan,
     site: NodesId,
     node: &exact_plan::NodesRow,
-) -> Option<BindingsId> {
+) -> Option<(NodesId, BindingsId)> {
     let text = |id| {
         let b = plan.binding(id);
         b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Text as u16
@@ -407,7 +409,7 @@ pub(crate) fn sole_text(
         && label.bindings.len == 1
         && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
-    label.bindings.iter().find(|&id| text(id))
+    label.bindings.iter().find(|&id| text(id)).map(|id| (child, id))
 }
 
 // A fixed range under conditions has no enclosing item. The viewport
