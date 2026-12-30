@@ -1081,8 +1081,7 @@ fn a_nested_repeat_explains_the_exhausted_expansion_budget() {
         "    leaf()\n".repeat(250),
         "    n = 1\n".repeat(61),
     );
-    let file = crate::parse(&source).unwrap();
-    let (_, errors) = super::calls::expand_file(&file);
+    let (_, errors) = super::calls::expand_file(&crate::parse(&source).unwrap());
     assert_eq!(errors[0].message, "`run` expands to 16701 statements. The limit is 16384. On `run` → `all`, the 250 calls to `leaf` add 61 statements each.");
 }
 
