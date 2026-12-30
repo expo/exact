@@ -145,7 +145,7 @@ fn saved(value: &str) -> Option<String> {
     engine.open("/").unwrap();
     assert!(engine.answered_value("other").is_none());
     let (ty, value) = engine.answered_value("next").unwrap();
-    exact_plan_observe::save_entries(engine.plan(), ty, value)
+    exact_plan_observe::save_widget_value(engine.plan(), ty, value)
 }
 
 #[test]
@@ -285,5 +285,83 @@ fn a_widget_reads_its_size() {
         };
         let fields = frame(&plan, None, None, size, NOW, Fixed).unwrap();
         assert!(fields.iter().any(|field| field == text), "{text}");
+    }
+}
+
+/// A module gives the JSON of the `refresh` value. The widget keeps the same text as from the app.
+#[test]
+fn json_entries_are_saved_as_the_app_saves_them_or_refused_without_their_values() {
+    let source = |more: &str| {
+        format!("type Boat = {{ name: string, late: bool }}\ntype Props = {{ title: string, state: enum<\"in\", \"out\">, note: string?, boats: Boat[] }}\ntype Entry = {{ date: number, props: Props }}\ncomponent App:\n  state snapshot_props = Props(title=\"Preview\", state=\"in\", note=none, boats=[])\n  {more}\n  view:\n    text `${{snapshot_props.title}} ${{snapshot_props.state}} ${{snapshot_props.boats.length}}`\n")
+    };
+    let plan = contract::compile(&source("")).unwrap().encode();
+    let entry = |date: u64, title: &str| {
+        format!(
+            r#"{{"props": {{"boats": [{{"late": true, "name": "Heron"}}], "extra": 1, "state": "out", "title": "{title}"}}, "date": {date}}}"#
+        )
+    };
+    let text = save(
+        &plan,
+        &format!(
+            "[{},{}]",
+            entry(1_798_761_600_000, "Late"),
+            entry(3, "Oslo\u{e9}")
+        ),
+    )
+    .unwrap();
+    let app = "derive next = [Entry(date=3, props=Props(title=\"Oslo\u{e9}\", state=\"out\", note=none, boats=[Boat(name=\"Heron\", late=true)])), Entry(date=1798761600000, props=Props(title=\"Late\", state=\"out\", note=none, boats=[Boat(name=\"Heron\", late=true)]))]";
+    let app = contract::compile(&source(app)).unwrap().encode();
+    let input =
+        PlanInput::decode_product::<{ exact_plan::table_id::ALL_MASK }, false>(&app).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 200.,
+            height: 100.,
+            font: 16.,
+        },
+        platform: Box::new(Platform(Fixed)),
+        column: StyleColumn::Web,
+    };
+    let mut engine = Frame::product(input, 1, host, LINKS).unwrap();
+    engine.open("/").unwrap();
+    let (ty, value) = engine.answered_value("next").unwrap();
+    assert_eq!(
+        exact_plan_observe::save_widget_value(engine.plan(), ty, value),
+        Some(text.clone())
+    );
+
+    let size = Viewport {
+        width: 200.,
+        height: 100.,
+        font: 16.,
+    };
+    let line = text.lines().next().unwrap().split_once(' ').unwrap().1;
+    let fields = frame(&plan, Some(line), None, size, NOW, Fixed).unwrap();
+    assert!(fields.iter().any(|field| field == "Oslo\u{e9} out 1"));
+    assert_eq!(save(&plan, "[]").as_deref(), Ok(""));
+
+    let secret = entry(0, "secret");
+    for (entries, why) in [
+        (secret.clone(), "expected an array, got an object"),
+        (
+            format!("[{}]", secret.replace("\"title\"", "\"titel\"")),
+            "field `props`: field `title` is missing",
+        ),
+        (
+            format!("[{}]", secret.replace("true", "\"secret\"")),
+            "field `props`: field `boats`: field `late`: expected a bool, got a string",
+        ),
+        (
+            format!("[{}]", secret.replace("\"out\"", "\"secret\"")),
+            "a text is none that its type allows",
+        ),
+        (
+            format!("[{}]", vec![secret.clone(); 101].join(",")),
+            "over 100 entries",
+        ),
+        (format!("[{secret}"), "EOF"),
+    ] {
+        let error = save(&plan, &entries).unwrap_err();
+        assert!(error.contains(why) && !error.contains("secret"), "{error}");
     }
 }

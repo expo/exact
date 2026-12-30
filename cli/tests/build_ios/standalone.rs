@@ -198,6 +198,41 @@ fn an_account_collection_needs_a_standalone_ios_link() {
         assert!(message.contains("auth needs a standalone iOS"), "{message}");
     }
 
+    // The share handler reads the session of the account that owns the notes.
+    let mut shared: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+    shared["share_target"] =
+        serde_json::json!({"action":"/","params":{"text":"draft"},"handle":"validate"});
+    fs::write(dir.join("app.json"), shared.to_string()).unwrap();
+    let original = fs::read_to_string(dir.join("app.contract")).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        original.replace(
+            "  state draftText",
+            "  derive shared = searchParam(top(nav), \"draft\")\n  state draftText",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("share.ts"),
+        r#"export const grants = `net.fetch https://a.example
+secret.keep auth.access_token`;
+export function validate({draft}: {draft: string}) {
+  const headers = [{name: "authorization", value: "Bearer {secret:auth.access_token}"}]
+  return {outcome: "send", request: {url: "https://a.example", headers, body: draft}} as const
+}"#,
+    )
+    .unwrap();
+    let report = plan("--release --profile direct");
+    assert_eq!(
+        report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"]
+            ["ExactShareSession"][0],
+        "auth.access_token",
+        "{report}"
+    );
+    fs::write(dir.join("app.contract"), original).unwrap();
+    fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+
     // The app can carry a watch app, which gets no state from it.
     let manifest = fs::read_to_string(dir.join("app.json")).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
@@ -811,7 +846,11 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
         fs::write(dir.join("app.json"), app.to_string()).unwrap();
         let code = "export function load() { return ''; }";
         let module = exact_js_ibex_compile::compile_module("app.bundle.mjs", code).unwrap();
-        let bytes = module.with_secret_grants(&[grant.to_owned()]).bytes;
+        let origin = "net.fetch https://api.example.test";
+        let bytes = module
+            .with_fetch_grants(&[origin.into()])
+            .with_secret_grants(&[grant.to_owned()])
+            .bytes;
         fs::write(dir.join("app.ibc"), bytes).unwrap();
         for command in commands {
             let out = mobile(dir, command, false);
@@ -821,7 +860,15 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
                 assert!(out["findings"][0]["range"].is_null(), "{command}: {out}");
             }
             match reason {
-                None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
+                None => {
+                    assert_eq!(out["exit_code"], 0, "{command}: {out}");
+                    let app = &out["result"]["bundle_requirements"]["org.example.vault"];
+                    assert_eq!(
+                        app["grants"],
+                        serde_json::json!([origin, grant]),
+                        "{command}: {app}"
+                    );
+                }
                 Some(reason) => assert!(
                     out["exit_code"] == 1 && message.contains(reason),
                     "{command}, {grant}: {out}"
@@ -1330,6 +1377,9 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             "{args}: {result}"
         );
     }
+    let original = fs::read(dir.join("app.contract")).unwrap();
+    module_group_moves_between_extensions(dir, manifest.clone());
+    fs::write(dir.join("app.contract"), original).unwrap();
     fs::write(
         dir.join("watch.contract"),
         "component Wrist\n  view\n    text \"Notes\"\n",

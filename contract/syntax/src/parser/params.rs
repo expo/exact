@@ -48,7 +48,7 @@ impl Parser<'_> {
         let mut attrs: Vec<ParamAttr> = Vec::new();
         while let TokenKind::Ident(attr) = self.peek_kind().clone() {
             let at = self.next().span;
-            if !ATTRIBUTES.contains(&attr.as_str()) {
+            if !ATTRIBUTES.contains(&attr.as_ref()) {
                 return Err(super::SyntaxError {
                     id: "syntax-param-attribute",
                     message: format!(
@@ -78,7 +78,7 @@ impl Parser<'_> {
             };
             self.next();
             attrs.push(ParamAttr {
-                name: attr,
+                name: attr.into_owned(),
                 value,
                 span: at,
             });
