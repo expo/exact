@@ -1000,6 +1000,7 @@ component Practice:
 "#,
     )
     .unwrap();
+    let mut expected = None;
     for args in [
         check,
         "check ios --sdk device --host-pack pack",
@@ -1012,6 +1013,7 @@ component Practice:
             "{report}"
         );
         let rows = &report["result"]["bundle_requirements"];
+        assert_eq!(rows, expected.get_or_insert_with(|| rows.clone()), "{args}");
         let phone = &rows["org.example.practice"];
         assert_eq!(
             phone["info_plist"]["NSAlarmKitUsageDescription"],

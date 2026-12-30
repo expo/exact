@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_host_privacy_manifest, strings,
-    BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, render_host_privacy_manifest, strings, BundleOverrides, Entitlements,
+    PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -364,19 +364,14 @@ fn classify_compiled(
     }
     let grants: Vec<String> = grants.into_iter().collect();
     let development = flavor == Flavor::Development;
-    let mut plist = options_from_manifest(
+    let mut plist = PlistOptions::for_host(
+        req.app_dir,
         &manifest,
+        &plan,
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
-    )?
-    .with_handoff(&manifest, plan.publishes_handoff())?
-    .with_languages(req.app_dir, &manifest)?
-    .with_accent(&plan);
-    plist.multiple_scenes = crate::plist::supports_multiple_scenes(&plan);
-    plist.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &plan);
-    // A prebuilt host opens the location it reads. An app without routes has only the root.
-    plist.start_location = plist.start_location.filter(|_| plan.router.is_some());
+    )?;
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
         &manifest,

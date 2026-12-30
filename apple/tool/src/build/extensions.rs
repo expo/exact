@@ -275,17 +275,17 @@ impl Bundles {
         let manifest = &self.manifest;
         let root = map.compiled_app_root();
         let id = &self.modules.app_id;
-        let versions = signing::BundleOverrides::default()
-            .versions(manifest)
-            .map_err(|e| e.message)?;
-        let mut opts = self.linked_plist(root, plan, versions)?;
-        if self.alarm {
+        let overrides = signing::BundleOverrides::default();
+        let mut opts = if self.alarm {
             // Only the module SDK can build a countdown, even when the check names no pack.
             let sdk = exact_apple_stamp::host_manifest::SdkMetadata::default_for(self.sdk);
-            opts.minimum_os = signing::minimum_os(manifest, Some(&sdk.minimum_os_version))
-                .map_err(|e| e.message)?;
-            opts = opts.with_module_link(manifest);
-        }
+            PlistOptions::for_host(root, manifest, plan, overrides, &manifest.name, Some(sdk))
+                .map_err(|e| e.message)?
+                .with_module_link(manifest)
+        } else {
+            let versions = overrides.versions(manifest).map_err(|e| e.message)?;
+            self.linked_plist(root, plan, versions)?
+        };
         let activities = manifest.live_activities()?;
         if !activities.is_empty() {
             self.packages.show_activities(

@@ -342,6 +342,25 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn for_host(
+        root: &std::path::Path,
+        manifest: &contract::Manifest,
+        plan: &Plan,
+        overrides: BundleOverrides<'_>,
+        executable: &str,
+        sdk: Option<SdkMetadata>,
+    ) -> Result<Self, StampError> {
+        let mut opts = options_from_manifest(manifest, overrides, executable, sdk)?
+            .with_handoff(manifest, plan.publishes_handoff())?
+            .with_languages(root, manifest)?
+            .with_accent(plan);
+        opts.multiple_scenes = supports_multiple_scenes(plan);
+        opts.app_fonts = collect_bundled_fonts(root, plan);
+        // A prebuilt host opens the location it reads. An app without routes has only the root.
+        opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
+        Ok(opts)
+    }
+
     pub fn with_accent(mut self, plan: &Plan) -> Self {
         self.app_accent = exact_core_link::app_accent(plan);
         self.accent_follows_dial = exact_core_link::accent_follows_dial(plan);
