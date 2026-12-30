@@ -345,7 +345,7 @@ impl Host {
         let scrolls = selection::native(plan, "Scroll");
         need.scroll_touch = scrolls && presses;
         need.scroll = scrolls || host.scroll_touch;
-        need.native_hints = selection::uikit_native_hints(plan, true)
+        need.native_hints = selection::native_hints(plan)
             || need.needs_native_hints(plan)
             || host.needs_native_hints(plan)
             || flags.field_policy

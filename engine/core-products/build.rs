@@ -302,6 +302,7 @@ fn any_expression(output: &Path) {
         ("text", lone),
         ("every", &every),
         ("plain", &plain),
+        ("region", include_str!("fixtures/any-region.contract")),
     ] {
         let app = contract::compile(source).unwrap();
         for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {

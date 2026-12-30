@@ -214,6 +214,8 @@ const CONTROLS: &[&str] = &[
 /// The single-line fields. Each edits plain text and differs in its keyboard.
 const FIELDS: &[&str] = &[
     "text", "search", "email", "tel", "url", "number", "password",
+    // A button over the system's dialog, which the plan counts as a field.
+    "color",
 ];
 
 const EVENTS: &[EventKind] = {
@@ -395,7 +397,7 @@ impl Report<'_> {
 
     /// Why the pointer events of an element would not reach it.
     fn unheard(&self, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
-        if kind == NodeType::TextInput {
+        if kind == NodeType::TextInput && !exact_core_plan::color_input(self.plan, node) {
             return Some(FIELD_POINTER);
         }
         let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
@@ -458,7 +460,7 @@ impl Report<'_> {
             b.is_style(StyleId::PositionType) && !values.is_some_and(|all| all.iter().all(flows))
         };
         let element = match kind {
-            NodeType::TextInput => "a text field",
+            NodeType::TextInput if !exact_core_plan::color_input(self.plan, node) => "a text field",
             NodeType::WebView => "an `iframe`",
             NodeType::Canvas => "a `canvas`",
             NodeType::ScrollView => "a `scroll`",
@@ -556,6 +558,14 @@ impl Report<'_> {
                         if name == "password" && hears(&[EventKind::Compositionstart]) {
                             self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
                         }
+                        if name == "color" && !exact_core_plan::color_input(self.plan, node) {
+                            self.refuse(COLOUR_TYPE.into(), Some(site));
+                        }
+                        if name == "color"
+                            && hears(&[EventKind::Compositionstart, EventKind::Submit])
+                        {
+                            self.refuse(COLOUR_EVENTS.into(), Some(site));
+                        }
                         if accepted.contains(&name) {
                             continue;
                         }
@@ -652,6 +662,10 @@ impl Report<'_> {
                 || binding.is_prop(PropId::Webkitdirectory))
                 && exact_core_plan::file_input(self.plan, node)
             {
+                continue;
+            }
+            if binding.is_prop(PropId::Autofocus) && exact_core_plan::color_input(self.plan, node) {
+                self.refuse(COLOUR_FOCUS.into(), Some(site));
                 continue;
             }
             if binding.is_prop(PropId::Name)
@@ -799,6 +813,15 @@ impl Report<'_> {
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
+
+const COLOUR_TYPE: &str =
+    "Windows cannot turn a text field into a `color` input. Write each `input` with a literal `type` and choose between them with `if`.";
+
+const COLOUR_EVENTS: &str =
+    "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
+
+const COLOUR_FOCUS: &str =
+    "Windows does not support `autofocus` on a `color` input. Omit it, or put it on a text field.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -963,10 +986,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
-    let fields = plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == NodeType::TextInput as u8);
+    let fields = plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
+    });
     exact_core_plan::any_command(plan, |name, arity| {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);

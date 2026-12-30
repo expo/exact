@@ -354,12 +354,7 @@ mod account_tests;
 mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
-    uikit_native_hints(plan, true)
-}
-
-/// The local origin archive reports scroll offsets without the native list placement table.
-pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
-    shared_hints(plan, list_placement)
+    shared_native_hints(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -497,10 +492,6 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
-    shared_hints(plan, true)
-}
-
-fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
@@ -529,7 +520,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || authored_native_hints(plan)
         || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
-        || list_placement && exact_core_plan::lists::places(plan)
+        || exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
 }
 
