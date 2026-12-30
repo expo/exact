@@ -482,7 +482,7 @@ pub(super) mod animated {
                         let held = &solids.shapes[shape].1;
                         let first = key | class << 56 | (shape as u64) << 32;
                         pass.draw(
-                            Batch::new(p, drawn.solids)
+                            Batch::new(p, held.replacement.unwrap_or(drawn.solids))
                                 .range(
                                     if class & MIRRORED == 0 {
                                         held.first_index
