@@ -101,7 +101,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 ### Seed a Swift preview
 
-For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator. Before the provider starts, Exact runs the function in a separate Simulator process with a new folder.
+For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator.
 
 For example, add `"packages": ["local/words"]` to `app.json`. Use the same provider to read and archive words in both previews.
 
@@ -130,66 +130,113 @@ component Words:
       text value
       button "Archive first word" press=archiveFirst
 
-preview "Three words"(setup="words/threeWords", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+preview "Three words"(setup="words/threeWords:memory", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   Words()
 
-preview "Empty"(setup="words/empty"):
+preview "Empty"(setup="words/empty:memory"):
   Words()
 ```
 
-Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
+To seed an in-memory SQLite database, add `:memory` to the setup name. Exact compiles just the selected fixture with the Swift provider. It opens a private SQLite connection and passes it to the function before creating any provider. The provider can borrow that same connection from `context.previewDatabase` for reads and writes. Exact closes it when the preview ends.
 
-Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords"` to return to the Simulator’s display settings.
+Put each function in its own file under the module's `previews/` folder. They can call code in the provider's Swift module, such as a shared migration.
+
+Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords:memory"` to return to the Simulator’s display settings.
 
 ```swift modules/words/previews/threeWords.swift
-import Foundation
+import SQLite3
 
-func threeWords(_ folder: URL) throws {
-  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+func threeWords(_ db: OpaquePointer) throws {
+  try execute(db, "CREATE TABLE words(word TEXT)")
+  try execute(db, "INSERT INTO words VALUES ('one'), ('two'), ('three')")
 }
 ```
 
 ```swift modules/words/previews/empty.swift
-import Foundation
+import SQLite3
 
-func empty(_ folder: URL) throws {
-  try "".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+func empty(_ db: OpaquePointer) throws {
+  try execute(db, "CREATE TABLE words(word TEXT)")
 }
 ```
 
-In the provider, choose the folder before opening the file. Only providers that use this URL switch stores. For SQLite, create the database in the folder and open the same file in the provider. The two processes cannot share an in-memory database.
+Use the preview connection before opening the installed database. Only the selected provider gets a connection. In an ordinary app, including a release build, `previewDatabase` is `nil` and Exact leaves out both fixtures.
 
 ```swift modules/words/ios/Words.swift
 import ExactAppModules
 import struct ExactModules.CallContext
 import Foundation
+import SQLite3
+
+func execute(_ db: OpaquePointer, _ sql: String) throws {
+  guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+    throw NSError(domain: "Words", code: Int(sqlite3_errcode(db)),
+                  userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
+  }
+}
 
 final class WordsModule: ExactModule {
-  private var file: URL {
-    let folder = context.developmentDataDirectory ?? URL.documentsDirectory
-    return folder.appendingPathComponent("words")
+  private var installed: OpaquePointer?
+
+  private func database() throws -> OpaquePointer {
+    if let db = context.previewDatabase ?? installed { return db }
+    let path = URL.documentsDirectory.appendingPathComponent("words.sqlite").path
+    var handle: OpaquePointer?
+    guard sqlite3_open(path, &handle) == SQLITE_OK, let db = handle else {
+      sqlite3_close(handle)
+      throw CocoaError(.fileReadUnknown)
+    }
+    do {
+      try execute(db, "CREATE TABLE IF NOT EXISTS words(word TEXT)")
+      installed = db
+      return db
+    } catch {
+      sqlite3_close(db)
+      throw error
+    }
   }
 
-  private func words() throws -> [Substring] {
-    guard FileManager.default.fileExists(atPath: file.path) else { return [] }
-    return try String(contentsOf: file, encoding: .utf8).split(separator: ",")
+  override func destroy() {
+    sqlite3_close(installed)
+    installed = nil
   }
 
   func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
-    let list = try words()
-    return "\(list.count) words  \(list.joined(separator: ", "))"
+    let db = try database()
+    var statement: OpaquePointer?
+    let query = "SELECT word FROM words ORDER BY rowid"
+    guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    defer { sqlite3_finalize(statement) }
+    var words = [String]()
+    while true {
+      switch sqlite3_step(statement) {
+      case SQLITE_ROW:
+        words.append(String(cString: sqlite3_column_text(statement, 0)))
+      case SQLITE_DONE:
+        return "\(words.count) words  \(words.joined(separator: ", "))"
+      default:
+        throw CocoaError(.fileReadUnknown)
+      }
+    }
   }
 
   func archive(context: CallContext, args: LocalWords_ArchiveArgs) async throws -> Bool {
-    let list = try words()
-    guard !list.isEmpty else { return false }
-    try list.dropFirst().joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
-    return true
+    let db = try database()
+    try execute(db, "DELETE FROM words WHERE rowid = (SELECT min(rowid) FROM words)")
+    return sqlite3_changes(db) == 1
   }
 }
 ```
 
-Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. Archive a word in the first preview and save a layout edit. The first preview keeps two words. Press `r` in its terminal to run setup again and bring back all three. The other preview stays empty. If setup throws, the terminal names the setup and its Contract line, and the previous preview keeps its files. Quit with `q` to discard that preview and its folder. App builds omit the setup files.
+Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. For [macOS](macos.md#run-the-app), put the same provider in `modules/words/macos/Words.swift` and use `exact dev macos` with the same preview names.
+
+Press **Archive first word** in the first preview and save a layout edit. The list still shows “2 words  two, three”. When a save restarts the app, Exact transfers the committed contents of SQLite's `main` database in memory. On the Simulator, the first edit that needs a replacement links a second copy so the current preview can stay open until setup succeeds. Later layout edits reuse the two executables. Finish transactions before saving. Temporary tables and connection settings belong to the old connection. Keep the database under 64 MiB.
+
+Press `r` in the first terminal to rerun setup and bring back all three words. The other preview stays empty. If setup throws, the terminal reports the error and its Contract location. A failed reset leaves the previous preview running. Quit with `q` to discard that preview.
+
+For a [file-backed fixture](macos.md#run-the-app), omit `:memory` and have the function take a folder URL instead. Exact runs it in a separate process. Open the files in `context.developmentDataDirectory` from the provider.
 
 ### Link the whole app from a checkout
 

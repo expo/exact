@@ -83,6 +83,7 @@ fn verify_runner(
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",
             api::Runner::Sockets => " --features sockets",
+            api::Runner::Video => " --features video",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -1102,6 +1103,7 @@ export function ask(token: string): string {
         without(api::Runner::PictureCache).unwrap();
         without(api::Runner::Standard).unwrap_err();
         without(api::Runner::Sockets).unwrap_err();
+        without(api::Runner::Video).unwrap_err();
     }
 
     #[test]

@@ -524,7 +524,7 @@ pub(super) fn show_providers(
         size,
         dev,
         hint_delays: app.hint_delays,
-        ..Default::default()
+        ..Options::of(&plan)
     };
     #[cfg(feature = "queries")]
     let supervisor = worker

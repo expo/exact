@@ -140,6 +140,8 @@ pub(super) struct Control {
     pub group: bool,
     pub passive: bool,
     pub modal: bool,
+    #[cfg(feature = "custom-sidebar")]
+    pub sidebar: bool,
     pub font: Option<f32>,
     pub ink: Option<u32>,
     pub language: exact_schema::Language,
@@ -245,6 +247,8 @@ pub(super) struct Frame {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
+    #[cfg(feature = "custom-sidebar")]
+    pub has_sidebar: bool,
     /// The app can have a toolbar or a grid.
     pub groups: bool,
     pub layers: layers::Stack,
@@ -945,6 +949,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     projections: host.projections(&controls)?,
                     controls,
+                    #[cfg(feature = "custom-sidebar")]
+                    has_sidebar: surface.view.companion.custom_sidebar().is_some(),
                     groups: *keyed.get_or_insert_with(|| exact_core_plan::key_groups(plan)),
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
@@ -1215,6 +1221,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         (Some(Action::Size(w, h)), Action::Size(x, y)) => {
                             (*w, *h) = (*x, *y);
                         }
+                        #[cfg(feature = "custom-sidebar")]
+                        (Some(Action::Sidebar(prev)), Action::Sidebar(next)) => {
+                            *prev = *next;
+                        }
                         _ => queued.push_back(action),
                     }
                     continue;
@@ -1300,7 +1310,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         }) => {}
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::CanvasSize(_) => {}
-                Action::Size(w, h) if dimensions(*w, *h)? != surface.view.size => {}
+                Action::Size(w, h) if dimensions(*w, *h)? != host.window_size() => {}
+                #[cfg(feature = "custom-sidebar")]
+                Action::Sidebar(_) => {}
                 Action::Jump(j) if j.key.is_some() && live(j.owner) => {}
                 Action::Window(t, positions) if live(*t) => {
                     for position in *positions {

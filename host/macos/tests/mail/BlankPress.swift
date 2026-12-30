@@ -127,6 +127,26 @@ extension ExactMacAppDelegate {
       until("\(place)-gap to lose its view") { view("\(place)-gap") == nil }
     }
     check("main", ["list"])
+    func checkHint() {
+      until("main field") { view("main-saved")?.window?.isVisible == true }
+      guard let field = view("main-saved") as? NSTextField,
+        window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView,
+        let button = view("hint")
+      else { fatalError("missing hint button or editor") }
+      let caret = NSRange(1..<1)
+      editor.setMarkedText(
+        "かな", selectedRange: caret, replacementRange: NSRange(0..<editor.string.utf16.count))
+      click(button, NSPoint(x: button.bounds.midX, y: button.bounds.midY))
+      until("hint") { text("reference") == "仮名" }
+      guard field.currentEditor() === editor, window.firstResponder === editor,
+        editor.string == "かな", editor.markedRange() == NSRange(0..<2),
+        editor.selectedRange() == caret, text("main-kept") == "draft main"
+      else { fatalError("showing the hint disturbed conversion") }
+      editor.insertText("仮名", replacementRange: editor.markedRange())
+      click(button, NSPoint(x: button.bounds.midX, y: button.bounds.midY))
+      until("converted value") { text("main-kept") == "仮名" }
+    }
+    checkHint()
     // A container that hears hover takes the pointer now that it has a view.
     let aimed = view("aimed")!
     let content = window.contentView!
