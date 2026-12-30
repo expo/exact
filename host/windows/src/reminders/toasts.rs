@@ -87,11 +87,12 @@ impl Toasts {
         if self.registered {
             return Ok(());
         }
-        let folder = context.data_dir()?;
+        // The package has the root of app:/data, where the app names its own files.
+        let folder = context.data_dir()?.join("modules").join("notifications");
         let icon = self.icon.map(|bytes| (folder.join("toast.png"), bytes));
         if let Some((file, bytes)) = &icon {
             if fs::read(file).ok().as_deref() != Some(*bytes) {
-                fs::create_dir_all(folder)
+                fs::create_dir_all(&folder)
                     .and_then(|()| fs::write(file, bytes))
                     .map_err(|e| format!("Unavailable: {}: {e}", file.display()))?;
             }

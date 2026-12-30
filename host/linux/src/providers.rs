@@ -694,6 +694,10 @@ impl Services {
                     .find(|o| o.name == plan.str(row.declared))
                     .ok_or_else(|| format!("unlinked operation {source}"))?;
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+                // The plan sends the buttons of a reminder, which only an Apple provider takes.
+                if *package == NOTIFICATIONS && op.name == "scheduleLocal" {
+                    fields.push(exact_module_schema::local::REMINDER_ACTIONS.into());
+                }
                 fields.sort();
                 let bytes = op.args.iter();
                 let bytes =
@@ -838,6 +842,7 @@ impl Gate {
             };
             #[cfg(feature = "reminders")]
             if export.package == NOTIFICATIONS {
+                fields.remove(exact_module_schema::local::REMINDER_ACTIONS);
                 reminders::validate(&fields, self.destinations.as_deref())?;
             }
             // The lock stays until the call is in `pending`: the end of the session on another

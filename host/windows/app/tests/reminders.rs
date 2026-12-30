@@ -17,7 +17,7 @@ use std::{
 };
 use support::*;
 
-const APP: &str = r#"use scheduleLocal as post, cancelLocal from "@exact/notifications"
+const APP: &str = r#"use scheduleLocal as post, cancelLocal from "PACKAGE"
 routes nav:
   home "/":
     note "/notes/:id"
@@ -71,9 +71,12 @@ thread_local! {
 fn open(service: Box<dyn Service>) -> Page {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
-    let manifest = r#"{"app":{"id":"org.exact.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+    let package = exact_pkg_notifications::PACKAGE_ID;
+    let manifest = format!(
+        r#"{{"app":{{"id":"org.exact.notes","name":"Notes"}},"packages":["{package}"],"grants":["notifications.deliver"]}}"#
+    );
     fs::write(root.join("app.json"), manifest).unwrap();
-    fs::write(root.join("app.contract"), APP).unwrap();
+    fs::write(root.join("app.contract"), APP.replace("PACKAGE", package)).unwrap();
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .unwrap_or_else(|errors| panic!("{}", contract::format_compile_errors(&errors)));
