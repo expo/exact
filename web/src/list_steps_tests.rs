@@ -136,3 +136,215 @@ fn seeded_published_page_has_no_counter() {
     let (native, page) = limits(&source, false, true);
     assert!(native < 300 && page == 2_000, "{native}, {page}");
 }
+
+/// Verifies hoisted counted-list helpers (`$cs`, `$ci`, `$cx`, `$cp`, `$cc`, `$cj`, `$cf`, `$cr`,
+/// `$cm`, `$cg`) across both development (`Helper::ListSteps` global `$step`/`$left`) and
+/// production action (`list_budget` local `$step`/`$left`):
+/// - `$cp($step,a,b,$left)` reads `$left` strictly after evaluating nested arguments (`a`, `b`),
+/// - exhausted budgets trap with `IterationLimit` and reset cleanly for fresh subsequent turns,
+/// - untaken short-circuit branches remain lazy (no premature trap),
+/// - only actually used helpers are emitted (reachability).
+#[test]
+fn hoisted_counted_helpers_preserve_nested_left_order_traps_and_reset() {
+    let nested_src = r#"component App:
+  state n = 65530
+  state sep = ","
+  state out = ""
+  action run_split:
+    let joined = range(n).map(i => "x").concat(["y"]).slice(0, 1).join(",")
+    let parts = `${joined},a,b,c,d,e,f,g,h`.split(sep)
+    out = `${parts.length}`
+  view:
+    column:
+      button "Run" press=run_split()
+      text out
+"#;
+    let compiled = contract::compile(nested_src).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = false;
+    let mut act_scope = Scope::default();
+    act_scope.turns = true;
+    let act_js = crate::expr::lower(&plan, plan.actions[0].body, &act_scope).unwrap();
+    assert!(
+        act_js.contains("$cp($step,") && act_js.contains(",$left)"),
+        "expected hoisted $cp with trailing $left: {act_js}"
+    );
+    assert!(
+        act_js.contains("$cs($step,"),
+        "expected hoisted $cs: {act_js}"
+    );
+    assert!(
+        act_js.contains("$cj($step,"),
+        "expected hoisted $cj: {act_js}"
+    );
+    assert!(
+        crate::expr::Helper::CountedSplit.needed(&plan)
+            && crate::expr::Helper::CountedSlice.needed(&plan)
+            && crate::expr::Helper::CountedJoin.needed(&plan)
+    );
+    assert!(
+        !crate::expr::Helper::CountedIncludes.needed(&plan)
+            && !crate::expr::Helper::CountedIndexOf.needed(&plan),
+        "unused counted helpers must stay unreachable"
+    );
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    let probe = format!(
+        "{helpers}\nlet s0=65530,s1=',',s2='';const write=(i,v)=>{{if(i===2)s2=v}};\nfunction run(){{{act_js}}}\n\
+         try{{run();console.log('NO_TRAP')}}catch(e){{console.log(e.message.split(':')[0])}}\n\
+         s0=2;run();console.log('NEXT:'+s2);"
+    );
+    let said = String::from_utf8(crate::tests::run_js(&probe)).unwrap();
+    assert_eq!(
+        said, "IterationLimit\nNEXT:9\n",
+        "nested split must read post-arg $left and reset on next turn"
+    );
+
+    let multi_src = r#"component App:
+  state xs = ["alpha", "beta", "gamma"]
+  state flag = false
+  state text_v = "a,b,c,d"
+  state out = ""
+  action run_all:
+    let a = xs.includes("alpha") && xs.includes("beta") && xs.includes("gamma")
+    let b = xs.slice(0, 2).concat(xs.slice(1, 3))
+    let c = text_v.split(",").slice(0, 2).join("-")
+    let d = text_v.split(",").indexOf("c")
+    let e = flag ? range(70000).slice(0, 1).length : 0
+    out = `${a}:${b.length}:${c}:${d}:${e}`
+  view:
+    column:
+      button "Run" press=run_all()
+      text `${out}:${xs.includes("alpha")}:${xs.includes("beta")}:${text_v.split(",").length}:${text_v.split(",").slice(0, 2).length}`
+"#;
+    let mc = contract::compile(multi_src).unwrap();
+    let mut prod = Plan::new(&mc);
+    prod.facts.development = false;
+    let prod_act = crate::expr::lower(&prod, prod.actions[0].body, &act_scope).unwrap();
+    let prod_helpers = prod
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&prod, false, true)
+        .unwrap();
+    let prod_probe = format!(
+        "{prod_helpers}\nlet s0=['alpha','beta','gamma'],s1=false,s2='a,b,c,d',s3='';const write=(i,v)=>{{if(i===3)s3=v}};\n\
+         function run(){{{prod_act}}}\nrun();console.log(s3);\n\
+         s1=true;try{{run();console.log('NO_TRAP')}}catch(e){{console.log(e.message.split(':')[0])}}\n\
+         s1=false;run();console.log('FRESH:'+s3);"
+    );
+    assert_eq!(
+        String::from_utf8(crate::tests::run_js(&prod_probe)).unwrap(),
+        "true:4:a-b:2:0\nIterationLimit\nFRESH:true:4:a-b:2:0\n"
+    );
+    let mut dev = Plan::new(&mc);
+    dev.facts.development = true;
+    let text_expr = dev.bindings.iter().max_by_key(|b| b.expr.len).unwrap().expr;
+    let dev_view = crate::expr::lower(&dev, text_expr, &Scope::at_arm(&dev, None)).unwrap();
+    let dev_act = crate::expr::lower(&dev, dev.actions[0].body, &act_scope).unwrap();
+    let dev_helpers = dev
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&dev, true, true)
+        .unwrap();
+    let dev_probe = format!(
+        "{dev_helpers}\nlet s0=['alpha','beta','gamma'],s1=false,s2='a,b,c,d',s3='';const write=(i,v)=>{{if(i===3)s3=v}};\n\
+         function run(){{{dev_act}}}\nrun();console.log({dev_view});\n\
+         s1=true;try{{run();console.log('NO_TRAP')}}catch(e){{console.log(e.message.split(':')[0])}}\n\
+         s1=false;run();console.log('FRESH:'+{dev_view});"
+    );
+    assert_eq!(
+        String::from_utf8(crate::tests::run_js(&dev_probe)).unwrap(),
+        "true:4:a-b:2:0:true:true:4:2\nIterationLimit\nFRESH:true:4:a-b:2:0:true:true:4:2\n"
+    );
+}
+
+/// Verifies split-route emission (both prod and dev): every emitted split page/script that calls
+/// a hoisted counted helper carries its definition with zero dangling references, and unused
+/// counted helpers stay absent.
+#[test]
+fn split_route_emission_carries_reachable_counted_helpers_without_dangling_calls() {
+    let source = r#"routes nav:
+  home "/" render=build
+  catalog "/catalog" render=build
+  notfound render=build
+component App:
+  state xs = ["alpha", "beta", "gamma"]
+  state raw = "a,b,c,d"
+  state out = ""
+  action follow(url: string):
+    nav = go(nav, url)
+  action run_catalog:
+    let a = xs.includes("alpha")
+    let b = xs.slice(0, 2).concat(xs.slice(1, 3))
+    let c = raw.split(",").slice(0, 2).join("-")
+    out = `${a}:${b.length}:${c}`
+  view:
+    column navigationKey="main" navigate=follow:
+      link href="/catalog":
+        text "Catalog"
+      if top(nav).name == "home":
+        text "PAD"
+      elif top(nav).name == "catalog":
+        column:
+          button "Run" press=run_catalog
+          text `${out}:${raw.split(",").slice(0, 2).length}`
+      else:
+        text "Missing"
+"#
+    .replace("PAD", &"x".repeat(1400));
+    for development in [false, true] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = development;
+        let site = crate::prepare(&request).unwrap();
+        let read = |f: &str| std::str::from_utf8(&site.files[f.trim_start_matches('/')]).unwrap();
+        let (boot, pieces): (&str, Vec<(&str, &str)>) = if !development {
+            let regions = site
+                .regions
+                .as_ref()
+                .expect("expected split route regions in prod");
+            assert_eq!(regions["single_session"], true);
+            let boot = read(
+                regions["entries"]["index.html"]["boot"]
+                    .as_str()
+                    .unwrap_or("index.html"),
+            );
+            let catalog_tpl = read(regions["templates"]["catalog"].as_str().unwrap());
+            (boot, vec![("boot", boot), ("catalog_tpl", catalog_tpl)])
+        } else {
+            let html = read("index.html");
+            (html, vec![("index.html", html)])
+        };
+        let mut saw_counted_call = false;
+        for (label, text) in pieces {
+            for sym in [
+                "$cr", "$cj", "$cm", "$cc", "$cf", "$cp", "$cg", "$cs", "$ci", "$cx",
+            ] {
+                let call = format!("{sym}(");
+                let def = format!("function {sym}(");
+                if text.contains(&call) {
+                    saw_counted_call = true;
+                    assert!(
+                        text.contains(&def) || boot.contains(&def),
+                        "split {label} (dev={development}) calls {sym}( without {def} in {label} or boot"
+                    );
+                }
+            }
+            for unused in ["function $cg(", "function $cm(", "function $cx("] {
+                assert!(
+                    !text.contains(unused),
+                    "unused {unused} leaked into split {label} (dev={development})"
+                );
+            }
+        }
+        assert!(
+            saw_counted_call,
+            "expected counted helper calls in split emission (dev={development})"
+        );
+    }
+}

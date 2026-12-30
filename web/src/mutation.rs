@@ -849,14 +849,22 @@ pub(crate) fn script(
             events::replace_once(&runtime, "/*turn.equality*/", pick(!has_derives, equality))?;
     }
     let mut definitions = String::new();
-    if has_derives {
-        definitions.push_str(equality);
-        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
-        plan.facts
-            .derive_functions
-            .borrow()
-            .values()
-            .for_each(|b| definitions.push_str(b));
+    let derive_roots: [&str; 7] = [
+        &head,
+        &view,
+        &view_functions,
+        &js,
+        &runtime,
+        &boot_validation,
+        &tools,
+    ];
+    if has_derives || !plan.derives.is_empty() {
+        let emitted = crate::derive::emit_reachable_definitions_checked(plan, &derive_roots)?;
+        if has_derives {
+            definitions.push_str(equality);
+            definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
+            definitions.push_str(&emitted);
+        }
     }
     crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));

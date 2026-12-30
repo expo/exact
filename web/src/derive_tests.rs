@@ -1089,3 +1089,56 @@ check("A");
     );
     crate::tests::run_js(&script);
 }
+
+/// Single-pass `collect_derive_ident_refs` + `emit_reachable_definitions_checked` covers direct
+/// calls (`dN(...)`), ternary arms (`cond ? d0 : d1`), template `${...}` expressions, regex
+/// literals containing quotes, and `tx_split` routes, while skipping quoted strings, line/block
+/// comments, template text, `.dN` properties, and `{dN: 1}` keys.
+#[test]
+fn single_pass_derive_liveness_handles_strings_comments_templates_ternaries_and_splits() {
+    let src = r#"component App:
+  state x = 1
+  derive d_a = x + 1
+  derive d_b = d_a + 2
+  view:
+    text `${d_a}:${d_b}`
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let plan = Plan::new(&compiled);
+    let pending = crate::derive::Pending::default();
+    pending.borrow_mut().push_back(0);
+    pending.borrow_mut().push_back(1);
+    let js = "const r=[cond?d0:d1,/[!'()*]/g.test(s),`txt d0 ${d0('')}`];// d0\n/* d1 */";
+    crate::derive::define_used(&plan, pending, js).unwrap();
+    assert!(plan.facts.derive_functions.borrow().contains_key(&0));
+    assert!(plan.facts.derive_functions.borrow().contains_key(&1));
+    let emitted = crate::derive::emit_reachable_definitions_checked(&plan, &[js]).unwrap();
+    assert!(emitted.contains("d0") && emitted.contains("d1"));
+    // Removing d0 must fail loudly in both single-file and `tx_split` modes.
+    plan.facts.derive_functions.borrow_mut().remove(&0);
+    let err = crate::derive::emit_reachable_definitions_checked(&plan, &[js]).unwrap_err();
+    assert!(err.contains("d0"), "expected missing d0 error: {err}");
+    let mut split_plan = Plan::new(&compiled);
+    split_plan.facts.tx_split = true;
+    let split_err =
+        crate::derive::emit_reachable_definitions_checked(&split_plan, &["const r=cond?d0:1;"])
+            .unwrap_err();
+    assert!(
+        split_err.contains("d0"),
+        "tx_split must still reject missing d0: {split_err}"
+    );
+    // Non-reference positions must not false-positive on missing d0.
+    let safe =
+        "const s='d0';const t=\"d0\";const u=`d0`;const re=/[!'()*]d0/g;// d0\n/* d0 */obj.d0;const o={d0:1,d1:2};";
+    crate::derive::emit_reachable_definitions_checked(&split_plan, &[safe]).expect(
+        "strings, comments, regexes, template text, properties, and object keys must not false-positive",
+    );
+    // Template `${d0}` expression must still be detected.
+    let tmpl_err =
+        crate::derive::emit_reachable_definitions_checked(&split_plan, &["const u=`a${d0}b`;"])
+            .unwrap_err();
+    assert!(
+        tmpl_err.contains("d0"),
+        "template expression ${{d0}} must be detected: {tmpl_err}"
+    );
+}
