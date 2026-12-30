@@ -153,11 +153,18 @@ impl CoreLayoutDriver {
         Part::of(meta.kind)
     }
 
-    /// Whether an authored `display` makes a row group, row or cell a box like any other.
+    /// Whether an authored `display` makes a part of a table a box like any other, or an
+    /// absolute position does (CSS 2 §9.7).
     fn is_plain(&self, part: SlotId) -> bool {
-        self.nodes
-            .find(&slot_key(part))
-            .is_some_and(|meta| meta.style.written(StylePropId::DISPLAY))
+        let meta = self.nodes.find(&slot_key(part));
+        meta.is_some_and(|meta| meta.style.written(StylePropId::DISPLAY)) || self.is_absolute(part)
+    }
+
+    fn is_absolute(&self, part: SlotId) -> bool {
+        self.nodes.find(&slot_key(part)).is_some_and(|meta| {
+            let position = POSITION[usize::from(meta.style.position)];
+            matches!(position, Position::Absolute | Position::Fixed)
+        })
     }
 
     fn table_context(&self, slot: SlotId) -> Option<Context> {
@@ -188,6 +195,7 @@ impl CoreLayoutDriver {
         }
         let parent = self.nodes.find(&slot_key(slot))?.parent?;
         match (self.part_of(slot)?, self.part_of(parent)?) {
+            (Part::Caption, _) if self.is_plain(slot) => None,
             (Part::Caption | Part::Group | Part::Row, Part::Table) => {
                 (self.table_context(parent) != Some(Context::Items)).then_some(parent)
             }
@@ -516,7 +524,6 @@ impl CoreLayoutDriver {
         let [absolute, fixed] = BoxStyle::ROW_CONTAINS;
         self.nodes.find(&slot_key(part)).map_or(0, |meta| {
             match POSITION[usize::from(meta.style.position)] {
-                Position::Absolute | Position::Fixed => 0,
                 _ if contains_fixed(meta.kind, &meta.style) => absolute | fixed,
                 Position::Static => 0,
                 _ => absolute,
@@ -594,7 +601,8 @@ impl CoreLayoutDriver {
         let mut anon = Vec::<Anonymous>::new();
         let whole_item = |slot, row, n| (slot, place(TableArea::whole_rows(row, n), (1, 1)));
         let mut y = 0u32;
-        for &c in children.iter().filter(|&&c| of(c, Part::Caption)) {
+        let caption = |c| of(c, Part::Caption) && !self.is_plain(c);
+        for &c in children.iter().filter(|&&c| caption(c)) {
             out.push(whole_item(c, y, 1));
             y += 1;
         }
@@ -602,8 +610,9 @@ impl CoreLayoutDriver {
         let (mut head, mut foot) = (None, None);
         let mut run = Vec::new();
         if self.part_of(table) == Some(Part::Table) {
-            for &c in children {
-                if of(c, Part::Row) || of(c, Part::Group) && self.is_plain(c) {
+            for &c in children.iter().filter(|&&c| self.is_shown(c)) {
+                let plain = [Part::Group, Part::Caption].iter().any(|&part| of(c, part));
+                if of(c, Part::Row) || plain && self.is_plain(c) {
                     run.push(c);
                     continue;
                 }
@@ -778,7 +787,12 @@ impl CoreLayoutDriver {
                 let first = self.tables_mut().placed[&grid.parts[0]];
                 anon_style.display = Display::Block;
                 anon_style.part = Some(BoxPart::TableCell);
-                anon_style.align_self = AlignSelf::Baseline;
+                // Without a box in its flow it has no baseline, and stays at the top of the row.
+                anon_style.align_self = if grid.parts.iter().all(|&part| self.is_absolute(part)) {
+                    AlignSelf::Start
+                } else {
+                    AlignSelf::Baseline
+                };
                 first.area.place(first.columns, &mut anon_style);
                 anon_style.positioned_flags |= first.contained;
             } else {
@@ -934,10 +948,7 @@ impl CoreLayoutDriver {
         p.area.place(p.columns, out);
         // `order` applies to flex and grid items only (CSS Display 3 §4).
         out.order = 0;
-        // The grid places an absolute part as before, not by its row.
-        if !matches!(out.position, Position::Absolute | Position::Fixed) {
-            out.positioned_flags |= p.contained;
-        }
+        out.positioned_flags |= p.contained;
     }
 }
 
