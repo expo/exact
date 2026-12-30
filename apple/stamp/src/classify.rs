@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_host_privacy_manifest, strings,
-    BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, render_host_privacy_manifest, strings, BundleOverrides, Entitlements,
+    PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -32,7 +32,7 @@ mod nodes;
 mod selection;
 pub use links::*;
 pub use nodes::*;
-use selection::classify_and_compile;
+pub use selection::classify_and_compile;
 pub use selection::classify_selection;
 pub(crate) use selection::compile_selection;
 
@@ -165,7 +165,7 @@ pub struct ClassifyRequest<'a> {
     pub keeps_secrets: bool,
 }
 
-pub(crate) struct ClassifiedCompiled {
+pub struct ClassifiedCompiled {
     pub classification: PlanClassification,
     pub manifest: contract::Manifest,
     pub plan: Plan,
@@ -364,14 +364,14 @@ fn classify_compiled(
     }
     let grants: Vec<String> = grants.into_iter().collect();
     let development = flavor == Flavor::Development;
-    let mut plist = options_from_manifest(
+    let mut plist = PlistOptions::for_host(
+        req.app_dir,
         &manifest,
+        &plan,
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
-    )?
-    .with_handoff(&manifest, plan.publishes_handoff())?
-    .with_languages(req.app_dir, &manifest)?;
+    )?;
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
         &manifest,

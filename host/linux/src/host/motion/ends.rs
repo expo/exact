@@ -1,28 +1,30 @@
 //! Tells the app when a motion that `motion("id", then=action)` awaits has ended (LLP 1172.012
 //! E13).
-use super::*;
+use exact_motion::{engine::TransformTrack, transform::TransformList, Engine, Property, Value};
 
 /// Something that a box plays and that ends by itself.
 #[derive(Clone, PartialEq)]
-pub(super) enum Track {
-    Value(Slot, Value),
+pub(crate) enum Track {
+    Value(Property, Value),
     List(TransformList),
     Animation(String),
 }
 
-/// What `moved` plays now, without paused, endless and dragged animations.
-pub(super) fn tracks(engine: &Engine, key: u64, moved: Option<&Moved>) -> Vec<Track> {
-    let Some(moved) = moved else {
-        return Vec::new();
-    };
-    let values = SLOTS
-        .into_iter()
-        .filter(|&slot| engine.is_active(key, slot))
-        .filter_map(|slot| Some(Track::Value(slot, engine.target(key, slot)?)));
-    let list = moved.list.as_ref().and_then(|track| track.underway());
+/// What the box plays now, without paused, endless and dragged animations.
+pub(crate) fn tracks(
+    engine: &Engine,
+    key: u64,
+    slots: &[Property],
+    list: Option<&TransformTrack>,
+) -> Vec<Track> {
+    let slots = slots.iter().filter(|&&slot| engine.is_active(key, slot));
+    let values = slots.filter_map(|&slot| Some(Track::Value(slot, engine.target(key, slot)?)));
+    let list = list.and_then(TransformTrack::underway).cloned();
     let animations = plays(engine, key).map(|(name, _)| Track::Animation(name.to_owned()));
-    let list = list.cloned().map(Track::List);
-    values.chain(list).chain(animations).collect()
+    values
+        .chain(list.map(Track::List))
+        .chain(animations)
+        .collect()
 }
 
 /// The names of the animations that a box still plays, each with its end.
@@ -33,6 +35,26 @@ fn plays(engine: &Engine, key: u64) -> impl Iterator<Item = (&str, f64)> {
         .filter(|play| play.hold.is_none())
         .map(move |play| (play.animation.name.as_str(), play.end_at(now)));
     ends.filter(move |(_, end)| end.is_finite() && *end > now)
+}
+
+/// The end of a motion that an action awaits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub ticket: u32,
+    /// False when another change took the motion over or removed the element.
+    pub finished: bool,
+    /// The revision that the window showed then.
+    pub revision: u64,
+}
+
+impl Ended {
+    pub fn event(self) -> exact_engine_api::Event {
+        exact_engine_api::Event::MotionEnd {
+            revision: self.revision,
+            ticket: self.ticket,
+            finished: self.finished,
+        }
+    }
 }
 
 /// What one frame started on one box.
@@ -48,20 +70,20 @@ struct Started {
     cut: bool,
 }
 
-pub(super) struct Ends {
-    input: Sender<Action>,
+#[derive(Default)]
+pub(crate) struct Ends {
     /// The revision of the last frame.
     revision: u64,
     started: Vec<Started>,
+    /// The answers that `report` hands on.
+    ended: Vec<Ended>,
 }
 
 impl Ends {
-    pub fn new(input: Sender<Action>) -> Self {
-        Self {
-            input,
-            revision: 0,
-            started: Vec::new(),
-        }
+    /// The revision of the last frame.
+    #[cfg(feature = "motion-ends")]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// A change of the box ended or started tracks.
@@ -84,6 +106,29 @@ impl Ends {
                 cut: false,
             });
         }
+    }
+
+    /// Forget the tracks that ended by themselves. `playing` gives those that a box still plays.
+    #[cfg(feature = "motion-ends")]
+    pub fn retire(&mut self, playing: impl Fn(u64) -> Vec<Track>) {
+        for started in self.started.iter_mut().filter(|s| !s.left.is_empty()) {
+            let playing = playing(started.key);
+            started.left.retain(|track| playing.contains(track));
+        }
+    }
+
+    /// Every motion under way ends now.
+    #[cfg(feature = "motion-ends")]
+    pub fn finish(&mut self) {
+        self.started.iter_mut().for_each(|s| s.left.clear());
+    }
+
+    /// Whether [`Self::report`] has an answer without more time.
+    #[cfg(feature = "motion-ends")]
+    pub fn over(&self) -> bool {
+        let mut started = self.started.iter();
+        let over = |s: &Started| !s.tickets.is_empty() && (s.cut || s.left.is_empty());
+        !self.ended.is_empty() || started.any(over)
     }
 
     /// The box is gone.
@@ -114,22 +159,22 @@ impl Ends {
         }
     }
 
-    fn answer(&self, ticket: u32, finished: bool) {
-        let _ = self.input.send(Action::Moved(worker::Ended {
+    fn answer(&mut self, ticket: u32, finished: bool) {
+        self.ended.push(Ended {
             ticket,
             finished,
             revision: self.revision,
-        }));
+        });
     }
 
-    /// Answer for each motion that is over.
-    pub fn report(&mut self, engine: &Engine, boxes: &HashMap<u64, Moved>) {
+    /// The answer for each motion that is over. `playing` gives the tracks of a box.
+    pub fn report(&mut self, playing: impl Fn(u64) -> Vec<Track>) -> Vec<Ended> {
         let mut started = std::mem::take(&mut self.started);
         // What starts between two frames belongs to no update, so no action awaits it.
         started.retain(|s| s.revision.is_some());
         started.retain_mut(|s| {
             if !s.cut && !s.left.is_empty() {
-                let playing = tracks(engine, s.key, boxes.get(&s.key));
+                let playing = playing(s.key);
                 s.left.retain(|track| playing.contains(track));
             }
             let over = s.cut || s.left.is_empty();
@@ -143,8 +188,10 @@ impl Ends {
             false
         });
         self.started = started;
+        std::mem::take(&mut self.ended)
     }
 
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn waits(&self) -> bool {
         self.started.iter().any(|s| !s.left.is_empty())
     }

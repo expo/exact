@@ -966,6 +966,28 @@ Keep what the screen shows outside the secret. An authenticator app keeps issuer
 
 The check finds strings of 8 or more characters: each string in a JSON array, object or string, including the keys of an object, or else the whole value. So an answer that holds a property name such as `algorithm` is refused too, if the secret has it as a key. It does not find shorter values, such as a six-digit PIN, numbers inside JSON, or a key in another encoding. It catches mistakes; it does not prove that nothing leaks.
 
+**Upgrading from Exact 2 on Apple platforms.** Keep your bundle ID, default Keychain access group and plain `secret.keep` name. For a session your app manages, check for a saved value on launch and call `signOut` from an action's `send` when the person signs out.
+
+```ts
+import { read, remove } from "exact:secrets"
+export const grants = "secret.keep chat.session"
+
+export async function hasSession(): Promise<boolean> {
+  return (await read("chat.session")) !== null
+}
+
+export async function signOut(): Promise<boolean> {
+  await remove("chat.session")
+  return true
+}
+```
+
+Quit older copies before upgrading. If the new service has no value, the first read or write moves the item from the bundle ID to `<bundle-id>/exact.secrets` in the data protection Keychain. The old app loses access under the old name. A token refresh keeps the item’s device-only access rules, including any requirement that the device be unlocked.
+
+If both services already have a value, Exact uses the newer service and leaves the old value in place until you call `remove`. Removal clears both locations even if you never read the secret. Exact leaves other access groups and non-UTF-8 items in the old service alone. If the Keychain requires interaction, the operation fails without prompting.
+
+This covers iOS and Mac apps that already use the data protection Keychain. Exact 2 normally used the login Keychain on macOS. Those users still need to sign in again. This move also excludes secrets with a presence policy and Exact's built-in account records.
+
 ## What a function can use
 
 The web and ibex give `app.ts` different sets of globals. This table lists what works on each:

@@ -5140,6 +5140,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
+ "exact-motion",
  "exact-plan",
  "exact-schema",
  "exact-vector",
@@ -5163,6 +5164,7 @@ dependencies = [
  "exact-linux",
  "exact-linux-api",
  "exact-module-schema",
+ "exact-motion",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
@@ -8209,6 +8211,7 @@ dependencies = [
  "base64",
  "indexmap",
  "quick-xml 0.43.0",
+ "serde",
  "time",
 ]
 

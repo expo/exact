@@ -24,7 +24,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -38,7 +38,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also cannot with reminders, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Without a collection, it also cannot with reminders, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -47,9 +47,9 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
-pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -271,6 +271,13 @@ pub(super) const COLLECTION_MENUS: bool = cfg!(all(
     any(feature = "commands", feature = "providers")
 ));
 
+/// Whether an app needs the window with commands for more than a menu.
+#[cfg(feature = "wall-clock")]
+pub(super) fn needs_commands(plan: &Plan) -> bool {
+    let needs = interactions(plan, false);
+    needs.collection_commands || needs.other_commands || opens_browser(plan)
+}
+
 /// Whether an app has a menu that no button of the page opens.
 pub(super) fn pointed_menus(plan: &Plan) -> bool {
     context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
@@ -477,6 +484,8 @@ impl Provider {
             Self::AccountCommands => Self::Account,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => Self::TimedFacts,
+            #[cfg(feature = "query-clock")]
+            Self::QueryCommands => Self::TimedQueries,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
             #[cfg(feature = "picture-cache")]
@@ -527,7 +536,7 @@ impl Provider {
             #[cfg(feature = "queries")]
             Self::Queries => true,
             #[cfg(feature = "query-clock")]
-            Self::TimedQueries => true,
+            Self::TimedQueries | Self::QueryCommands => true,
             _ => false,
         }
     }
@@ -544,6 +553,8 @@ impl Provider {
             Self::Providers => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
+            #[cfg(feature = "query-clock")]
+            Self::QueryCommands => return true,
             _ if self.collection() => return COLLECTION_MENUS,
             _ => {}
         }
@@ -561,6 +572,8 @@ impl Provider {
             Self::Commands => true,
             #[cfg(feature = "wall-clock")]
             _ if self == Self::TimedCommands => true,
+            #[cfg(feature = "query-clock")]
+            _ if self == Self::QueryCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
@@ -617,6 +630,8 @@ impl Provider {
             Self::Queries => "rust-queries-v1",
             #[cfg(feature = "query-clock")]
             Self::TimedQueries => "timed-rust-queries-v1",
+            #[cfg(feature = "query-clock")]
+            Self::QueryCommands => "query-commands-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
             Self::Origin => "origin-v2",
@@ -682,6 +697,8 @@ impl Provider {
             Self::Queries => "exact-linux-queries",
             #[cfg(feature = "query-clock")]
             Self::TimedQueries => "exact-linux-timed-queries",
+            #[cfg(feature = "query-clock")]
+            Self::QueryCommands => "exact-linux-query-commands",
             Self::Regions => "exact-linux-regions",
             Self::World(world) => world.runner(),
             Self::Origin => "exact-linux-origin",
@@ -743,12 +760,7 @@ impl App {
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
-                let needs = interactions(plan, false);
-                let window = needs.collection_commands
-                    || needs.other_commands
-                    || pointed_menus(plan)
-                    || opens_browser(plan);
-                return if window || self.workspace.is_some() {
+                return if needs_commands(plan) || pointed_menus(plan) || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else if services::needs_clock(plan) {
                     Provider::TimedFacts
