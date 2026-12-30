@@ -232,7 +232,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|t| t.try_string().ok());
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
-                crate::native::field(sides, node, margins, site, control, row, linked)?;
+                crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
                 #[cfg(exact_field_decorations)]
                 crate::native::decorations::publish(
                     &self.plan,
@@ -652,10 +652,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
-        // Without native_flags a pressed layout box still needs a UIKit control.
-        let box_action = cfg!(all(target_os = "ios", not(exact_native)))
-            && SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Box;
+        // Without native_flags a pressed layout box still needs a control on Apple hosts.
+        let box_action = !cfg!(exact_native)
+            && kind == Kind::Box
+            && (cfg!(exact_host_appkit)
+                || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
         let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
         } else {

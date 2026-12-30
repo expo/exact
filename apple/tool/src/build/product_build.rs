@@ -410,6 +410,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || keys
                 || hooks.gesture_commits
                 || search
+                || own.config.uikit.inline_cancel
                 || own.config.composition
                 || hooks.paste
                 || own.config.selection_events
@@ -650,6 +651,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             &mut header,
             &mut registry,
         )?;
+        if flags.nav_chrome && (reloadable || crate::selection::split_detail_bar(&plan)) {
+            registry += r#"@MainActor func toolbarPage(_ scene: Snapshot, _ route: UInt32, _ header: UInt32) -> UInt32 {
+  header == 0 ? route : UInt32(exactly: scene.parent(header)) ?? route
+}
+"#;
+        }
         if let Some(folders) =
             capture_folders(&plan, &manifest.json, &app_worlds).map_err(Failure::check)?
         {

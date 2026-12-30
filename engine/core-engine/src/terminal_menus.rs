@@ -92,10 +92,18 @@ impl TerminalCompanion {
         })
     }
 
-    /// Whether the styles hide this node. A transition can still show it.
+    /// Whether the nearest `visibility` around this node hides it. A transition can still show it.
     pub fn unseen(&self, scene: &Snapshot, node: u32) -> bool {
         let own = |id| self.node(id)?.motion.as_ref()?.visible;
-        self.hiders(scene, node).any(|id| own(id) == Some(false))
+        self.hiders(scene, node).find_map(own) == Some(false)
+    }
+
+    /// Whether an animation or a transition around this node can hide it while its styles show it.
+    pub fn can_play_away(&self, scene: &Snapshot, node: u32) -> bool {
+        self.hiders(scene, node).any(|id| {
+            let motion = self.node(id).and_then(|meta| meta.motion.as_ref());
+            motion.is_some_and(|m| m.animation.is_some() || m.transition.is_some())
+        })
     }
 
     /// The box that the `position-anchor` of this menu names.

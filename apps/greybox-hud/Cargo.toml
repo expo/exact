@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "greybox-hud"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "greybox-hud"
+path = "main.rs"
+
+[build-dependencies]
+contract = { path = "../../contract/cli", default-features = false }
+
+[dependencies]
+bytemuck = "1"
+exact-linux = { path = "../../host/linux", features = ["app-surfaces", "sized-buttons"] }
+exact-engine-api = { path = "../../engine/api" }
+exact-plan = { path = "../../plan" }
+exact-game-greybox = { path = "../../game/fixtures/greybox", default-features = false }
+exact-game-hosted = { path = "../../game/hosted" }
+exact-game-session = { path = "../../game/session" }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-wgpu = { path = "../../gpu/wgpu" }
+pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "metal", "dx12", "vulkan", "wgsl"] }
+winit = "0.30.13"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+overflow-checks = true
