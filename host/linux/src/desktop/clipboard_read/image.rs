@@ -1,7 +1,7 @@
-//! Copy a picture of the app by its address (LLP 1172.008 E3).
+//! Copy a picture of the app by its address, or the PNG that app.ts made (LLP 1172.008 E3).
 use crate::providers::{Json, Presentation};
 use exact_linux_api::photos::Photos;
-use exact_pkg_clipboard::sanitize_png;
+use exact_pkg_clipboard::{sanitize_png, SanitizeError, WRITE_PNG};
 use gtk4::{
     gdk::{Clipboard, ContentProvider},
     gio,
@@ -26,6 +26,7 @@ pub struct Pictures {
 enum Source {
     Asset(Arc<[u8]>),
     File(PathBuf, String),
+    Made(Vec<u8>),
 }
 
 impl Pictures {
@@ -47,14 +48,18 @@ impl Pictures {
         self.copied.set(self.take());
     }
 
-    pub async fn write(&self, parent: &Window, request: &Presentation) -> Result<Json, String> {
+    pub async fn write(&self, parent: &Window, request: &mut Presentation) -> Result<Json, String> {
         let turn = self.take();
-        let name = request.arguments.get("source").and_then(Json::as_str);
-        let source = self.source(name.unwrap_or_default())?;
+        let source = if request.operation == WRITE_PNG {
+            Source::Made(request.bytes.remove("png").unwrap_or_default())
+        } else {
+            let name = request.arguments.get("source").and_then(Json::as_str);
+            self.source(name.unwrap_or_default())?
+        };
         let png = gio::spawn_blocking(move || png(source)).await;
         let png = png.map_err(|_| "INVALID_IMAGE")??;
         if !request.live() || !parent.is_mapped() || !parent.is_active() {
-            return Err("writeImage requires the active window".into());
+            return Err(format!("{} requires the active window", request.operation));
         }
         self.copy(turn, png, &parent.clipboard())?;
         Ok(Json::Null)
@@ -86,6 +91,7 @@ impl Pictures {
 
 fn png(source: Source) -> Result<Vec<u8>, String> {
     let bytes = match source {
+        Source::Made(bytes) => return made(&bytes),
         Source::Asset(bytes) => bytes,
         Source::File(folder, name) => {
             let file = exact_fs::open_data_file(&folder, &name);
@@ -104,6 +110,19 @@ fn png(source: Source) -> Result<Vec<u8>, String> {
         return Err("PAYLOAD_TOO_LARGE".into());
     }
     sanitize_png(&png).map_err(|_| "INVALID_IMAGE".into())
+}
+
+/// The sanitizer checks the chunks of a PNG. Check that they hold a picture too.
+fn made(png: &[u8]) -> Result<Vec<u8>, String> {
+    let clean = sanitize_png(png).map_err(|e| match e {
+        SanitizeError::PayloadTooLarge { .. } => "PAYLOAD_TOO_LARGE",
+        _ => "INVALID_PNG",
+    })?;
+    exact_linux_api::copied_png(&clean).map_err(|e| match e {
+        "PAYLOAD_TOO_LARGE" => e,
+        _ => "INVALID_PNG",
+    })?;
+    Ok(clean)
 }
 
 #[cfg(test)]

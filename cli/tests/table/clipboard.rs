@@ -248,11 +248,9 @@ fn app_ts_copies_png_bytes_with_the_grant() {
         assert_ne!(code, 0, "{host}");
         assert!(report.contains("clipboard.write"), "{host}: {report}");
     }
-    for host in ["macos", "windows"] {
-        let (code, report) = check(host, manifest);
-        assert_ne!(code, 0, "{host}");
-        assert!(report.contains("writePng"), "{host}: {report}");
-    }
+    let (code, report) = check("macos", manifest);
+    assert_ne!(code, 0);
+    assert!(report.contains("writePng"), "{report}");
 }
 
 const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");

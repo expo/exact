@@ -7,7 +7,10 @@ use crate::{
     Answer,
 };
 use exact_engine_api::Reply;
-use exact_js_ibex::{carrier::LocalCall, IbexAppCarrier};
+use exact_js_ibex::{
+    carrier::{arrays, LocalCall},
+    IbexAppCarrier,
+};
 use exact_module_schema::local::provider_interface;
 use exact_plan::{Plan, Value};
 use std::{
@@ -49,6 +52,7 @@ impl Script {
                 let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
                 let Ok(app) = opened else { return };
+                let app = app.with_local_arrays();
                 let replies = Arc::<Mailbox>::default();
                 replies.wake_with(Box::new(move || {
                     let _ = wake.send(Message::Replied);
@@ -176,11 +180,14 @@ impl Running {
             self.waiting.insert(package, (key, request.id));
             let mut reply = Answer::to(package, self.replies.clone());
             reply.activated = activated;
-            let args = Value::from_bytes(&request.args);
-            let Ok(Value::List(args)) = args else {
+            let args = arrays::split(&request.args).ok();
+            let args =
+                args.and_then(|(given, value)| Some((given, Value::from_bytes(value).ok()?)));
+            let Some((given, Value::List(args))) = args else {
                 reply.give(Err("Expected a module argument list".into()));
                 continue;
             };
+            let given = given.into_iter().map(<[u8]>::to_vec).collect();
             let interface = provider_interface(&request.package);
             let export = self.gate.exports.values().find(|export| {
                 export.package == interface && export.operation == request.operation
@@ -193,7 +200,7 @@ impl Running {
                 break;
             };
             asked.push(package);
-            let admitted = self.gate.admit(export, &args, reply);
+            let admitted = self.gate.admit(export, &args, given, reply);
             drop(live);
             if let Some((package, job)) = admitted {
                 self.gate.dispatch(package, job);

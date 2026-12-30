@@ -62,25 +62,32 @@ impl Arrays {
     /// Keeps the arrays of a reply and returns its plan value.
     pub(super) fn receive<'a>(&mut self, reply: &'a [u8]) -> Result<&'a [u8], String> {
         self.received.clear();
-        let Some(rest) = reply.strip_prefix(&[MARK]) else {
-            return Ok(reply);
-        };
-        self.read(rest)
-            .ok_or_else(|| "a reply ends inside an array".into())
+        let (arrays, value) = split(reply)?;
+        self.received = arrays.into_iter().map(|b| Some(b.to_vec())).collect();
+        Ok(value)
     }
+}
 
-    fn read<'a>(&mut self, reply: &'a [u8]) -> Option<&'a [u8]> {
-        let number = |bytes: &'a [u8]| {
-            let (number, rest) = bytes.split_first_chunk()?;
-            Some((u32::from_le_bytes(*number) as usize, rest))
-        };
-        let (count, mut rest) = number(reply)?;
-        for _ in 0..count {
-            let (length, after) = number(rest)?;
-            let (bytes, after) = after.split_at_checked(length)?;
-            self.received.push(Some(bytes.to_vec()));
-            rest = after;
-        }
-        Some(rest)
+/// The arrays of a call's arguments or reply, and its plan value.
+pub fn split(message: &[u8]) -> Result<(Vec<&[u8]>, &[u8]), String> {
+    let Some(rest) = message.strip_prefix(&[MARK]) else {
+        return Ok((Vec::new(), message));
+    };
+    read(rest).ok_or_else(|| "a call or reply ends inside an array".into())
+}
+
+fn read(message: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
+    fn number(bytes: &[u8]) -> Option<(usize, &[u8])> {
+        let (number, rest) = bytes.split_first_chunk()?;
+        Some((u32::from_le_bytes(*number) as usize, rest))
     }
+    let (count, mut rest) = number(message)?;
+    let mut arrays = Vec::new();
+    for _ in 0..count {
+        let (length, after) = number(rest)?;
+        let (bytes, after) = after.split_at_checked(length)?;
+        arrays.push(bytes);
+        rest = after;
+    }
+    Some((arrays, rest))
 }

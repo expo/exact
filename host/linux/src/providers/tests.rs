@@ -200,7 +200,7 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
                 let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
                 let export = gate.exports.values().next();
                 both.wait();
-                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                let admitted = gate.admit(export, &args, Vec::new(), Answer::to(1, mail.clone()));
                 admitted.map(|(_, job)| job.context.cancelled)
             });
             both.wait();
@@ -286,8 +286,12 @@ pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
 #[cfg(all(feature = "script", feature = "clipboard-image"))]
 pub(crate) fn picture_module() -> Vec<u8> {
     let app = include_str!("../../../../modules/packages/clipboard/tests/picture/app.ts");
-    let samples: Vec<_> = app.lines().filter(|line| line.starts_with("const ")).collect();
-    let bundle = samples.join("\n") + r#"
+    let samples: Vec<_> = app
+        .lines()
+        .filter(|line| line.starts_with("const "))
+        .collect();
+    let bundle = samples.join("\n")
+        + r#"
 const pending = new Map();
 function writePng({ png }) {
     return new Promise((resolve, reject) => {

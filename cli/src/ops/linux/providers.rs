@@ -41,11 +41,11 @@ impl Sources {
                 out.stage.app_icon(&schema, "exact_linux::providers")?;
                 continue;
             }
-            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+            use local::clipboard::{READ_IMAGE, WRITE_HTML, WRITE_IMAGE, WRITE_PNG, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
-            out.image |= calls(WRITE_IMAGE);
+            out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
             out.paste |= calls(READ_IMAGE);
-            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || calls(WRITE_IMAGE);
+            out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,

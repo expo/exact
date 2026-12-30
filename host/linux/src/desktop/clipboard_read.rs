@@ -2,9 +2,9 @@
 use crate::providers::{Json, Notice, Package, Sender};
 #[cfg(feature = "clipboard-paste")]
 use exact_module_schema::local::clipboard::READ_IMAGE;
-#[cfg(feature = "clipboard-image")]
-use exact_module_schema::local::clipboard::WRITE_IMAGE;
 use exact_module_schema::local::clipboard::{CHANGES, MAX_READ_BYTES, READ_TEXT};
+#[cfg(feature = "clipboard-image")]
+use exact_module_schema::local::clipboard::{WRITE_IMAGE, WRITE_PNG};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
     future::{select, Either},
@@ -89,8 +89,8 @@ impl Reads {
                     return request.finish(result);
                 }
                 #[cfg(feature = "clipboard-image")]
-                if request.operation == WRITE_IMAGE {
-                    let result = pictures.write(parent, &request).await;
+                if matches!(&*request.operation, WRITE_IMAGE | WRITE_PNG) {
+                    let result = pictures.write(parent, &mut request).await;
                     return request.finish(result);
                 }
                 #[cfg(feature = "clipboard-image")]

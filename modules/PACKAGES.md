@@ -925,7 +925,7 @@ To copy a picture by its address, use
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On iOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+On iOS, Android, Linux and the web, [call it from `app.ts`](#call-a-package-from-typescript)
 with a `Uint8Array`. Keep the bytes in TypeScript and call this helper from
 the function that creates the image.
 
@@ -940,12 +940,14 @@ async function copyPicture(png: Uint8Array): Promise<void> {
 ```
 
 The other app gets the pixels without the comments, dates and place that a PNG
-can hold. On iOS the app must still be active when it writes the sanitized PNG
-to the pasteboard. On Android the other app reads the picture from a file in
+can hold. On iOS and Linux the app must still be active when the sanitized PNG
+is ready. On Android the other app reads the picture from a file in
 your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
-`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
-then keeps what it had.
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. On Linux, so
+does a picture of more than 64 million pixels. The clipboard then keeps what
+it had. On Linux, a later copy wins, and the earlier call fails if its picture
+was not ready.
 
 #### Paste a picture
 
