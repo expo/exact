@@ -77,6 +77,27 @@ require_build_tools() {
         exit 2
     done
 }
+# The app's own key has the settings of the Play upload key (`toolchain/mobile_release.py`). A
+# development build and an app without a keystore use a test key.
+require_signing_key() {
+    own_key=0
+    if [ "$development" = 1 ] || [ -n "$play_input" ]; then return; fi
+    case "${EXACT_STORE_KEYSTORE:+k}${EXACT_STORE_ALIAS:+a}${EXACT_STORE_PASSWORD:+p}" in
+        "") return ;;
+        kap) ;;
+        *)
+            echo "Set EXACT_STORE_KEYSTORE, EXACT_STORE_ALIAS and EXACT_STORE_PASSWORD to sign with your key, or none of them for a test key" >&2
+            exit 2
+            ;;
+    esac
+    own_key=1
+    export EXACT_KEY_PASSWORD="${EXACT_KEY_PASSWORD:-$EXACT_STORE_PASSWORD}"
+    # A certificate request needs the private key, so it checks both passwords before anything compiles.
+    keytool -certreq -keystore "$EXACT_STORE_KEYSTORE" -storepass:env EXACT_STORE_PASSWORD \
+        -alias "$EXACT_STORE_ALIAS" -keypass:env EXACT_KEY_PASSWORD > /dev/null 2>&1 && return
+    echo "Cannot use the key $EXACT_STORE_ALIAS in $EXACT_STORE_KEYSTORE. Check EXACT_STORE_ALIAS, EXACT_STORE_PASSWORD and, for a separate key password, EXACT_KEY_PASSWORD" >&2
+    exit 2
+}
 require_ndk() {
     [ -x "$clang" ] && return
     echo "The Android NDK lacks ${clang##*/}. Set host.android.minSdkVersion to a supported API or install an NDK for API $api_level." >&2
