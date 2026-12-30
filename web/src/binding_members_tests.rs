@@ -319,6 +319,7 @@ assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
     );
 }
 
+#[test]
 fn covered_rows_take_the_key_and_position_from_the_traversal() {
     let compiled = contract::compile(
         r#"type Group = { id: number, values: number[] }
