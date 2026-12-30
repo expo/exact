@@ -519,3 +519,89 @@ fn reset_and_containment_cancel_a_pending_actor_mutation() {
         }
     }
 }
+
+#[test]
+fn a_memory_fault_in_a_read_cancels_an_open_write() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+let count = 0
+export function visit(draft: string): number {
+  if (draft === "overflow") return new ArrayBuffer(128 << 20).byteLength
+  return ++count
+}
+export async function change(): Promise<number> {
+  return (await fetch("http://127.0.0.1:PORT/api/me", { method: "POST" })).status
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        let sent = host.carrier.sends();
+        host.carrier.hold_tokens.store(true, SeqCst);
+        post(host.engine(), "write", None);
+        wait_held(&mut host, 1);
+        let id = {
+            let held = host.carrier.held.lock().unwrap();
+            let request = &held[0].0;
+            assert_eq!(request.method, "POST");
+            assert!(request
+                .headers
+                .iter()
+                .any(|(key, value)| key == "Authorization" && value.starts_with("Bearer ")));
+            request.id
+        };
+        host.type_draft("overflow");
+        let fault = host.engine().derive("refused").and_then(Value::as_str);
+        assert!(fault.is_some_and(|s| s.contains("[js:oom]")), "{fault:?}");
+        assert!(
+            host.carrier.cancels().contains(&id),
+            "write {id} still open"
+        );
+        host.carrier.release();
+        host.type_draft("again");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+        assert_eq!(host.carrier.sends(), sent);
+        assert_eq!(world.provider().refreshes(), 0);
+    }
+}
+
+#[test]
+fn issuer_fragments_are_local_on_direct_and_redirected_hops() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(target, &SHARED.replace("/api/me", "/api/me?q=%23#profile"));
+        host.sign_in(ACCOUNTS[0]);
+        hold_requests(&mut host, "shared", 1);
+        let (first, redirect) = host.carrier.held.lock().unwrap().pop().unwrap();
+        redirect(exact_apple_account_origin::Answer::Response {
+            status: 307,
+            headers: vec![("Location".into(), "/api/next#section".into())],
+            body: vec![],
+        });
+        wait_held(&mut host, 1);
+        let (next, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+        done(response(vec![], vec![]));
+        host.carrier.release();
+        host.settle();
+        let origin = format!("http://127.0.0.1:{}", world.port);
+        let hops = [first, next].map(|request| {
+            (
+                request.url,
+                request
+                    .headers
+                    .iter()
+                    .any(|(key, _)| key == "Authorization"),
+            )
+        });
+        assert_eq!(
+            hops,
+            [
+                (format!("{origin}/api/me?q=%23"), true),
+                (format!("{origin}/api/next"), true)
+            ]
+        );
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
+    }
+}

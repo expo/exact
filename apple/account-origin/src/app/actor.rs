@@ -122,12 +122,16 @@ impl Actor {
                 }
             },
         };
-        match vm.start_local_call(&vm.instance(), carrier, &call.source, &call.args) {
+        let instance = vm.instance();
+        match vm.start_local_call(&instance, carrier, &call.source, &call.args) {
             Ok(ticket) => {
                 self.pending.push((ticket.clone(), job));
                 self.drain(ticket, worker);
             }
             Err(error) => {
+                if vm.instance() != instance {
+                    self.reset(None);
+                }
                 let reply = Reply::Called(Err(error.to_call_failure(&call.source)));
                 job.finish(reply);
             }
@@ -152,6 +156,11 @@ impl Actor {
 
     fn drain(&mut self, ticket: ActorTicket, worker: &Weak<mpsc::Sender<Work>>) {
         let vm = self.vm.as_mut().unwrap();
+        // A containment fault ends every outstanding hop, including a sibling's
+        // write. Preserve the fault Ibex queued for each caller.
+        if vm.instance() != ticket.instance {
+            self.owner = Arc::default();
+        }
         if vm.next_timer_ms().is_some()
             || !vm.take_requests().is_empty()
             || !vm.take_sockets().is_empty()

@@ -190,7 +190,7 @@ where
         &mut self,
         mut capability: DoorCapability,
         method: String,
-        url: String,
+        mut url: String,
         mut headers: Vec<(String, String)>,
         body: Vec<u8>,
         fetch: ActorFetch,
@@ -208,6 +208,9 @@ where
         let Some(engine) = self.stage.asked(&capability.inner) else {
             return;
         };
+        if let Some(fragment) = url.find('#') {
+            url.truncate(fragment);
+        }
         let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
         let authenticated = self.controller.snapshot().state
             == exact_auth_oauth::AccountState::SignedIn

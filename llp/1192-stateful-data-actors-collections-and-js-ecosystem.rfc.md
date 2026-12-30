@@ -53,13 +53,16 @@ epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
 The account worker accepts one result per call. It can await a complete
 `exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
-address checked by the HTTP carrier. Only the account door may add the
-bearer, while signed in and for the issuer origin. A 401 uses the same
+address checked by the HTTP carrier. The door removes the fragment before
+matching the issuer origin and sending the request. Only the account door
+may add the bearer, while signed in and for the issuer origin. A 401 uses the same
 refresh and single retry as a declared request. If a reply echoes the
 bearer, only a 401 status may pass through. The door checks the login,
 navigation epoch and realm before resuming a shared promise. Each call
 keeps its own engine ticket. Retiring the realm cancels its HTTP requests
-even if the engine still expects a mutation result.
+even if the engine still expects a mutation result. This includes retirement
+by Ibex when a call exceeds its time or memory limit. Only a build with
+an HTTP actor links the Swift relay and reads its port from the request.
 In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the

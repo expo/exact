@@ -58,7 +58,6 @@ pub struct ExactAccountHost {
         *const u8,
         usize,
         u64,
-        u16,
         *mut c_void,
     ),
     cancel: extern "C" fn(*mut c_void, u64),
@@ -104,9 +103,14 @@ impl Carrier for Host {
             Some(hop) => hop,
             None => return,
         };
-        #[cfg(not(feature = "account-actor"))]
-        let proxy = 0;
-        let done = CarrierRequest(request.picture, done);
+        let done = CarrierRequest(
+            request.picture,
+            Pending {
+                done,
+                #[cfg(feature = "account-actor")]
+                proxy,
+            },
+        );
         let done = Box::into_raw(Box::new(done)).cast();
         let headers = encode_headers(&request.headers);
         let (m, u, h, b) = (
@@ -126,7 +130,6 @@ impl Carrier for Host {
             b.as_ptr(),
             b.len(),
             request.id,
-            proxy,
             done,
         );
     }
@@ -338,6 +341,20 @@ pub unsafe extern "C" fn exact_account_origin_authorized(
     );
 }
 
+struct Pending {
+    done: SendDone,
+    #[cfg(feature = "account-actor")]
+    proxy: u16,
+}
+
+/// # Safety
+/// `done` borrows a live request from `send` before the host answers it.
+#[cfg(feature = "account-actor")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_proxy(done: *const c_void) -> u16 {
+    (*done.cast::<CarrierRequest<Pending>>()).1.proxy
+}
+
 /// What a request's `done` heard: an HTTP `status`, its headers as `encode_headers` writes
 /// them, and its body; or a failure whose negative status names its kind (`-1` network, `-2`
 /// timeout, `-3` refused, `-4` decode) with the carrier's text as its body.
@@ -353,7 +370,7 @@ pub unsafe extern "C" fn exact_account_origin_answered(
     body: *const u8,
     len: usize,
 ) {
-    let done = Box::from_raw(done.cast::<CarrierRequest<SendDone>>()).1;
+    let done = Box::from_raw(done.cast::<CarrierRequest<Pending>>()).1.done;
     let body = bytes(body, len).to_vec();
     let headers = decode_headers(bytes(headers, headers_len));
     done(match (u16::try_from(status), headers) {
