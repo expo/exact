@@ -180,6 +180,7 @@ impl SwiftFiles for Vec<PathBuf> {
     fn element_actions(&mut self) {
         let writers = [
             "AccessActions.swift",
+            "ListMenu.swift",
             "ReorderGesture.swift",
             "SwipeActions.swift",
         ];

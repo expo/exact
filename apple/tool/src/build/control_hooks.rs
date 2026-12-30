@@ -134,15 +134,17 @@ impl SwiftHooks {
         reader: bool,
         native_input: bool,
     ) {
-        sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
-        sources.swift(
-            self.fields_acceptance && !reader,
-            "selection/SelectionResult",
-        );
-        sources.swift(
-            self.fields_acceptance && !native_input,
-            "tool/tests/fields/NoNativeInput",
-        );
+        if !self.fields_acceptance {
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/FieldChecks");
+        if !self.field {
+            sources.swift(true, "tool/tests/fields/Shaped");
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/Checks");
+        sources.swift(!reader, "selection/SelectionResult");
+        sources.swift(!native_input, "tool/tests/fields/NoNativeInput");
     }
 
     /// Link the typing settings that a field of the app names. Returns whether the core carries

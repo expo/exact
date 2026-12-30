@@ -201,24 +201,6 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
         .viewport_lists
         .get_or_init(|| ranges(plan) && (0..plan.regions.len()).any(|id| retained_region(plan, id)))
 }
-
-// Sibling rows can carry the same outer list in every binding. During one
-// synchronous list read the values are immutable. Keep one proven equal
-// pair, and restore the enclosing pair even when a nested read throws.
-pub(crate) fn compare_groups(plan: &Plan) -> bool {
-    plan.facts.flat_view.get()
-        && ranges(plan)
-        && plan.regions.iter().enumerate().any(|(id, row)| {
-            retained_region(plan, id)
-                && exact_plan::bytecode::instructions(plan.code(row.subject)).any(|op| {
-                    op.is_ok_and(|op| matches!(op.op, Opcode::LoadItem | Opcode::LoadBound))
-                })
-                && std::iter::once(exact_plan::RegionsId(id as u32))
-                    .chain(plan.repeat_regions(row.arm))
-                    .any(|list| crate::list_hint::may_be_long(plan, list, 64))
-        })
-}
-
 fn retained_region(plan: &Plan, id: usize) -> bool {
     plan.regions[id].kind == RegionKind::Each
         && !crate::list_window::contains_region(plan, id)
@@ -357,7 +339,6 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    runtime = crate::control_emission::select(&runtime, &[("wide-pair", compare_groups(plan))]);
     if nested {
         // On a tie, defer the range at the cursor so a rotation moves it once.
         runtime.patch(
@@ -908,7 +889,7 @@ function viewportRemember(identity){const journal=viewportJournals.at(-1);if(jou
 function viewportRollback(){const journal=viewportJournals.at(-1);if(!journal)return;for(const [identity,entry]of journal)if(entry)viewportRegions.set(identity,entry);else viewportRegions.delete(identity);journal.clear();}
 function viewportEnd(){const journal=viewportJournals.pop(),parent=viewportJournals.at(-1);if(parent)for(const [identity,entry]of journal)if(!parent.has(identity))parent.set(identity,entry);}
 function viewportForget(identity){viewportRemember(identity);viewportRegions.delete(identity);}
-/*wide-pair{*/let viewportPair;/*}else{*//*}wide-pair*/function viewportList(id,key,inputs,compute){/*wide-pair{*/const outer=viewportPair;viewportPair={};try{/*}else{*//*}wide-pair*/const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity);viewportRegions.set(identity,entry);}return value;/*wide-pair{*/}finally{viewportPair=outer}/*}else{*//*}wide-pair*/}
+function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity);viewportRegions.set(identity,entry);}return value;}
 
 function viewportFlatten(rows){/*viewport.flatten*/return rows.flatMap(row=>row.group?viewportFlatten(row.children):[row]);}
 function viewportCursor(parent,node){while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k){/*viewport.foreign*/node=node.nextSibling;}return node===parent.end?null:node;}

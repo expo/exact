@@ -309,10 +309,10 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
         {
             return false;
         }
-        let mut reads = vec![row.key];
-        for arm in row.arms.iter() {
-            reads.extend(codes(plan, None, Some(arm)).0);
-        }
+        let arms = row.arms.iter();
+        let reads = arms
+            .flat_map(|arm| codes(plan, None, Some(arm)).0)
+            .collect();
         let mut found = false;
         crate::active::visit(plan, reads, |ops, _| {
             found |= ops.windows(2).any(|pair| {
@@ -654,6 +654,28 @@ fn row_choice(
     ))
 }
 
+// Equality and inequality change together. Keep the direction and boundary
+// of an ordered comparison so distinct tests fall back to the input.
+fn comparison_key(
+    plan: &Plan,
+    literal: exact_plan::bytecode::Instruction,
+    op: Opcode,
+) -> Option<String> {
+    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
+    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
+    match (literal.op, op) {
+        (Str, Eq | Ne) => {
+            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
+            Some(format!("==={}", crate::resource::quote(text)))
+        }
+        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
+            let operator = js_binary_operator(op).unwrap_or("===");
+            Some(format!("{operator}{}", js_number_literal(literal.number)?))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn instance_version(index: usize) -> String {
     format!("$bv[{index}]")
 }
@@ -766,20 +788,19 @@ fn version_inputs(
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
-                        // Equality and inequality against the same text change
-                        // together. A second literal needs the original value.
-                        if let Some(text) = ops
+                        // Extracting a number from a record can check finiteness
+                        // at the read. Keep watching the field in that case.
+                        if let Some(test) = ops
                             .next_if(|i| {
-                                root && !callback && count.is_none() && i.op == Opcode::Str
+                                root && !callback
+                                    && count.is_none()
+                                    && (i.op == Opcode::Str
+                                        || field.is_none() && i.op == Opcode::Number)
                             })
-                            .filter(|_| {
-                                ops.peek()
-                                    .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
-                            })
+                            .and_then(|literal| comparison_key(plan, literal, ops.peek()?.op))
                         {
-                            let test = exact_plan::StrId(text.args[0] as u32);
                             let key = (index, field.map(|i| i.args[0]));
-                            if *comparisons.entry(key).or_insert(test) == test {
+                            if *comparisons.entry(key).or_insert_with(|| test.clone()) == test {
                                 continue;
                             }
                         }
@@ -850,10 +871,7 @@ fn version_inputs(
         } else if matches!(kind, Version::Membership(view) if view.contains(&input)) {
             values.insert(input);
         } else {
-            values.insert(format!(
-                "{input}==={}",
-                crate::resource::quote(plan.str(test))
-            ));
+            values.insert(format!("{input}{test}"));
         }
     }
     // A full text or list read covers its count. Membership reuses that
@@ -1289,7 +1307,6 @@ pub(crate) fn cache_runtime(
         &[
             ("prior", facts.range_prior.get()),
             ("kept-site", facts.kept_site.get()),
-            ("wide-pair", crate::viewport_list::compare_groups(plan)),
             ("shaped", shaped),
             (
                 "frame",

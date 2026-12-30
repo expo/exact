@@ -668,6 +668,28 @@ impl<'p> Plan<'p> {
         row.fields.iter().nth(position).map(|id| self.field(id).ty)
     }
 
+    /// The type of a loop's items, if its subject starts with a typed list and passes the items on.
+    pub(crate) fn item_type(&self, id: RegionsId) -> Option<TypesId> {
+        let region = self.region(id);
+        let mut ops = decode(self, region.subject).ok()?.into_iter().peekable();
+        let load = ops.next()?;
+        let at = load.args[0] as usize;
+        let mut ty = match load.op {
+            Opcode::LoadDerive => self.derives[at].ty,
+            Opcode::LoadSlot => self.slots[at].ty,
+            Opcode::LoadResource => self.resources[at].ty,
+            Opcode::LoadItem => self.item_type(self.arm_path(region.arm).nth(at)?.1)?,
+            _ => return None,
+        };
+        while let Some(field) = ops.next_if(|op| op.op == Opcode::Field) {
+            ty = self.field_type(ty, field.args[0] as usize)?;
+        }
+        if ops.any(|op| op.op == Opcode::Map) {
+            return None;
+        }
+        self.type_(ty).elem
+    }
+
     pub(crate) fn stack_effect(
         &self,
         ins: &exact_plan::bytecode::Instruction,

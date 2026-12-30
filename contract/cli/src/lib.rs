@@ -186,7 +186,8 @@ pub use map::{
 pub use module_rust::module_rust;
 pub use resolve::Origin;
 pub use rust::{
-    compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions, ValueCrate,
+    app_code_plans, compile_path_for_rust, rust, rust_json, rust_with_options, RustOptions,
+    ValueCrate,
 };
 pub use sources::{
     code_beside, design_path, environment_settings, GraphBase, Package, Source, SourceGraph,

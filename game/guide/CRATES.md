@@ -13,6 +13,7 @@ code.
 | [`exact-game-sky`](#build-an-outdoor-scene) | A volumetric sky and storm clouds |
 | [`exact-game-mesh`](#draw-unlit-meshes) | Unlit meshes made of several parts |
 | [`exact-game-mesh-gen`](#generate-a-lit-shape) | Lit shapes built in code |
+| [`exact-game-glb`](SPATIAL.md#convert-a-creators-glb-while-the-game-runs) | Models from GLB files that players upload |
 | [`exact-game-scene`](#write-scenes-as-text), [`exact-game-scene-text`](#write-scenes-as-text) | Scenes, prefabs and tables in text files |
 | [`exact-game-music`](#stream-music) | Streamed music with crossfades |
 | [`exact-game-os-text`](#draw-text-with-system-fonts) | Text shaped with the system's fonts |

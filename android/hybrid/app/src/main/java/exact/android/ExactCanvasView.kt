@@ -290,6 +290,7 @@ class ExactCanvasView(
         if (INTEREST) followHint()
         if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
+        if (FOCUS_GROUPS) recoverGroup()
         if (KEY_SURFACES) syncKeys()
         invalidate()
         ax.onSceneUpdated()
@@ -305,6 +306,7 @@ class ExactCanvasView(
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
+        if (FOCUS_GROUPS && node.canScrollX) groupScrolled(node)
         ax.scrolled(node)
     }
 

@@ -1080,6 +1080,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data().is_some_and(|d| d.is_current(index))
     }
 
+    /// The current request, including one the host has yet to take.
+    pub fn resource_ticket(&self, index: usize) -> Option<u64> {
+        self.data()?.resources().active_ticket(index)
+    }
+
     pub fn resource_value(&self, index: usize) -> Option<&Value> {
         if !DATA {
             return None;
