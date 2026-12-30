@@ -320,10 +320,13 @@ fn the_drawing_is_where_the_host_says() {
     }
 
     // The list goes to its end, under what is over it.
-    let [x, y, ..] = find(serial, ["text=\"Green\""])[0].map(|at| at.to_string());
-    let up = (y.parse::<i32>().unwrap() - 300).to_string();
+    let [[left, top, right, bottom]] = find(serial, [&format!("{PKG}:id/list\"")]);
+    let [x, up, down] = [(left + right) / 2, top + 20, bottom - 20].map(|at| at.to_string());
     for _ in 0..2 {
-        adb(serial, &["shell", "input", "swipe", &x, &y, &x, &up, "300"]);
+        adb(
+            serial,
+            &["shell", "input", "swipe", &x, &down, &x, &up, "300"],
+        );
     }
     let ada = ("Ada", GOLD);
     let moved = [("Blue", [0, 0, 255]), ada, yellow, ("Purple", PURPLE)];

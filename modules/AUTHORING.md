@@ -2321,6 +2321,11 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
+On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+to give a widget or keyboard access to that container. Run
+`exact check ios --sdk device --json` and look up each bundle ID under
+`result.bundle_requirements` to see its grants, entitlements and plist entries.
+
 From `app.ts`, read the last complete value when the app opens.
 
 ```ts
@@ -2621,8 +2626,8 @@ must be listed. An import used only for its type brings in no provider.
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands. It can
   also declare one unnamed `slot`, which lets an app
-  [place Contract children](#build-a-widget) in the view on iOS and macOS.
-  Give each command target a literal `id`. Call
+  [place Contract children](#build-a-widget) in the view on iOS, macOS and
+  Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
@@ -4034,12 +4039,24 @@ then removes one library’s permission request.
 A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
-private `<activity>` with a fully qualified class name, explicit
-`android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode`, `android:theme`,
-`android:excludeFromRecents`, `android:stateNotNeeded` and
-`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+private `<activity>` with a fully qualified class name and no children.
+Its `android:exported` is `false` or left out. An activity can also specify
+`android:clearTaskOnLaunch`, `android:configChanges`,
+`android:excludeFromRecents`, `android:launchMode`,
+`android:screenOrientation`, `android:showWhenLocked`,
+`android:stateNotNeeded`, `android:taskAffinity`, `android:theme`,
+`android:turnScreenOn`, `android:visibleToInstantApps` and
+`android:windowSoftInputMode`. You can leave out `android:enabled="true"`
 and an activity’s `android:fitsSystemWindows`, which change nothing.
+
+Leave `android:taskAffinity` empty, use the app’s package name or add a
+dot and a suffix to that name. For example, `${applicationId}.ring`
+follows the package name even when the build overrides it.
+An activity with an intent filter must declare `android:exported`.
+For apps targeting API 36 or higher, Android 16 and later
+[ignore orientation restrictions by default](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
+on displays whose smallest width is at least 600 dp.
+
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
@@ -4089,7 +4106,7 @@ Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. Only services that Exact generates for car screens,
-media browsing and Wear updates from [app.json](../contract/reference/APP-JSON.md)
+media browsing and Wear updates from [app.json](https://exact.expo.dev/docs/reference/app-json)
 can omit it. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
@@ -5311,7 +5328,7 @@ to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
 their profiles.
 
-For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+For a [compiled keyboard](https://exact.expo.dev/docs/reference/app-json/system-integration#compiled-ios-extensions)
 in place of the share target, replace `share.mobileprovision` with the
 profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
 product. Exact signs the copy in the app and leaves the original untouched.
@@ -7256,8 +7273,17 @@ standalone iOS build from source. It does not prompt or start registration.
 After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
 or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
 call. For live registration, enable push on the app identifier and sign
-with a matching profile. Prebuilt hosts, other platforms and Rust providers
-cannot use this callback. Remove the requirement there.
+with a matching profile.
+
+The app must select the module: mount its view, call one of its operations or
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
+in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
+them, `exact check ios` refuses the requirement of a selected module.
+
+Prebuilt hosts, other platforms and Rust providers cannot use this callback.
+If the app also ships on another platform, [use the module on iOS
+only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
+and the web, call `subscribePush()` for one registration result.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a
@@ -7936,9 +7962,10 @@ the first window opens. Keep `device.calls` on the transport. Follow the
 on Answer or Decline while the phone is locked. Call the Swift module
 directly from a Contract action. It must work without a window or a user
 gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. Apps with local or account collections and Canvas apps
-queue events until the first scene opens. Request microphone access
-beforehand.
+need a scene. A [local call history](packages/calls/tests/ios/history.contract)
+can record the event before the first window opens. Account collections
+cannot use `callEvents` on iOS. Canvas apps need a scene. Request
+microphone access beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to

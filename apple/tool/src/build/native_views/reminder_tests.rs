@@ -525,7 +525,7 @@ fn reminder_click_links_the_delegate_without_a_route() {
             .iter()
             .any(|s| s.ends_with("NotificationClicks.swift")));
     }
-    let errors = contract::compile_path_ported_for_target(&entry, "android")
+    let errors = contract::compile_path_ported_for_target(&entry, "linux")
         .err()
         .unwrap();
     assert!(format!("{errors:?}").contains("notificationclick"));

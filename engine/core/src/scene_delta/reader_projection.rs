@@ -1,5 +1,15 @@
 use super::*;
 
+impl TextNode {
+    fn members(&self) -> [bool; 3] {
+        [
+            self.layout.is_some_and(|l| l.parent.is_some()),
+            self.properties.navigates(),
+            self.properties.has_string(StringProperty::Id),
+        ]
+    }
+}
+
 impl ReaderProjection {
     pub(crate) async fn drop_async(self) {
         self.nodes.drop_async().await;
@@ -18,9 +28,6 @@ impl ReaderProjection {
     }
     pub fn child_order(&self, parent: SlotId) -> ChildOrder {
         self.orders.get(parent.bits()).cloned().unwrap_or_default()
-    }
-    pub(super) fn is_member(&self, set: Members, slot: u32) -> bool {
-        self.sets.as_ref().is_some_and(|s| s.contains(set, slot))
     }
     /// Visit the nodes that [`Properties::navigates`] accepts.
     pub(crate) fn for_each_pane(&self, f: impl FnMut(&TextNode)) {
@@ -55,40 +62,87 @@ impl ReaderProjection {
             (cur.id == id).then(|| read(&cur))
         })?
     }
-    pub(crate) fn set_directed(
-        &mut self,
+    /// The incoming generation may replace another one. Read the indexes of
+    /// the occupant, but compare contents only for the same mount.
+    pub(crate) fn replacing(
+        &self,
         id: SlotId,
-        directed: bool,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        self.set_member(
-            Members::Directed,
-            id.slot,
-            directed,
-            #[cfg(debug_assertions)]
-            counts,
-        )
+        compare: impl FnOnce(&TextNode) -> bool,
+    ) -> (Option<bool>, Option<(u32, [bool; 3])>) {
+        self.nodes
+            .at(id.slot, |h| {
+                let row = self.nodes.read_row(h);
+                (
+                    (row.id == id).then(|| compare(&row)),
+                    Some((row.number, row.members())),
+                )
+            })
+            .unwrap_or_default()
     }
-    fn set_member(
-        &mut self,
-        set: Members,
-        slot: u32,
-        present: bool,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        if self.is_member(set, slot) == present {
-            return Ok(());
+    /// Compare snapshots from one session across a layout turn with fixed child order.
+    /// A new row handle also records changes of the separate extended layout.
+    pub fn layout_updates_since(&self, previous: &Self) -> Option<Vec<TextNode>> {
+        fn visit(
+            tree: &Tree<TextNode>,
+            before: &Link<TextNode>,
+            after: &Link<TextNode>,
+            updates: &mut Vec<TextNode>,
+        ) -> Option<()> {
+            if before.page.identical(&after.page) {
+                return Some(());
+            }
+            match (&*before.page.get(), &*after.page.get()) {
+                (Page::Branch(a), Page::Branch(b)) => {
+                    for pair in a.iter().zip(b) {
+                        match pair {
+                            (Some(old), Some(new)) => visit(tree, old, new, updates)?,
+                            (None, None) => {}
+                            _ => return None,
+                        }
+                    }
+                }
+                (
+                    Page::Leaf {
+                        rows: a,
+                        occupied: x,
+                    },
+                    Page::Leaf {
+                        rows: b,
+                        occupied: y,
+                    },
+                ) if x == y => {
+                    for (old, new) in a.iter().flatten().zip(b.iter().flatten()) {
+                        if !old.identical(new) {
+                            let old = tree.read_row(old);
+                            let row = tree.read_row(new);
+                            if row.id != old.id
+                                || row.number != old.number
+                                || row.mount_generation != old.mount_generation
+                                || row.layout.and_then(|l| l.parent)
+                                    != old.layout.and_then(|l| l.parent)
+                                || row.properties != old.properties
+                                || row.text != old.text
+                            {
+                                return None;
+                            }
+                            updates.push(row.clone());
+                        }
+                    }
+                }
+                _ => return None,
+            }
+            Some(())
         }
-        self.sets
-            .get_or_insert_with(Default::default)
-            .set(set, slot, present)?;
-        #[cfg(debug_assertions)]
-        {
-            counts.directory_visits += 1;
-            counts.pages_prepared += 1;
-        }
-        Ok(())
+        let mut rows = Vec::new();
+        visit(
+            &self.nodes,
+            previous.nodes.root.as_ref()?,
+            self.nodes.root.as_ref()?,
+            &mut rows,
+        )?;
+        Some(rows)
     }
+
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -232,32 +286,29 @@ impl ReaderProjection {
     pub(crate) fn set(
         &mut self,
         slot: u32,
+        prior: Option<(u32, [bool; 3])>,
         node: Option<TextNode>,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<Option<Handle<TextNode>>, CoreFault> {
         if slot >= SLOT_LIMIT {
             return Err(CoreFault::OutOfBounds);
         }
-        let old_number = if self.numbers.is_empty() {
-            None
-        } else {
-            self.nodes.at(slot, |h| h.read(|n| n.number))
-        };
+        let old_number = prior.map(|(number, _)| number);
         let new_entry = node.as_ref().map(|n| (n.number, n.id));
-        let [pane, named] = node.as_ref().map_or([false; 2], |n| {
-            [
-                n.properties.navigates(),
-                n.properties.has_string(StringProperty::Id),
-            ]
-        });
-        for (set, present) in [(Members::Pane, pane), (Members::Named, named)] {
-            self.set_member(
-                set,
-                slot,
-                present,
+        let before = prior.map_or([false; 3], |(_, sets)| sets);
+        let after = node.as_ref().map_or([false; 3], TextNode::members);
+        let sets = [Members::Directed, Members::Pane, Members::Named];
+        for (set, (old, present)) in sets.into_iter().zip(before.into_iter().zip(after)) {
+            if old != present {
+                self.sets
+                    .get_or_insert_with(Default::default)
+                    .set(set, slot, present)?;
                 #[cfg(debug_assertions)]
-                counts,
-            )?;
+                {
+                    counts.directory_visits += 1;
+                    counts.pages_prepared += 1;
+                }
+            }
         }
         let row = node.map(|n| self.nodes.values.put(n)).transpose()?;
         #[cfg(not(debug_assertions))]
