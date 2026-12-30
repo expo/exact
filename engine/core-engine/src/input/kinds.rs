@@ -1,7 +1,7 @@
 use exact_plan::EventKind;
 
-/// What a document without scripts reports (LLP 1253.002 D2). It hides the private base URL. Its blocked
-/// links count from one, and request zero says that its process ended.
+/// The local reader hides its private base URL (LLP 1253.002 D2). Links and
+/// forms count from one. Request zero says that the document's process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
 pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
     use exact_plan::Value;
@@ -11,11 +11,17 @@ pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_
         let record = crate::input::frames::navigation([false; 3], texts);
         return (EventKind::Navigateerror, record);
     }
+    // A link starts with its URL scheme. The Apple reader tags a form action
+    // before putting it on the same ordered queue.
+    let (kind, destination) = match value.strip_prefix("form\n") {
+        Some(action) => ("form", action),
+        None => ("push", value),
+    };
     let record = Value::record(vec![
         Value::str("about:blank"),
-        Value::str(value),
+        Value::str(destination),
         Value::Number(request as f64),
-        Value::str("push"),
+        Value::str(kind),
         Value::str(""),
         Value::list(vec![]),
         Value::Bool(false),

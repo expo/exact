@@ -504,8 +504,12 @@ fn a_press_guard_is_complete_when_bars_are_built() {
         let deferred = nav
             .publish(
                 engine.session.as_ref().unwrap().core(),
-                &engine.session.as_ref().unwrap().reader(),
-                &engine.view.numbers,
+                navigation::BarRows {
+                    reader: &engine.session.as_ref().unwrap().reader(),
+                    numbers: &engine.view.numbers,
+                    positions: &projection.rows,
+                    items: &projection.tables.items,
+                },
                 sides,
                 &engine.view.entries.pushed,
                 &engine.plan,
