@@ -73,7 +73,8 @@ fn framed_placed(a: &Attr) -> bool {
         return !style_results(&a.value)
             .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
     }
-    FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
+    crate::style_names::contains!(FRAMED_PLACED_ATTRS, a.name.as_str())
+        || a.name.starts_with("navigation")
 }
 
 /// Whether an element of `c` has a role that keeps `c` out of a frame.
@@ -111,7 +112,8 @@ fn framed_element(
     if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
-    if !(FRAMED_BODY_TAGS.contains(&tag) || (modules && crate::is_module_tag(tag)))
+    if !(crate::style_names::contains!(FRAMED_BODY_TAGS, tag)
+        || (modules && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {

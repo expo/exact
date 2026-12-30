@@ -125,6 +125,8 @@ where
     profile: Option<(String, url::Url)>,
     #[cfg(feature = "app-sources")]
     app: Option<crate::app::App>,
+    #[cfg(feature = "account-sockets")]
+    pub(crate) sockets: Option<exact_apple_session::actor_sockets::Transport>,
     carrier: Arc<dyn Carrier>,
     inbox: Arc<Inbox>,
     shown: W::Mounts,
@@ -198,6 +200,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             profile: None,
             #[cfg(feature = "app-sources")]
             app: None,
+            #[cfg(feature = "account-sockets")]
+            sockets: None,
             store: None,
             launch: None,
             starting: None,
@@ -378,8 +382,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             self.app
                 .as_ref()
                 .and_then(crate::app::App::inbox)
-                .into_iter()
-                .flat_map(Inbox::take),
+                .map_or_else(Vec::new, Inbox::take),
         );
         for completion in completions {
             let verdict = match completion {
@@ -399,6 +402,16 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 #[cfg(feature = "app-sources")]
                 Completion::Called(capability, reply) => door.deliver(&capability, reply),
                 #[cfg(feature = "account-actor")]
+                Completion::Read(capability, ticket, read) => {
+                    let opens = matches!(read, exact_auth_door::ActorRead::Open);
+                    let next = self
+                        .app
+                        .as_mut()
+                        .unwrap()
+                        .reader(&capability, ticket, opens);
+                    door.actor_read(&capability, read, next)
+                }
+                #[cfg(feature = "account-actor")]
                 Completion::Fetch(capability, request, fetch) => {
                     door.actor_fetch(
                         capability,
@@ -408,6 +421,11 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                         request.body,
                         fetch,
                     );
+                    continue;
+                }
+                #[cfg(feature = "account-sockets")]
+                Completion::Open(opening) => {
+                    opening.connect(door, self.sockets);
                     continue;
                 }
                 Completion::Answered(id, capability, reply) => {
@@ -565,7 +583,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         if let Some(app) = &mut self.app {
             app.follow(scope);
             #[cfg(feature = "account-actor")]
-            app.reset(epoch);
+            {
+                app.reset(epoch);
+                app.cancel_left(|cap| door.accepts_actor_read(cap));
+            }
         }
         for call in calls {
             #[cfg(feature = "app-sources")]
@@ -726,7 +747,20 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
 
     /// When the host pumps again with no wake.
     pub fn deadline(&self) -> Option<Instant> {
-        self.door.as_ref()?.deadline()
+        let retry = self.door.as_ref()?.deadline();
+        // A later step in this pump may have acquired the lease and cleared
+        // its deadline after a socket returned to the inbox.
+        #[cfg(feature = "account-sockets")]
+        if retry.is_none()
+            && self
+                .app
+                .as_ref()
+                .and_then(crate::app::App::inbox)
+                .is_some_and(Inbox::has_landed)
+        {
+            return Some(Instant::now());
+        }
+        retry
     }
 
     /// Nanoseconds from `now` until the host pumps again with no wake, or `u64::MAX` while
@@ -882,8 +916,8 @@ fn off_main(work: impl FnOnce() + Send + 'static) {
 #[path = "windows_tests.rs"]
 pub(crate) mod tests;
 
-#[cfg(feature = "account-streams")]
-fn grant_url(address: &str) -> Result<url::Url, exact_auth_door::Unopened> {
+#[cfg(any(feature = "account-streams", feature = "account-sockets"))]
+pub(crate) fn grant_url(address: &str) -> Result<url::Url, exact_auth_door::Unopened> {
     use exact_auth_door::Unopened;
     let mut target =
         url::Url::parse(address).map_err(|_| Unopened::Refused("Invalid stream address".into()))?;

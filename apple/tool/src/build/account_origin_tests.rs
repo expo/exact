@@ -1028,11 +1028,7 @@ export function welcome() {
 }"#,
     )
     .unwrap();
-    let error = build(Options::development(true)).err().unwrap();
-    assert!(
-        error.contains("WebSocket") && error.contains("declared HTTP"),
-        "{error}"
-    );
+    build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),
         r#"import { fetch } from "exact:http"
