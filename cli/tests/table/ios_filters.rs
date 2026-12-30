@@ -497,6 +497,29 @@ fn ios_does_not_offer_a_literal_paint_for_a_canvas_refusal() {
     assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
 }
 
+/// One `rotate` declaration sets an angle and an axis, and the host refuses both.
+#[test]
+fn a_refused_rotate_is_named_once() {
+    let check = |host: &str, row: &str| {
+        let source = format!(
+            r#"component App:
+  state angle = "45deg"
+  view:
+    column:
+      {row}
+"#
+        );
+        let command = format!("exact check {host}");
+        let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+        let keys = out.findings.iter().map(|f| f.actual.clone().unwrap());
+        keys.collect::<Vec<_>>()
+    };
+    for host in ["ios", "android", "macos"] {
+        let keys = check(host, r#"text "Turn" rotate=angle"#);
+        assert_eq!(keys, ["value.style.rotate"], "{host}");
+    }
+}
+
 #[test]
 fn ios_keeps_independent_paint_repairs_at_their_own_sites() {
     let check = |styles: &str| {
