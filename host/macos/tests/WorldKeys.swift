@@ -41,6 +41,7 @@ let cases: [(NSEvent, String?, Bool)] = [
   (key(.keyUp, 83, 0, "1"), "Numpad1", false),
   (key(.keyDown, 69, 0, "+"), "NumpadAdd", true),
   (key(.keyDown, 10, 0, "§"), "IntlBackslash", true),
+  (key(.keyDown, 114, 0, "\u{F727}"), "Insert", true),
   (key(.keyDown, 107, 0, "\u{F711}"), "F14", true),
   (key(.keyDown, 18, 0, "1"), "Digit1", true),
   (key(.keyDown, 14, 0, "e"), "KeyE", true),
@@ -71,6 +72,14 @@ class RecordingWorld: NSView {
     let name = String(decoding: UnsafeBufferPointer(start: code, count: count), as: UTF8.self)
     precondition(name == "ShiftLeft")
     world.transitions.append(down)
+  }
+}
+
+final class FullSurface: MacWorldView {
+  var attempts = 0
+  override func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool {
+    attempts += 1
+    return false
   }
 }
 
@@ -111,6 +120,13 @@ MainActor.assumeIsolated {
       exit(1)
     }
   }
+  let full = FullSurface(frame: frame)
+  host.addSubview(full)
+  precondition(window.makeFirstResponder(full))
+  precondition(!full.sendKeyEvent(key(.keyDown, 14, 0, "e"), down: true))
+  precondition(!full.sendKeyEvent(key(.flagsChanged, 56, shift | 2), down: false))
+  precondition(!full.sendKeyEvent(key(.flagsChanged, 56), down: false))
+  precondition(full.attempts == 2)
   for origin in [world as NSView, host] {
     precondition(window.makeFirstResponder(origin))
     window.sendEvent(key(.flagsChanged, 56, shift | 2))
