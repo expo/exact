@@ -12,15 +12,16 @@ impl MacSigner {
         identifier: &str,
         plan: &Path,
         contents: &Path,
+        widget_plan: Option<&Path>,
         driver: impl FnOnce() -> std::process::Command,
     ) -> Result<Self, BuildError> {
         let identity = package::identity(options.signing_identity.as_deref());
-        let selector = if let Some(profile) = &options.provisioning_profile {
-            fs::create_dir_all(contents).map_err(|e| e.to_string())?;
+        let selector = if !options.provisioning_profiles.is_empty() {
             Some(
                 exact_apple_tool::sign::mac_profile(
                     driver(),
-                    profile,
+                    &options.provisioning_profiles,
+                    widget_plan,
                     identity.ok_or(BuildError::ExternalSigning)?,
                     identifier,
                     plan,
@@ -78,11 +79,11 @@ pub(super) fn check_inputs(
         reject_if!(release.notary.is_some() || release.dmg =>
             BuildError::Admission("Omit --dmg and notarization for the Mac App Store.".into()));
         if options.signing_identity.is_some()
-            || options.provisioning_profile.is_some()
+            || !options.provisioning_profiles.is_empty()
             || release.installer_identity.is_some()
         {
             reject_if!(release.installer_identity.is_none_or(|id| matches!(id.trim(), "" | "-"))
-                || options.signing_identity.is_none() || options.provisioning_profile.is_none() =>
+                || options.signing_identity.is_none() || options.provisioning_profiles.is_empty() =>
                 BuildError::Signing(STORE_SIGNING.into()));
         }
     } else {
@@ -94,7 +95,7 @@ pub(super) fn check_inputs(
         reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
             BuildError::Signing("Notarization requires a Developer ID identity.".into()));
     }
-    if let Some(path) = &options.provisioning_profile {
+    for path in &options.provisioning_profiles {
         reject_if!(!path.is_file() => BuildError::Signing("Supply a Mac provisioning profile file with --provisioning-profile.".into()));
     }
     Ok(())
@@ -121,9 +122,11 @@ pub(super) fn resolve_notary(
             .signing_identity
             .as_deref()
             .ok_or(BuildError::ExternalSigning)?;
-        let (selector, developer_id) =
-            exact_apple_tool::sign::mac_identity(id, options.provisioning_profile.as_deref())
-                .map_err(BuildError::Signing)?;
+        let (selector, developer_id) = exact_apple_tool::sign::mac_identity(
+            id,
+            options.provisioning_profiles.first().map(PathBuf::as_path),
+        )
+        .map_err(BuildError::Signing)?;
         select_notary(&mut release.notary, defaults, developer_id)?;
         options.signing_identity = Some(selector);
     }

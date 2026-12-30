@@ -617,7 +617,7 @@ fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
     let mut options = crate::MacosBuildOptions {
         release: true,
         signing_identity: Some("A".repeat(64)),
-        provisioning_profile: Some("Mac.provisionprofile".into()),
+        provisioning_profiles: vec!["Mac.provisionprofile".into()],
         ..Default::default()
     };
     for group in [
@@ -629,7 +629,10 @@ fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
             manifest["host"]["macos"]["appGroups"] = serde_json::json!([id]);
         }
         fs::write(&file, manifest.to_string()).unwrap();
-        let mut plan = |profile| {
+        let mut plan = |profile, count| {
+            options
+                .provisioning_profiles
+                .resize(count, "Widget.provisionprofile".into());
             options.profile = Some(profile);
             let mut blockers = Vec::new();
             crate::build::record_signing_plan(
@@ -642,14 +645,20 @@ fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
             .unwrap();
             blockers.join(" ")
         };
-        let store = plan(AppStore);
+        let store = plan(AppStore, 1);
         assert!(
             store.contains("host.macos.widgetBundle")
                 && store.contains("profile")
                 && !store.contains("--unsigned"),
             "{store}"
         );
-        let direct = plan(Direct);
+        let direct = plan(Direct, 1);
+        let pair = plan(Direct, 2);
+        assert_eq!(
+            pair.is_empty(),
+            group.is_some_and(|g| g.starts_with("group.")),
+            "{pair}"
+        );
         if let Some(id) = group.filter(|id| id.starts_with("group.")) {
             assert!(
                 direct.contains("host.macos.widgetBundle") && direct.contains(id),
@@ -759,7 +768,7 @@ fn mac_release_checks_credentials_before_loading_the_native_archive() {
     let options = crate::MacosBuildOptions {
         release: true,
         signing_identity: Some("Test".into()),
-        provisioning_profile: Some(missing.clone()),
+        provisioning_profiles: vec![missing.clone()],
         ..Default::default()
     };
     let error = |notary| {
@@ -835,11 +844,11 @@ fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
     let options = crate::MacosBuildOptions {
         release: true,
         signing_identity: Some("Apple Development: José Test (ABC1234567)".into()),
-        provisioning_profile: Some(profile.clone()),
+        provisioning_profiles: vec![profile.clone()],
         ..Default::default()
     };
     let signer =
-        super::super::MacSigner::prepare(&options, id, &plan, &contents, || driver).unwrap();
+        super::super::MacSigner::prepare(&options, id, &plan, &contents, None, || driver).unwrap();
     assert_eq!(
         fs::read(contents.join("embedded.provisionprofile")).unwrap(),
         fs::read(&profile).unwrap()
@@ -958,6 +967,14 @@ component Reading:
         assert!(dev.to_string().contains("shared App Group"));
         blockers.clear();
     }
+    let pair = MacosBuildOptions {
+        unsigned: false,
+        signing_identity: Some("identity".into()),
+        provisioning_profiles: vec!["App".into(), "Widget".into()],
+        ..options.clone()
+    };
+    record_signing_plan(&mut plan, dir, &pair, false, &mut blockers).unwrap();
+    assert!(blockers.is_empty(), "{blockers:?}");
     manifest["host"] = serde_json::json!({"macos":{"appGroups":["ABC1234567.shared"]}});
     fs::write(&file, manifest.to_string()).unwrap();
     let signed = MacosBuildOptions {
@@ -973,7 +990,7 @@ component Reading:
     );
     let profile = MacosBuildOptions {
         signing_identity: Some("A".repeat(64)),
-        provisioning_profile: Some("Mac.provisionprofile".into()),
+        provisioning_profiles: vec!["Mac.provisionprofile".into()],
         ..signed.clone()
     };
     record_signing_plan(&mut plan, dir, &profile, false, &mut blockers).unwrap();
@@ -982,10 +999,7 @@ component Reading:
         serde_json::json!(["ABC1234567.shared", "group.org.example.shared"]);
     fs::write(&file, manifest.to_string()).unwrap();
     record_signing_plan(&mut plan, dir, &profile, false, &mut blockers).unwrap();
-    assert!(
-        blockers.iter().any(|b| b.contains("two profiles")),
-        "{blockers:?}"
-    );
+    assert!(blockers.is_empty(), "{blockers:?}");
     manifest["host"]["macos"]["widgetBundle"] = "Widgets".into();
     fs::write(&file, manifest.to_string()).unwrap();
     let error = record_signing_plan(&mut plan, dir, &signed, false, &mut blockers).unwrap_err();
@@ -1032,7 +1046,7 @@ component Book
     let profile = MacosBuildOptions {
         release: true,
         signing_identity: Some("A".repeat(64)),
-        provisioning_profile: Some("Mac.provisionprofile".into()),
+        provisioning_profiles: vec!["Mac.provisionprofile".into()],
         ..Default::default()
     };
     fs::write(

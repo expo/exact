@@ -543,7 +543,12 @@ fn build_compiled(
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     let groups = plan::app_groups(&manifest, widget_group.as_deref());
     if !matches!(product, Product::Update) {
-        plan::check_groups(&groups, options, &compiled.packages)?;
+        plan::check_groups(
+            &groups,
+            widget_group.as_deref(),
+            options,
+            &compiled.packages,
+        )?;
     }
     let crate::calls::Provider {
         ibc,
@@ -641,7 +646,7 @@ fn build_compiled(
         let file = publish::signing_input(&stage_bundle);
         publish::check_signing_input(published(&file), true)?;
         file
-    } else if options.provisioning_profile.is_some() {
+    } else if !options.provisioning_profiles.is_empty() {
         stage_root.join("SignedEntitlements.plist")
     } else {
         work_dir.join("ModuleEntitlements.plist")
@@ -652,7 +657,7 @@ fn build_compiled(
     let hardened_runtime = signed && identity.is_some();
     let capture = plan::app_store(options)
         || hardened_runtime
-            && (options.provisioning_profile.is_some()
+            && (!options.provisioning_profiles.is_empty()
                 || !packages.entitlements.is_empty()
                 || !groups.is_empty());
     if capture || external {
@@ -667,11 +672,23 @@ fn build_compiled(
         )
         .map_err(|e| e.to_string())?;
     }
+    let widget = widgets::entitlements(
+        packages,
+        &contents_dir,
+        &config,
+        &groups,
+        widget_group.as_deref(),
+        stage_root,
+        options,
+    )?;
     let signer = MacSigner::prepare(
         options,
         &config.bundle_id,
         &entitlements,
         &contents_dir,
+        widget
+            .as_deref()
+            .filter(|_| options.provisioning_profiles.len() == 2),
         exact_apple_tool::sign::development_driver,
     )?;
     let mut delivery_header = String::new();
@@ -837,11 +854,11 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
-    let widget = widgets::embed(
+    widgets::embed(
         packages,
         &contents_dir,
         &config,
-        (&groups, widget_group.as_deref()),
+        widget_group.as_deref(),
         &sdk,
         (work_dir, stage_root),
         options,

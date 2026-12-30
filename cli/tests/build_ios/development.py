@@ -493,6 +493,52 @@ class Extensions(Identity):
 
 
 class Signing(Identity):
+    def test_mac_widget_profiles(self):
+        app = "com.apple.application-identifier"
+        identifier = "org.example.shelf"
+        group = ["group." + identifier]
+        contents = self.root / "Shelf.app/Contents"
+        widget = contents / "PlugIns/ExactWidgets.appex/Contents"
+        widget.mkdir(parents=True)
+        plans = [self.root / name for name in ("Shelf.plist", "Widget.plist")]
+        needs = [{dev.APP_GROUPS: group}, {dev.APP_GROUPS: group, "com.apple.security.app-sandbox": True}]
+        for path, grants in zip(plans, needs):
+            path.write_bytes(plistlib.dumps(grants))
+
+        def profile(suffix, groups=group, **changes):
+            path = self.root / (identifier + suffix + ".provisionprofile")
+            grants = {app: PREFIX + "." + identifier + suffix, dev.TEAM: TEAM, dev.APP_GROUPS: groups}
+            data = dict(self.profile, Platform=["OSX"], Entitlements=grants, **changes)
+            path.write_bytes(self.cms(plistlib.dumps(data)))
+            return path
+
+        def prepare(*profiles):
+            with patch.object(dev, "run", partial(private_tools, self.chain)):
+                return dev.mac_profile(profiles, self.pin, identifier, plans[0], contents, plans[1])
+
+        main = profile("")
+        for paths in [(main,), (main, main), (main, profile(".other"))]:
+            with self.assertRaisesRegex(dev.Refusal, app):
+                prepare(*paths)
+        for field, changes in [(dev.APP_GROUPS, dict(groups=[])),
+                               ("DeveloperCertificates", dict(DeveloperCertificates=[])),
+                               ("ProvisionedDevices", dict(ProvisionedDevices=[])),
+                               ("ProvisionedDevices", dict(ProvisionedDevices=["OTHER"])),
+                               ("ProvisionsAllDevices", dict(ProvisionsAllDevices=True))]:
+            with self.subTest(field=field), self.assertRaisesRegex(dev.Refusal, field):
+                prepare(main, profile(".widgets", **changes))
+        for root in (contents, widget):
+            self.assertFalse((root / "embedded.provisionprofile").exists())
+        extension = profile(".widgets")
+        self.assertEqual(prepare(extension, main), self.sha1.upper())
+        self.sign_mac_bundle(widget, plans[1], identifier + ".widgets", "XPC!")
+        self.sign_mac_bundle(contents, plans[0], identifier, "APPL")
+        for root, path, plan, required, suffix in zip(
+                (contents, widget), (main, extension), plans, needs, ("", ".widgets")):
+            self.assertEqual((root / "embedded.provisionprofile").read_bytes(), path.read_bytes())
+            self.assertEqual(plistlib.loads(plan.read_bytes()),
+                             {**required, app: PREFIX + "." + identifier + suffix, dev.TEAM: TEAM})
+
     def test_mac_profile(self):
         app = "com.apple.application-identifier"
         allowed = {app: PREFIX + ".*", dev.TEAM: TEAM, SIGN_IN: ["Default"], DOMAIN: "*"}
@@ -509,7 +555,7 @@ class Signing(Identity):
             raw = self.cms(plistlib.dumps(dict(profile, **changes)))
             profile_path.write_bytes(raw)
             with patch.object(dev, "run", mac_tools):
-                selector = dev.mac_profile(profile_path, self.pin, ID, plan, contents)
+                selector = dev.mac_profile([profile_path], self.pin, ID, plan, contents)
             self.assertEqual(selector, self.sha1.upper())
             self.assertEqual(embedded.read_bytes(), raw)
             self.assertEqual(plistlib.loads(plan.read_bytes()),
@@ -559,7 +605,12 @@ class Signing(Identity):
                         return result.replace(b"Apple Development:", kind.encode() + b":")
                     return result
 
-                prepare(certificate)
+                direct = dict(ProvisionsAllDevices=True, ProvisionedDevices=[]) if kind == "Developer ID Application" else {}
+                if kind in ("Apple Development", "Developer ID Application"):
+                    prepare(certificate, **direct)
+                else:
+                    with self.assertRaisesRegex(dev.Refusal, "certificate.CN"):
+                        prepare(certificate)
                 with patch.object(dev, "run", certificate):
                     name = NAME.replace("Apple Development", kind)
                     for pin, source in [(self.pin, profile_path), (self.sha1, None),
@@ -569,10 +620,11 @@ class Signing(Identity):
                         self.assertEqual(developer_id, kind == "Developer ID Application")
                     with self.assertRaisesRegex(dev.Refusal, "Keychain identity"):
                         dev.mac_identity("absent", None)
-                embedded.unlink()
-                with self.assertRaisesRegex(dev.Refusal, "certificate.OU"):
-                    prepare(certificate, TeamIdentifier=[PREFIX],
-                            Entitlements={**allowed, dev.TEAM: PREFIX})
+                if embedded.exists():
+                    embedded.unlink()
+                    with self.assertRaisesRegex(dev.Refusal, "certificate.OU"):
+                        prepare(certificate, **direct, TeamIdentifier=[PREFIX],
+                                Entitlements={**allowed, dev.TEAM: PREFIX})
                 required = {"com.apple.security." + key: True for key in
                             ["app-sandbox", "network.client", "network.server",
                              "files.user-selected.read-write"]}
@@ -592,17 +644,23 @@ class Signing(Identity):
                     "com.apple.security.device.audio-input": True}
         prepare()
 
+        self.sign_mac_bundle(contents, plan, ID, "APPL")
+
+    def sign_mac_bundle(self, contents, plan, identifier, kind):
         binary = contents / "MacOS/Test"
         binary.parent.mkdir()
         tool("xcrun", "--sdk", "macosx", "clang", "-x", "c", "-", "-o", binary,
              data=b"int main(void) {return 0;}")
-        info = dict(CFBundleIdentifier=ID, CFBundleExecutable="Test", CFBundlePackageType="APPL")
+        info = dict(CFBundleIdentifier=identifier, CFBundleExecutable="Test", CFBundlePackageType=kind)
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         tool("codesign", "--force", "--keychain", self.chain, "--sign", self.sha1,
              "--options", "runtime", "--timestamp=none", "--entitlements", plan, contents.parent)
         tool("codesign", "--verify", "--deep", "--strict", contents.parent)
         actual = tool("codesign", "-d", "--entitlements", "-", "--xml", contents.parent)
         self.assertEqual(plistlib.loads(actual), plistlib.loads(plan.read_bytes()))
+        prefix = self.root / "signer"
+        tool("codesign", "-d", "--extract-certificates=" + str(prefix), contents.parent)
+        self.assertEqual((self.root / "signer0").read_bytes(), self.profile["DeveloperCertificates"][0])
 
     def test_cli(self):
         unsigned = self.root / "external"

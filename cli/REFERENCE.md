@@ -5352,7 +5352,7 @@ Arguments:
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
   --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. One per iOS bundle or one for a Mac release.
+  --provisioning-profile <string>  optional. One per provisioned iOS or macOS bundle.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.

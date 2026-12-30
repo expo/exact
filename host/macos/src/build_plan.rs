@@ -292,12 +292,12 @@ pub fn record_signing_plan(
         .map_err(BuildError::Admission)?;
     let widget_group = widgets::group(&manifest, &packages, &config.bundle_id);
     let groups = app_groups(&manifest, widget_group.as_deref());
-    let missing_profile = app_store(options) && options.provisioning_profile.is_none();
+    let missing_profile = app_store(options) && options.provisioning_profiles.is_empty();
     let signing = if missing_profile {
         check_nested(&groups, options, &packages)
     } else {
         check_signing(options, &packages, account.is_some())
-            .and_then(|_| check_groups(&groups, options, &packages))
+            .and_then(|_| check_groups(&groups, widget_group.as_deref(), options, &packages))
     };
     if let Err(error) = signing {
         blockers.push(error.to_string());
@@ -348,7 +348,7 @@ pub(super) fn check_signing(
             "Use --release without --unsigned for a sandboxed Mac App Store build.".into(),
         ));
     }
-    if options.provisioning_profile.is_some() {
+    if !options.provisioning_profiles.is_empty() {
         if !options.release
             || (!app_store(options) && !permits_helper(options))
             || matches!(
@@ -413,40 +413,34 @@ fn check_nested(
 
 pub(super) fn check_groups(
     groups: &[&str],
+    widget_group: Option<&str>,
     options: &MacosBuildOptions,
     packages: &local::Packages,
 ) -> Result<(), BuildError> {
     check_nested(groups, options, packages)?;
-    let widgets = packages.declared_widgets();
+    let widget_groups = widgets::shared_groups(packages, groups, &widget_group);
+    let shared = widget_groups.iter().find(|g| g.starts_with("group."));
+    let count = options.provisioning_profiles.len();
+    if count > 1 + usize::from(shared.is_some()) {
+        return Err(BuildError::GroupProfile("Supply only the app's --provisioning-profile. This build has no widget sharing a provisioned group.".into()));
+    }
     let Some(first) = groups.first() else {
         return Ok(());
     };
     let identity = package::identity(options.signing_identity.as_deref());
-    if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
-        if widgets.is_some_and(|w| w.saves_values()) && options.provisioning_profile.is_some() {
+    if let Some(group) = shared {
+        if count != 2 && (!options.unsigned || identity.is_some()) {
+            let source = if widget_group.is_some() {
+                "Contract widgets"
+            } else {
+                "host.macos.widgetBundle"
+            };
             return Err(BuildError::GroupProfile(format!(
-                "Sharing saved widget values in a build with App Group {group} needs two profiles. Build with --release --unsigned and sign both bundles externally."
+                "The app and {source} need two profiles for shared App Group {group}. Pass --release --sign-identity <identity> and --provisioning-profile once for the app and once for the widget, or use --release --unsigned and sign both externally."
             )));
         }
-        if widgets.is_some_and(|w| w.saves_values())
-            && !groups.iter().any(|id| !id.starts_with("group."))
-            && (!options.unsigned || identity.is_some())
-        {
-            return Err(BuildError::GroupProfile(format!(
-                "Mac widgets need a shared App Group. Set host.macos.appGroups to include a team-prefixed group and sign with that team, or build with --release --unsigned and sign both bundles with profiles for {group}."
-            )));
-        }
-        if options.provisioning_profile.is_some()
-            && matches!(
-                packages.mac_widgets.as_deref(),
-                Some(local::MacWidgets::Own(_))
-            )
-        {
-            return Err(BuildError::GroupProfile(format!(
-                "host.macos.widgetBundle needs its own provisioning profile for App Group {group}. Build with --unsigned and sign the widget and app externally."
-            )));
-        }
-        if options.provisioning_profile.is_none() && (!options.unsigned || identity.is_some()) {
+    } else if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
+        if count == 0 && (!options.unsigned || identity.is_some()) {
             return Err(BuildError::GroupProfile(format!("App Group {group} requires --provisioning-profile or external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
         }
     } else if !packages.needs_profile()

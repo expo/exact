@@ -227,11 +227,14 @@ def select(profile, identity, team, now, mac=False, store=False):
     info = run("certificate", "openssl", "x509", "-inform", "der", "-noout", "-dates",
                "-subject", "-nameopt", "sep_multiline,esc_ctrl,utf8", data=leaf).decode()
     names = re.findall(r"^[ \t]*CN=(.*)$", info, re.M)
-    kinds = (("Apple Development: ", "Mac Developer: ", "Apple Distribution: ",
-              "3rd Party Mac Developer Application: ", "Developer ID Application: ")
-             if mac else ("Apple Development: ", "iPhone Developer: "))
     if store:
         kinds = ("Apple Distribution: ", "3rd Party Mac Developer Application: ")
+    elif mac and profile.get("ProvisionsAllDevices") is True:
+        kinds = ("Developer ID Application: ",)
+    elif mac:
+        kinds = ("Apple Development: ", "Mac Developer: ")
+    else:
+        kinds = ("Apple Development: ", "iPhone Developer: ")
     require(len(names) == 1 and (not named or names == [identity])
             and names[0].startswith(kinds),
             "certificate.CN")
@@ -366,27 +369,71 @@ def sign_bundle(app, frameworks, plan, leaf):
         require(embedded.is_file() and embedded.read_bytes() == profile, "embedded.mobileprovision")
 
 
-def mac_profile(profile, identity, identifier, plan, contents):
-    raw, profile = read_profile(profile)
-    now = datetime.datetime.utcnow()
-    platforms = profile.get("Platform")
-    require(strings(platforms) and "OSX" in platforms, "Platform")
-    ids, prefix, allowed = profile_fields(profile, now)
-    team = ids["TeamIdentifier"]
+def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None):
     app = "com.apple.application-identifier"
-    required = plistlib.loads(Path(plan).read_bytes())
-    store = required.get("com.apple.security.app-sandbox") is True
+    now = datetime.datetime.utcnow()
+    targets = {identifier: (Path(plan), Path(contents))}
+    if widget_plan:
+        targets[identifier + ".widgets"] = (Path(widget_plan), Path(contents) / "PlugIns/ExactWidgets.appex/Contents")
+    remedy = "Supply one --provisioning-profile per bundle. Check com.apple.application-identifier for " + " and ".join(targets) + "."
+    require(len(profiles) == len(targets), app, remedy)
+    matched = {}
+    for path in profiles:
+        raw, profile = read_profile(path)
+        platforms = profile.get("Platform")
+        require(strings(platforms) and "OSX" in platforms, "Platform")
+        ids, prefix, allowed = profile_fields(profile, now)
+        grant = allowed.get(app)
+        matches = [key for key in targets if isinstance(grant, str) and permits(grant, prefix + key)]
+        require(len(matches) == 1 and matches[0] not in matched, app, remedy)
+        matched[matches[0]] = raw, profile, prefix, ids["TeamIdentifier"], allowed
+
+    plans = {key: plistlib.loads(path.read_bytes()) for key, (path, _) in targets.items()}
+    store = plans[identifier].get("com.apple.security.app-sandbox") is True
+    leaf = devices = None
+    checked = []
+    for key, (path, root) in targets.items():
+        raw, profile, prefix, team, allowed = matched[key]
+        required = plans[key]
+        required[TEAM] = team
+        try:
+            mac_grants(profile, allowed, required, store)
+            cert = select(profile, identity, team, now, mac=True, store=store)
+            require(leaf is None or leaf == cert, "DeveloperCertificates")
+            leaf = cert
+            if not store and not profile.get("ProvisionsAllDevices"):
+                current = {d.lower() for d in profile["ProvisionedDevices"]}
+                require(devices is None or devices.intersection(current), "ProvisionedDevices",
+                        "Choose profiles that authorize the same Mac.")
+                devices = current
+        except Refusal as error:
+            raise Refusal(str(error), f"Bundle {key}. {error.fix}") from error
+        required[app] = prefix + key
+        checked.append((root, raw, path, required))
+
+    for root, raw, path, required in checked:
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / "embedded.provisionprofile").open("xb") as embedded:
+            embedded.write(raw)
+        path.write_bytes(plistlib.dumps(required))
+    return hashlib.sha1(leaf).hexdigest().upper()
+
+
+def mac_grants(profile, allowed, required, store):
+    team = required[TEAM]
     if store:
         require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices")
                 and not allowed.get("com.apple.security.get-task-allow"), "store profile",
                 "Supply a Mac App Store distribution profile.")
-    required[app] = prefix + identifier
-    required[TEAM] = team
+    elif profile.get("ProvisionsAllDevices") is True:
+        require(not profile.get("ProvisionedDevices"), "ProvisionsAllDevices")
+    else:
+        require(profile.get("ProvisionsAllDevices", False) is False, "ProvisionsAllDevices")
+        require(strings(profile.get("ProvisionedDevices")), "ProvisionedDevices",
+                "Supply a Mac development profile with registered devices or a Developer ID profile.")
     for key, value in required.items():
         grant = allowed.get(key)
-        if key == app:
-            ok = isinstance(grant, str) and permits(grant, value)
-        elif key == APP_GROUPS:
+        if key == APP_GROUPS:
             ok = all(group.startswith(team + ".") or
                      (group.startswith("group.") and strings(grant) and group in grant)
                      for group in value)
@@ -394,8 +441,8 @@ def mac_profile(profile, identity, identifier, plan, contents):
             ok = value == grant == ["Default"]
         elif key == "com.apple.developer.associated-domains":
             ok = allows_domains(grant, value)
-        elif store and key in ("com.apple.security.app-sandbox", "com.apple.security.network.client",
-                              "com.apple.security.network.server", "com.apple.security.files.user-selected.read-write"):
+        elif key in ("com.apple.security.app-sandbox", "com.apple.security.network.client",
+                     "com.apple.security.network.server", "com.apple.security.files.user-selected.read-write"):
             # App Sandbox keys are unrestricted on macOS (TN3125).
             continue
         elif key.startswith(("com.apple.security.device.", "com.apple.security.personal-information.")):
@@ -406,11 +453,6 @@ def mac_profile(profile, identity, identifier, plan, contents):
         else:
             ok = allows(grant, value)
         require(ok, "Entitlements." + key, f"Choose a Mac profile that permits {key}.")
-    leaf = select(profile, identity, team, now, mac=True, store=store)
-    with (Path(contents) / "embedded.provisionprofile").open("xb") as embedded:
-        embedded.write(raw)
-    Path(plan).write_bytes(plistlib.dumps(required))
-    return hashlib.sha1(leaf).hexdigest().upper()
 
 
 def main():

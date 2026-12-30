@@ -177,6 +177,7 @@ pub fn build_dev_launch(
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     plan::check_groups(
         &plan::app_groups(&manifest, widget_group.as_deref()),
+        widget_group.as_deref(),
         &options,
         &compiled.packages,
     )?;

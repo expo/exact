@@ -570,7 +570,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
-    pub provisioning_profile: Option<PathBuf>,
+    pub provisioning_profiles: Vec<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.
