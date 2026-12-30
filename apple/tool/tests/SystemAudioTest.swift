@@ -82,12 +82,16 @@ private final class TestTap: Tap, @unchecked Sendable {
   var starts = 0
   private let disconnects = OSAllocatedUnfairLock(initialState: 0)
   var stops: Int { disconnects.withLock { $0 } }
+  var status = noErr
+  var format = {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+    return withExtendedLifetime(format) { format.streamDescription.pointee }
+  }()
   var sink: Consumers?
   var duringSetup: (@Sendable () -> Void)?
   func connect(_ pid: pid_t) throws -> AudioStreamBasicDescription {
     starts += 1
-    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
-    return withExtendedLifetime(format) { format.streamDescription.pointee }
+    return format
   }
   func run(_ sink: Consumers) throws {
     self.sink = sink
@@ -95,7 +99,7 @@ private final class TestTap: Tap, @unchecked Sendable {
   }
   func disconnect() -> OSStatus {
     disconnects.withLock { $0 += 1 }
-    return noErr
+    return status
   }
 }
 struct LocalSystemAudio_StartProcessRecordingArgs { let pid: Double }
@@ -219,7 +223,7 @@ enum ModuleCallError: Error {
   }
   @MainActor @available(macOS 14.2, *)
   static func duringSetup() async throws {
-    for destroy in [false, true] {
+    for action in ["join", "destroy", "cancel"] {
       let module = SystemAudioModule()
       let tap = TestTap()
       let recorder = ProcessRecorder(tap: tap)
@@ -232,17 +236,18 @@ enum ModuleCallError: Error {
         precondition(resume.wait(timeout: .now() + 20) == .success)
       }
       let opening = Task {
-        if destroy {
+        if action != "join" {
           return try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
         }
         return try await module.startProcessRecording(context: .init(), args: .init(pid: pid))
       }
       await wait { began.withLock { $0 } }
-      if destroy {
-        module.destroy()
+      if action != "join" {
+        tap.status = -1
+        if action == "destroy" { module.destroy() } else { opening.cancel() }
         resume.signal()
         guard case .failure(is CancellationError) = await opening.result else {
-          fatalError("Opened a track after session close")
+          fatalError("Did not cancel the opening")
         }
       } else {
         Task { @MainActor in resume.signal() }
@@ -277,6 +282,15 @@ enum ModuleCallError: Error {
       func open() async throws {
         _ = try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
       }
+      tap.status = -1
+      func expectReleaseError(_ call: () async throws -> Void) async throws {
+        do {
+          try await call()
+          fatalError("Lost the release error")
+        } catch ModuleCallError.declaredRefusal(let reason) {
+          precondition(reason.contains("-1"))
+        }
+      }
       if first != "file" { try await open() }
       if first == "meter" {
         do {
@@ -295,6 +309,8 @@ enum ModuleCallError: Error {
         buffer.floatChannelData![0][i] = 0
         buffer.floatChannelData![1][i] = -0.75
       }
+      buffer.floatChannelData![0][0] = .infinity
+      buffer.floatChannelData![0][1] = .nan
       tap.sink!.append(buffer.audioBufferList)
       let level = try await read()
       precondition(level.state == "live" && level.peak == 0.75)
@@ -322,17 +338,45 @@ enum ModuleCallError: Error {
         let next = try await read()
         precondition(next.peak == 0.75)
       }
-      try await close()
+      if first == "file" {
+        try await expectReleaseError(close)
+      } else {
+        try await close()
+      }
       precondition(tap.stops == 1)
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(
         UUID().uuidString + ".caf")
       defer { try? FileManager.default.removeItem(at: url) }
       module.sheet!.url = url
       module.sheet!.answer!(.OK)
-      _ = try await save.value
+      if first == "file" {
+        _ = try await save.value
+      } else {
+        try await expectReleaseError { _ = try await save.value }
+      }
       let file = try AVAudioFile(forReading: url)
       precondition(file.length == (first == "meter" ? 128 : 64))
       module.destroy()
+    }
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func formats() async throws {
+    let changes: [(inout AudioStreamBasicDescription) -> Void] = [
+      { $0.mFormatID = kAudioFormatMPEG4AAC },
+      { $0.mFormatFlags |= kAudioFormatFlagIsBigEndian },
+      { $0.mFormatFlags &= ~kAudioFormatFlagIsFloat },
+      { $0.mBitsPerChannel = 64 },
+    ]
+    for change in changes {
+      let tap = TestTap()
+      change(&tap.format)
+      let recorder = ProcessRecorder(tap: tap)
+      do {
+        try await recorder.open(getppid())
+        fatalError("Metered samples that are not native Float32")
+      } catch ModuleCallError.declaredRefusal {}
+      precondition(tap.stops == 1)
     }
   }
 
@@ -341,6 +385,7 @@ enum ModuleCallError: Error {
     try await lifecycle()
     try await duringSetup()
     try await sharing()
+    try await formats()
     let source = ProcessRecorder.source(37)
     precondition(source.processes == [37] && !source.isExclusive && source.isPrivate)
     if #available(macOS 26, *) { precondition(!source.isProcessRestoreEnabled) }

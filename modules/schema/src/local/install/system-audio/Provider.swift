@@ -266,6 +266,12 @@ private actor ProcessRecorder: Recorder {
     consumers = nil
   }
 
+  // Report a failed release once.
+  private func takeTeardown() -> OSStatus {
+    defer { teardown = noErr }
+    return teardown
+  }
+
   @available(macOS 14.2, *)
   func start(_ pid: pid_t) throws {
     guard output == nil else { throw ModuleCallError.busy(resource: "recording") }
@@ -283,14 +289,16 @@ private actor ProcessRecorder: Recorder {
   func open(_ pid: pid_t) throws {
     guard meter == nil else { throw ModuleCallError.busy(resource: "meter") }
     try join(pid) { sink in
-      guard sink.format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+      let flags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian
+      guard sink.format.mFormatID == kAudioFormatLinearPCM,
+        sink.format.mFormatFlags & flags == kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian,
         sink.format.mBitsPerChannel == 32
       else { throw refusal("Meter needs Float32 audio.") }
       meter = Meter()
       sink.setMeter(meter)
     }
     if Task.isCancelled {
-      _ = try close()
+      _ = try? close()
       throw CancellationError()
     }
   }
@@ -306,7 +314,7 @@ private actor ProcessRecorder: Recorder {
     consumers?.setMeter(nil)
     if output == nil {
       disconnect()
-      try check(teardown, "release process audio")
+      try check(takeTeardown(), "release process audio")
     }
     return true
   }
@@ -320,7 +328,7 @@ private actor ProcessRecorder: Recorder {
   func stop() throws -> Take {
     guard let file = output else { throw refusal("Start a process recording first.") }
     abandon()
-    return try file.finish(teardown: teardown)
+    return try file.finish(teardown: takeTeardown())
   }
 
   func destroy() {
@@ -364,7 +372,9 @@ private final class Meter {
     for buffer in list {
       guard let data = buffer.mData else { continue }
       let samples = data.assumingMemoryBound(to: Float.self)
-      for i in 0..<(Int(buffer.mDataByteSize) / 4) { value = max(value, abs(samples[i])) }
+      for i in 0..<(Int(buffer.mDataByteSize) / 4) where samples[i].isFinite {
+        value = max(value, abs(samples[i]))
+      }
     }
     guard lock.try() else { return }
     peak = max(peak, value)
