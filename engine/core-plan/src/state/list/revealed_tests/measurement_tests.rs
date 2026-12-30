@@ -1195,6 +1195,24 @@ mod replacement {
     }
 
     #[test]
+    fn a_replacement_during_a_reveal_measures_back_from_its_end() {
+        for (goal, align) in [(0, "start"), (127, "end")] {
+            let (mut s, id) = scrolled(true);
+            let key = Value::Number(goal.into());
+            s.reveal_row("window", &key, [align; 2], None, None, true)
+                .unwrap()
+                .unwrap();
+            s.publish_list(id, 0.5, false);
+            s.report_list(id, 2600., 4920., true, 0.5);
+            // The reveal keeps its row mounted while the rows around it are measured.
+            let mut rows: Vec<i32> = (300..319).collect();
+            rows.insert(if goal == 0 { 0 } else { rows.len() }, goal);
+            replace(&mut s, id, rows, true);
+            assert_eq!(s.window_position(id).unwrap().0, 2600., "row {goal}");
+        }
+    }
+
+    #[test]
     fn a_short_replacement_settles_at_its_measured_end() {
         for places in [false, true] {
             let (mut s, id) = scrolled(places);
@@ -1327,4 +1345,59 @@ mod replacement {
         assert_eq!(s.window_position(id), Some((0., 0.)));
         assert!(s.window_preparation(id).is_none());
     }
+}
+
+#[test]
+fn a_jump_counts_the_heights_of_the_first_page() {
+    // The first page holds rows 0 to 3, and row 3 is 80 points below the estimate.
+    let source = r#"component App:
+  view:
+    column width="100%" direction="ltr":
+      list virtualized=true listStyle="none" height=100 width="100%" initial-item-count=4 estimated-item-height=100 id="cards" testId="window":
+        for i in range(40) key=i:
+          view height=(i == 3 ? 20 : 100)
+"#;
+    for direction in ["ltr", "rtl"] {
+        for first in [0., 50., 920.] {
+            let mut s = boot(&source.replace("ltr", direction));
+            let id = s.target("window").unwrap();
+            let shown = s.report_window(id, first).unwrap();
+            assert_eq!(shown.offset, first, "{direction}: the first report moved");
+            drain(&mut s);
+            settle(&mut s, id, first);
+            settle(&mut s, id, 1920.);
+            let row = s.window_row("cards", &Value::Number(20.), None).unwrap();
+            assert_eq!((row.1, row.2), (1920., 100.), "{direction} from {first}");
+        }
+    }
+}
+
+#[test]
+fn the_first_page_is_measured_at_the_width_of_the_first_report() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=100 width="100%" initial-item-count=4 estimated-item-height=100 testId="window":
+      for i in range(40) key=i:
+        view width="100%" aspect-ratio=2
+"#;
+    let mut s = boot(source);
+    let id = s.target("window").unwrap();
+    let height = |s: &Session, row| s.list(id).unwrap().index.borrow().height(row);
+    let mut resize = |s: &mut Session, width: i32, offset| {
+        s.resize_roots(&[id], Constraints::new(width * 64, 250 * 64))
+            .unwrap();
+        s.report_window(id, offset).unwrap();
+        drain(s);
+    };
+    resize(&mut s, 80, 0.);
+    assert_eq!(height(&s, 3), Some(40.));
+    // After a later change of width, a row out of the window has no height until it returns.
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1200.);
+    let measured = |s: &Session| s.list(id).unwrap().index.borrow().range_measured(3..4);
+    assert!(measured(&s));
+    resize(&mut s, 160, 1200.);
+    assert!(!measured(&s));
+    settle(&mut s, id, 0.);
+    assert_eq!(height(&s, 3), Some(80.));
 }

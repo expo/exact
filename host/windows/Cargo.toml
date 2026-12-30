@@ -77,6 +77,7 @@ authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
+custom-sidebar = ["appearance", "shell", "display/custom-sidebar"]
 shell = [
     "display/clear-ground",
     "display/dialogs",
@@ -95,7 +96,7 @@ forms = ["fields", "shell", "directwrite", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
 # `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).
-pointers = ["appearance", "shell", "slider", "display/pointer-events"]
+pointers = ["appearance", "shell", "slider", "display/windows-cursor"]
 # The hint that `interestfor` names, in a tooltip of the system (LLP 1271.005 D10).
 hints = ["appearance", "display/hints", "semantics", "windows-sys/Win32_UI_Controls"]
 # The page as assistive technology reads it (LLP 1271.006).
@@ -167,6 +168,8 @@ modules = [
     "windows-sys/Win32_UI_Input",
     "windows-sys/Win32_UI_Shell",
 ]
+# Local reminders as toasts (LLP 1271.008 D14).
+reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation", "windows/UI_Notifications"]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
@@ -188,7 +191,7 @@ appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessib
 login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
-tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
+tray = ["artwork", "dep:exact-schema", "forms", "outside", "resident", "semantics", "display/status-item", "windows-sys/Win32_Globalization"]
 bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = [
     "windows/UI_ViewManagement",
@@ -378,6 +381,7 @@ exact-windows-editor = { path = "editor", optional = true }
 exact-windows-raster = { path = "raster", optional = true }
 exact-vector = { path = "../../vector", optional = true }
 serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }

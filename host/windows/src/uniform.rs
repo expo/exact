@@ -217,8 +217,10 @@ impl Uniform {
         };
         let again = new || self.made.as_ref() != Some(&made);
         let meta = host.companion().nodes.iter();
-        let layers = meta.filter(|(_, meta)| {
-            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        let layers = meta.filter(|(node, meta)| {
+            meta.popover.is_some() && host.companion().menu_root(**node)
+                || meta.semantic_tag.as_deref() == Some("dialog")
         });
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         // As the host itself fades what it paints, so that a disabled control is faint too.

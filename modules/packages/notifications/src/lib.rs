@@ -510,7 +510,6 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no notification provider.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -697,7 +696,7 @@ pub fn schema() -> ModuleSchema {
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos, Target::Linux],
+            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos, Target::Linux, Target::Windows],
             targets: vec![
                 limited(
                     Target::Ios,
@@ -724,7 +723,11 @@ pub fn schema() -> ModuleSchema {
                     "org.freedesktop.portal.Notification",
                     vec!["local".into(), "dismiss".into(), "badge".into()],
                 ),
-                refused(Target::Windows, desktop),
+                limited(
+                    Target::Windows,
+                    "ToastNotificationManager",
+                    vec!["local".into(), "dismiss".into()],
+                ),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],
             contributions: vec![],

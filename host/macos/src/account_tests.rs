@@ -135,35 +135,67 @@ fn collection_windows_link_only_the_requested_screen_reader() {
 }
 
 #[test]
-fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
+fn collection_windows_measure_only_the_margins_and_corners_they_use() {
     use super::{compile_presented_app, MacosAppConfig};
-    for name in ["fixtures/local", "release"] {
+    for (name, owner) in [("release", "account"), ("fixtures/local", "origin")] {
         let app = tempfile::tempdir().unwrap();
         let notes = super::root().join("apps/notes").join(name);
         fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
         let source = fs::read_to_string(notes.join("app.contract")).unwrap();
-        let view = "    column gap=8:\n";
-        assert!(source.contains(view), "{name}");
-        let path = app.path().join("app.contract");
-        let heading = format!(
-            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
-        text "Notes" border-radius="-exact-concentric"
-      view height=80 border-radius="max(24px, -exact-concentric)"
-"#
-        );
-        fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
-        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
-        crate::admit::admit_collection(&compiled).unwrap();
-        let presented = compile_presented_app(app.path(), None, false).unwrap();
-        let mut config = MacosAppConfig::load(app.path()).unwrap();
-        let selected = presented.select(&mut config, true);
-        assert!(selected.origin);
-        let (_, swift) = super::emit_links(&selected);
-        assert!(!swift.contains("class WindowCorners"));
-        assert!(
-            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
-            "{name}"
-        );
+        let view = "    column gap=8:";
+        assert!(source.contains(view));
+        let inset = r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#;
+        let radius = r#"border-radius="max(4px, -exact-concentric)""#;
+        for (padding, corner, cover, split) in [
+            ("", "", false, false),
+            ("", "", true, false),
+            (inset, "", false, false),
+            ("", radius, false, false),
+            ("", "", false, true),
+            (inset, radius, true, true),
+        ] {
+            let margins = !padding.is_empty();
+            let corners = !corner.is_empty();
+            let mut body = source.replacen(
+                view,
+                &format!("{view}\n      view height=80 {padding} {corner}"),
+                1,
+            );
+            if split {
+                let (_, notes) = body.split_once("type Note =").unwrap();
+                body = format!(
+                    r#"routes nav:
+  notes "/" split width=320 minPane=240 maxPane=400 minWidth=600:
+    note "/notes/:id"
+
+type Note ={notes}"#
+                );
+            }
+            if cover {
+                body = body.replacen(view, r#"    column viewport-fit="cover":"#, 1);
+            }
+            fs::write(app.path().join("app.contract"), body).unwrap();
+            let presented = compile_presented_app(app.path(), None, false).unwrap();
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, true);
+            let (header, swift) = super::emit_links(&selected);
+            let entry = |suffix| header.contains(&format!("exact_{owner}_view_{suffix}("));
+            let viewport = margins || corners || cover;
+            assert_eq!(selected.viewport, viewport, "{name}");
+            assert_eq!(entry("viewport_cover"), viewport);
+            assert_eq!(
+                selected.nav_chrome, split,
+                "{name} cover={cover} split={split}"
+            );
+            assert_eq!(selected.archive_plan.pane_choice, split);
+            assert_eq!(selected.archive_plan.mac_margins, margins);
+            assert_eq!(swift.contains("layoutMarginsGuide"), margins);
+            assert_eq!(entry("resize_with_window_insets"), margins);
+            assert_eq!(entry("resize_with_insets"), viewport && !margins);
+            assert_eq!(swift.contains("class WindowCorners"), corners);
+            assert_eq!(entry("window_corners"), corners);
+            assert_eq!(entry("set_split_width"), split);
+        }
     }
 }
 
@@ -253,6 +285,47 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
             ];
             assert_eq!(found, [several; 8], "{line}, release={release}");
         }
+    }
+}
+
+/// Such an app draws the aside in its page, and its session has no owner for a pane.
+#[test]
+fn collection_windows_keep_a_custom_sidebar_in_the_page() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    for (name, owner) in [("fixtures/local", "origin"), ("release", "account")] {
+        let notes = super::root().join("apps/notes").join(name);
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let links = |look: &str| {
+            let app = tempfile::tempdir().unwrap();
+            fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+            let column = "  view:\n    column gap=8:\n";
+            assert_eq!(source.matches(column).count(), 1);
+            let aside = format!(
+                "{column}      aside toolbarPlacement=\"sidebar\"{look}:\n        button \"Side\" press=pick\n"
+            );
+            let source = source.replace(column, &aside);
+            let (types, body) = source.split_once("component ").unwrap();
+            let (head, body) = body.split_once('\n').unwrap();
+            let source = format!(
+                r#"{types}type Size = {{ width: number }}
+component {head}
+  state presses = 0
+  resource size = exactViewport() as shape Size
+  action pick:
+    presses = presses + 1
+{body}"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let presented = compile_presented_app(app.path(), None, false).unwrap();
+            assert!(exact_core_link::plan_uses_custom_sidebar(&presented.plan) == look.is_empty());
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, true);
+            assert!(selected.origin && !selected.archive_plan.mac_custom_sidebar);
+            assert_eq!(selected.account.is_some(), owner == "account");
+            emit_links(&selected)
+        };
+        // Equal sources also name the same symbols.
+        assert!(links("") == links(" appearance=\"none\""), "{owner}");
     }
 }
 
@@ -818,7 +891,33 @@ const STARTUP: &str = "../../apple/account-origin/swift/AccountStartup.swift";
 #[test]
 fn seeded_macos_account_retires_the_view_before_another_login() {
     let dir = tempfile::tempdir().unwrap();
-    let probe = account_check(dir.path(), &[STARTUP.into()], "Mount");
+    let path = editor_control(dir.path(), "", "");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(
+            r#"notes "/":"#,
+            r#"notes "/" split width=320 minWidth=600:"#,
+        ),
+    )
+    .unwrap();
+    let mut config = super::MacosAppConfig::load(dir.path()).unwrap();
+    let app = super::compile_presented_app(dir.path(), None, false).unwrap();
+    let (_, links) = super::emit_links(&app.select(&mut config, true));
+    let start = links.find("@MainActor func placeMacPage(").unwrap();
+    let (place, _) = links[start..].split_once("\n}").unwrap();
+    let placement = dir.path().join("Placement.swift");
+    fs::write(&placement, format!("{place}\n}}\n")).unwrap();
+    let probe = account_check(
+        dir.path(),
+        &[
+            STARTUP.into(),
+            placement,
+            "swift/SidebarPage.swift".into(),
+            "swift/ToolbarFrame.swift".into(),
+        ],
+        "Mount",
+    );
     assert_eq!(exits(&probe, "unsigned"), Some(0));
     assert_eq!(exits(&probe, "swap"), Some(0));
     assert_eq!(exits(&probe, "keep-old-view"), Some(2));

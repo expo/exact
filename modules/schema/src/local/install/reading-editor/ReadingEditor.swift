@@ -40,10 +40,32 @@ final class Editor: LocalReadingEditor_ReadingEditor {
   }
 
   override func perform(_ command: Command) throws {
-    switch command {
-    case .correctReading(let revision, let start, let end, let reading):
-      correct(Reading(start: start, end: end, reading: reading), revision: revision)
+    guard let before = document, !field.isConverting, untouched == nil, deferred == nil else {
+      return
     }
+    func match(_ start: Double, _ end: Double) -> Int? {
+      before.readings.firstIndex { $0.start == start && $0.end == end }
+    }
+    var readings = before.readings
+    switch command {
+    case .addReading(let revision, let start, let end, let reading):
+      guard revision == before.revision else { return }
+      let index = readings.firstIndex { $0.start >= start } ?? readings.endIndex
+      readings.insert(Reading(start: start, end: end, reading: reading), at: index)
+    case .correctReading(let revision, let start, let end, let reading):
+      guard revision == before.revision, let index = match(start, end),
+        readings[index].reading != reading
+      else { return }
+      readings[index] = Reading(start: start, end: end, reading: reading)
+    case .removeReading(let revision, let start, let end):
+      guard revision == before.revision, let index = match(start, end) else { return }
+      readings.remove(at: index)
+    }
+    let next = ReadingDocument(text: before.text, readings: readings, revision: before.revision + 1)
+    guard next.isValid else { return }
+    remember(before, selection: field.selection)
+    annotate(next)
+    try? emitChanged(next)
   }
 
   override func destroy() {
@@ -102,23 +124,6 @@ final class Editor: LocalReadingEditor_ReadingEditor {
       else { return }
       try? self.emitEditReading(selection)
     }
-  }
-
-  private func correct(_ replacement: Reading, revision: Double) {
-    guard let before = document, before.revision == revision,
-      !field.isConverting, untouched == nil, deferred == nil,
-      !replacement.reading.isEmpty,
-      let index = before.readings.firstIndex(where: {
-        $0.start == replacement.start && $0.end == replacement.end
-      }), before.readings[index].reading != replacement.reading
-    else { return }
-
-    var readings = before.readings
-    readings[index] = replacement
-    let next = ReadingDocument(text: before.text, readings: readings, revision: revision + 1)
-    remember(before, selection: field.selection)
-    annotate(next)
-    try? emitChanged(next)
   }
 
   private func reset(_ next: ReadingDocument) {

@@ -308,6 +308,54 @@ component App
     assert_eq!(node_frame(&mut engine, &scene, "owner").1, 62.);
 }
 
+/// A side inset is known only once the resized page is laid out, so the padding that reads it is
+/// a second layout of the same turn. The boxes are what a page opened at that size has.
+#[test]
+fn a_side_inset_is_applied_in_the_turn_of_a_resize_after_a_refused_one() {
+    let plan = compile(
+        r#"
+component App
+  view
+    main viewport-fit="cover" width="100%"
+      row testId="row"
+        view display="grid" testId="grid"
+          view
+            view aspect-ratio="1" testId="square"
+        view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+          text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
+      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+"#,
+    );
+    let sample = |width, left, top| {
+        let mut sample = sample_at(width, 874.);
+        (sample.safe_area.left, sample.safe_area.top) = (left, top);
+        sample
+    };
+    let open = |sample: ViewportSample| {
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        engine.resize_with_sample(sample);
+        (engine, Snapshot::default())
+    };
+    let frames = |(engine, scene): &mut (CoreEngine, Snapshot)| {
+        sync_snapshot(engine, scene);
+        ["row", "grid", "square", "padded", "words"].map(|id| node_frame(engine, scene, id))
+    };
+    let mut page = open(sample(320., 0., 0.));
+    frames(&mut page);
+    let wide = sample(874., 0., 0.);
+    assert_eq!(page.0.resize_with_sample(wide), Verdict::Accepted);
+    frames(&mut page);
+    // The last box moves away from the top inset it reads, so this size never settles.
+    let refused = sample(402., 0., 62.);
+    assert_eq!(page.0.resize_with_sample(refused), Verdict::CommitRefused);
+    let last = sample(437., 62., 0.);
+    assert_eq!(page.0.resize_with_sample(last), Verdict::Accepted);
+    let shown = frames(&mut page);
+    assert_eq!(shown[4].2, 437. - 62., "the text keeps clear of the side");
+    assert_eq!(shown, frames(&mut open(last)));
+}
+
 #[test]
 fn local_math_combines_document_and_owner_without_crossing_between_siblings() {
     let plan = compile(

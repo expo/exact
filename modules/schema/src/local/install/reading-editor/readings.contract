@@ -18,6 +18,10 @@ component Editor:
   action ask(selection: ReadingSelection):
     prompt = some(selection)
     draft = selection.reading
+  action annotate:
+    reading-editor.addReading(target="sentence", revision=doc.revision, start=4, end=5, reading="い")
+  action clearReading:
+    reading-editor.removeReading(target="sentence", revision=doc.revision, start=4, end=5)
   action correct:
     match prompt:
       some(saved):
@@ -32,5 +36,8 @@ component Editor:
         if prompt != none:
           input bind=draft aria-label="Reading" submit=correct
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
+        if doc.text == "🌱生と生":
+          button "Remove the second reading" press=clearReading
+          button "Add い to the second 生" press=annotate
         text doc.text
         text doc.readings.length.toString()
