@@ -186,13 +186,19 @@ fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Stri
 pub(super) struct PlacedView<'a> {
     shared: BTreeSet<String>,
     charged: BTreeSet<String>,
-    view: Rc<Cow<'a, [Node]>>,
+    view: View<'a>,
+}
+
+#[derive(Clone)]
+enum View<'a> {
+    Written(&'a [Node]),
+    Rewritten(Rc<Vec<Node>>),
 }
 
 /// A component use, ready to inline: what [`prepare_use`] made of it.
 struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Rc<Cow<'a, [Node]>>,
+    view: View<'a>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
@@ -250,7 +256,11 @@ pub(super) fn inline_use(
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
     let in_element = std::mem::replace(&mut ctx.in_element, false);
-    let body = inline_nodes(&prepared.view, &mut child, ctx);
+    let view = match &prepared.view {
+        View::Written(nodes) => *nodes,
+        View::Rewritten(nodes) => nodes.as_slice(),
+    };
+    let body = inline_nodes(view, &mut child, ctx);
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
@@ -902,7 +912,10 @@ fn prepare_use<'a>(
                 } else {
                     None
                 };
-                if let Some(body) = &bound {
+                if let Some(body) = bound
+                    .as_ref()
+                    .filter(|e| e.walk().any(|node| matches!(node, Expr::Arrow { .. })))
+                {
                     charged.extend(
                         shared_refs
                             .iter()
@@ -1160,7 +1173,7 @@ fn prepare_use<'a>(
                 .eq(charged.iter().copied())
     });
     let view = if let Some(v) = cached {
-        Rc::clone(&v.view)
+        v.view.clone()
     } else {
         // Inlining can read the original view until the instance needs its own
         // binders, a pruned slot fill or a rewritten prop expression.
@@ -1179,7 +1192,10 @@ fn prepare_use<'a>(
             ctx.refuse(e.id, e.message, e.span);
             return None;
         }
-        let view = Rc::new(view);
+        let view = match view {
+            Cow::Borrowed(nodes) => View::Written(nodes),
+            Cow::Owned(nodes) => View::Rewritten(Rc::new(nodes)),
+        };
         if reusable {
             let charged = charged.into_iter().map(str::to_owned).collect();
             ctx.placed_views.insert(
@@ -1187,7 +1203,7 @@ fn prepare_use<'a>(
                 PlacedView {
                     shared,
                     charged,
-                    view: Rc::clone(&view),
+                    view: view.clone(),
                 },
             );
         }

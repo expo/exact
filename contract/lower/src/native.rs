@@ -39,7 +39,6 @@ pub fn is_module_tag(name: &str) -> bool {
         return false;
     }
     let mut segment_start = true;
-
     for b in name.bytes() {
         if segment_start {
             if !b.is_ascii_lowercase() {

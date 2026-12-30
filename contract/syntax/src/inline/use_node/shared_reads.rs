@@ -137,9 +137,17 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
     use Reader::{Call, Derive};
     let fns = file.fns.iter().map(|f| (Call(&f.name), &f.body));
     let derives = &file.components[0].derives;
+    let declarations = fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr)));
+    let clock = Call("performanceNow");
+    if !declarations
+        .clone()
+        .any(|(_, e)| reads(e).any(|r| r == clock))
+    {
+        return BTreeSet::from([clock]);
+    }
     let mut declared = BTreeSet::new();
     let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (name, expr) in fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr))) {
+    for (name, expr) in declarations {
         if declared.insert(name) {
             for read in reads(expr) {
                 users.entry(read).or_default().push(name);
@@ -147,7 +155,7 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
         }
     }
     let mut readers = BTreeSet::new();
-    let mut pending = vec![Call("performanceNow")];
+    let mut pending = vec![clock];
     while let Some(name) = pending.pop() {
         readers.insert(name);
         pending.extend(users.remove(&name).unwrap_or_default());
