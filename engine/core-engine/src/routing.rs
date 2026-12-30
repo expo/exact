@@ -258,7 +258,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let Some((routes, value)) = route else {
         return Some(("/".into(), Entries::default()));
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
     let geom = session.hide_panes(geom);
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
@@ -402,7 +402,7 @@ pub(super) fn seat<const DATA: bool, const SELECT: u32>(
     let Some((routes, value)) = session.route() else {
         return 0..0;
     };
-    let router = routes.router(value).expect("validated router");
+    let router = routes.router_rc(value).expect("validated router");
     let declared = &routes.table.routes;
     if !declared.iter().any(|r| r.tab && r.name == router.tab) {
         return 0..0;
@@ -510,7 +510,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let router = || {
                 session
                     .route()
-                    .and_then(|(routes, value)| routes.router(value))
+                    .and_then(|(routes, value)| routes.router_rc(value))
             };
             let live = |held: &VisitPlacement| session.reader().get(held.slot).is_some();
             #[cfg(exact_native)]
@@ -805,7 +805,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let Some((detail, top)) = session
             .route()
-            .and_then(|(routes, value)| routes.router(value))
+            .and_then(|(routes, value)| routes.router_rc(value))
             .and_then(|router| inspected_pair(&router, &self.view.entries, &self.plan))
         else {
             return Verdict::Idle;

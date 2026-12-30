@@ -305,7 +305,7 @@ impl RouteLinks {
         Self {
             launch: Routes::from_launch,
             operations: state::RouteOps::selected::<DATA>(),
-            router: |_, routes, value| routes.router(value).is_some(),
+            router: |_, routes, value| routes.router_rc(value).is_some(),
             location: None,
         }
     }

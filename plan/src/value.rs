@@ -282,6 +282,8 @@ impl Value {
             .any(|f| plan.str(plan.field(f).name).as_bytes() == bytes)
     }
 
+    const BATCH: usize = 16;
+
     fn conforms_finite(&self, plan: &Plan, ty: TypesId, finite: bool) -> bool {
         let row = plan.type_(ty);
         match (row.kind, self) {
@@ -308,86 +310,9 @@ impl Value {
                     TypeKind::String if elem_row.fields.is_empty() => {
                         items.iter().all(Value::is_str)
                     }
-                    TypeKind::Record if elem_row.fields.len <= 16 => {
-                        #[derive(Clone, Copy)]
-                        enum Spec {
-                            Num,
-                            Bool,
-                            Str,
-                            EnumStr(FieldsRange),
-                            OptStr,
-                            OptNum,
-                            OptBool,
-                            StrList(TypesId),
-                            Other(TypesId),
-                        }
-                        let start = elem_row.fields.start as usize;
-                        let count = elem_row.fields.len as usize;
-                        let mut specs = [Spec::Bool; 16];
-                        for (dst, f) in specs[..count]
-                            .iter_mut()
-                            .zip(&plan.fields[start..start + count])
-                        {
-                            let fr = plan.type_(f.ty);
-                            *dst = match fr.kind {
-                                TypeKind::Number => Spec::Num,
-                                TypeKind::Bool => Spec::Bool,
-                                TypeKind::String if fr.fields.is_empty() => Spec::Str,
-                                TypeKind::String => Spec::EnumStr(fr.fields),
-                                TypeKind::Option => match fr.elem.map(|oe| plan.type_(oe)) {
-                                    Some(o)
-                                        if o.kind == TypeKind::String && o.fields.is_empty() =>
-                                    {
-                                        Spec::OptStr
-                                    }
-                                    Some(o) if o.kind == TypeKind::Number => Spec::OptNum,
-                                    Some(o) if o.kind == TypeKind::Bool => Spec::OptBool,
-                                    _ => Spec::Other(f.ty),
-                                },
-                                TypeKind::List
-                                    if fr.elem.is_some_and(|le| {
-                                        let l = plan.type_(le);
-                                        l.kind == TypeKind::String && l.fields.is_empty()
-                                    }) =>
-                                {
-                                    Spec::StrList(f.ty)
-                                }
-                                _ => Spec::Other(f.ty),
-                            };
-                        }
-                        let specs = &specs[..count];
-                        items.iter().all(|item| {
-                            let Value::Record(values) = item else {
-                                return false;
-                            };
-                            values.len() == count
-                                && specs.iter().zip(values.iter()).all(|(&s, v)| match (s, v) {
-                                    (Spec::Num, Value::Number(n)) => !finite || n.is_finite(),
-                                    (Spec::Bool, Value::Bool(_)) => true,
-                                    (Spec::Str, Value::HeapStr(_) | Value::InlineStr(_)) => true,
-                                    (Spec::EnumStr(r), Value::HeapStr(_) | Value::InlineStr(_)) => {
-                                        v.conforms_string(plan, r)
-                                    }
-                                    (
-                                        Spec::OptStr | Spec::OptNum | Spec::OptBool,
-                                        Value::Option(None),
-                                    ) => true,
-                                    (Spec::OptStr, Value::Option(Some(x))) => x.is_str(),
-                                    (Spec::OptNum, Value::Option(Some(x))) => {
-                                        matches!(&**x, Value::Number(n) if !finite || n.is_finite())
-                                    }
-                                    (Spec::OptBool, Value::Option(Some(x))) => {
-                                        matches!(&**x, Value::Bool(_))
-                                    }
-                                    (Spec::StrList(lty), Value::List(xs)) => {
-                                        plan.list_length_violation(lty, xs.len()).is_none()
-                                            && xs.iter().all(Value::is_str)
-                                    }
-                                    (Spec::Other(fty), _) => v.conforms_finite(plan, fty, finite),
-                                    _ => false,
-                                })
-                        })
-                    }
+                    TypeKind::Record if items.len() >= 4 => items
+                        .chunks(Self::BATCH)
+                        .all(|batch| Self::records(plan, elem_row.fields, finite, batch.iter())),
                     _ => items.iter().all(|v| v.conforms_finite(plan, e, finite)),
                 }
             }),
@@ -401,6 +326,76 @@ impl Value {
             }
             _ => false,
         }
+    }
+
+    // Check a column at a time so nested records share the same field lookups
+    // as their parents. Blocking by row count bounds scratch space at any width.
+    fn records<'a>(
+        plan: &Plan,
+        fields: FieldsRange,
+        finite: bool,
+        batch: impl Iterator<Item = &'a Value>,
+    ) -> bool {
+        let mut rows: [&[Value]; Self::BATCH] = [&[]; Self::BATCH];
+        let mut len = 0;
+        for v in batch {
+            let Value::Record(row) = v else { return false };
+            if row.len() != fields.len as usize {
+                return false;
+            }
+            rows[len] = row;
+            len += 1;
+        }
+        Self::columns(plan, fields, finite, &rows[..len])
+    }
+
+    fn columns(plan: &Plan, fields: FieldsRange, finite: bool, rows: &[&[Value]]) -> bool {
+        fields.iter().enumerate().all(|(i, f)| {
+            let id = plan.field(f).ty;
+            let ty = plan.type_(id);
+            let mut column = rows.iter().map(|row| &row[i]);
+            match ty.kind {
+                TypeKind::Number => {
+                    column.all(|v| matches!(v, Value::Number(n) if !finite || n.is_finite()))
+                }
+                TypeKind::Bool => column.all(|v| matches!(v, Value::Bool(_))),
+                TypeKind::String => {
+                    column.all(|v| v.is_str() && v.conforms_string(plan, ty.fields))
+                }
+                TypeKind::Record => Self::records(plan, ty.fields, finite, column),
+                TypeKind::List => {
+                    // Consecutive rows can share a whole list. The column fixes the
+                    // type, including the bound, and the batch keeps each list live.
+                    let mut last = None;
+                    column.all(|v| {
+                        let Value::List(items) = v else { return false };
+                        if last.is_some_and(|prior| Items::ptr_eq(prior, items)) {
+                            return true;
+                        }
+                        last = Some(items);
+                        v.conforms_finite(plan, id, finite)
+                    })
+                }
+                TypeKind::Option => {
+                    let elem = ty.elem.map(|e| plan.type_(e));
+                    column.all(|v| match v {
+                        Value::Option(None) => true,
+                        Value::Option(Some(v)) => match &elem {
+                            Some(t) if t.kind == TypeKind::Number => {
+                                matches!(&**v, Value::Number(n) if !finite || n.is_finite())
+                            }
+                            Some(t) if t.kind == TypeKind::Bool => matches!(&**v, Value::Bool(_)),
+                            Some(t) if t.kind == TypeKind::String => {
+                                v.is_str() && v.conforms_string(plan, t.fields)
+                            }
+                            _ => ty.elem.is_some_and(|e| v.conforms_finite(plan, e, finite)),
+                        },
+                        _ => false,
+                    })
+                }
+                _ => column.all(|v| v.conforms_finite(plan, id, finite)),
+            }
+        })
     }
 
     /// Bump when the canonical bytes or their interpretation change.

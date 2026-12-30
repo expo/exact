@@ -1087,11 +1087,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
     }
 }
 
-#[test]
-fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+fn chain(depth: u32) -> Revision {
     use exact_scene::*;
-    let depth = 32_768;
-    let revision = Revision {
+    Revision {
         header: Header {
             session: 1,
             generation: 1,
@@ -1113,7 +1111,14 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
             .collect(),
         children: (1..=depth).collect(),
         ..Revision::default()
-    };
+    }
+}
+
+#[test]
+fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.nodes[0].flags = exact_scene::flag::AUTHOREDINERT;
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || unsafe {
@@ -1125,6 +1130,47 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
                 .iter()
                 .copied()
                 .eq(1..=depth));
+            assert!(exact_snapshot_inert(snap, depth));
+            exact_snapshot_free(snap);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_coverage_checks_eight_ancestors_then_walks_on_a_small_stack() {
+    use exact_scene::{Covered, Header, Table};
+
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.header.tables |= Header::table_bit(Table::Covered as u32);
+    revision.covered.push(Covered::new(17, 1));
+    // The first and ninth ancestors would share a slot. Give the first
+    // the seventh's slot so a ninth write stays visible.
+    let parent = depth as usize - 2;
+    revision.nodes[parent].node = depth + 1;
+    revision.children[parent] = depth + 1;
+
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || unsafe {
+            let snap = exact_snapshot_create();
+            assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
+            let held = &*snap.cast::<Held>();
+            assert!(held.scene.has_covered());
+            assert!(exact_snapshot_inert(snap, depth));
+            assert_eq!(held.cached_inert(depth - 8), Some(true));
+            assert_eq!(held.cached_inert(depth - 9), None);
+
+            // Reading order excludes inert nodes in one pass down the chain.
+            let live = revision
+                .children
+                .iter()
+                .copied()
+                .filter(|&id| !exact_snapshot_inert(snap, id));
+            assert!(live.eq(held.scene.reading_order()));
             exact_snapshot_free(snap);
         })
         .unwrap()

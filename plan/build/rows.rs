@@ -8,6 +8,7 @@ mod rows {
     pub trait Row: Copy {
         const WIDTH: usize;
         fn read(bytes: &[u8]) -> Self;
+        fn get(bytes: &[u8], i: usize) -> Option<Self>;
     }
 
     #[derive(Clone)]
@@ -333,14 +334,8 @@ mod rows {
             match &self.storage {
                 Storage::Owned(rows) => rows.get(i).copied(),
                 Storage::Indexed(table) => Some(table.values[table.ids.get(i)?]),
-                Storage::Lent(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
-                Storage::Copied(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
+                Storage::Lent(bytes) => R::get(bytes, i),
+                Storage::Copied(bytes) => R::get(bytes, i),
             }
         }
 

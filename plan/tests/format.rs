@@ -382,6 +382,26 @@ fn loading_is_a_validation_pass() {
 }
 
 #[test]
+fn raw_instruction_consumes_only_complete_operands() {
+    let code = [Opcode::Unit as u8, Opcode::Command as u8, 1, 2, 3, 4, 5, 6];
+    for end in 1..=code.len() {
+        let mut r = Reader::new(&code[..end]);
+        assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
+        let command = (Opcode::Command, [0x04030201, 0x0605, 0]);
+        assert_eq!(
+            Opcode::read_raw(&mut r),
+            (end == code.len()).then_some(command)
+        );
+        assert_eq!(r.position(), [1, 2, 2, 2, 2, 6, 6, 8][end - 1]);
+    }
+
+    let mut r = Reader::new(&[250, Opcode::Unit as u8]);
+    assert_eq!(Opcode::read_raw(&mut r), None);
+    assert_eq!(r.position(), 1);
+    assert_eq!(Opcode::read_raw(&mut r), Some((Opcode::Unit, [0; 3])));
+}
+
+#[test]
 fn command_checks_its_name_before_reading_the_argument_count() {
     let mut plan = Plan::default();
     plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);
@@ -609,6 +629,20 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
     // 24 B prefix + 4 B app_id len + 1 B header_mask + 8 B compiler_identity + 1 B pool_mask = 38 B.
     bytes[38..42].copy_from_slice(&(1u32 << 24).to_le_bytes());
     assert!(matches!(Plan::decode(&bytes), Err(PlanError::BadCount(_))));
+}
+
+#[test]
+fn a_read_that_wraps_keeps_the_next_byte() {
+    let mut r = Reader::new(&[1, 2]);
+    assert_eq!(r.u8(), Ok(1));
+    assert_eq!(
+        r.bytes(usize::MAX),
+        Err(PlanError::Truncated {
+            needed: usize::MAX,
+            available: 1,
+        })
+    );
+    assert_eq!(r.u8(), Ok(2));
 }
 
 #[test]

@@ -82,7 +82,7 @@ impl State {
         &self.graph.slots[index].value
     }
 
-    // Rendering cells beyond the clock stand for record fields. Two resources of the
+    // Rendering cells beyond the clock stand for record fields. Two records of the
     // same type can wake one another's field readers.
     pub(super) fn changed_fields(
         &self,
@@ -93,12 +93,23 @@ impl State {
     ) {
         let base = self.graph.clock_source() + 1;
         for (&cell, current) in changes {
-            let Some(row) = exact_core_data::projection::resource_at(p.slots.len(), cell)
+            let Some(ty) = exact_core_data::projection::resource_at(p.slots.len(), cell)
                 .and_then(|id| p.resources.get(id))
+                .map(|row| row.ty)
+                .or_else(|| {
+                    if cell < self.mutation_start + p.mutations.len() * 2 {
+                        return None;
+                    }
+                    let (id, _) = self
+                        .data
+                        .as_ref()?
+                        .derive_binding(cell, &|i| root_reads(&self.graph, None, i))?;
+                    Some(p.derives[id].ty)
+                })
             else {
                 continue;
             };
-            let fields = p.type_(row.ty).fields;
+            let fields = p.type_(ty).fields;
             if fields.len <= 1 {
                 continue;
             }
@@ -125,13 +136,28 @@ impl State {
 }
 
 impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
+    pub(super) fn read_derived_projection(
+        &mut self,
+        id: u32,
+        field: u16,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if DATA && self.project_fields {
+            if let Some(Some(Derived { slot, alias: None })) = self.state.derives.get(id as usize) {
+                let p = self.state.plan.as_ref().expect("mounted plan");
+                let fields = p.type_(p.derives[id as usize].ty).fields;
+                return self.project_field(slot.0 as usize, fields, field, |s| s.derive(id, pc));
+            }
+        }
+        self.derive(id, pc)
+    }
+
     pub(super) fn read_projection(
         &mut self,
         id: u32,
         field: u16,
         pc: usize,
     ) -> Result<Value, Trap> {
-        // Whole reads in the same scope must keep their subscription.
         let Some(p) = self
             .state
             .plan
@@ -141,18 +167,32 @@ impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
             return self.resource(id, ResourcePart::Value, pc);
         };
         let source = cell(p, id as usize, ResourcePart::Value);
+        let fields = p.type_(p.resources[id as usize].ty).fields;
+        self.project_field(source, fields, field, |s| {
+            s.resource(id, ResourcePart::Value, pc)
+        })
+    }
+
+    fn project_field(
+        &mut self,
+        source: usize,
+        fields: exact_plan::FieldsRange,
+        field: u16,
+        read: impl FnOnce(&mut Self) -> Result<Value, Trap>,
+    ) -> Result<Value, Trap> {
+        // Whole reads in the same scope must keep their subscription.
         let whole = self.reads.contains(&source);
-        let value = self.resource(id, ResourcePart::Value, pc)?;
-        if !whole && matches!(value, Value::Record(_)) {
-            let fields = p.type_(p.resources[id as usize].ty).fields;
-            // A sole field changes with its resource. Keep the resource cell so a
-            // second resource of the same type cannot wake this reader.
-            if fields.len > 1 && u32::from(field) < fields.len {
-                self.reads.remove(&source);
-                self.reads.insert(
-                    self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
-                );
-            }
+        let value = read(self)?;
+        // A sole field changes with its record and keeps that record's subscription.
+        if !whole
+            && matches!(value, Value::Record(_))
+            && fields.len > 1
+            && u32::from(field) < fields.len
+        {
+            self.reads.remove(&source);
+            self.reads.insert(
+                self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
+            );
         }
         Ok(value)
     }

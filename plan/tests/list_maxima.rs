@@ -102,3 +102,48 @@ fn a_plan_without_a_collection_never_reaches_selected_code() {
         "linked the selected collection codec"
     );
 }
+
+#[test]
+fn a_shared_column_still_checks_a_different_list_in_the_last_row() {
+    let mut b = PlanBuilder::new(1, 1);
+    let number = b.primitive(TypeKind::Number);
+    let bounded = b.list_with_maximum(number, NonZeroU32::new(1));
+    let item = b.record("Item", &[("prices", bounded)]);
+    let group = b.record("Group", &[("item", item)]);
+    let groups = b.list(group);
+    let plan = b.finish().unwrap();
+    let row = |v| Value::record(vec![Value::record(vec![v])]);
+    let prices = Value::list(vec![Value::Number(2.)]);
+    let mut rows = vec![row(prices); 19];
+    assert!(Value::list(rows.clone()).conforms(&plan, groups));
+    rows[18] = row(Value::list(vec![Value::Number(2.); 2]));
+    assert!(!Value::list(rows).conforms(&plan, groups));
+}
+
+#[test]
+fn wide_records_check_optional_records_beyond_the_sixteenth_field() {
+    let mut b = PlanBuilder::new(1, 1);
+    let number = b.primitive(TypeKind::Number);
+    let cost = b.record("Cost", &[("price", number)]);
+    let optional = b.option(cost);
+    let names = (0..16).map(|i| format!("n{i}")).collect::<Vec<_>>();
+    let mut fields = names
+        .iter()
+        .map(|s| (s.as_str(), number))
+        .collect::<Vec<_>>();
+    fields.push(("cost", optional));
+    let product = b.record("Product", &fields);
+    let list = b.list(product);
+    let plan = b.finish().unwrap();
+    let row = |cost| {
+        let mut fields = vec![Value::Number(0.); 16];
+        fields.push(cost);
+        Value::record(fields)
+    };
+    let priced = |v| row(Value::some(Value::record(vec![v])));
+    let mut rows = vec![row(Value::Option(None)); 17];
+    rows[3] = priced(Value::Number(2.));
+    assert!(Value::list(rows.clone()).conforms(&plan, list));
+    rows[16] = priced(Value::Bool(true));
+    assert!(!Value::list(rows).conforms(&plan, list));
+}

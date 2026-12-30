@@ -154,3 +154,21 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
         Some(mixed_span)
     );
 }
+
+#[test]
+fn repeated_literals_are_checked_once_per_style_and_value() {
+    let source = r#"component App:
+  view:
+    column opacity=0.5:
+      text "First" opacity=0.5
+      text "Second" opacity=0.75
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    STRING_ARM_VISITS.set(Some(0));
+    let result = crate::lower(&checked, &analysis, None);
+    let visits = STRING_ARM_VISITS.take().unwrap();
+    result.unwrap();
+    assert_eq!(visits, 2);
+}

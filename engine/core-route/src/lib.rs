@@ -867,7 +867,8 @@ impl Routes {
             fragment: fragment.as_str()?.into(),
         })
     }
-    fn router_rc(&self, value: &Value) -> Option<Rc<Router>> {
+    /// Validate every visit and share the result with readers of the same value.
+    pub fn router_rc(&self, value: &Value) -> Option<Rc<Router>> {
         let last = self.last.borrow();
         if let Some(read) = last.as_ref().filter(|r| same(&r.value, value)) {
             return read.router.clone();

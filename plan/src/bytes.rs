@@ -66,17 +66,27 @@ impl<'a> Reader<'a> {
         self.remaining() == 0
     }
 
-    /// Take `n` bytes.
+    /// Commit the cursor once, including bytes consumed before an error.
     #[inline]
+    pub(crate) fn consume<T>(&mut self, read: impl FnOnce(&mut &[u8]) -> T) -> T {
+        let mut rest = &self.bytes[self.pos..];
+        let value = read(&mut rest);
+        self.pos = self.bytes.len() - rest.len();
+        value
+    }
+
+    /// Take `n` bytes.
+    #[inline(always)]
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], PlanError> {
-        if self.remaining() < n {
+        // Overflow puts the end before the start, so get rejects the range.
+        let end = self.pos.wrapping_add(n);
+        let Some(out) = self.bytes.get(self.pos..end) else {
             return Err(PlanError::Truncated {
                 needed: n,
                 available: self.remaining(),
             });
-        }
-        let out = &self.bytes[self.pos..self.pos + n];
-        self.pos += n;
+        };
+        self.pos = end;
         Ok(out)
     }
 
@@ -142,9 +152,7 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn str(&mut self) -> Result<&'a str, PlanError> {
         let n = self.count()?;
-        let bytes = &self.bytes[self.pos..self.pos + n];
-        self.pos += n;
-        from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
+        from_utf8(self.bytes(n)?).map_err(|_| PlanError::BadUtf8)
     }
 }
 

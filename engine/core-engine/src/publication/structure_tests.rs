@@ -468,6 +468,47 @@ mod refill_equivalence {
     }
 
     #[test]
+    fn replacing_a_page_keeps_the_old_rows_out_of_the_next_copy() {
+        let src = r#"
+routes nav
+  home "/"
+  notfound
+component App
+  state open = true
+  action toggle
+    open = !open
+  view
+    main flex-grow=1
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationBar="auto" flex-grow=1
+          header
+            text (open ? "List" : "Detail") role="heading" aria-level=1
+          button press=toggle testId="toggle"
+            text "Toggle"
+          if open
+            for i in range(128) key=i
+              text `Option ${i}`
+"#;
+        let (mut fast, mut shown, mut oracle, mut expected) = boot_pair(src);
+        for label in ["close", "open", "close again"] {
+            let before = fast.table_work().unwrap();
+            step_press(
+                &mut fast,
+                &mut shown,
+                &mut oracle,
+                &mut expected,
+                "toggle",
+                label,
+            );
+            let after = fast.table_work().unwrap();
+            assert_eq!(
+                after.bytes_copied - before.bytes_copied,
+                shown.tables().extent().1
+            );
+        }
+    }
+
+    #[test]
     fn nav_list_sweeps_jumps_heights_header_and_routes_match_full_projection() {
         let src = r##"
 routes nav

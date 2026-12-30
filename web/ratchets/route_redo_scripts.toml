@@ -189,7 +189,7 @@
 "member-ordinary-panels-release" = [621, 12410]
 "member-owned-version-64-release" = [268, 10531]
 "member-owned-version-8-release" = [268, 9156]
-"member-replace-release" = [268, 8217] # Earlier focus on return adds 13 bytes, and the list repair 2.
+"member-replace-release" = [268, 8202]
 # These documents name their modules. A name is a digest, so the test measures them with fixed names:
 # the size of an import map depends on the number of its modules alone, and its limit is exact. The
 # other scripts have at most 16 B for the change of their compression when text around them changes.

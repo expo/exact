@@ -220,19 +220,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
             return Verdict::Accepted;
         }
+        let current = self
+            .host
+            .facts
+            .as_deref()
+            .or_else(|| self.session.as_ref()?.host_facts());
+        if current
+            .and_then(|f| f.surfaces.get(name))
+            .map(String::as_str)
+            == json
+        {
+            return Verdict::Accepted;
+        }
         if let Some(text) = json {
             if !exact_core_plan::host_facts::validate_surface_record(self.plan.as_ref(), name, text)
             {
                 return Verdict::AppRefused;
             }
         }
-        self.update_host_facts(|facts| match json {
-            Some(text) => {
-                facts.surfaces.insert(name.into(), text.into());
-            }
-            None => {
-                facts.surfaces.remove(name);
-            }
-        })
+        // Preserve the other facts from boot without refreshing their readers.
+        let initial = current
+            .filter(|_| self.host.facts.is_none())
+            .cloned()
+            .map(Box::new);
+        let changed = match self.session.as_mut() {
+            Some(session) => match session.set_surface_record(name, json) {
+                Ok(changed) => changed,
+                Err(_) => return Verdict::CommitRefused,
+            },
+            None => false,
+        };
+        self.host
+            .facts
+            .get_or_insert_with(|| initial.unwrap_or_default())
+            .replace_surface(name, json.map(String::from));
+        if changed {
+            self.publish_turn(false);
+        }
+        Verdict::Accepted
     }
 }

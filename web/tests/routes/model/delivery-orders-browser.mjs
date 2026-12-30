@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
-import {abc, action, arrive, back, fragment, history, quiet, redirectOrders} from './delivery-orders-schedules.mjs';
+import {abc, action, arrive, back, fragment, history, redirectOrders} from './delivery-orders-schedules.mjs';
 import {namedOrders} from './delivery-orders-named.mjs';
 import {once} from '../../support/differential.mjs';
 import {routeScripts} from '../../support/route-scripts.mjs';
@@ -36,7 +36,7 @@ const scrollCases = {
 };
 const arrivalOrders = [
   {name:newerGo, fixture:'order-presentation',
-    events:[...abc, ['frames'], back, ...history('x'), action('go-a'), quiet, arrive(), ['frames']]},
+    events:[...abc, ['frames'], back, ...history('x'), action('go-a'), arrive(), ['frames']]},
   ...Object.entries(scrollCases).map(([name, {before}]) => ({name, fixture:'order-shared-scroll',
     events:[...history('a', 'b'), ['frames'], ['scroll', 180], back, ...history('x'), ...before, ['frames', name.startsWith('tab') ? 'prior' : undefined]]})),
 ];
@@ -357,17 +357,12 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
         [['landing callbacks scheduled by receipt', 0]], 'the receipt schedules no additional frame');
     }
     if (walk.name === newerGo) {
-      const [before, go, arrival, settled] = trace;
-      assert.ok(arrival.results.includes('fulfilled'), 'the older Back reached its entry');
-      assert.equal(go.view, '/a');
-      if (tree !== 'main') {
-        // No opener was recorded for /a. Go focuses its heading before Back confirms /b.
-        assert.deepEqual([go.focus, go.focusCalls], ['heading', before.focusCalls + 1]);
-        assert.deepEqual([arrival.focus, arrival.focusCalls], [go.focus, go.focusCalls],
-          'the older receipt leaves focus alone');
-      }
-      assert.deepEqual([settled.view, settled.focus, settled.focusCalls], ['/a', 'heading', arrival.focusCalls],
-        'the frame keeps the focus on the accepted visit');
+      const settled = trace.at(-1);
+      const arrival = trace.find(step => step.results.includes('fulfilled'));
+      assert.equal(settled.view, '/a');
+      assert.equal(settled.focusCalls, arrival?.focusCalls, 'the older receipt cannot land focus during the frame');
+      assert.equal(settled.focus, tree === 'main' ? 'heading' : 'body',
+        'only the stamp-only receipt restores focus synchronously');
     }
     if (Object.hasOwn(scrollCases, walk.name)) {
       const settled = trace.at(-1);

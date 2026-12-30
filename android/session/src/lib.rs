@@ -1,7 +1,7 @@
 //! The Android application and session boundary (LLP 1172.017 E9).
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use exact_plan::Plan;
+use exact_plan::{input::PlanInput, Plan};
 mod boot;
 mod ranges;
 #[cfg(any(not(target_os = "android"), feature = "runtime-vector"))]
@@ -17,7 +17,7 @@ mod handles;
 pub mod jni;
 /// Application state shared by its handles.
 pub struct App {
-    plan: Arc<Plan>,
+    input: PlanInput,
     #[cfg(feature = "ibex-carrier")]
     bytes: Box<[u8]>,
     files_dir: PathBuf,
@@ -26,7 +26,7 @@ pub struct App {
 
 impl App {
     pub fn plan(&self) -> &Plan {
-        &self.plan
+        self.input.plan()
     }
 
     pub fn files_dir(&self) -> &Path {
@@ -53,10 +53,10 @@ pub fn app_create_product<const TABLES: u128, const PAGED: bool>(
     files_dir: PathBuf,
     cache_dir: PathBuf,
 ) -> Result<Arc<App>, String> {
-    let plan = Plan::decode_product::<TABLES, PAGED>(bytes)
+    let input = PlanInput::decode_product::<TABLES, PAGED>(bytes)
         .map_err(|error| format!("load the app's baked plan: {error}"))?;
     Ok(Arc::new(App {
-        plan: Arc::new(plan),
+        input,
         #[cfg(feature = "ibex-carrier")]
         bytes: bytes.into(),
         files_dir,

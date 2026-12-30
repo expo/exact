@@ -708,3 +708,29 @@ fn retention_checks_numbers_inside_and_beside_a_measured_list() {
         assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
     }
 }
+
+#[test]
+fn adjacent_bindings_charge_the_same_list_without_a_second_visit_table() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(slot).list(1);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    // Warm the stack with a larger collection that the next binding replaces.
+    let mut scope = TestScope::new(vec![Value::list(vec![Value::Unit; 128])]);
+    scratch.run(&steps, &plan, &mut scope).unwrap();
+    let mut read = |value| {
+        scope.slots[0] = value;
+        let (answer, count, _, _) = allocations::measure(|| scratch.run(&steps, &plan, &mut scope));
+        (answer, count)
+    };
+    let row = Value::list(vec![Value::Unit; 64]);
+    let (first, cold) = read(row.clone());
+    let (second, warm) = read(row);
+    assert_eq!(first.unwrap(), second.unwrap());
+    assert!(warm < cold);
+    let page = Value::list(vec![Value::str(&"x".repeat(1024)); 1024]);
+    read(page.clone()).0.unwrap();
+    let large = Value::list(vec![page; 65]);
+    assert_eq!(read(large).0, Err(Trap::ValueTooLarge { pc: 5 }));
+}

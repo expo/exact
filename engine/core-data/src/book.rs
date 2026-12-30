@@ -402,12 +402,8 @@ book! {
         self.host_facts.as_ref().map_or(&[], |h| &h.rows)
     }
 
-    fn replace_window_page(
-        &mut self,
-        page: Option<exact_plan::page::Page>,
-    ) -> Option<exact_plan::page::Page> {
-        let facts = &mut self.host_facts.as_mut()?.sample;
-        core::mem::replace(&mut facts.window_page, page)
+    fn host_facts_mut(&mut self) -> Option<&mut host_facts::HostFacts> {
+        Some(&mut self.host_facts.as_mut()?.sample)
     }
 
     fn host_facts(&self) -> Option<&host_facts::HostFacts> {
@@ -774,6 +770,20 @@ book! {
             | Question::Rejected { args, .. }
             | Question::Ask { args, .. } => row.held.is_current(args, row.context),
         }
+    }
+
+    /// Field updates and resource sweeps share the index of root derives.
+    fn derive_binding<'a>(
+        &self,
+        cell: usize,
+        roots: &dyn Fn(usize) -> Option<RootReads<'a>>,
+    ) -> Option<(usize, usize)> {
+        let derives = self.derive_cells.get_or_init(|| {
+            exact_core::small_map((0..).map_while(roots).enumerate().filter_map(
+                |(binding, root)| root.derive.map(|(cell, index)| (cell, (index, binding))),
+            ))
+        });
+        derives.get(&cell).copied()
     }
 
     fn failure_readers(&self) -> &[usize] {

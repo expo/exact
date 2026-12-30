@@ -366,9 +366,13 @@ holds at most 16 branch cursors on the stack
 (`dense_directories_pack_entries_and_iterate_without_allocating`).
 
 When a binding runs twice in a turn, compare its reads with its latest
-staged reads. Equal reads need no subscription edits. Adjacent siblings
-can share an identical read set. Each contributes its reads to the set
-its caller is collecting.
+staged reads. Equal reads need no subscription edits. During one render, up to 64 recent read
+sets can be shared across sites. The first cell and set size select a
+candidate. On a miss, check the site’s previous set, the preceding
+sibling and the corresponding child of a nearby row. All cells must
+match before sharing. Each site contributes its reads to the set its
+caller is collecting
+(`corresponding_descendants_share_only_equal_reads`).
 
 When the last live reader leaves a derive, retire its reverse subscriptions and memo. Release newly unreferenced ancestors in proportion to retired edges. Reattachment starts from current sources. No sweep over dormant derives is permitted. The uncached evaluator applies the same roots, guard order and phase images under LLP 1172.005 E16 and LLP 1172.013 Q5.
 
@@ -387,11 +391,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, the prefix before the first changed key
-keeps its indices. Check each item, its reads and local writes as in an
-unchanged list. Replace the remaining rows together, including the last
-surviving row on a trim. Retire the old paths even if they emitted no
-rows. Replacing a third counter skips both earlier buttons and labels.
+In a keyed list among siblings, check the common prefix and any common
+suffix at unchanged indices against their items, reads and local writes.
+Replace the entire intervening span together so a move cannot cross a
+retained row. On a trim include the last surviving row in the replacement.
+Retire old paths even if they emitted no rows. Replacing the first or
+last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
@@ -658,12 +663,14 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
-For each child of a fresh parent, a role can sit between two groups of
-scalar declarations. Prepare both groups at mount. The role writes
-scene metadata independently of layout, so publish it once after mounting
-and retain its place in the field history. Changing a later declaration
-must write only that property. A border or an unresolved scalar still
-leaves the whole group to the publisher
+For each child of a fresh parent, prepare scalar declarations across
+roles, host paint, image sources, labels, IDs and test IDs. These
+fields write scene metadata independently of layout. Children with
+matching declarations can share the inline block even when their
+metadata values differ. Publish each child’s own metadata once in
+source order and retain its place in the field history. Changing a later declaration must write only that
+property. A border or unresolved scalar still leaves the whole group
+to the publisher
 (`prepared_width_can_be_cleared_on_one_sibling`).
 
 On a keyed node, publish consecutive style and border bindings as one
@@ -1243,13 +1250,17 @@ one handler selection per used opcode or standard call. The product checks
 the wire bytes for membership before `lower_linked` resolves a body with
 that selection. The compiler, the product and the dynamic evaluator share
 the instruction reader, operand decoding and jump checks. Generate each
-opcode’s reads in wire order from its operand widths. The evaluator takes
-the raw bits of a number. The plan decoder puts its value in the separate
-number field and leaves the integer arguments zero.
+opcode’s reads in wire order from its operand widths. Read one instruction
+from the unread bytes and update the cursor once. An unknown tag consumes
+one byte. A short operand leaves the cursor at the start of that operand.
+The evaluator takes the raw bits of a number. The plan decoder puts its
+value in the separate number field and leaves the integer arguments zero.
 
 Dynamic lowering retains only the executable steps. The compiler collects
 their symbols separately. Both resolve the same forward jumps and reject
-targets inside operands. Build a trap only when a read fails. A numeric
+targets inside operands. A jump of n bytes searches at most the next n
+steps, since each instruction occupies at least one byte.
+Build a trap only when a read fails. A numeric
 binary operation can replace its left operand once both reads succeed.
 Check short stacks before operand types, at the operator's wire position.
 
@@ -1485,16 +1496,18 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 ### C9.2. Work that follows what a turn changed
 
 A region that reads a whole record or its sole field subscribes to the
-resource. An update to a second resource of that type leaves the first
-resource’s readers alone. For a wider record, a direct field read
-subscribes to that field of the type. A turn compares each field with
-its committed value. Changing the same field of another resource of that
-type can also wake the reader. A selectable window keeps whole-resource
-subscriptions when list selection is enabled so it can reconcile keys
-against the committed cells. The window reader index reserves field
-entries only when a resource has multiple fields.
-In the catalog fixture, changing the title runs one binding for either
-an eager or a virtual list. Changing availability reaches all three rows.
+record’s cell. Changing a second record of that type leaves the first
+record’s readers alone. For a wider resource record, a direct field
+read subscribes to that field of the type. A settled derive with its own
+record cell uses the same rule when the plan tracks resource fields.
+A turn compares each field with its committed value. Changing the same
+field of another record of that type can also wake the reader.
+A selectable window keeps whole-record subscriptions when list selection
+is enabled so it can reconcile keys against the committed cells. The
+window reader index reserves field entries only when a resource has
+multiple fields. In the catalog fixture, changing the title runs one
+binding for either an eager or a virtual list. With a derived catalog,
+the derive runs too. Changing availability reaches all three rows.
 
 For a resource with `keep`, the engine measures the first answer in full,
 even if it exceeds the 256 KiB entry limit. When the decoder names the rows
@@ -1849,6 +1862,14 @@ A keyed region whose rows are children of a node inside an occurrence is kept th
 The root keeps the rows of its lists too where other content stands among them, as in an app without routes whose list has an error line above it. Its content renders as sites: the node's children, each with the cells it reads, and an `if` or a component around them. A list is one site. A press in a row turns that list and no other site. A change to the content renders the sites that read it, and a list whose site stands keeps its rows at their new place. The root keeps each of its lists, since a site records how many rows stand before the next. A list of fewer than 64 rows when its site renders is not kept: each of its rows is a site, so a turn can render a part of a row. A list whose rows change their number of nodes renders by its sites from then on, because a kept row takes the place of one with the same number. A plan with tab panels or a windowed list renders the root's lists by sites.
 
 Outside a native catalogue the engine adapter builds each revision itself, numbered as the scene producer numbers it. A pending delta that only updates rows rebuilds each updated node's record and side rows beside the last projection, without changing it, and publishes exactly the records and side rows that differ against the acknowledged revision, in the order the comparison of whole projections gives them: records in preorder, side rows by table and key, removals by table and then key. A record is compared without its child list, which an update keeps; a changed record is published with its children, as the wire carries them. The rebuilt rows enter the last projection only once their revision is published, so a publication refused partway or by the scene leaves the projection, its origins and the host numbers as they were, and the retry equals a clean control's. A delta that creates, removes or moves nodes, or a route change, is published from its records the same way: each created subtree is projected from the reader, each parent whose child order changed is published with its new child list, each updated row as above, and the projection's items, kept in preorder, take each parent's changed children as splices, the rows after each moving by its length. A parent's children on the heaviest increasing run of their old places stay where they are, a child holding another changed parent outweighing all its siblings, and each gap between two that stay is one splice, so a child that stays, and what changes inside it, is outside every splice of its parent; every splice takes its held rows before any splice moves them, so a child can leave one gap of its parent for another. Of two splices at one place, the first is an insertion at the end of a deeper parent's children, whose subtree ends where the other begins. Each created record is numbered when it is staged, in the order a walk of the whole projection issues numbers (a node's children when the node is visited in the new preorder), and the numbers are recorded only when the revision is published; the installation visits each run and, while the runs before them change the length, the rows after it, and no row between runs that keep it. A region ends where the changes in length cancel. If they never cancel, the last region includes the shifted tail. Size each region first and collect its replacement rows directly in one buffer. Read every source before installing any region because a moved child can come from another region. Install each region in one splice and visit its new range once to index the moved rows. Check with `splice_regions_preserve_moves_and_visit_only_displaced_rows`. A navigation key adds a node to one published row: the entry of the visit whose id the key is names the first node in preorder carrying that key below a back action, and that back action's node as its outlet; the navigation root has an implied back action, so in Notes every visit's column is its entry's node and the root its outlet. The projection keeps the nodes with a back action and the keyed nodes below one, by node and by key, so a push, a pop or a route change recomputes the entries from the router's rows and those nodes alone, in the new preorder. Five changes still publish from the projection compared with the acknowledged tables, which are held once and never copied: a back action added to or removed from a node that stays, which moves the outlet of every keyed node below it; a node moved to another parent; a node joining or leaving the root list; two splices that overlap, or at one place where the first is not an insertion at the end of a deeper parent's children, which only a walk orders; and a parent whose children change while another parent's splice moves or removes it, whose own splice's place is among the moved rows: two children holding changed parents whose order changes. A row that has, or is held as having, a navigation key or back action is the structural builder's even when its update only clears one, so the kept nodes stay those a walk finds. `table_work` counts each such revision, and no measured turn makes one. Acknowledging retires the revision in flight in constant work; the core's reader then releases the pages the revision replaced, which is the size of the revision. The snapshot that input acceptance reads holds each published revision's node records, tree and navigation entries, which are all a shown target's acceptance reads (its generation and flags, its ancestors and the entries that cover it), and no other side table, so applying a change to it costs the change and the entries; it can defer up to 64 deltas until the next read. One delta behind is applied as it is. Several are applied one by one in a product whose deltas only update rows, which links no fold, and otherwise, where a plan can create, remove or move a node after boot or change its route, as the one change they make: for each node and each navigation entry the last record or removal that names it, and the last roots, so that a node or an entry made and removed again is not named, one removed is removed at the generation held, and one at another generation replaces the one held. A development build applies the deltas one by one beside the folded change and holds it to them. A read after a press, its reply and Back applies one change where it applied three revisions: 42,000 instructions against 87,000 at 1,000 notes, and 25,000 on the current engine. A native catalogue holds composition text in the tables it publishes and keeps the whole-table producer and its full snapshot.
+
+Each splice starts after its parent and at or before the end of its
+subtree. Two parents with the same start must therefore be nested.
+Order their splices by decreasing parent index in the held preorder.
+Only a reorder needs to trace the changed parents’ ancestors to choose
+which children stay. Check three insertions at the same boundary, their
+removal and reinsertion against a full projection with
+`nested_insertions_at_one_boundary_follow_preorder`.
 
 When projecting a row, resolve its mounted site once for the navigation,
 dialog and item records. Only the declaration is shared. Read the control's

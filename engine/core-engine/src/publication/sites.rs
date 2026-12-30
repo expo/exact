@@ -157,7 +157,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut authored = Vec::with_capacity(order.len());
         let mut roots = Vec::new();
         for id in order {
-            let s = Site::with_styles(plan, id, None, links.clips);
+            let s = Site::with_styles::<SELECT>(plan, id, None, links.clips, stacking);
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }

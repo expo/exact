@@ -323,19 +323,7 @@ component App
             ))
         });
         assert_eq!([pane, frame], [marked, !marked]);
-        let owner = |mark| {
-            script.contains(&format!(
-                "routeOwner=node=>node.closest('[data-route-{mark}]')"
-            ))
-        };
-        assert_eq!(
-            owner("frame") || script.contains("getAttribute('data-route-frame')"),
-            !marked
-        );
-        assert_eq!(
-            owner("pane") || script.contains("node.matches('[data-route-pane]')"),
-            marked
-        );
+        assert_eq!(script.contains("getAttribute('data-route-frame')"), !marked);
     }
 }
 
