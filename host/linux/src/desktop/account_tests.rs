@@ -410,8 +410,14 @@ fn translated() -> fixture::Notebook {
     let greeting = r#"    column gap=8:
       button t("greeting", name="Exact")
       button formatTime(54000000, 0, "short")
+      button `Opened at ${openedAt}`
 "#;
-    let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
+    let notes = "component Notes:\n";
+    let opened = format!("{notes}  state openedAt = formatTime(54000000, 0, \"short\")\n");
+    let source =
+        fixture::NOTES
+            .replacen(notes, &opened, 1)
+            .replacen("    column gap=8:\n", greeting, 1);
     let manifest = include_str!("../../../../apps/notes/release/app.json");
     fixture::notebook_with(&source, manifest, crate::desktop::language::tests::TABLES).unwrap()
 }
@@ -452,13 +458,13 @@ fn an_account_opens_in_the_second_language() {
             });
             let outside = page(&mut pages);
             assert!(target(&outside, "Hallo, Exact").is_some());
-            assert!(target(&outside, "03:00 PM").is_some());
+            assert!(target(&outside, "Opened at 03:00 PM").is_some());
             input.send(Action::Presented(outside.receipt.id)).unwrap();
             let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
             input.send(sign_in).unwrap();
             let inside = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
             assert!(target(&inside, "Hallo, Exact").is_some());
-            assert!(target(&inside, "03:00 PM").is_some());
+            assert!(target(&inside, "Opened at 03:00 PM").is_some());
             input.send(Action::Presented(inside.receipt.id)).unwrap();
             let unset = appearance::System::default();
             input.send(Action::Appearance(unset)).unwrap();
