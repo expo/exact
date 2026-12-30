@@ -1,5 +1,15 @@
 import AppKit
 
+private final class ReadingScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    if hasVerticalScroller {
+      super.scrollWheel(with: event)
+    } else {
+      nextResponder?.scrollWheel(with: event)
+    }
+  }
+}
+
 final class ReadingView: NSTextView, NSTextStorageDelegate {
   weak var owner: Editor?
   private(set) var base: [NSAttributedString.Key: Any] = [:]
@@ -17,7 +27,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   static func make() -> ReadingView { ReadingView(usingTextLayoutManager: true) }
 
   func containerView() -> NSView {
-    let scroll = NSScrollView()
+    let scroll = ReadingScrollView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = !next
     scroll.autohidesScrollers = true
@@ -27,6 +37,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
 
   func prepare(_ editor: Editor) {
     owner = editor
+    storage.delegate = self
     isRichText = false
     drawsBackground = false
     isVerticallyResizable = true
@@ -53,7 +64,9 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
     guard next != (key == .next) else { return }
     next = key == .next
     enclosingScrollView?.hasVerticalScroller = !next
-    if !next {
+    if next {
+      enclosingScrollView?.contentView.scroll(to: .zero)
+    } else if reported != .zero {
       reported = .zero
       owner?.events.intrinsicSize(.zero)
     }
@@ -82,9 +95,13 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
     if let document = owner?.commit() { try? owner?.emitSubmitted(document) }
   }
 
+  private func singleLineReplacement(_ text: String?) -> String? {
+    guard next, let text, text.contains(where: \.isNewline) else { return nil }
+    return text.filter { !$0.isNewline }
+  }
+
   override func shouldChangeText(in range: NSRange, replacementString text: String?) -> Bool {
-    if next, !isConverting, let text, text.contains(where: \.isNewline) {
-      let value = text.filter { !$0.isNewline }
+    if !isConverting, let value = singleLineReplacement(text) {
       if !value.isEmpty || range.length > 0 { insertText(value, replacementRange: range) }
       return false
     }
@@ -123,11 +140,21 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
 
   override func insertText(_ text: Any, replacementRange: NSRange) {
     guard isConverting else { return super.insertText(text, replacementRange: replacementRange) }
-    convert { super.insertText(text, replacementRange: replacementRange) }
+    let value = (text as? NSAttributedString)?.string ?? text as? String
+    let replacement: Any = singleLineReplacement(value) ?? text
+    convert { super.insertText(replacement, replacementRange: replacementRange) }
   }
 
   override func unmarkText() {
-    convert { super.unmarkText() }
+    convert {
+      if next, hasMarkedText(),
+        let value = singleLineReplacement((string as NSString).substring(with: markedRange()))
+      {
+        super.insertText(value, replacementRange: markedRange())
+      } else {
+        super.unmarkText()
+      }
+    }
   }
 
   func clearMark() {

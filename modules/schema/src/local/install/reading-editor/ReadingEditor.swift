@@ -14,6 +14,10 @@ final class Editor: LocalReadingEditor_ReadingEditor {
   private lazy var container = field.containerView()
   override var view: ExactNativeView { container }
 
+  #if os(macOS)
+    override var keyView: ExactNativeView? { field }
+  #endif
+
   override init(events: ExactNativeEvents) {
     super.init(events: events)
     // Register whole documents so a conversion takes one undo step.

@@ -2,6 +2,11 @@ import AppKit
 import CoreText
 import ExactAppModules
 
+private final class Form: NSView {
+  var receivedWheel = false
+  override func scrollWheel(with event: NSEvent) { receivedWheel = true }
+}
+
 @main struct MacReadingEdits {
   struct Change: Decodable {
     enum CodingKeys: String, CodingKey {
@@ -46,9 +51,25 @@ import ExactAppModules
       events: events)
     let scroll = widget.view as! NSScrollView
     let field = scroll.documentView as! NSTextView
-    window.contentView = scroll
+    let host = Form(frame: window.contentView!.bounds)
+    window.contentView = host
+    scroll.frame = host.bounds
+    host.addSubview(scroll)
+    let previous = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+    host.addSubview(previous)
+    window.autorecalculatesKeyViewLoop = false
+    previous.nextKeyView = widget.keyView
+    precondition(window.makeFirstResponder(previous))
+    previous.currentEditor()!.insertTab(nil)
+    precondition(window.firstResponder === field)
+    window.makeFirstResponder(nil)
+    precondition(widget.keyView === field && window.makeFirstResponder(widget.keyView))
+    precondition(window.firstResponder === field)
+    let fresh = Editor(events: events)
+    let unconfigured = (fresh.view as! NSScrollView).documentView as! NSTextView
+    precondition(unconfigured.textStorage!.delegate === unconfigured)
+    fresh.destroy()
     defer { widget.destroy() }
-    precondition(window.makeFirstResponder(field))
     scroll.layoutSubtreeIfNeeded()
     precondition(field.visibleRect.width > 0 && field.visibleRect.height > 0)
     let history = field.undoManager!
@@ -137,12 +158,81 @@ import ExactAppModules
     var form = try props(edits.last!)
     form["returnKey"] = "next"
     try widget.setProps(form)
+    try widget.setProps(props(edits.last!))
+    precondition(sizes.isEmpty)
+
+    let long = String(repeating: "明日の天気", count: 90)
+    field.insertText(long, replacementRange: NSRange(2..<2))
     scroll.layoutSubtreeIfNeeded()
-    precondition((sizes.last?.height ?? 0) > 0)
+    field.scrollToEndOfDocument(nil)
+    precondition(scroll.contentView.bounds.minY > 0)
+    try widget.setProps(form)
+    scroll.layoutSubtreeIfNeeded()
+    precondition(scroll.contentView.bounds.minY == 0)
+    let wheel = CGEvent(
+      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+      wheel1: -50, wheel2: 0, wheel3: 0)!
+    field.scrollWheel(with: NSEvent(cgEvent: wheel)!)
+    precondition(host.receivedWheel && scroll.contentView.bounds.minY == 0)
+
+    func height(_ width: CGFloat) -> CGFloat {
+      scroll.setFrameSize(CGSize(width: width, height: 44))
+      scroll.layoutSubtreeIfNeeded()
+      precondition(sizes.last?.width == width)
+      return sizes.last!.height
+    }
+    let wide = height(320)
+    let narrow = height(112)
+    precondition(narrow > wide && height(320) == wide)
+    field.setSelectedRange(NSRange(2..<field.string.utf16.count))
+    field.insertNewline(nil)
+    precondition(field.string == "明日" && submissions.isEmpty)
+    let short = height(320)
+    precondition(short > 0 && short < wide)
+    field.insertText(long, replacementRange: NSRange(2..<2))
+    precondition(height(320) == wide)
+    history.undo()
+    precondition(height(320) == short)
     field.setSelectedRange(NSRange(2..<2))
-    field.insertText("今\n日", replacementRange: NSRange(2..<2))
+    mark(2..<2)
+    field.insertNewline(nil)
+    precondition(!field.hasMarkedText() && field.string == "明日せい")
+    precondition(window.firstResponder === field && submissions.isEmpty)
+    history.undo()
+
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    for text in ["\n", "今\r\n\u{2028}日\u{2029}"] {
+      board.clearContents()
+      board.setString(text, forType: .string)
+      field.setSelectedRange(NSRange(2..<2))
+      _ = field.readSelection(from: board, type: .string)
+      precondition(field.string == (text == "\n" ? "明日" : "明日今日"))
+    }
+    field.setSelectedRange(NSRange(2..<4))
+    board.clearContents()
+    board.setString("\n", forType: .string)
+    _ = field.readSelection(from: board, type: .string)
+    precondition(field.string == "明日" && submissions.isEmpty)
+    history.undo()
+    field.insertText(NSAttributedString(string: "昨\n日"), replacementRange: NSRange(2..<4))
+    precondition(field.string == "明日昨日")
+    mark(2..<4)
+    field.insertText("今\n日", replacementRange: field.markedRange())
     precondition(field.string == "明日今日" && submissions.isEmpty)
+    field.setMarkedText("昨\n日", selectedRange: NSRange(3..<3), replacementRange: NSRange(2..<4))
+    precondition(field.hasMarkedText())
+    field.unmarkText()
+    precondition(field.string == "明日昨日" && edits.last?.text == field.string)
+    mark(2..<4)
+    field.insertText(
+      NSAttributedString(string: "今\u{2029}日"), replacementRange: field.markedRange())
+    precondition(field.string == "明日今日")
     field.insertNewline(nil)
     precondition(submissions == [edits.last!])
+    try widget.setProps(props(edits.last!))
+    precondition(sizes.last == .zero && scroll.hasVerticalScroller)
+    field.insertNewline(nil)
+    precondition(field.string == "明日今日\n")
   }
 }
