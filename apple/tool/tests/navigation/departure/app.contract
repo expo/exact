@@ -1,0 +1,33 @@
+routes nav:
+  list "/" split Sidebar width=180 minWidth=600:
+    note "/notes/:id: uint" Editor
+
+component App:
+  action follow(url: string):
+    nav = open(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Sidebar:
+  action third:
+    nav = open(nav, path("note", 3))
+  view:
+    column navigationScroll="notes" height="100%":
+      header:
+        h1 "Notes"
+      list id="notes" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          link "A" testId="a" href="/notes/1"
+          link "B" testId="b" href="/notes/2"
+          button "C" testId="c" press=third
+      text top(nav).url testId="selection"
+
+component Editor(id: number):
+  state draft = ""
+  view:
+    column -exact-confirm-leave=(draft != ""):
+      header:
+        h1 `Note ${id}`
+      input testId="title" bind=draft aria-label="Title" placeholder="Title"
+      text `Note ${id}: ${draft}` testId="readout"
