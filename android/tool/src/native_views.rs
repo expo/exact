@@ -356,7 +356,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     if push::used(plan) {
@@ -411,7 +411,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
-    if car.is_some() || catalog.is_some() {
+    if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
     if let Some(browser) = catalog {
@@ -427,7 +427,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
     }
-    if vision::provider(plan).is_some() {
+    if vision::faces(plan) {
         libraries.check_package_removals(vision::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
@@ -521,7 +521,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     };
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
@@ -537,6 +537,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || picture
         || rtl
         || car.is_some()
+        || messaging
         || catalog.is_some()
         || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
@@ -786,7 +787,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         } else if local::provider_interface(id) == vision::ID {
             let (mut schema, _) = granted(plan, id, &root)?;
             retain_reached(&mut schema);
-            for (name, source) in vision::sources(&root)? {
+            for (name, source) in vision::sources(&root, plan)? {
                 write(dir, name, &source)?;
                 sources += 1;
             }
@@ -1019,7 +1020,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
-    if !shared && vision::provider(plan).is_some() {
+    if !shared && vision::faces(plan) {
         libraries.link_package(
             vision::ID,
             &vision::PROJECT,
@@ -1080,8 +1081,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
-    if car.is_some() || catalog.is_some() {
+    if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
+    }
+    if messaging {
+        car::stage_messaging(dir, &mut libraries)?;
     }
     if let Some(browser) = &catalog {
         browser.check(has_module)?;
@@ -1135,9 +1139,12 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if car.is_some() || catalog.is_some() {
         write(dir, "CarHosts.kt", include_str!("native_views/CarHosts.kt"))?;
+    }
+    if car.is_some() || catalog.is_some() || messaging {
         contributions.push(car::metadata(
             car.as_ref(),
             catalog.is_some(),
+            messaging,
             &dir.join(channels::RESOURCES),
         )?);
     }

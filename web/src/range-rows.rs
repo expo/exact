@@ -66,6 +66,12 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
         || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))
 }
 
+// A routed list can also skip copying its enclosing frames for simple keys.
+// Keep the compact traversal used by standalone pages.
+pub(super) fn pass_index(plan: &Plan) -> bool {
+    plan.router.is_some() && !plan.facts.development && crate::expr::indexed(plan)
+}
+
 pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<String> {
     let scoped = crate::projection::nodes::scoped_ids(plan);
     let mut rows = plan
@@ -77,14 +83,20 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         && plan.router.is_none()
         && rows.peek().is_some()
         && rows.all(|row| plain_key(plan, row));
+    let indexed = flat && pass_index(plan);
     if flat && !scoped {
-        if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
-            let (counts, out, id) = if primitive {
-                ("c", "a", "key(v,site)")
+        if indexed || !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+            let index = pick(indexed, ",i");
+            let (counts, out) = if primitive {
+                ("c", "a")
             } else {
-                ("counts", "out", "JSON.stringify(key(v,site))")
+                ("counts", "out")
             };
-            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
+            let mut id = format!("key(v,site{index})");
+            if !primitive {
+                id = format!("JSON.stringify({id})");
+            }
+            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site{index});for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
         }
         if primitive {
             return Ok("function each(rows,key,emit,s){const c=new Map();return rows.flatMap(v=>{const id=key(v,s),o=c.get(id)||0;c.set(id,o+1);return emit(v,id+':'+o,s);});}".into());
@@ -97,8 +109,14 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
     }
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
-        each.patch("key(v)", "key(v,site)")?;
-        let named = "return emit(v,id+':'+ordinal,site);";
+        let named = if indexed {
+            each.patch("flatMap(v=>", "flatMap((v,i)=>")?;
+            each.patch("key(v)", "key(v,site,i)")?;
+            "return emit(v,id+':'+ordinal,site,i);"
+        } else {
+            each.patch("key(v)", "key(v,site)")?;
+            "return emit(v,id+':'+ordinal,site);"
+        };
         each.patch(emit, named)?;
         emit = named;
     } else if plan.facts.each_prefix.get() {

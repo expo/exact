@@ -212,7 +212,10 @@ pub(crate) fn runtime(
         ("settings", settings),
         ("source-host", host),
         ("module-login", plan.facts.modules.account_sources),
-        ("shown", crate::modules::shows_picked(plan)),
+        (
+            "shown",
+            crate::modules::shows_picked(plan) || crate::modules::plays_clips(plan),
+        ),
         ("partition", settings || host),
         ("development", plan.facts.development),
         ("views", views),

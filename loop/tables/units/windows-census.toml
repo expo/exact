@@ -8,6 +8,7 @@ package = "exact-windows-app"
 paths = [
     "host/windows",
     "host/linux/api/tests/window-frames.contract",
+    "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
     "apps/apple-alerts",
     "apps/apple-appearance",

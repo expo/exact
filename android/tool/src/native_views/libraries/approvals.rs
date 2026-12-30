@@ -69,7 +69,9 @@ fn needs_checked_base(c: &Component) -> bool {
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
     if needs_checked_base(c) {
-        return if wear::is_listener(c) {
+        return if c.name == car::MESSAGING && *c == car::messaging_service() {
+            Some(car::MESSAGING)
+        } else if wear::is_listener(c) {
             Some(wear::BASE)
         } else if catalog::is_browser(c) {
             Some(catalog::BASE)
@@ -401,8 +403,26 @@ impl Approvals {
         if app && own.is_some() && tag.name() == "uses-permission" {
             return Ok(());
         }
+        let check_service = || -> Result<(), String> {
+            if kind == ("application/", "service") {
+                let claims = |action| {
+                    node.descendants().any(|child| {
+                        child.has_tag_name("action")
+                            && child.attribute((ANDROID, "name")) == Some(action)
+                    })
+                };
+                if name == car::MESSAGING || claims(car::MESSAGE_ACTION) {
+                    return Err(format!("Remove service {name} and set host.android.carMessagingService to true. Exact generates the service and filter."));
+                }
+                if claims(catalog::ACTION) {
+                    return Err(format!("Remove {} from the filters of {name}. Declare the browser with host.android.mediaBrowserService.", catalog::ACTION));
+                }
+            }
+            Ok(())
+        };
         let contribution = own.or_else(|| parse(node, kind));
         if app {
+            check_service()?;
             let contribution = contribution.ok_or_else(unsupported)?;
             if matches!(
                 contribution,
@@ -443,16 +463,9 @@ impl Approvals {
             }
         }
         if !remove {
+            check_service()?;
             let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidComponent(c) = &contribution {
-                if c.element == "service"
-                    && node.descendants().any(|child| {
-                        child.has_tag_name("action")
-                            && child.attribute((ANDROID, "name")) == Some(catalog::ACTION)
-                    })
-                {
-                    return Err(format!("Remove {} from the filters of {}. Declare the browser with host.android.mediaBrowserService.", catalog::ACTION, c.name));
-                }
                 if c.element == "provider" && c.name == STARTUP {
                     for (entry, value) in &c.metadata {
                         let Metadata::Value(value) = value else {

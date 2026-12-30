@@ -84,20 +84,29 @@ fn an_image_list_opens_at_the_end_with_its_own_publisher() {
 fn a_product_without_the_consumer_refuses_a_list_that_starts_at_its_end() {
     let end = plan("scroll-start=\"end\"");
     let follow = plan("scrollFollowEnd=true");
-    for (captured, resident) in [(true, true), (false, false)] {
-        let mut sources = Vec::new();
-        let refused = super::select(&end, captured, resident, &mut sources).unwrap_err();
-        assert!(
-            refused.to_string().contains("list.window-policy"),
-            "{refused}"
-        );
-        assert!(!super::select(&follow, captured, resident, &mut sources).unwrap());
-        assert!(sources.is_empty());
-    }
+    let mut sources = Vec::new();
+    let refused = super::select(&end, false, false, &mut sources).unwrap_err();
+    assert!(
+        refused.to_string().contains("list.window-policy"),
+        "{refused}"
+    );
+    assert!(!super::select(&follow, false, false, &mut sources).unwrap());
+    assert!(sources.is_empty());
 }
 
 #[test]
-fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
+fn a_prebuilt_host_places_the_lists_of_the_apps_it_will_run() {
+    let host = include_str!("../../../development/app.contract");
+    let host = contract::compile(host).unwrap();
+    assert!(!exact_core_plan::lists::places(&host));
+    let mut sources = Vec::new();
+    assert!(super::select(&host, true, true, &mut sources).unwrap());
+    let names: Vec<_> = sources.iter().map(|s| s.file_name().unwrap()).collect();
+    assert_eq!(names, ["ListPlacement.swift", "AppliedPlacement.swift"]);
+}
+
+#[test]
+fn a_resident_list_opens_at_its_end_but_an_origin_list_can_only_follow() {
     let dir = list_app();
     let app = dir.path();
     for (attr, end) in [
@@ -107,15 +116,13 @@ fn resident_and_origin_lists_can_follow_but_cannot_open_at_the_end() {
         std::fs::write(app.join("app.contract"), source(attr)).unwrap();
         let resident = super::super::resident::Resident::preflight("list", app);
         let origin = crate::admit_ios_plan(&plan(attr), app, true);
+        resident.unwrap();
         if end {
-            let error = resident.unwrap_err();
-            assert!(error.to_string().contains("scroll-start"), "{error}");
             assert!(origin
                 .unwrap_err()
                 .iter()
                 .any(|r| r.key.as_deref() == Some("list.window-policy")));
         } else {
-            resident.unwrap();
             origin.unwrap();
         }
     }

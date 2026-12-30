@@ -6,8 +6,7 @@ use super::{
 };
 use exact_core_plan::{markdown_field, node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
-    generated::{NodeType, PropId},
-    ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
+    generated::PropId, ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
 };
 use exact_plan::Plan;
 use serde_json::Value;
@@ -28,42 +27,15 @@ pub fn plan_uses_markdown_field(plan: &Plan) -> bool {
         .any(|node| markdown_field(plan, &node).is_some())
 }
 
-/// A Markdown field whose pills Android cannot draw yet, by its `markup`.
-pub(crate) fn markdown_pills(
-    plan: &Plan,
-    node: &exact_plan::NodesRow,
-) -> Option<exact_plan::BindingsId> {
-    markdown_field(plan, node)
-        .filter(|_| node_bindings(plan, node).any(|b| b.is_prop(PropId::AtomFaces)))
-}
-
 /// Dynamic plans need the same field and atom checks as the APK linker.
 pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> {
-    if plan
-        .nodes
-        .iter()
-        .any(|node| markdown_pills(plan, &node).is_some())
-    {
-        return Err(
-            "prop.markup: Android draws the atoms of a plain `textarea`. Remove `markup`, or remove `atoms` and `atomFaces`.",
-        );
-    }
-    if !exact_core_plan::atom_faces(plan) {
-        return Ok(());
-    }
-    let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
-    let pressed = plan.nodes.iter().any(|node| {
-        node.node_type == NodeType::TextInput as u8
-            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
-            && node.handlers.iter().any(presses)
-    });
-    Err(if pressed {
-        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `atompress`."
-    } else if tier2 {
+    if tier2 && exact_core_plan::atom_faces(plan) {
+        Err(
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
+        )
     } else {
-        return Ok(());
-    })
+        Ok(())
+    }
 }
 
 /// What a row of the `atoms` table measures. The compiler wrote each length in px or em. No

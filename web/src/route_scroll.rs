@@ -1,7 +1,7 @@
 use crate::control_emission::{choose, disabled_guard, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
-use crate::{expr::Scope, mode::dom_parent, plan::Place, plan::Plan};
+use crate::{expr::Scope, mode::dom_parent, plan::Place, plan::Plan, projection::props::has_prop};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
 
@@ -118,7 +118,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             && crate::routes::joined(plan)
             && (crate::routes::split::selected(plan) || !crate::regions::eligible(plan))
             && crate::routes::multiple_roots(plan)
-            && !scroll_kinds(plan).is_empty()
+            && !plan.scroll_sites().automatic.is_empty()
             && (0..plan.regions.len()).any(|i| entries(plan, RegionsId(i as u32), true).is_some())
     })
 }
@@ -144,13 +144,6 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
         && end.op == Opcode::Return
         && ops.next().is_none())
     .then_some(entry.args[0])
-}
-
-pub(crate) fn wire_mount(hooks: &mut crate::control_emission::RowHooks) {
-    hooks.mount = "routeScrollAdd(node);";
-    hooks
-        .record
-        .push_str("if(row.scrollFrame!==undefined)routeScrollFrames.set(node,row.scrollFrame);");
 }
 
 // Select shown scrollers before returning candidates to script.
@@ -262,7 +255,7 @@ r.addEventListener('load',retryScroll,true);
 "#;
 
 pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
-    use crate::projection::props::{direct, has_prop};
+    use crate::projection::props::direct;
     use exact_kernel_style::PropId::ScrollRestoration;
     for site in (0..plan.nodes.len()).filter(|&site| has_prop(plan, site, ScrollRestoration)) {
         if !matches!(
@@ -284,29 +277,16 @@ pub(crate) fn scrolls(plan: &Plan) -> bool {
 /// window to the browser, which places it as soon as it steps back. A fade shows the page after
 /// that, and the page that leaves can be too short for the offset.
 pub(crate) fn places(plan: &Plan) -> bool {
-    plan.facts.route_options.page_fade || !scroll_kinds(plan).is_empty()
+    plan.facts.route_options.page_fade || !plan.scroll_sites().automatic.is_empty()
 }
 
 /// The scroll boxes that a session saves and places.
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    boxes(plan, false)
-}
-
-/// The scroll boxes that the app places itself, or the others.
-fn boxes(plan: &Plan, manual: bool) -> Vec<usize> {
-    let id = exact_kernel_style::PropId::ScrollRestoration;
-    let word = |site| crate::projection::props::direct(plan, site, id);
-    let nodes = plan.nodes.iter().enumerate();
-    nodes
-        .filter(|(site, node)| {
-            (word(*site) == Some("manual")) == manual && is_scroller(plan, *site, node)
-        })
-        .map(|(site, _)| site)
-        .collect()
+    plan.scroll_sites().automatic.clone()
 }
 
 pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
-    use crate::{mode::style, projection::props, routes::split::literal_value};
+    use crate::{mode::style, routes::split::literal_value};
     use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
     if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
         return true;
@@ -320,7 +300,7 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
     };
     let scrolls = |value, offset| match value {
         Overflow::Clip | Overflow::Visible => false,
-        Overflow::Hidden => props::has_prop(plan, site, offset),
+        Overflow::Hidden => has_prop(plan, site, offset),
         _ => true,
     };
     scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
@@ -362,9 +342,8 @@ pub(crate) fn mounted_path_keys(
 /// Whether a link can name a part of the view: an element has an `id`, or markup or a hatch can write one.
 fn names_parts(plan: &Plan) -> bool {
     use exact_kernel_style::PropId::{Hatch, Id, Markup};
-    let names = [Id, Markup, Hatch];
-    let has = |site, id| crate::projection::props::has_prop(plan, site, id);
-    (0..plan.nodes.len()).any(|site| names.iter().any(|&id| has(site, id)))
+    let has = |site, id| has_prop(plan, site, id);
+    (0..plan.nodes.len()).any(|site| has(site, Id) || has(site, Markup) || has(site, Hatch))
 }
 
 /// Keep the rest of each scroll path in case a static block skips its descendants.
@@ -372,7 +351,8 @@ pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
     use crate::mode::{ancestry, parent};
     let quiet = |id: NodesId| plan.node(id).handlers.is_empty();
     let unkeyed = |id: &NodesId| parent(plan, &plan.node(*id)).is_some_and(quiet);
-    let boxes = scroll_kinds(plan).into_iter().map(|i| NodesId(i as u32));
+    let sites = &plan.scroll_sites().automatic;
+    let boxes = sites.iter().map(|&i| NodesId(i as u32));
     let single = boxes.filter(|id| !plan.repeated(plan.node(*id).arm));
     let paths = single.flat_map(|id| ancestry(plan, Some(id)).take_while(unkeyed));
     paths.map(|id| id.0).collect()
@@ -440,20 +420,28 @@ fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
 
 pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
     let mut keys = Vec::new();
+    let mut marked = false;
     for &id in kinds {
-        let selector = if id == 0 || id * 10 >= plan.nodes.len() {
-            format!("[data-k^=n{id}]")
+        if plan.marked_scroller(id) {
+            if !marked {
+                keys.push((String::new(), "[data-exact-scroll][data-k]".into()));
+                marked = true;
+            }
         } else {
-            // A slot's content belongs to the component that wrote it.
-            let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
-            let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
-            let slot = optional(arms.iter().any(|(arm, _)| shared(*arm)), || {
-                format!(r#",[data-k^="n{id}:"]"#)
-            });
-            format!(r#"[data-k=n{id}],[data-k^="n{id}["]{slot}"#)
-        };
-        keys.push((format!("n{id}"), selector));
-        if crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Markup) {
+            let selector = if id == 0 || id * 10 >= plan.nodes.len() {
+                format!("[data-k^=n{id}]")
+            } else {
+                // A slot's content belongs to the component that wrote it.
+                let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
+                let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
+                let slot = optional(arms.iter().any(|(arm, _)| shared(*arm)), || {
+                    format!(r#",[data-k^="n{id}:"]"#)
+                });
+                format!(r#"[data-k=n{id}],[data-k^="n{id}["]{slot}"#)
+            };
+            keys.push((format!("n{id}"), selector));
+        }
+        if has_prop(plan, id, exact_kernel_style::PropId::Markup) {
             keys.push((format!("m{id}"), format!("[data-k^=m{id}-]")));
         }
     }
@@ -495,7 +483,7 @@ pub(crate) fn scroll_session(
     });
     let single = matches!(kinds, [id] if !split && !retained && !svg
         && crate::control::unconditional(plan, &plan.node(NodesId(*id as u32)))
-        && !crate::projection::props::has_prop(plan, *id, exact_kernel_style::PropId::Markup));
+        && !has_prop(plan, *id, exact_kernel_style::PropId::Markup));
     // A second pass corrects the placement made in the traversal task.
     // Resetting the saved owner first would publish a second scroll event.
     let direct = single && task && !keep_rows && !document_window;
@@ -551,15 +539,9 @@ pub(crate) fn scroll_session(
     let runtime = crate::page_scroll::session(plan, &runtime);
     let holds = crate::list_window::holds_end(plan);
     let runtime = select_template(&runtime, "holds-end", holds);
-    let runtime = select_template(&runtime, "split-placement", carry);
-    let runtime = select_template(&runtime, "scroll-task", task);
-    let runtime = select_template(&runtime, "split-decl", columns);
-    let runtime = select_template(&runtime, "split-top", split);
-    let runtime = select_template(&runtime, "svg-scroll", svg);
-    let runtime = select_template(&runtime, "single-scroller", single);
-    let runtime = select_template(&runtime, "retained-scroll", retained);
-    let mut runtime = select_template(&runtime, "direct-scroll", direct);
+    let mut runtime = select_template(&runtime, "scroll-task", task);
     runtime.push_if(retained, include_str!("route-retained-scroll.js"));
+    let runtime = select_template(&runtime, "marked", plan.facts.route_options.mark_scrollers);
     let pattern = private.then(|| private_pattern(plan)).flatten();
     let paths = pattern.map(|pattern| {
         let source = include_str!("route-recorded-paths.js");
@@ -621,18 +603,23 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "route-scroll", places);
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "wide-lookup", single && repeats);
+    let source = select_template(&source, "page-parts", repeats && names_parts(plan));
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);
     let source = select_template(&source, "split-scroll-reader", split && places);
     let source = select_template(&source, "split-placement", carry);
     let source = select_template(&source, "split-top", split);
+    let source = select_template(&source, "svg-scroll", svg);
+    let source = select_template(&source, "single-scroller", single);
+    let source = select_template(&source, "retained-scroll", retained);
+    let source = select_template(&source, "direct-scroll", direct);
     let (places, shown) = plan.places_of(kinds);
     let shared = shared_paths(plan, (&places, shown));
     let indexed = retained && (split || shown > 1) || shared;
     // A gesture on a box that the app places leaves the others to their restore.
-    let own = boxes(plan, true);
+    let own = &plan.scroll_sites().manual;
     let more = optional(!own.is_empty(), || {
-        format!("+',{}'", scroll_selector(plan, &own, !split && !retained))
+        format!("+',{}'", scroll_selector(plan, own, !split && !retained))
     });
     let source = source.replace("/*own-boxes*/", &more);
     let peers = shown > 1 || shared || !own.is_empty();

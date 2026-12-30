@@ -869,3 +869,22 @@ mod bodies;
 mod delivered;
 #[path = "selected/layout.rs"]
 mod layout;
+
+#[test]
+fn a_game_permission_links_the_send_and_its_host_completion() {
+    let plan = contract::compile(
+        r#"component App:
+  mutation answer as shape string
+  action allow:
+    send answer = requestPermission("accelerometer", "world")
+  view:
+    canvas surface=world() width=80 height=48:
+      button "Shake" press=allow
+      text answer ?? "waiting"
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert_ne!(property_mask(&links) & exact_core_plan::HOST_COMMANDS, 0);
+    assert!(links.contains("data: Some(exact_core_plan::CALL_SENDS)"));
+}

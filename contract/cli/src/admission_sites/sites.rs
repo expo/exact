@@ -62,7 +62,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
-        errors.extend(crate::permission::refusals(full, target, Some(map)));
+        errors.extend(crate::game_sends::refusals(full, target, Some(map)));
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
@@ -309,18 +309,8 @@ impl SourceMap {
                 format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web, iOS or macOS."),
             ));
         }
-        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
-        if let Some(span) = apple_atoms {
-            errors.push(refusal(
-                "lower-atom-field",
-                span,
-                "`android` draws `atomFaces` in a plain `textarea`. Remove `markup=\"markdown\"` and `atompress` from the field.".into(),
-            ));
-        }
         if matches!(target, "ios" | "macos" | "android") {
-            let undrawn = sites
-                .undrawn_atoms
-                .filter(|_| sites.undrawn_atoms != apple_atoms);
+            let undrawn = sites.undrawn_atoms;
             errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",

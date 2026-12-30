@@ -390,7 +390,11 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
         [files::ETC1S, files::UASTC, &wide, &runs, &large].map(|ktx2| files::basisu(&[ktx2])),
     );
     // Whether a file was decoded.
-    let within = |bytes: &[u8]| {
+    let within = |bytes: &[u8], encoding| {
+        let decode = |budget: &Budget| match encoding {
+            Some(format) => exact_game_glb::convert_encoded(bytes, "m.glb", 60, budget, format),
+            None => convert_with_ktx2(bytes, "m.glb", 60, budget),
+        };
         // Kept small, so that a frame's decoding holds more than its mips.
         let shrink = Budget {
             picture_side: 256,
@@ -400,7 +404,7 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
             decode_bytes: 0,
             ..shrink
         };
-        let Err(fault) = convert_with_ktx2(bytes, "m.glb", 60, &none) else {
+        let Err(fault) = decode(&none) else {
             panic!("decoded with no memory");
         };
         let Some(counted) = fault.message.split("`decode_bytes` to ").nth(1) else {
@@ -413,7 +417,7 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
             decode_bytes: counted as u64,
             ..shrink
         };
-        let (result, held) = peak(|| convert_with_ktx2(bytes, "m.glb", 60, &enough));
+        let (result, held) = peak(|| decode(&enough));
         // Two records, for colour and data, are beside what decoding holds.
         let records = result
             .iter()
@@ -429,11 +433,16 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
     let decoded: usize = std::thread::scope(|threads| {
         let parts = files.chunks(files.len().div_ceil(8));
         let parts: Vec<_> = parts
-            .map(|part| threads.spawn(|| part.iter().filter(|f| within(f)).count()))
+            .map(|part| threads.spawn(|| part.iter().filter(|f| within(f, None)).count()))
             .collect();
         parts.into_iter().map(|part| part.join().unwrap()).sum()
     });
     assert!(decoded >= 8, "{decoded}");
+    use exact_game_asset::model_picture::Encoding;
+    let bytes = files::basisu(&[files::UASTC]);
+    for encoding in [Encoding::Astc4x4, Encoding::Bc7] {
+        assert!(within(&bytes, Some(encoding)));
+    }
 }
 
 /// A caller may allow more than the memory there is.

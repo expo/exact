@@ -44,5 +44,7 @@ internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: Static
     if (FONT_LINES && lineOf(node.lineHeight) == 0f && layout.text.styled) 0f else leading(node, layout.paint as LabelPaint)
 internal inline fun SceneState.atomNamed(node: SceneNode, action: Int): Pair<SceneNode, Atom>? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}
+internal inline fun PillEditText.pressNamedPill(action: Int) = false
+internal inline val SceneNode.atomTables: Pair<String, String>? get() = null
 internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
 internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

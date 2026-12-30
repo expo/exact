@@ -1,0 +1,11 @@
+use ReminderAction, scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = `${heard}${e.id}${e.title}${e.body}${e.action}${e.reply}${e.data}`
+  action post:
+    scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
+  view:
+    column notificationclick=receive:
+      text heard
+      button "Post" press=post

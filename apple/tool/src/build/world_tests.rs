@@ -897,6 +897,30 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(plant.contains(r#"case 3: return "garden""#));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn world_swift_hooks_answer_every_motion_request_before_one_take() {
+    let mut hooks = String::new();
+    emit_swift_hooks(&mut hooks, true, "", &[], false);
+    let commands = &hooks[hooks.find("  func drainWorldCommands()").unwrap()..];
+    let probe =
+        include_str!("../../tests/WorldMotion.swift").replace("  // Generated commands", commands);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, probe).unwrap();
+    let run = Command::new("xcrun")
+        .arg("swift")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[test]
 fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
     let mut plant = String::new();
