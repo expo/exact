@@ -122,6 +122,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/notifications",
+        "wake",
+        Refused("build a standalone iOS app with one window"),
+    ),
+    (
+        "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
     ),
