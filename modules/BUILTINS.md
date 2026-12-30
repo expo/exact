@@ -1404,8 +1404,8 @@ component App:
 ```
 
 `startTime` and `endTime` play one part of a video on the web, in a
-standalone iOS, Mac or Android app and in a Linux app. Windows refuses both
-settings.
+standalone iOS, Mac or Android app, and in a Linux or
+[Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -1443,6 +1443,8 @@ without sending an error. Android and Linux play the whole file for an
 invalid range, including a start at or beyond the end of the file. A
 development build for Android logs a warning once per video. The native
 hosts treat a nonfinite time as an omitted bound.
+Windows clips the end to the length of the file and plays the whole file
+if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.

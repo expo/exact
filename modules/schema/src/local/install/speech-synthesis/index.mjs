@@ -40,8 +40,13 @@ export function implementation(context, host = globalThis) {
     return pending.has(id) && state.utterance === id;
   }
 
+  function headId() {
+    if (pending.has(state.utterance)) return state.utterance;
+    for (const [id, request] of pending) if (!request.began) return id;
+  }
+
   function cancelSpeech({id} = {}) {
-    if (id != null && !isCurrent(id)) return;
+    if (id != null && id !== headId()) return;
     if (!pending.size) return;
     for (const [id, request] of pending) finish(id, request.began ? "interrupted" : "canceled");
     voice.cancel();

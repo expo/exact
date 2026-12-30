@@ -6,6 +6,8 @@ mod admit;
 mod art;
 mod package;
 
+#[cfg(feature = "video")]
+pub use admit::video_source;
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
 #[cfg(feature = "app-code")]
@@ -25,6 +27,6 @@ pub fn protocol(runner: Runner) -> String {
         "exact-windows/{}/{}/{}",
         env!("CARGO_PKG_VERSION"),
         runner.name(),
-        admit::digest()
+        admit::digest(runner)
     )
 }
