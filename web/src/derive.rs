@@ -204,6 +204,7 @@ impl InputBody {
             }
             let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
             let projection = projected(
+                plan,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
                 direct && collection,
@@ -421,8 +422,9 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
 }
 
 // A direct projection carries exactly the value read. A row index is a nonnegative
-// integer. Other computed indices keep the whole list as an input.
-fn projected(ops: &[Instruction], mut value: String, collection: bool) -> Projection {
+// integer. A root slot can hold a negative or fractional index, so use the
+// same lookup as the expression. The slot remains an input in its own right.
+fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
     let mut reads = ops.iter().copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
@@ -445,12 +447,24 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> Projec
         "?.[0]"
     } else {
         let Some(i) = reads.next() else { return view };
+        let negated = i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some();
         if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
             Opcode::Number if i.number == f64::from(i.number as u32) => {
-                &format!("?.[{}]", i.number as u32)
+                let index = i.number as u32;
+                if negated {
+                    &format!("?.at(-{index})")
+                } else {
+                    &format!("?.[{index}]")
+                }
+            }
+            Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
+                let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
+                    return view;
+                };
+                &format!("?.at(s{index})")
             }
             Opcode::LoadIndex => {
                 view.row_depth = Some(i.args[0]);

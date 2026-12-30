@@ -312,16 +312,18 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ),
         ("box.items.at(0) ?? 0", vec![3, 3, 7], 2),
         ("box.items.at(2) ?? 0", vec![0, 0, 1], 2),
+        ("box.items.at(-2) ?? 0", vec![3, 3, 4], 2),
+        ("box.items.at(-3) ?? 0", vec![0, 0, 7], 2),
         ("selected ? box.inner.value : box.other", vec![1, 1, 2], 3),
         (
             "match box.items.at(index) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
-            3,
+            2,
         ),
         (
             "(match box.items.at(index) { case some(n) => n, case none => 0 }) + box.inner.value",
             vec![4, 4, 9],
-            3,
+            2,
         ),
     ] {
         let compiled = contract::compile(&format!(
