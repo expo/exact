@@ -661,3 +661,14 @@ fn kept_field_holds_its_marked_text() {
         );
     }
 }
+
+#[test]
+#[ignore = "draws a label and a selectable paragraph in an AppKit window"]
+fn text_decorations_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Highlights",
+        include_str!("highlights.contract"),
+        include_str!("HighlightsWindow.swift"),
+    );
+}

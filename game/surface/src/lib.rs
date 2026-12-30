@@ -321,3 +321,8 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         Ok(Vec::new())
     }
 }
+
+#[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
+mod shared;
+#[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
+pub use shared::{SharedFrame, SharedWorld};

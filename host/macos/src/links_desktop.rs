@@ -518,6 +518,18 @@ struct TextLanguage: Hashable {}
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
+        if selected.text_decorations {
+            include_str!("../swift/TextHighlights.swift")
+        } else {
+            r#"struct MacHighlights: Hashable {
+  init() {}
+  init(_: SessionView, _: Snapshot, _: UInt32) {}
+  var isEmpty: Bool { true }
+  func collapse(_: String, to _: String) {}
+  func apply(_: NSMutableAttributedString, _: Bool) {}
+}
+"#
+        },
         optional(
             !selected.archive_plan.inline_atoms,
             "typealias MacAtoms = Void\ntypealias MacJoinedText = String\n",
@@ -596,6 +608,7 @@ extension SceneLinkTextView {
             "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
         optional(selected.selection_groups, include_str!("../swift/SelectionGroup.swift")),
+        &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {
