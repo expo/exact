@@ -46,14 +46,23 @@ pub(crate) enum Cover {
     Boxes(Boxes),
 }
 
+/// When to ask for more pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Limit {
+    /// The most pixels the built-in reader can return.
+    Pixels((u32, u32)),
+    /// The largest box covered by the provider's request and returned raster.
+    #[cfg(feature = "provider-images")]
+    Covered((u32, u32)),
+}
+
 /// What the page has of a picture that can have more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Held {
     pub pixels: (u32, u32),
     /// The size of its file.
     pub natural: (u32, u32),
-    /// The most pixels that decoding it gives.
-    pub most: (u32, u32),
+    pub limit: Limit,
 }
 
 impl Held {
@@ -63,6 +72,8 @@ impl Held {
 #[derive(Default)]
 struct Drawn {
     boxes: Boxes,
+    #[cfg(feature = "provider-images")]
+    target: (u32, u32),
     /// The page has it far from the view.
     far: bool,
     /// A box of it waits for the size of the file. What is decoded before covers only the others.
@@ -77,11 +88,19 @@ struct Drawn {
 impl Drawn {
     fn wants(&self) -> bool {
         self.held.is_some_and(|held| {
+            let most = match held.limit {
+                Limit::Pixels(most) => most,
+                #[cfg(feature = "provider-images")]
+                Limit::Covered((w, h)) => {
+                    return w < self.target.0.min(held.natural.0)
+                        || h < self.target.1.min(held.natural.1);
+                }
+            };
             // A box is a pixel wider or narrower with the place that it scrolls to.
             let (w, h) = self.boxes.needs_less(held.natural, 1);
             let less = |has: u32, needs: u32, most: u32| has < needs.min(most);
             !self.boxes.0.is_empty()
-                && (less(held.pixels.0, w, held.most.0) || less(held.pixels.1, h, held.most.1))
+                && (less(held.pixels.0, w, most.0) || less(held.pixels.1, h, most.1))
         })
     }
 }
@@ -142,6 +161,61 @@ impl Detail {
         if left || all.len() > sources.len() {
             all.retain(|source, _| sources.binary_search(&source.as_str()).is_ok());
         }
+    }
+
+    #[cfg(feature = "provider-images")]
+    pub(crate) fn measure(
+        &self,
+        art: &crate::Artwork,
+        scene: &exact_scene::Snapshot,
+        images: &[exact_core_engine::ImageNodeRow],
+        (x, y): (f32, f32),
+    ) {
+        use exact_linux_api::providers::Saved;
+        let Some(decoders) = &art.decoders else {
+            return;
+        };
+        let saved = images.iter().filter(|row| {
+            Saved::owner(&row.source).is_some_and(|name| decoders.0.contains_key(name))
+        });
+        let mut all = self.drawn.lock().unwrap();
+        // Share the largest box in this layout, without carrying either axis
+        // over from a different display.
+        for row in saved.clone() {
+            if let Some(drawn) = all.get_mut(&row.source) {
+                drawn.target = (0, 0);
+            } else {
+                all.insert(row.source.clone(), Drawn::default());
+            }
+        }
+        for row in saved {
+            let Some(item) = scene.item(row.node) else {
+                continue;
+            };
+            let size = match row.fit {
+                4 => (u32::MAX, u32::MAX),
+                _ => (
+                    (item.node.width * x).round() as u32,
+                    (item.node.height * y).round() as u32,
+                ),
+            };
+            let target = &mut all.get_mut(&row.source).unwrap().target;
+            *target = (target.0.max(size.0), target.1.max(size.1));
+        }
+    }
+
+    #[cfg(all(test, feature = "provider-images"))]
+    pub(crate) fn request(&self, source: &str, target: (u32, u32)) {
+        self.with(source, |drawn| drawn.target = target)
+    }
+
+    #[cfg(feature = "provider-images")]
+    pub(crate) fn target(&self, source: &str) -> Option<(u32, u32)> {
+        self.drawn
+            .lock()
+            .unwrap()
+            .get(source)
+            .map(|drawn| drawn.target)
     }
 
     /// What to decode for. A picture of the package that no box was told of is whole. So is one
@@ -235,7 +309,7 @@ mod tests {
         Some(Held {
             pixels,
             natural: NATURAL,
-            most: NATURAL,
+            limit: Limit::Pixels(NATURAL),
         })
     }
 
@@ -275,7 +349,13 @@ mod tests {
 
         // Its file gives no more than this.
         let most = (240, 320);
-        detail.holds("a", held(most).map(|held| Held { most, ..held }));
+        detail.holds(
+            "a",
+            held(most).map(|held| Held {
+                limit: Limit::Pixels(most),
+                ..held
+            }),
+        );
         assert!(!detail.wants("a"));
     }
 

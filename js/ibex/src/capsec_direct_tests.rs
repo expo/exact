@@ -149,13 +149,6 @@ unsafe extern "C" fn noop_release(_: *mut c_void) {}
 unsafe extern "C" fn noop_close(_: *mut c_void) {}
 
 fn make_library(entries: Vec<(String, String, *const c_void)>) -> Library {
-    make_library_with_drop(entries, None)
-}
-
-fn make_library_with_drop(
-    entries: Vec<(String, String, *const c_void)>,
-    drop_view: Option<unsafe extern "C" fn(u64)>,
-) -> Library {
     let mut items = Vec::with_capacity(entries.len());
     let mut ptrs = Vec::with_capacity(entries.len());
     for (name, digest, func) in entries {
@@ -185,7 +178,6 @@ fn make_library_with_drop(
         turn: noop_turn,
         release: noop_release,
         close: noop_close,
-        drop_view,
     }));
     // SAFETY: `table` is leaked `'static` metadata for unit tests.
     unsafe { Library::new(table as *const abi::Library).unwrap() }
@@ -339,7 +331,7 @@ fn table_matches_golden_bytes_is_lazy_and_gc_drops_slab() {
     let gr = scope.get(h_gr);
     let golden_tbl = call_h!(scope, h_ctor, &[gr]);
     let (handle, _) = scope.vm().host_data::<TableHandle>(golden_tbl).unwrap();
-    assert_eq!(handle.table.bytes(), &exact_slab::GOLDEN_ORDER_BYTES);
+    assert_eq!(handle.slab.as_bytes(), &exact_slab::GOLDEN_ORDER_BYTES);
 
     // 2. Build a 1,000-row table, confirm unread rows allocate no JS objects, and GC frees it.
     let make_1k = eval_module_fn(
@@ -637,14 +629,14 @@ export function loopEmpty(iters) { let acc = 0; for (let i = 0; i < iters; i++) 
         let tbl = call_h!(scope, h_mt, &[rv]);
         let h_t = scope.root(tbl);
         let tv = scope.get(h_t);
-        let table = scope
+        let slab = scope
             .vm()
             .host_data::<TableHandle>(tv)
             .unwrap()
             .0
-            .table
+            .slab
             .clone();
-        let slab_bytes = table.bytes();
+        let slab_bytes = slab.as_bytes();
         let raw_args = [
             abi::DirectArg {
                 view: abi::View {
@@ -755,17 +747,17 @@ function run() {
   let nonArrOk = false;
   try { table.Item({ length: 1, 0: { x: 1 } }); } catch (e) { nonArrOk = /array/.test(String(e)); }
 
-  // 1.6: oversized Proxy around Array (> 4 GiB IBSL v1 format limit) fails before touching element 0
+  // 1.6: oversized Proxy around Array fails before touching element 0
   let hits = 0;
   let oversizedOk = false;
   const huge = new Proxy([], {
     get(_t, k) {
-      if (k === "length") return 600000000;
+      if (k === "length") return 600000;
       hits++;
       return { x: 1 };
     }
   });
-  try { table.Item(huge); } catch (e) { oversizedOk = (e instanceof RangeError) && /4 GiB/.test(String(e)); }
+  try { table.Item(huge); } catch (e) { oversizedOk = /16 MiB/.test(String(e)); }
 
   // 2.5: real Array with own accessor at index 0
   const withGetter = [{ x: 10 }];
@@ -784,14 +776,14 @@ function run() {
   let extraArgOk = false;
   try { takeOne(table.Item([{ x: 1 }]), 2, 999); } catch (e) { extraArgOk = /expects 2 arguments, got 3/.test(String(e)); }
 
-  // Native tables have no 16 MiB cap: 17 MiB of strings succeeds.
+  // 1.6: string pool exceeding 16 MiB throws RangeError (not TypeError).
   const big = "x".repeat(1024 * 1024);
   const bigRows = [];
   for (let i = 0; i < 17; i++) bigRows.push({ text: big });
-  const bigTbl = table.Note(bigRows);
-  const over16MiBOk = bigTbl.length === 17 && bigTbl.get(16).text.length === 1024 * 1024;
+  let strBudgetRange = false;
+  try { table.Note(bigRows); } catch (e) { strBudgetRange = e instanceof RangeError; }
 
-  return JSON.stringify({ nonArrOk, oversizedOk, hits, fromGetter, fromHole, extraArgOk, over16MiBOk });
+  return JSON.stringify({ nonArrOk, oversizedOk, hits, fromGetter, fromHole, extraArgOk, strBudgetRange });
 }
 "#;
     let ibc = compile_direct_ibc(js, &trailer);
@@ -811,7 +803,7 @@ function run() {
     let val = Value::from_bytes(&bytes).unwrap();
     assert_eq!(
         val.as_str().unwrap(),
-        r#"{"nonArrOk":true,"oversizedOk":true,"hits":0,"fromGetter":7,"fromHole":9,"extraArgOk":true,"over16MiBOk":true}"#
+        r#"{"nonArrOk":true,"oversizedOk":true,"hits":0,"fromGetter":7,"fromHole":9,"extraArgOk":true,"strBudgetRange":true}"#
     );
 
     // 3.3: HTTP transport installed without direct libraries still triggers refuse_unbound_direct.
@@ -845,527 +837,4 @@ function run() {
         "expected refuse_unbound_direct message, got: {}",
         fail.message
     );
-}
-
-#[test]
-fn direct_function_returns_borrowed_table_zero_copy_passback_and_drop_view_on_gc_and_error() {
-    static DROPS: AtomicUsize = AtomicUsize::new(0);
-    static LAST_PASSBACK_HANDLE: AtomicUsize = AtomicUsize::new(0);
-    static LAST_PASSBACK_PTR: AtomicUsize = AtomicUsize::new(0);
-
-    unsafe extern "C" fn test_drop_view(handle: u64) {
-        DROPS.fetch_add(1, Ordering::Relaxed);
-        let ptr = handle as usize as *const Vec<u8>;
-        drop(Arc::from_raw(ptr));
-    }
-
-    unsafe extern "C" fn make_orders(args: *const abi::DirectArg, out: *mut c_void) -> i32 {
-        let count = (*args).number as usize;
-        let layout = order_schema().row_layout();
-        let mut writer = SlabWriter::new(&layout, count).expect("SlabWriter");
-        for i in 0..count {
-            writer.begin_row(i);
-            assert!(writer.write_f64(i, 0, i as f64 * 1.5));
-            writer.write_bool(i, 8, i % 2 == 0);
-            assert!(writer.write_str_bytes(i, 12, format!("msg-{i}").as_bytes()));
-        }
-        let (words, total) = writer.finish_words();
-        // Store aligned bytes in an Arc<Vec<u8>> so test_drop_view frees it cleanly.
-        let raw_bytes =
-            unsafe { core::slice::from_raw_parts(words.as_ptr().cast::<u8>(), total).to_vec() };
-        let arc = Arc::new(raw_bytes);
-        let data = arc.as_ptr();
-        let length = arc.len();
-        let handle = Arc::into_raw(arc) as usize as u64;
-        out.cast::<abi::View>().write(abi::View {
-            handle,
-            bytes: abi::Bytes { data, length },
-        });
-        0
-    }
-
-    unsafe extern "C" fn make_bad_orders(_args: *const abi::DirectArg, out: *mut c_void) -> i32 {
-        let arc = Arc::new(b"NOT_IBSL_AT_ALL".to_vec());
-        let data = arc.as_ptr();
-        let length = arc.len();
-        let handle = Arc::into_raw(arc) as usize as u64;
-        out.cast::<abi::View>().write(abi::View {
-            handle,
-            bytes: abi::Bytes { data, length },
-        });
-        0
-    }
-
-    unsafe extern "C" fn inspect_orders(args: *const abi::DirectArg, out: *mut c_void) -> i32 {
-        let view = (*args).view;
-        LAST_PASSBACK_HANDLE.store(view.handle as usize, Ordering::Relaxed);
-        LAST_PASSBACK_PTR.store(view.bytes.data as usize, Ordering::Relaxed);
-        let bytes = core::slice::from_raw_parts(view.bytes.data, view.bytes.length);
-        let Ok(hdr) =
-            exact_slab::Header::open(bytes, exact_slab::GOLDEN_ORDER_SCHEMA_ID, 24, false)
-        else {
-            return -22;
-        };
-        out.cast::<f64>().write(hdr.row_count as f64);
-        0
-    }
-
-    let make_spec = DirectFunction {
-        name: "makeOrders".into(),
-        params: vec![DirectParam::Number],
-        ret: DirectReturn::Table(order_schema()),
-    };
-    let bad_spec = DirectFunction {
-        name: "makeBad".into(),
-        params: vec![],
-        ret: DirectReturn::Table(order_schema()),
-    };
-    let inspect_spec = DirectFunction {
-        name: "inspectOrders".into(),
-        params: vec![DirectParam::Table(order_schema())],
-        ret: DirectReturn::Number,
-    };
-    let trailer = DirectTrailer {
-        tables: vec![],
-        functions: vec![make_spec.clone(), bad_spec.clone(), inspect_spec.clone()],
-    };
-    let lib = make_library_with_drop(
-        vec![
-            (
-                "makeOrders".into(),
-                make_spec.digest(),
-                make_orders as *const c_void,
-            ),
-            (
-                "makeBad".into(),
-                bad_spec.digest(),
-                make_bad_orders as *const c_void,
-            ),
-            (
-                "inspectOrders".into(),
-                inspect_spec.digest(),
-                inspect_orders as *const c_void,
-            ),
-        ],
-        Some(test_drop_view),
-    );
-
-    DROPS.store(0, Ordering::Relaxed);
-    LAST_PASSBACK_HANDLE.store(0, Ordering::Relaxed);
-    LAST_PASSBACK_PTR.store(0, Ordering::Relaxed);
-
-    let (Some(app_mint), None) = bind(&trailer, &[lib]).unwrap() else {
-        panic!("expected app_mint without table_mint");
-    };
-    let mut vm = Vm::new(ibex_vm::VmConfig::default()).unwrap();
-    let mut scope = vm.root_scope();
-    let app_v = app_mint(scope.vm(), "test").unwrap();
-    let h_app = scope.root(app_v);
-    let make_fn = prop_h!(scope, h_app, "makeOrders");
-    let h_make = scope.root(make_fn);
-    let bad_fn = prop_h!(scope, h_app, "makeBad");
-    let h_bad = scope.root(bad_fn);
-    let inspect_fn = prop_h!(scope, h_app, "inspectOrders");
-    let h_inspect = scope.root(inspect_fn);
-
-    // 1. Invalid table bytes with nonzero handle must still call drop_view once (no leak).
-    let bv = scope.get(h_bad);
-    assert!(scope.vm().call_value(bv, JsValue::UNDEFINED, &[]).is_err());
-    assert_eq!(DROPS.load(Ordering::Relaxed), 1);
-
-    // 2. Valid 1000-row table returned from library borrows memory with zero copy, works with
-    //    length + lazy get(i) even without importing `exact:table`, and passes back with nonzero handle.
-    let mv = scope.get(h_make);
-    let tbl = scope
-        .vm()
-        .call_value(mv, JsValue::UNDEFINED, &[JsValue::from_f64(1000.0)])
-        .unwrap();
-    let tbl_slot = scope.vm().push_root(tbl);
-    assert_eq!(DROPS.load(Ordering::Relaxed), 1);
-
-    let (orig_ptr, orig_handle) = {
-        let tv = scope.vm().root_at(tbl_slot);
-        let (h, _) = scope.vm().host_data::<TableHandle>(tv).unwrap();
-        (
-            h.table.bytes().as_ptr() as usize,
-            h.table
-                .borrowed_from(test_drop_view)
-                .expect("borrowed handle") as usize,
-        )
-    };
-    assert_ne!(orig_handle, 0);
-
-    let tv = scope.vm().root_at(tbl_slot);
-    assert_eq!(prop(scope.vm(), tv, "length").as_f64(), Some(1000.0));
-    let charged_before = scope.vm().heap.charged_bytes();
-    let tv = scope.vm().root_at(tbl_slot);
-    let get_fn = prop(scope.vm(), tv, "get");
-    let tv = scope.vm().root_at(tbl_slot);
-    let row = scope
-        .vm()
-        .call_value(get_fn, tv, &[JsValue::from_f64(42.0)])
-        .unwrap();
-    let h_row = scope.root(row);
-    assert_eq!(prop_h!(scope, h_row, "price").as_f64(), Some(63.0));
-    assert_eq!(prop_h!(scope, h_row, "active").as_bool(), Some(true));
-    assert!(scope.vm().heap.charged_bytes() - charged_before < 4096);
-
-    // Pass table back into another direct function of the same library: zero copy + same handle!
-    let iv = scope.get(h_inspect);
-    let tv = scope.vm().root_at(tbl_slot);
-    let count = scope
-        .vm()
-        .call_value(iv, JsValue::UNDEFINED, &[tv])
-        .unwrap();
-    assert_eq!(count.as_f64(), Some(1000.0));
-    assert_eq!(LAST_PASSBACK_PTR.load(Ordering::Relaxed), orig_ptr);
-    assert_eq!(LAST_PASSBACK_HANDLE.load(Ordering::Relaxed), orig_handle);
-
-    // 3. Releasing root and running major GC drops the TableHandle and calls drop_view once.
-    scope.vm().pop_roots(tbl_slot);
-    scope.vm().collect_major().unwrap();
-    assert_eq!(DROPS.load(Ordering::Relaxed), 2);
-}
-
-#[test]
-#[ignore = "LLP 1279 D4 benchmark: run in --release with --features direct --ignored --nocapture"]
-fn bench_d4_tables_vs_plan_vs_arc() {
-    use exact_js_value::Shape;
-    use exact_slab::RowSink;
-    use std::fmt::Write as _;
-    use std::sync::{Arc, Mutex};
-    use std::time::Instant;
-
-    fn message_schema() -> TableSchema {
-        TableSchema {
-            name: "Message".into(),
-            columns: vec![
-                col("id", TableScalar::F64),
-                col("sender", TableScalar::Str),
-                col("subject", TableScalar::Str),
-                col("body", TableScalar::Str),
-                col("unread", TableScalar::Bool),
-            ],
-        }
-    }
-
-    fn message_shape() -> Shape {
-        Shape::List(Arc::new(Shape::Record(
-            vec![
-                ("id".into(), Shape::Number),
-                ("sender".into(), Shape::String),
-                ("subject".into(), Shape::String),
-                ("body".into(), Shape::String),
-                ("unread".into(), Shape::Bool),
-            ]
-            .into(),
-        )))
-    }
-
-    struct PlainMessage {
-        id: f64,
-        sender: String,
-        subject: String,
-        body: String,
-        unread: bool,
-    }
-
-    struct AlignedSlab {
-        words: Vec<u64>,
-        len: usize,
-    }
-
-    impl AlignedSlab {
-        fn as_bytes(&self) -> &[u8] {
-            unsafe { core::slice::from_raw_parts(self.words.as_ptr().cast::<u8>(), self.len) }
-        }
-    }
-
-    fn build_ibsl_messages(count: usize, schema: &TableSchema) -> Arc<AlignedSlab> {
-        let layout = schema.row_layout();
-        let mut b = exact_slab::SlabBuilder::with_capacity(
-            layout.schema_id,
-            layout.stride,
-            layout.has_null_mask,
-            count,
-            count * 61,
-            exact_slab::MAX_IBSL_BYTES,
-        );
-        let mut sender = String::with_capacity(16);
-        let mut subject = String::with_capacity(24);
-        let mut body = String::with_capacity(40);
-        for i in 0..count {
-            sender.clear();
-            let _ = write!(sender, "user{:04}@ex", i % 10_000);
-            subject.clear();
-            let _ = write!(subject, "Update #{i:08}");
-            body.clear();
-            let _ = write!(body, "Message body payload row {i:08}!");
-            b.push_with(|sink| {
-                sink.write_f64(layout.cols[0].offset, i as f64)?;
-                sink.write_str(layout.cols[1].offset, &sender)?;
-                sink.write_str(layout.cols[2].offset, &subject)?;
-                sink.write_str(layout.cols[3].offset, &body)?;
-                sink.write_bool(layout.cols[4].offset, i % 3 == 0);
-                Ok(())
-            })
-            .unwrap();
-        }
-        let (words, len) = b.finish_words();
-        Arc::new(AlignedSlab { words, len })
-    }
-
-    static PREBUILT: Mutex<Option<Arc<AlignedSlab>>> = Mutex::new(None);
-    static D4_DROPS: AtomicUsize = AtomicUsize::new(0);
-
-    unsafe extern "C" fn d4_drop_view(handle: u64) {
-        if handle != 0 {
-            D4_DROPS.fetch_add(1, Ordering::Relaxed);
-            drop(Arc::from_raw(handle as usize as *const AlignedSlab));
-        }
-    }
-
-    unsafe extern "C" fn hand_over_prebuilt(_args: *const abi::DirectArg, out: *mut c_void) -> i32 {
-        let arc = PREBUILT
-            .lock()
-            .unwrap()
-            .as_ref()
-            .expect("prebuilt slab")
-            .clone();
-        let data = arc.as_bytes().as_ptr();
-        let length = arc.len;
-        let handle = Arc::into_raw(arc) as usize as u64;
-        out.cast::<abi::View>().write(abi::View {
-            handle,
-            bytes: abi::Bytes { data, length },
-        });
-        0
-    }
-
-    fn median(mut xs: Vec<f64>) -> f64 {
-        xs.sort_by(|a, b| a.total_cmp(b));
-        xs[xs.len() / 2]
-    }
-
-    let schema = message_schema();
-    let hand_spec = DirectFunction {
-        name: "messages".into(),
-        params: vec![],
-        ret: DirectReturn::Table(schema.clone()),
-    };
-    let trailer = DirectTrailer {
-        tables: vec![],
-        functions: vec![hand_spec.clone()],
-    };
-    let lib = make_library_with_drop(
-        vec![(
-            "messages".into(),
-            hand_spec.digest(),
-            hand_over_prebuilt as *const c_void,
-        )],
-        Some(d4_drop_view),
-    );
-    let (Some(app_mint), None) = bind(&trailer, &[lib]).unwrap() else {
-        panic!("expected app_mint");
-    };
-
-    for &(label, count, runs, run_plan_js) in &[
-        ("4,096 rows", 4_096usize, 7usize, true),
-        ("1,000,000 rows (~100 MB)", 1_000_000usize, 3usize, true),
-        ("10,000,000 rows (~1 GB)", 10_000_000usize, 1usize, false),
-    ] {
-        // 1. IBSL v1 zero-copy Table<Message>: build in Rust -> hand over -> TS reads 15 rows.
-        let mut ibsl_build_ms = Vec::new();
-        let mut ibsl_handoff_read15_us = Vec::new();
-        let mut ibsl_bytes = 0usize;
-        let mut ibsl_js_bytes = 0usize;
-
-        let mut vm = Vm::new(ibex_vm::VmConfig::default()).unwrap();
-        let mut scope = vm.root_scope();
-        let app_v = app_mint(scope.vm(), "d4").unwrap();
-        let h_app = scope.root(app_v);
-        let msg_fn = prop_h!(scope, h_app, "messages");
-        let h_fn = scope.root(msg_fn);
-        let show15_fn = eval_module_fn(
-            scope.vm(),
-            r#"export function show15(make) {
-                const tbl = make();
-                let sum = 0;
-                let strBytes = 0;
-                for (let i = 0; i < 15; i++) {
-                    const r = tbl.get(i);
-                    sum += r.id;
-                    strBytes += r.sender.length + r.subject.length + r.body.length;
-                    if (r.unread) sum += 0;
-                }
-                return sum * 10000 + strBytes;
-            }"#,
-            "show15",
-        );
-        let h_show15 = scope.root(show15_fn);
-
-        for _ in 0..runs {
-            let t0 = Instant::now();
-            let slab = build_ibsl_messages(count, &schema);
-            ibsl_build_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            ibsl_bytes = slab.len;
-            *PREBUILT.lock().unwrap() = Some(slab);
-
-            let drops_before = D4_DROPS.load(Ordering::Relaxed);
-            scope.vm().collect_major().unwrap();
-            let heap_before = scope.vm().heap.charged_bytes();
-
-            let t1 = Instant::now();
-            let sf = scope.get(h_show15);
-            let fv = scope.get(h_fn);
-            let res = scope
-                .vm()
-                .call_value(sf, JsValue::UNDEFINED, &[fv])
-                .unwrap();
-            ibsl_handoff_read15_us.push(t1.elapsed().as_secs_f64() * 1_000_000.0);
-            assert_eq!(res.as_f64(), Some(105.0 * 10000.0 + (15 * 61) as f64));
-            ibsl_js_bytes = scope.vm().heap.charged_bytes().saturating_sub(heap_before);
-            scope.vm().collect_major().unwrap();
-            assert_eq!(D4_DROPS.load(Ordering::Relaxed), drops_before + 1);
-            *PREBUILT.lock().unwrap() = None;
-        }
-        drop(scope);
-        drop(vm);
-
-        // 2. Plain Rust passing Arc<[PlainMessage]> between threads, reading 15 rows.
-        let mut arc_build_ms = Vec::new();
-        let mut arc_handoff_read15_us = Vec::new();
-        for _ in 0..runs {
-            let (tx, rx) = std::sync::mpsc::channel::<(Arc<[PlainMessage]>, Instant)>();
-            let (done_tx, done_rx) = std::sync::mpsc::channel::<(f64, usize)>();
-            let consumer = std::thread::spawn(move || {
-                let (msgs, sent_at) = rx.recv().unwrap();
-                let mut sum_id = 0.0f64;
-                let mut str_bytes = 0usize;
-                for m in &msgs[..15] {
-                    sum_id += m.id;
-                    str_bytes += m.sender.len() + m.subject.len() + m.body.len();
-                    std::hint::black_box(m.unread);
-                }
-                let elapsed_us = sent_at.elapsed().as_secs_f64() * 1_000_000.0;
-                assert_eq!(sum_id, 105.0);
-                done_tx.send((elapsed_us, str_bytes)).unwrap();
-                drop(msgs);
-            });
-            let t0 = Instant::now();
-            let mut vec = Vec::with_capacity(count);
-            for i in 0..count {
-                vec.push(PlainMessage {
-                    id: i as f64,
-                    sender: format!("user{:04}@ex", i % 10_000),
-                    subject: format!("Update #{i:08}"),
-                    body: format!("Message body payload row {i:08}!"),
-                    unread: i % 3 == 0,
-                });
-            }
-            let arc: Arc<[PlainMessage]> = Arc::from(vec);
-            arc_build_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            tx.send((arc, Instant::now())).unwrap();
-            let (elapsed_us, str_bytes) = done_rx.recv().unwrap();
-            assert_eq!(str_bytes, 15 * 61);
-            arc_handoff_read15_us.push(elapsed_us);
-            consumer.join().unwrap();
-        }
-
-        // 3. Plan encoding: build Value::List -> to_bytes -> from_bytes -> JS objects -> read 15.
-        let mut plan_build_enc_ms = Vec::new();
-        let mut plan_dec_ms = Vec::new();
-        let mut plan_js_ms = Vec::new();
-        let mut plan_bytes_len = 0usize;
-        let mut plan_js_bytes = 0usize;
-        if run_plan_js {
-            let shape = [message_shape()];
-            for _ in 0..runs {
-                let t0 = Instant::now();
-                let mut rows = Vec::with_capacity(count);
-                let mut s = String::with_capacity(40);
-                for i in 0..count {
-                    s.clear();
-                    let _ = write!(s, "user{:04}@ex", i % 10_000);
-                    let v_sender = Value::str(&s);
-                    s.clear();
-                    let _ = write!(s, "Update #{i:08}");
-                    let v_subject = Value::str(&s);
-                    s.clear();
-                    let _ = write!(s, "Message body payload row {i:08}!");
-                    let v_body = Value::str(&s);
-                    rows.push(Value::record(vec![
-                        Value::Number(i as f64),
-                        v_sender,
-                        v_subject,
-                        v_body,
-                        Value::Bool(i % 3 == 0),
-                    ]));
-                }
-                let list = Value::list(rows);
-                let bytes = list.to_bytes();
-                plan_build_enc_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                plan_bytes_len = bytes.len();
-                drop(list);
-
-                let t1 = Instant::now();
-                let decoded = Value::from_bytes(&bytes).unwrap();
-                plan_dec_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
-
-                let mut cfg = ibex_vm::VmConfig::default();
-                cfg.max_heap_bytes = 1024 * 1024 * 1024;
-                let mut pvm = Vm::new(cfg).unwrap();
-                let show15_arr = eval_module_fn(
-                    &mut pvm,
-                    r#"export function show15Arr(arr) {
-                        let sum = 0;
-                        let strBytes = 0;
-                        for (let i = 0; i < 15; i++) {
-                            const r = arr[i];
-                            sum += r.id;
-                            strBytes += r.sender.length + r.subject.length + r.body.length;
-                            if (r.unread) sum += 0;
-                        }
-                        return sum * 10000 + strBytes;
-                    }"#,
-                    "show15Arr",
-                );
-                let fn_slot = pvm.push_root(show15_arr);
-                let heap_before = pvm.heap.charged_bytes();
-                let t2 = Instant::now();
-                let range = crate::wire::encode_plan_args_to_vm(&mut pvm, &[decoded], Some(&shape))
-                    .unwrap();
-                let arr = pvm.root_at(range.start);
-                let sf = pvm.root_at(fn_slot);
-                let res = pvm.call_value(sf, JsValue::UNDEFINED, &[arr]).unwrap();
-                plan_js_ms.push(t2.elapsed().as_secs_f64() * 1000.0);
-                assert_eq!(res.as_f64(), Some(105.0 * 10000.0 + (15 * 61) as f64));
-                plan_js_bytes = pvm.heap.charged_bytes().saturating_sub(heap_before);
-                pvm.pop_roots(fn_slot);
-                drop(pvm);
-            }
-        }
-
-        let ib_b = median(ibsl_build_ms);
-        let ib_h = median(ibsl_handoff_read15_us);
-        let ar_b = median(arc_build_ms);
-        let ar_h = median(arc_handoff_read15_us);
-        if run_plan_js {
-            let pl_e = median(plan_build_enc_ms);
-            let pl_d = median(plan_dec_ms);
-            let pl_j = median(plan_js_ms);
-            eprintln!(
-                "[D4 {label}] IBSL({ibsl_bytes} B): build={ib_b:.3}ms handoff+ts15={ib_h:.2}us total={:.3}ms copy=0B (+915B 15-row strings) js_heap={ibsl_js_bytes}B js_objs=15 | Arc<[T]>: build={ar_b:.3}ms handoff+read15={ar_h:.2}us total={:.3}ms copy=0B | Plan({plan_bytes_len} B): build+enc={pl_e:.3}ms dec={pl_d:.3}ms js_mat+ts15={pl_j:.3}ms total={:.3}ms js_heap={plan_js_bytes}B js_objs={count}",
-                ib_b + ib_h / 1000.0,
-                ar_b + ar_h / 1000.0,
-                pl_e + pl_d + pl_j,
-            );
-        } else {
-            eprintln!(
-                "[D4 {label}] IBSL({ibsl_bytes} B): build={ib_b:.3}ms handoff+ts15={ib_h:.2}us total={:.3}ms copy=0B (+915B 15-row strings) js_heap={ibsl_js_bytes}B js_objs=15 | Arc<[T]>: build={ar_b:.3}ms handoff+read15={ar_h:.2}us total={:.3}ms copy=0B | Plan: skipped JS materialization at 10M rows (~1 GB bytes + multi-GB JS heap)",
-                ib_b + ib_h / 1000.0,
-                ar_b + ar_h / 1000.0,
-            );
-        }
-    }
 }

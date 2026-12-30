@@ -1452,3 +1452,34 @@ component App
     assert_eq!(delta.scene.tables().sides.covered.len(), 1);
     assert_eq!(offset(&delta), covered);
 }
+
+#[test]
+fn nested_insertions_at_one_boundary_follow_preorder() {
+    let plan = contract::compile(
+        r#"component App
+  state shown = false
+  action toggle
+    shown = !shown
+  view
+    column
+      button "Toggle" press=toggle testId="toggle"
+      column
+        column
+          text "First"
+          if shown
+            text "Second"
+        if shown
+          text "Third"
+      if shown
+        text "Fourth"
+"#,
+    )
+    .unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    for _ in 0..3 {
+        let [.., reads] = compare(&mut delta, &mut whole, "toggle");
+        // Read at most the three parents and their three new children.
+        assert!(reads <= 6, "read {reads} rows");
+    }
+}

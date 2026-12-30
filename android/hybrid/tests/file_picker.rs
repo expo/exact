@@ -207,3 +207,31 @@ fn a_file_target_hears_types_before_the_ordered_files() {
         }
     }
 }
+
+#[cfg(all(
+    exact_file_input,
+    exact_file_cancel,
+    exact_file_error,
+    not(exact_file_folders)
+))]
+#[test]
+fn a_file_picker_without_tree_support_refuses_a_folder() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    input type="file" webkitdirectory=true aria-label="Album"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let error = Session::boot(
+        &plan,
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .err()
+    .expect("a folder requires the tree picker");
+    assert!(error.contains("exact_file_folders"), "{error}");
+}
