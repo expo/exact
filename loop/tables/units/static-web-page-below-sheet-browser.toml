@@ -1,4 +1,4 @@
-check = "bun test web/tests/page-below-sheet-browser.test.mjs"
+check = "bun test --max-concurrency 2 web/tests/page-below-sheet-browser.test.mjs"
 measured_ms = 13000
 budget_ms = 30000
 linux_budget_ms = 30000

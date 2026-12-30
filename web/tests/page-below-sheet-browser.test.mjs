@@ -91,8 +91,9 @@ async function open(name, source, {width = 900, flags = [], path = '/', init} = 
   writeFileSync(join(at, 'app.contract'), source);
   const id = 'com.example.below';
   writeFileSync(join(at, 'app.json'), JSON.stringify({name, id, app: {id, name}}));
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', site, ...flags]);
-  if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
+  const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', site, ...flags], {stderr: 'pipe'});
+  const said = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  if (await build.exited !== 0) throw new Error(said.join(''));
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -142,7 +143,7 @@ for (const flags of [[], ['--dev']]) {
     ['a page that asks for a modal in a split', `${split}    note "/note" Note`, asks('"modal"')],
     ['a sheet over a list with a width', `${home}    note "/note" modal Note`, list, 1000],
     ['a sheet over a list in a narrow window', `${home}    note "/note" modal Note`, list, 700],
-  ]) test(`the page below ${name} stays up to date, ${form}`, async () => {
+  ]) test.concurrent(`the page below ${name} stays up to date, ${form}`, async () => {
     const at = await open(`${name}-${form}`, app(rows, pages), {flags, width});
     // The turn that opens the modal changes the page below it too.
     await at.press('both');
@@ -154,7 +155,7 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`the page below shows its state when an open page becomes a modal, ${form}`, async () => {
+  test.concurrent(`the page below shows its state when an open page becomes a modal, ${form}`, async () => {
     const at = await open(`becomes-${form}`, app(`${home}    note "/note" Note`, asks('mode')), {flags});
     await at.press('both');
     expect(await at.drawn('home')).toEndWith(' hidden inert');
@@ -167,7 +168,7 @@ for (const flags of [[], ['--dev']]) {
   for (const [name, rows, wide] of [
     ['a stack', `${home}    note "/note" modal-on-compact Note`, ['div 0 700 shown live', 'div 0 700 hidden inert']],
     ['a split', `${split}    note "/note" modal-on-compact Note`, ['div 320 700 shown live', 'div 0 320 shown live']],
-  ]) test(`a compact modal in ${name} is a sheet below 600 pixels, ${form}`, async () => {
+  ]) test.concurrent(`a compact modal in ${name} is a sheet below 600 pixels, ${form}`, async () => {
     const at = await open(`compact-${name}-${form}`, app(rows), {flags, width: 599});
     await at.press('both');
     const read = async () => [await at.drawn('note'), await at.drawn('home')];
@@ -194,7 +195,7 @@ for (const flags of [[], ['--dev']]) {
   }, 60000);
 
   for (const [name, rows, wide] of [['a stack', home, [0, 700]], ['a split', split, [320, 700]]])
-    test(`a compact modal in ${name} that is one field keeps it when the width changes, ${form}`, async () => {
+    test.concurrent(`a compact modal in ${name} that is one field keeps it when the width changes, ${form}`, async () => {
       const source = app(`${rows}    note "/note" modal-on-compact Note`);
       const at = await open(`field-${name}-${form}`, source.replace(/(    )column position="absolute" inset=0 testId="note":\n[^]*?\n\n/,
         '$1input value=draft input=edit submit=more aria-label="Draft" testId="draft"\n\n'), {flags, width: 599});
@@ -216,7 +217,7 @@ for (const flags of [[], ['--dev']]) {
 
   for (const [name, value] of [['asks', '"push"'], ['computes', '(count >= 0 ? "push" : "")']])
     for (const [shape, rows, pages] of [['split', split, {}], ['list', home, list]])
-      test(`a modal route whose page ${name} push takes the detail column of a ${shape}, ${form}`, async () => {
+      test.concurrent(`a modal route whose page ${name} push takes the detail column of a ${shape}, ${form}`, async () => {
         const source = app(`${rows}    note "/note" modal Note`, {...pages, ...asks(value)});
         const at = await open(`push-${name}-${shape}-${form}`, source, {flags, width: 1000});
         await at.press('both');
@@ -228,7 +229,7 @@ for (const flags of [[], ['--dev']]) {
       }, 60000);
 
   for (const [name, pages] of [['a route', list], ['a computed list', computed], ['a page', {...list, ...asks('"fullscreen"')}]])
-    test(`a full screen that ${name} opens covers the list, ${form}`, async () => {
+    test.concurrent(`a full screen that ${name} opens covers the list, ${form}`, async () => {
       const rows = `${home}    note "/note" ${name === 'a page' ? '' : 'fullscreen '}Note`;
       const at = await open(`full-${name}-${form}`, app(rows, pages), {flags, width: 1000});
       await at.press('both');
@@ -245,7 +246,7 @@ for (const flags of [[], ['--dev']]) {
     }, 60000);
 
   for (const [name, shape] of [['a width', list], ['a computed width', computed]])
-    test(`a sheet over a full screen leaves the list with ${name} covered, ${form}`, async () => {
+    test.concurrent(`a sheet over a full screen leaves the list with ${name} covered, ${form}`, async () => {
       const rows = `  home "/" Home render=build:
     note "/note" fullscreen Note render=build:
       next "/note/next" modal Next render=build`;
@@ -265,7 +266,7 @@ for (const flags of [[], ['--dev']]) {
       await cold.close();
     }, 60000);
 
-  test(`a sheet over a sheet leaves the list in view, ${form}`, async () => {
+  test.concurrent(`a sheet over a sheet leaves the list in view, ${form}`, async () => {
     const at = await open(`sheets-${form}`, app(`${home}    note "/note" modal Note`, list).replace('"/next" Next', '"/next" modal Next'),
       {flags, width: 1000});
     await at.press('both');
@@ -275,7 +276,7 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`a page that opens in a split at its own address draws once, ${form}`, async () => {
+  test.concurrent(`a page that opens in a split at its own address draws once, ${form}`, async () => {
     const at = await open(`once-${form}`, app(`${split}    note "/note" modal-on-compact Note`), {flags, width: 599, path: '/note', init: () => {
       const {queueMicrotask} = globalThis;
       globalThis.queued = [];
@@ -289,7 +290,7 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`a patch that throws as the width changes leaves a page that later widths correct, ${form}`, async () => {
+  test.concurrent(`a patch that throws as the width changes leaves a page that later widths correct, ${form}`, async () => {
     const at = await open(`refused-${form}`, app(`${home}    note "/note" modal-on-compact Note`), {flags, width: 700});
     await at.press('both');
     await at.node('draft').fill('kept');
@@ -314,7 +315,7 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`the page below a wide compact modal does no work for another route's modal, ${form}`, async () => {
+  test.concurrent(`the page below a wide compact modal does no work for another route's modal, ${form}`, async () => {
     const source = app(`${home}    note "/note" modal-on-compact Note`)
       .replace('testId="next-page"', 'navigationPresentation="modal" testId="next-page"');
     const at = await open(`mixed-${form}`, source, {flags});
@@ -325,7 +326,7 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`a full screen covers the list before and after its scripts run, ${form}`, async () => {
+  test.concurrent(`a full screen covers the list before and after its scripts run, ${form}`, async () => {
     const source = app(`${home}    note "/note" fullscreen Note render=build`, list);
     const at = await open(`full-cold-${form}`, source.replace('Home:\n', 'Home render=build:\n'), {flags, width: 1000, path: '/note'});
     expect(await at.drawn('note')).toBe('div 0 1000 shown live');
