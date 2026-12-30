@@ -87,6 +87,23 @@ fn a_lifted_child_timer_cannot_send_an_arm_owned_mutation() {
     assert!(err.message.contains("Move `saved`"), "{err}");
 }
 
+/// The task keeps the state of the editor at the root, where a resource can read it. The mutation
+/// stays with the arm.
+#[test]
+fn a_resource_beside_a_task_reads_the_state_but_not_the_mutation() {
+    let source = EDITOR
+        .replace("component App:", "  source look(on: bool) -> Reply:\n    get \"/look\"\n\ncomponent App:")
+        .replace(
+            "  action done:",
+            "  resource seen = store.look(title == \"\") as shape Reply\n  state ticks = 0\n  action tick:\n    ticks = ticks + 1\n  task clock mount:\n    every(1000, tick)\n  action done:",
+        )
+        .replace("text `${title}|", "text `${seen.ok}${title}|");
+    contract::compile(&source).unwrap();
+    let err = contract::compile(&source.replace("title == \"\"", "pending(saved)")).unwrap_err();
+    assert_eq!(err.id, "syntax-child-request-state", "{err}");
+    assert!(err.message.contains("reads `saved`"), "{err}");
+}
+
 fn editor_panel(body: &str, plain_uses: usize) -> String {
     let plain = "      Panel(show=true):\n        text(\"other\")\n".repeat(plain_uses);
     format!(
