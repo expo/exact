@@ -103,6 +103,9 @@ pub struct ColdObs {
     pub ineligible: bool,
     /// How the parent read the height of the child's content.
     pub content_height: ContentHeight,
+    /// Whether the parent measured the content before it had a height, so that a percentage of
+    /// that height counted as `auto`.
+    pub content_before_height: bool,
     /// Intrinsic widths used to size the child along the main axis of a row
     /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
