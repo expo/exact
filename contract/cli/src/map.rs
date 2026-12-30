@@ -216,7 +216,21 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 impl SourceMap {
     /// Swift fixture selected for a native preview. Never encoded in the plan.
     pub fn preview_setup(&self) -> Option<&str> {
-        self.sources.preview_setup.as_deref()
+        self.sources
+            .preview_setup
+            .as_deref()
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Contract file, line and column of the selected setup option.
+    pub fn preview_setup_location(&self) -> Option<String> {
+        let (_, span) = self.sources.preview_setup.as_deref()?;
+        Some(format!(
+            "{}:{}:{}",
+            self.sources.path(*span).display(),
+            span.line,
+            span.col
+        ))
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {

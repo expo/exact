@@ -442,8 +442,15 @@ fn sleep_probe_confirms_a_silent_access_request() {
 fn an_app_with_its_own_widget_bundle_needs_a_standalone_ios_link() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
     let shelf = fixtures.join("widget-bundle");
+    let expected = serde_json::json!({
+        "org.example.shelf": ["group.org.example.shelf"],
+        "org.example.shelf.widgets": ["group.org.example.shelf"]
+    });
+    let checked = mobile(&shelf, "check ios", false);
+    assert_eq!(checked["result"]["app_groups"], expected, "{checked}");
     for sdk in ["simulator", "device --unsigned"] {
         let build = mobile(&shelf, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["app_groups"], expected, "{build}");
         assert_eq!(build["result"]["state"], "prepared", "{build}");
     }
     let pack = TempDir::new().unwrap();
@@ -1303,6 +1310,44 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         let result = mobile(dir, args, false);
         assert_eq!(result["exit_code"], 0, "{args}: {result}");
     }
+    manifest["host"]["ios"]["appGroups"] = serde_json::json!(["group.example.editor"]);
+    manifest["host"]["ios"]["widgetBundle"] = "Widgets".into();
+    fs::create_dir(dir.join("Widgets")).unwrap();
+    fs::write(dir.join("Widgets/Editor.swift"), "import WidgetKit").unwrap();
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for args in [
+        "check ios --sdk device",
+        "build ios --sdk device --unsigned --plan",
+    ] {
+        let result = mobile(dir, args, false);
+        assert_eq!(
+            result["result"]["app_groups"],
+            serde_json::json!({
+                "org.example.editor": ["group.example.editor"],
+                "org.example.editor.widgets": ["group.example.editor"],
+                "org.example.editor.keyboard": []
+            }),
+            "{args}: {result}"
+        );
+    }
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist\n  view\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract", "component":"Wrist", "bundleIdSuffix":"keyboard"
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let result = mobile(dir, "build ios --sdk device --unsigned --plan", false);
+    assert!(
+        result["findings"][0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Another bundle uses org.example.editor.keyboard"),
+        "{result}"
+    );
+    manifest.as_object_mut().unwrap().remove("watch");
     let first = "ios/Café.appex";
     let second = "other/Cafe\u{301}.appex";
     fs::rename(product, dir.join(first)).unwrap();
