@@ -433,9 +433,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "tray")]
             Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
-            Action::Reminder(url) => {
+            Action::Reminder(reminders::Tap::Open(url)) => {
                 reminders::open(&mut self.engine, &url);
                 self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
+            }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(reminders::Tap::Run(event)) => {
+                reminders::run(&event, |package, name, decode| {
+                    self.engine.module_activation(package, name, decode)
+                });
+                self.settle_from(true)
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {
