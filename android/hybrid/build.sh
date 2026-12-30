@@ -593,6 +593,7 @@ for option in \
     "$((has_motion_results * gestures)):--cfg exact_motion_tracks" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_set_range_text:--cfg exact_set_range_text" \
     "$has_markdown_field:--cfg exact_markdown_field" \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
