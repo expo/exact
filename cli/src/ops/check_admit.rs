@@ -455,7 +455,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
-        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app.",
+        "prop.decorations" => "Omit `decorations` on this host. The web and standalone iOS and macOS apps can highlight `text` and plain fields. Android supports plain fields.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
         "node.Audio" => "Use audio on the web, on Android or in a standalone iOS or macOS app. Omit controls on native hosts. On Android, omit the event handlers that this check refuses.",
         "timers.tolerance_ms" => "No host groups timers yet. Remove `tolerance=`, and the timer runs at its deadline.",
@@ -740,6 +740,13 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
+        } else if matches!(host, "macos" | "ios") && key == "value.style.user_select" && sites.is_some_and(|ids| ids.iter().any(|site| {
+            matches!(site, AdmissionSite::NodeBinding(id, binding)
+                if ctx.plan.node(*id).node_type == exact_schema::NodeType::View as u8
+                    && exact_core_plan::selection_binding(ctx.plan, &ctx.plan.binding(*binding)))
+        })) {
+            let hint = "Put `user-select=\"text\"` on a column or row around the paragraphs. Move event handlers, focus attributes and `href` to a separate control.";
+            (format!("The {host} host cannot apply `user-select` to this box ({uses}). {hint}"), Some(hint.into()))
         } else if let Some(refusal) = (key == "theme.contextual")
             .then(|| exact_core_plan::modes::refusal(ctx.plan))
             .flatten()

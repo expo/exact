@@ -76,6 +76,9 @@ import UIKit
       return
     }
     checkPaint(area, expected.paint)
+    if (stage == 0 && lineStep == 5) || stage == 8 || stage == 9 {
+      checkLabels(host, showing: stage != 9)
+    }
     if let caret = expected.caret, area.selectedRange != NSRange(location: caret, length: 0) {
       failures.append("stage \(stage) caret \(area.selectedRange)")
     }
@@ -167,6 +170,60 @@ import UIKit
     stage += 1
     attempts = 0
     later()
+  }
+
+  private func checkLabels(_ host: SessionView, showing: Bool) {
+    let line = "The quick brown fox"
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    let label = view("plain") as? UILabel
+    let styled = view("styled") as? UILabel
+    let reader = host.views.values.compactMap { $0 as? UITextView }.first { $0.text == line }
+    guard let plain = label?.attributedText, let markdown = styled?.attributedText,
+      let group = view("group")?.subviews.first(where: { $0 is UITextInput }) as? UITextInput,
+      let reader, let rich = reader.attributedText,
+      !reader.isEditable
+    else {
+      failures.append("missing label or selectable paragraph")
+      return
+    }
+    let traits = host.traitCollection
+    let yellow = controlColour(0xffdd_88ff, 0xffdd_88ff).resolvedColor(with: traits)
+    let match = NSRange(location: 4, length: 5)
+    func bold(_ index: Int) -> Bool {
+      let font = markdown.attribute(.font, at: index, effectiveRange: nil) as? UIFont
+      return font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true
+    }
+    if markdown.string != line.uppercased() || !bold(4) || bold(7) {
+      failures.append("wrong Markdown text or font boundary")
+    }
+    if stage == 8 {
+      reader.selectedRange = match
+      _ = (group as? UITextInteractionDelegate)?.interactionShouldBegin?(
+        UITextInteraction(for: .nonEditable), at: CGPoint(x: 4, y: 8))
+      group.selectedTextRange = group.textRange(
+        from: group.beginningOfDocument, to: group.endOfDocument)
+    }
+    if stage >= 8 && group.selectedTextRange.flatMap(group.text) != line {
+      failures.append("stage \(stage) lost selection in group")
+    }
+    if stage >= 8 && reader.selectedRange != match {
+      failures.append("stage \(stage) lost selection of quick")
+    }
+    for text in [plain, rich, markdown] {
+      var range = NSRange()
+      let color =
+        text.attribute(
+          .backgroundColor, at: 4, longestEffectiveRange: &range,
+          in: NSRange(location: 0, length: text.length)) as? UIColor
+      if showing
+        ? color?.resolvedColor(with: traits) != yellow
+          || range != match : color != nil
+      {
+        failures.append("stage \(stage) wrong label highlight at \(range)")
+      }
+    }
   }
 
   private func checkLine(_ host: SessionView) {

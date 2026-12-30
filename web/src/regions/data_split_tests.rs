@@ -385,6 +385,7 @@ fn routed_data_apps_share_authenticated_modules() {
                 std::fs::read_to_string(path).unwrap()
             };
             let shared = script(&regions["continuation"]);
+            assert!(!shared.contains("Couldn’t load the notes list. Retry"));
             assert!(
                 shared.contains("exact:kept:v1:"),
                 "share the saved reply key"
