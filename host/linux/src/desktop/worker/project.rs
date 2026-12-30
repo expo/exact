@@ -109,6 +109,26 @@ fn number_from_row(
     }
 }
 
+/// The elements in a dialog in reading order, those with `autofocus` before the others.
+pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
+    let (scene, companion) = (host.view.snapshot, host.view.companion);
+    let mut inside = Vec::new();
+    let mut next = vec![dialog.node];
+    while let Some(item) = next.pop().and_then(|node| scene.item(node)) {
+        inside.push(Target {
+            visit: dialog.visit,
+            node: item.node.node,
+            generation: item.node.generation,
+        });
+        next.extend(item.children.iter().rev());
+    }
+    inside.sort_by_key(|t| {
+        let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
+        !asks.is_some_and(|p| p.autofocus)
+    });
+    inside
+}
+
 pub(super) fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -267,6 +287,7 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    stops: None,
                     meta: Box::new(meta),
                 });
             }
