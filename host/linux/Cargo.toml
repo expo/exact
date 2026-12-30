@@ -127,7 +127,7 @@ exact-js-value = { path = "../../js/value" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
-bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }
@@ -170,6 +170,8 @@ pointing = []
 sized-buttons = []
 # Give a plain dialog a surface, the focus and its `closedby` rule.
 dialogs = ["exact-core-engine/dialog-facts"]
+# Host an authored `aside toolbarPlacement="sidebar"` in a native sidebar pane.
+custom-sidebar = []
 # Fields for a window whose one native editor covers the focused text (LLP 1271.002).
 native-fields = ["dep:exact-text"]
 # The place and document of each `iframe`, for a window that shows them in web views (LLP 1271.009).

@@ -457,7 +457,7 @@ fn run_once(request: &Request) -> Outcome {
             }
             let bundle = runner
                 .modules
-                .build(&host, app, out, runner.preview.as_deref())?
+                .build(&host, app, out, runner.preview.as_deref(), false)?
                 .bundle;
             Ok(Some(bundle).filter(|bundle| !bundle.starts_with(out)))
         });
@@ -820,45 +820,51 @@ impl IosRunner {
         fs::create_dir_all(&self.run_root)
             .map_err(|e| format!("create {}: {e}", self.run_root.display()))?;
         self.generation += 1;
-        let gen_dir = self.run_root.join(format!("gen-{}", self.generation));
+        let generation = tempfile::Builder::new()
+            .prefix("gen-")
+            .tempdir_in(&self.run_root)?;
+        let gen_dir = generation.path();
         eprintln!(
             "exact dev (iOS): building for {} ({})...",
             sim.name,
             sim.os_label()
         );
-        let (bundle, identifier, publication, setup) = match host {
+        // A reset always launches a fresh database. Stamp its replacement just once.
+        let stage_reset = reset && self.store.as_ref().is_some_and(preview::Store::memory);
+        let (mut bundle, mut identifier, publication, setup) = match host {
             InteractiveHost::Resident => {
-                let publication = self.build_resident(&gen_dir)?;
+                let publication = self.build_resident(gen_dir)?;
                 let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
                 (bundle, id, Some(publication), None)
             }
             linked => {
-                let built =
-                    self.modules
-                        .build(&linked, &self.app, &gen_dir, self.preview.as_deref())?;
+                let built = self.modules.build(
+                    &linked,
+                    &self.app,
+                    gen_dir,
+                    self.preview.as_deref(),
+                    stage_reset,
+                )?;
                 (built.bundle, built.identifier, None, built.setup)
             }
         };
-        let candidate = preview::prepare(
+        let mut candidate = preview::prepare(
             &self.app,
             setup.as_ref().map(|(name, _)| name.as_str()),
             self.store.as_ref(),
             reset,
             preview::Target::Simulator(&sim),
         )
-        .map_err(|why| {
-            let _ = fs::remove_dir_all(&gen_dir);
-            match &setup {
-                Some((_, location)) => format!("{location}: {why}"),
-                None => why,
-            }
+        .map_err(|why| match &setup {
+            Some((_, location)) => format!("{location}: {why}"),
+            None => why,
         })?;
         self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
-        let display = setup
+        let mut display = setup
             .as_ref()
             .map(|_| fs::read(bundle.join("preview.json")))
             .transpose()?;
-        let built = if setup.is_some() {
+        let mut built = if setup.is_some() {
             ios::setup_digest(&bundle)
         } else {
             bundle_digest(&bundle)
@@ -871,8 +877,6 @@ impl IosRunner {
             && self.keep_display(display.as_deref())
         {
             self.follow_watch(&sim, &bundle);
-            drop(publication);
-            let _ = fs::remove_dir_all(gen_dir);
             // `exact close ios` can have let the app go.
             if !saving {
                 self.share_current();
@@ -896,8 +900,6 @@ impl IosRunner {
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
-                            drop(publication);
-                            let _ = fs::remove_dir_all(gen_dir);
                             eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
                             return Ok(());
                         }
@@ -911,8 +913,6 @@ impl IosRunner {
                             restart_url = ios::current_url(listener.path());
                         }
                         Err(why) => {
-                            drop(publication);
-                            let _ = fs::remove_dir_all(gen_dir);
                             return Err(format!(
                                 "{why} The app keeps running without this save. Press r to open it again with the save."
                             )
@@ -922,8 +922,37 @@ impl IosRunner {
                 }
             }
         }
+        // Compare a save under the live identifier first. Only a changed preview
+        // needs another identifier to keep the old database available until setup succeeds.
+        if !stage_reset
+            && self.store.is_some()
+            && candidate
+                .as_ref()
+                .or(self.store.as_ref())
+                .is_some_and(preview::Store::memory)
+        {
+            let staged = self.modules.build(
+                &InteractiveHost::Modules,
+                &self.app,
+                &gen_dir.join("staged"),
+                self.preview.as_deref(),
+                true,
+            )?;
+            if staged.setup != setup {
+                return Err("The preview setup changed during the build. Save again.".into());
+            }
+            // A suspended preview cannot answer the snapshot request.
+            if candidate.is_none() && open.is_some() {
+                exact_apple_tool::simulator::simctl(&["launch", &sim.udid, &identifier])?;
+            }
+            bundle = staged.bundle;
+            identifier = staged.identifier;
+            display = Some(fs::read(bundle.join("preview.json"))?);
+            built = ios::setup_digest(&bundle);
+        }
+        let handoff = preview::Handoff::stage(&mut candidate, self.store.as_ref())?;
         let store = candidate.as_ref().or(self.store.as_ref());
-        if candidate.is_none() {
+        if candidate.is_none() || handoff.is_some() {
             interactive::boot_and_raise(&sim)?;
         }
         let listener = make_listener(
@@ -937,14 +966,25 @@ impl IosRunner {
         )?;
         let socket = listener_socket(&listener);
         let (pid, accepts_edits) = if let Some(store) = store {
-            let pid = interactive::launch_preview(
+            let launch = interactive::launch_preview(
                 &sim,
                 &bundle,
                 &identifier,
                 store.folder.path(),
                 socket.as_deref(),
-            )?;
-            (pid, false)
+            )
+            .and_then(|pid| {
+                if let Some(handoff) = handoff {
+                    let (name, location) = setup.as_ref().unwrap();
+                    handoff
+                        .finish(candidate.as_mut().unwrap())
+                        .map_err(|why| format!("{location}: Preview setup {name}: {why}"))?;
+                }
+                Ok(pid)
+            });
+            self.modules
+                .installed_preview(&sim.udid, &identifier, launch.is_ok());
+            (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
             let url = restart_url.unwrap_or(default_url);
@@ -985,7 +1025,7 @@ impl IosRunner {
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
-        let previous_dir = self.current_dir.replace(gen_dir);
+        let previous_dir = self.current_dir.replace(generation.keep());
         self.current = publication;
         self.running = built;
         if let Some(old) = previous_dir {

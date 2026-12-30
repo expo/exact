@@ -227,6 +227,8 @@ impl<
             #[cfg(feature = "dialogs")]
             dialogs: Default::default(),
             contact: None,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: None,
         }
     }
 }
