@@ -117,6 +117,11 @@ echo "$f"
             "fields/FocusPairs.kt",
         ),
         (
+            "ReminderClicksStub.kt",
+            "has_reminder_clicks",
+            "local/ReminderClicks.kt",
+        ),
+        (
             "ShortcutsStub.kt",
             "has_key_shortcuts",
             "keyboard/Shortcuts.kt",
