@@ -59,6 +59,7 @@ ${view}
       match clip:
         case some(take):
           text \`\${take.width ?? 0} \${take.height ?? 0} \${take.frameRate ?? 0} \${take.durationMs} \${take.size ?? 0}\` testId="take"
+          text (take.fragmentedMp4 ? "fragmented" : "whole") testId="kind"
           video take.path ?? "" controls=true width=320 height=180 testId="clip"
         case none:
           text "No clip yet"
@@ -77,6 +78,24 @@ const sources = {
     send note = startAudioRecording()
   action quiet:
     send sound = stopAudioRecording()`),
+  note: `use startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+
+component App:
+  mutation sound as shape RecordingOutput
+  action voice:
+    startAudioRecording()
+  action quiet:
+    send sound = stopAudioRecording()
+  view:
+    column:
+      button "Voice" press=voice
+      button "Quiet" press=quiet
+      match sound:
+        case some(take):
+          audio take.path ?? "" testId="sound"
+        case none:
+          text "No sound yet"
+`,
 };
 
 let work;
@@ -375,17 +394,68 @@ test('a view that is off leaves the camera to the recorder', async () => {
   } finally { await page.close(); }
 }, 30000);
 
-test('a file whose boxes have no length is still collected', async () => {
-  const {page, record, stop} = await open('plain');
+test('a start during the return of the preview\'s mode does not take over the mode of the recording', async () => {
+  const {page, press, says, preview, record, stop} = await open('coach');
   try {
+    await press('Toggle');
+    await preview(1920);
+    // Each change of the camera waits for its turn, as a slow camera makes it wait.
     await page.evaluate(() => {
-      const file = new Blob([new Uint8Array([0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0])]);
+      const {applyConstraints} = MediaStreamTrack.prototype;
+      media.turns = [];
+      MediaStreamTrack.prototype.applyConstraints = async function (wish) {
+        if (!media.free) await new Promise(done => media.turns.push(done));
+        return applyConstraints.call(this, wish);
+      };
+    });
+    await press('Record');
+    await page.waitForFunction(() => media.turns.length === 1);
+    await press('Stop');
+    await says('started', 'Cancelled');
+    await page.waitForFunction(() => media.turns.length === 2);
+    await page.evaluate(() => media.turns[0]());
+    await page.waitForFunction(() => media.tracks[0].getConstraints().width === 1280);
+    await press('Record');
+    await page.waitForFunction(() => media.tracks.length === 3);
+    await page.evaluate(() => {
+      media.free = true;
+      for (const turn of media.turns) turn();
+    });
+    await says('started', 'recording');
+    await Bun.sleep(500);
+    expect((await stop()).width).toBe(1280);
+    await preview(1920);
+  } finally { await page.close(); }
+}, 30000);
+
+const box = (size, type) => [0, 0, 0, size, ...new TextEncoder().encode(type), 0, 0, 0, 0, 0, 0, 0, 0];
+test.each([
+  ['a file whose boxes have no length', 'whole', [0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]],
+  ['an MP4 file in fragments', 'fragmented', [...box(16, 'ftyp'), ...box(16, 'moof')]],
+])('%s is collected as %s', async (_, kind, bytes) => {
+  const {page, says, record, stop} = await open('plain');
+  try {
+    await page.evaluate(bytes => {
+      const file = new Blob([new Uint8Array(bytes)]);
       globalThis.MediaRecorder = class extends MediaRecorder {
         set ondataavailable(take) { super.ondataavailable = () => take({data: file}); }
       };
-    });
+    }, bytes);
     await record();
-    expect((await stop()).size % 16).toBe(0);
+    expect((await stop()).size % bytes.length).toBe(0);
+    await says('kind', kind);
+  } finally { await page.close(); }
+}, 30000);
+
+test('an app without pictures plays its voice note', async () => {
+  const {page, press, live} = await open('note');
+  try {
+    await press('Voice');
+    await live('audio', 1);
+    await Bun.sleep(500);
+    await press('Quiet');
+    await page.waitForFunction(() => document.querySelector('[data-testid=sound]')?.readyState > 0);
+    await live('audio', 0);
   } finally { await page.close(); }
 }, 30000);
 
@@ -396,6 +466,7 @@ test('one recording runs at a time, with or without pictures', async () => {
     await live('audio', 1);
     await press('Record');
     await says('started', 'AlreadyRecording');
+    await Bun.sleep(500);
     await press('Quiet');
     await live('audio', 0);
     // The page's own player opens the voice note.

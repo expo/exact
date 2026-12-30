@@ -60,6 +60,8 @@ class Take {
  */
 export function createVideoMediaSession(context = {}, { finders = new Set(), busy = () => false } = {}) {
   let take = null, destroyed = false;
+  /** The return of the view's mode after a start that was dropped. */
+  let returning;
 
   /** The view that has the camera or wants it. One that is off leaves the camera to the recorder. */
   const front = () => [...finders].find((f) => f.running) ?? [...finders].find((f) => f.visible());
@@ -94,6 +96,8 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
     if (front()) {
       await live();
       sound = await ask({ audio: true });
+      // Until then `getConstraints` answers with the mode of the dropped recording.
+      await returning;
       // The view can turn to another camera while the browser asks for the microphone.
       const finder = await live();
       signal.throwIfAborted();
@@ -159,6 +163,7 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
       const mine = (take = new Take());
       const drop = () => {
         mine.end();
+        returning = mine.restored;
         if (take === mine) take = null;
       };
       // The next press replaces this call and starts again at once.
