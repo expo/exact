@@ -136,6 +136,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -160,6 +161,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && scales_font(b) {
+                return Some((b, crate::terminal::no_scaled_font(target)));
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));

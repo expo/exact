@@ -1,7 +1,7 @@
 //! Gives the app that `exact dev` opened to the session of its folder, so that commands
 //! such as `exact show ios` answer for that app (LLP 1172.025 A2a).
 use exact_session::{
-    api::{Attach, Code, Op, Refused},
+    api::{Attach, Code, Op, Refused, NO_LISTENER},
     cli::resident,
     client::Client,
 };
@@ -45,14 +45,16 @@ impl Sharing {
                 eprintln!("exact dev ({name}): `exact show {name}` reads this app");
                 self.tell_input();
             }
-            Ok(()) => {}
+            Ok(()) => eprintln!(
+                "exact dev ({name}): `exact show {name}` and `exact press {name}` cannot reach this app. {NO_LISTENER}"
+            ),
         }
     }
 
     pub fn toggle_input(&mut self) -> Result<(), String> {
         match &self.open {
             None => return Err("launch an app first with `i` or `m`".into()),
-            Some(None) => return Err("this build of the app has no listener".into()),
+            Some(None) => return Err(NO_LISTENER.into()),
             Some(Some(_)) => {}
         }
         self.attach(!self.input)?;

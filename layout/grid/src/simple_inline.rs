@@ -1009,6 +1009,14 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
 
+    // The share of the content, which gives the grid its height.
+    let share = |row: &Track| {
+        let height = i64::from(row.limit().raw());
+        FrRemainder::default().expand(height, factor, factor, row.base)
+    };
+    if let Some(row) = flexible {
+        rows[row].limit = Some(share(&rows[row]));
+    }
     if let Some(row) = fills {
         let gaps = i64::from(row_gap.raw()) * (nrows as i64 - 1);
         let content = gaps + rows.iter().map(|t| i64::from(t.limit().raw())).sum::<i64>();
@@ -1024,12 +1032,14 @@ pub(crate) fn try_answer_cold_grid(
         }
         rows[row].limit = Some(unit(height));
     }
-    if let Some(row) = flexible {
-        let row = &mut rows[row];
-        let height = i64::from(row.limit().raw());
-        let share = FrRemainder::default().expand(height, factor, factor, row.base);
-        // What the rounding leaves goes to the automatic rows, not to this one.
-        (row.base, row.limit, row.max) = (share, Some(share), Breadth::Fixed(share));
+    // The row takes its share of that height again. What this rounds off goes to the rows that
+    // stretch, which no longer differ from the others here.
+    if let Some(row) = flexible.map(|row| &mut rows[row]) {
+        if share(row) < row.limit() {
+            cold.note_misfit(node);
+            return None;
+        }
+        row.base = row.limit();
     }
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).

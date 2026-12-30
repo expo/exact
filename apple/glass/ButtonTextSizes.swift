@@ -7,19 +7,21 @@ final class ButtonTextSizes {
   private let limited: [UInt32: CategorySnapshot]
 
   @MainActor
-  init?(faces: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]) {
+  init?(
+    traits: UITraitCollection, limits: [UInt32], capture: (UITraitCollection) -> CategorySnapshot?
+  ) {
     let traits = textSizeTraits(traits)
-    guard let reader = CategorySnapshot(faces: faces, traits: traits, symbols: symbols) else {
+    guard let reader = capture(traits) else {
       return nil
     }
     var limited: [UInt32: CategorySnapshot] = [:]
-    for index in admittedButtonLimits {
+    for index in limits {
       guard let category = textSizeCategory(index) else { return nil }
       let local = textSizeTraits(traits, upTo: category)
       if local === traits {
         limited[index] = reader
       } else {
-        guard let snapshot = CategorySnapshot(faces: faces, traits: local, symbols: symbols) else {
+        guard let snapshot = capture(local) else {
           return nil
         }
         limited[index] = snapshot
