@@ -1111,7 +1111,7 @@ impl Links {
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. `contract` refuses each one that a native host could run.
+                    // Contract checks the target. A game host or an authored test answers.
                     "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
                     | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),

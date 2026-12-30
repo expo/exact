@@ -350,3 +350,35 @@ fn writing_mode_stamps_only_supported_vertical_paragraphs() {
             .any(|r| r.kind == "vertical_text_unlinked"));
     }
 }
+
+#[test]
+fn a_list_that_opens_at_its_end_needs_a_host_pack_that_places_lists() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.end","name":"End"}}),
+    );
+    let source = r#"component App:
+  view:
+    list virtualized=true height=200 scroll-start="end":
+      for i in range(40) key=i:
+        text `${i}` height=40
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let mut old = serde_json::to_value(current).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("list_placement");
+        let plan = classify_template(app.path(), sdk, &serde_json::from_value(old).unwrap());
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "list_placement_unlinked"));
+    }
+}

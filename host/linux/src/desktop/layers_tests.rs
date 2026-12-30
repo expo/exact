@@ -123,20 +123,25 @@ const WINDOW: &str = r#"component App:
 pub(in crate::desktop) struct Hand(pub Window);
 
 impl Hand {
-    /// Wait for the window that says `text`.
+    /// Wait for the window that says `text`, and give it the focus.
     pub async fn opened(text: &str) -> Self {
-        loop {
-            glib::timeout_future(Duration::from_millis(20)).await;
-            let window = Window::list_toplevels().pop().and_downcast::<Window>();
-            if let Some(window) = window.filter(|w| labelled(w.upcast_ref(), text).is_some()) {
+        for _ in 0..1000 {
+            // A test that failed in this process can have left its window.
+            let windows = Window::list_toplevels().into_iter().rev();
+            let mut windows = windows.filter_map(|w| w.downcast::<Window>().ok());
+            if let Some(window) = windows.find(|w| labelled(w.upcast_ref(), text).is_some()) {
                 let hand = Self(window);
                 // A test that failed during a press left the button of the display down.
                 xdotool(&["mouseup", "1"]).await;
                 hand.run(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"])
                     .await;
+                // The display knows of the focus before GTK does.
+                hand.eventually(|window| window.is_active()).await;
                 return hand;
             }
+            glib::timeout_future(Duration::from_millis(20)).await;
         }
+        panic!("no window says {text}");
     }
 
     pub async fn run(&self, args: &[&str]) {
@@ -145,7 +150,9 @@ impl Hand {
         xdotool(&[&window, args].concat()).await;
     }
 
+    /// Click what says `text`, once it shows.
     pub async fn click(&self, button: &str, text: &str) {
+        self.shows(text).await;
         let widget = labelled(self.0.upcast_ref(), text).unwrap();
         self.click_in(button, &widget, 0.5).await;
     }
@@ -710,7 +717,7 @@ pub(in crate::desktop) fn in_app(
     });
 }
 
-/// `run` gets the name of the window.
+/// `run` gets the name of the window. The app must end after the last step of `hand`, not before.
 pub(in crate::desktop) fn alone(
     name: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
@@ -737,6 +744,8 @@ pub(in crate::desktop) fn alone(
     glib::MainContext::default().spawn_local(async move {
         hand.await;
         end.set(true);
+        glib::timeout_future(Duration::from_secs(10)).await;
+        panic!("the app goes on after the test");
     });
     run(format!("Menus-{}", std::process::id())).unwrap();
     assert!(finished.get(), "the window closed before the test ended");
