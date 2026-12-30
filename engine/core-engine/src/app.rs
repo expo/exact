@@ -918,6 +918,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
     }
 
+    // Epochs count fences within one app instance. Until its first fence, a new app
+    // can reopen a window saved at any epoch without advancing its own counter.
+    fn accepts_snapshot_epoch(&self, saved: u64) -> bool {
+        let current = self.snapshot_epoch();
+        current == 0 || current == saved
+    }
+
     /// What a window record must match besides its epoch. `None` while no account is known.
     #[cfg(exact_restoration_state)]
     fn window_scope(&self) -> Result<Option<String>, String> {
@@ -1188,7 +1195,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.sync_auth_fence();
         #[cfg(exact_restoration_state)]
-        let (bytes, mut writes) = if let Some(bytes) = bytes.strip_prefix(b"EXWS1 ") {
+        let (bytes, window) = if let Some(bytes) = bytes.strip_prefix(b"EXWS1 ") {
             let mut parts = bytes.splitn(2, |b| *b == 0);
             let text = std::str::from_utf8(parts.next().unwrap()).map_err(|e| e.to_string())?;
             let nav = parts.next().ok_or("missing window record boundary")?;
@@ -1200,19 +1207,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let (epoch, record) = text.split_once(' ').ok_or("missing window epoch")?;
             let epoch: u64 = epoch.parse().map_err(|_| "invalid window epoch")?;
-            let now = self.window.seen_auth_epoch;
-            // Each process counts from zero, so a higher epoch is from an earlier process. That
-            // is safe only for values that wait for the account they name.
-            if epoch < now || (epoch > now && self.window_scope()?.is_some()) {
-                return Err("stale window epoch".into());
-            }
-            let writes = self.read_window_record(record)?;
             if self.plan.router.is_none() {
+                if !self.accepts_snapshot_epoch(epoch) {
+                    return Err("stale window epoch".into());
+                }
+                let writes = self.read_window_record(record)?;
                 return self.apply_window_values(writes);
             }
-            (nav, writes)
+            (nav, Some((epoch, record)))
         } else {
-            (bytes, Vec::new())
+            (bytes, None)
         };
         if !ROUTES {
             return Err("plan has no routes".into());
@@ -1227,7 +1231,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if snap.plan_route_digest != NavSnapshot::route_table_digest(&self.plan) {
             return Err("nav snapshot route table digest mismatch".into());
         }
-        if snap.auth_epoch != self.snapshot_epoch() {
+        if !self.accepts_snapshot_epoch(snap.auth_epoch) {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
         let session = self.session.as_mut().ok_or("session is not open")?;
@@ -1240,6 +1244,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Err("nav snapshot rejected by route_guards".into());
             }
         };
+        #[cfg(exact_restoration_state)]
+        let mut writes = match window {
+            Some((epoch, record)) if epoch == snap.auth_epoch => self.read_window_record(record)?,
+            Some(_) => return Err("window and navigation epochs differ".into()),
+            None => Vec::new(),
+        };
+        #[cfg(exact_restoration_state)]
+        let session = self.session.as_ref().unwrap();
         // With no changed values the router still has to settle a held guard.
         #[cfg(exact_restoration_state)]
         if writes
