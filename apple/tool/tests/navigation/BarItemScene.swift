@@ -242,6 +242,9 @@ private final class RecordingPage: UIViewController {
 }
 
 final class BarNavigation: UINavigationController {
+  var sheet: UISheetPresentationController?
+  override var presentingViewController: UIViewController? { sheet?.presentingViewController }
+  override var sheetPresentationController: UISheetPresentationController? { sheet }
   var swipe: BackTransition?
   override var transitionCoordinator: UIViewControllerTransitionCoordinator? { swipe }
 }
@@ -754,8 +757,9 @@ struct ChromeBarItemsMain {
     session.snapshot = snap
     let page = RecordingPage()
     let chrome = ExactSceneChrome(node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
-    snap.kids = [21: [22], 22: [25]]
-    snap.kinds[25] = .box
+    snap.kids = [21: [22], 22: [25], 25: [26]]
+    snap.kinds = [25: .box, 26: .image]
+    session.views[26] = UIImageView()
     snap.paints[25] = ExactScenePaint()
     snap.chromeItems[22] = ExactSceneChromeItem(
       node: 22, route: 20, header: 21, ordinal: 0, flags: 0)
@@ -785,6 +789,7 @@ struct ChromeBarItemsMain {
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
     let rootVC = UIViewController()
     let detailVC = UIViewController()
+    detailVC.view = BarPageView()
     let nav = BarNavigation(rootViewController: rootVC)
     nav.setViewControllers([rootVC, detailVC], animated: false)
     session.navigation[1] = nav

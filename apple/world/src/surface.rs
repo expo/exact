@@ -5,7 +5,7 @@ use exact_game_mount::Posted;
 pub use exact_game_os_text::Face;
 use exact_game_surface::HostEvent;
 pub use exact_gpu_surface::Surface;
-use exact_gpu_surface::{Glyphs, Input, Key, Phase, Pointer, Rows};
+use exact_gpu_surface::{Glyphs, Input, Key, Modifiers, Phase, Pointer, Rows};
 
 /// The places of the queue that moves leave free, for the presses and keys that must end.
 const KEPT: usize = 16;
@@ -92,6 +92,62 @@ impl WorldSession {
         let room = pointer.phase != Phase::Move || handle.room() > KEPT;
         room && handle.input(Posted::Device { at, event }).is_ok()
     }
+    /// Queue a layout key beside the gestures, reserving room for its release.
+    pub(crate) fn surface_key(
+        &self,
+        code: &str,
+        down: bool,
+        mut modifiers: Modifiers,
+        text: &str,
+        plain: &str,
+    ) -> bool {
+        // Apple encodes function keys as private-use characters.
+        let special = |s: &str| {
+            s.chars()
+                .any(|c| c.is_control() || ('\u{f700}'..='\u{f747}').contains(&c))
+        };
+        let key = match code {
+            "ShiftLeft" | "ShiftRight" => "Shift",
+            "AltLeft" | "AltRight" => "Alt",
+            "ControlLeft" | "ControlRight" => "Control",
+            "MetaLeft" | "MetaRight" => "Meta",
+            "NumpadEnter" => "Enter",
+            "NumLock" => "Clear",
+            "Enter" | "Escape" | "Backspace" | "Tab" | "Delete" | "CapsLock" | "Home" | "End"
+            | "PageUp" | "PageDown" | "Insert" | "ContextMenu" => code,
+            _ if code.starts_with("Arrow")
+                || code.starts_with('F') && code[1..].parse::<u8>().is_ok() =>
+            {
+                code
+            }
+            // Control can turn a letter into a control byte. Command can change layouts.
+            _ if modifiers.control || modifiers.meta => {
+                if plain.is_empty() || special(plain) {
+                    "Unidentified"
+                } else {
+                    plain
+                }
+            }
+            _ if special(text) => "Unidentified",
+            _ if text.is_empty() => "Dead",
+            _ => {
+                if modifiers.alt && !plain.is_empty() && text != plain {
+                    modifiers.alt = false;
+                }
+                text
+            }
+        };
+        let accepted = self.link.key(Key {
+            key,
+            modifiers,
+            ..Key::new(code, down)
+        });
+        if accepted {
+            self.draw.request_draw();
+        }
+        accepted
+    }
+
     /// Adds a hover, a wheel or a pinch step to those that the next frame takes.
     pub fn gesture(&self, step: Input<'_>) {
         self.link.step(step);
