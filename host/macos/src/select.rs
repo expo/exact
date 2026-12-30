@@ -18,6 +18,9 @@ use exact_schema::PropId::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 
+mod menus;
+use menus::{menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups};
+
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
         || selection::native_property(
@@ -456,6 +459,7 @@ selection_flags! {
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
+        sidebar_list: false [hint] from exact_apple_stamp::classify::unlinked_sidebar(plan).is_some(),
         workspace_counts: true,
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
@@ -988,162 +992,6 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
     })
 }
 
-// A permanent non-button rules out the whole row. An optional one can disappear.
-fn toolbar_groups(plan: &Plan) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    use exact_core_plan::{
-        button, button_box, literal_text, native_bars, node_bindings, ComponentCache, Mounts,
-    };
-    use std::collections::BTreeSet;
-    if plan.router.is_none() {
-        return false;
-    }
-    let mut index = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut index);
-    let bars = native_bars(plan, &mounts);
-    let mut actions = BTreeSet::new();
-    let mut mixed = BTreeSet::new();
-    mounts.visit_child_sites(|id, parent, _| {
-        let row = plan.node(parent);
-        if !can_have_role(plan, &row, "group") {
-            return;
-        }
-        let child = plan.node(id);
-        let display = node_bindings(plan, &child)
-            .filter(|b| b.is_style(StyleId::Display))
-            .last();
-        if display.is_some_and(|b| b.direct_text(plan) == Some("none")) {
-            return;
-        }
-        if (button(plan, &child) || button_box(plan, &child))
-            && !matches!(
-                literal_text(plan, &child, PropId::AccessibilityRole),
-                Some("menuitemradio" | "menuitemcheckbox" | "link")
-            )
-        {
-            actions.insert(parent);
-        } else if child.arm == row.arm && display.is_none_or(|b| b.direct_text(plan).is_some()) {
-            mixed.insert(parent);
-        }
-    });
-    actions.difference(&mixed).any(|&id| {
-        let row = plan.node(id);
-        let style = |key| {
-            node_bindings(plan, &row)
-                .filter(|b| b.is_style(key))
-                .last()
-                .and_then(|b| b.direct_text(plan))
-        };
-        last_prop(plan, &row, PropId::AccessibilityLabel)
-            .is_some_and(|b| b.direct_text(plan).is_none_or(|s| !s.trim().is_empty()))
-            && style(StyleId::Display).is_none_or(|s| s == "flex")
-            && style(StyleId::FlexDirection).is_none_or(|s| s == "row")
-            && mounts.ancestors(&row).iter().any(|id| bars.contains(id))
-    })
-}
-
-fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan)
-        || plan_uses_menu_placement(plan, "status")
-        || selection::native_property(plan, &[PropId::ContextPopover]))
-        && role_inside(plan, "group", "menu")
-}
-
-fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
-    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
-        return false;
-    }
-    let mut index = exact_core_plan::ComponentCache::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
-    plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, child)
-            && mounts
-                .ancestors(&node)
-                .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), parent))
-    })
-}
-
-// Match literal targets at build time. A computed id can name any mounted menu.
-fn menu_popovers(plan: &Plan, status: bool) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    use PropId::*;
-    if !status && (!selection::menu_commands(plan) || !selection::has_role(plan, &["menu"])) {
-        return false;
-    }
-    plan.nodes.iter().any(|node| {
-        let prop = |id| last_prop(plan, &node, id);
-        let Some(placement) = prop(MenuPlacement).and_then(|b| b.direct_text(plan)) else {
-            return false;
-        };
-        if status {
-            if placement.trim() != "status" {
-                return false;
-            }
-        } else if !placement.split_whitespace().any(|word| {
-            !matches!(
-                word,
-                "none" | "status" | "dock" | "search" | "separator" | "selection" | "only"
-            )
-        }) {
-            return false;
-        }
-        let target = if let Some(target) = prop(Popovertarget) {
-            if prop(Popovertargetaction).is_some_and(|b| {
-                b.direct_text(plan)
-                    .is_some_and(exact_core_plan::native_tables::is_popover_hide_action)
-            }) {
-                return false;
-            }
-            target
-        } else if let Some(target) = prop(Commandfor) {
-            if prop(Command).is_none_or(|b| {
-                b.direct_text(plan).is_some_and(|cmd| {
-                    !cmd.eq_ignore_ascii_case("show-popover")
-                        && !cmd.eq_ignore_ascii_case("toggle-popover")
-                })
-            }) {
-                return false;
-            }
-            target
-        } else {
-            return false;
-        };
-        plan.nodes.iter().any(|candidate| {
-            let prop = |id| last_prop(plan, &candidate, id);
-            prop(Popover).is_some()
-                && if status {
-                    !prop(AccessibilityRole)
-                        .and_then(|role| role.direct_text(plan))
-                        .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
-                } else {
-                    can_have_role(plan, &candidate, "menu")
-                }
-                && prop(Id).is_some_and(|b| {
-                    b.direct_text(plan)
-                        .zip(target.direct_text(plan))
-                        .is_none_or(|(a, b)| a == b)
-                })
-        })
-    })
-}
-
-fn paragraph_menus(plan: &Plan) -> bool {
-    let mut index = exact_core_plan::ComponentCache::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
-    plan.nodes.iter().enumerate().any(|(i, node)| {
-        let id = exact_plan::NodesId(i as u32);
-        exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id, AdmissionHost::AppKit)
-            && (exact_core_plan::text_context_menu(plan, &node)
-                || mounts.ancestors(&node).into_iter().any(|id| {
-                    let parent = plan.node(id);
-                    exact_core_plan::handles(plan, &parent, EventKind::Contextmenu)
-                        || exact_core_plan::node_bindings(plan, &parent)
-                            .any(|b| b.is_prop(PropId::ContextPopover))
-                }))
-    })
-}
-
 /// The world of a `canvas` that names none. An app lists this name for its updates, so a plan
 /// whose canvases all name a world keeps one name whatever `app.json` declares.
 fn default_world<'a>(plan: &Plan, config: &'a MacosAppConfig) -> &'a str {
@@ -1160,6 +1008,11 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
 }
 
 impl SelectedPlan {
+    /// A list that takes the focus and answers keys as AppKit's table does.
+    pub(crate) fn list_keys(&self) -> bool {
+        self.archive_plan.list_selection || self.sidebar_list
+    }
+
     /// The display settings that the app reads, in the bits of the preference report.
     pub(crate) fn display_preferences(&self) -> u32 {
         [
@@ -1427,9 +1280,8 @@ pub(crate) fn select_with_modules(
     let keys = exact_core_plan::native_tables::key_listeners(plan);
     let keyboard = s.key_capture || s.shortcuts || keys.any;
     s.editor_keys = s.field && s.key_capture || keys.editor;
-    s.held_keys = s.editor_keys
-        || s.keyboard_navigation
-        || s.archive_plan.list_selection && (s.key_capture || keys.any);
+    s.held_keys =
+        s.editor_keys || s.keyboard_navigation || s.list_keys() && (s.key_capture || keys.any);
     s.select_text = s.host_commands && command("selectText");
     let can_focus = s.select_text
         || s.replace_text
