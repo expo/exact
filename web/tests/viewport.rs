@@ -487,6 +487,21 @@ component App:
         emit(name, &source, false);
         emit(&format!("{name}-dev"), &source, true);
     }
+    let reorder = r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state order = ["a", "b", "c"]
+  action move:
+    order = ["b", "c", "a"]
+  view:
+    column:
+      text (viewport.width >= 640 ? "Wide" : "Narrow")
+      button "Move" press=move testId="move"
+      for id in order key=id:
+        input aria-label=id testId="adopt-row"
+"#;
+    emit("adopt-move", reorder, false);
+    emit("adopt-move-dev", reorder, true);
     for size in [8, 64] {
         let adoption = format!("type Window = {{ width: number }}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    column:\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\") testId=\"class\"\n      for i in range({size}) key=i:\n        input aria-label=\"Draft\" testId=\"adopt-row\"\n");
         emit(&format!("adopt-{size}"), &adoption, false);

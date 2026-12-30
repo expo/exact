@@ -225,11 +225,12 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One main action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`, an empty list's `button` in `EmptyState:`.
+composing a screen: Main action: `buttonStyle="filled"`. `input(type="search")` in `header`, forms in `grouped-form`, an empty list's `button` in `EmptyState:`.
   use DoneMark from "exact:content"
-  column(gap=8, padding=8):
-    DoneMark(caption="Mon", done=true)
-    button("Log", popovertarget="log", buttonStyle="filled")
+  column:
+    button("Log", popovertarget="d", buttonStyle="filled")
+    box(id="d", popover="auto"):
+      DoneMark(caption="Mon", done=true)
 
 rules
 - Payload comes last: text (field/select/date), string[] (multiple; option selected), bool (checkbox), number (range), none (press/submit). `change=set(id)` calls `set(id, payload)`.

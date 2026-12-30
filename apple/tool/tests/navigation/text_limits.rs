@@ -124,3 +124,73 @@ fn a_limited_row_stops_at_its_size_while_the_rest_follows_the_reader() -> Result
     result?;
     deleted
 }
+
+#[test]
+#[ignore = "reads a running app's label frames before and after a Dynamic Type change"]
+fn scaled_fonts_match_ui_font_metrics_for_a_face_and_its_fallback() -> Result<()> {
+    let source = tempfile::tempdir_in(root().join("target"))?;
+    fs::copy(
+        root().join("apps/apple-navigation/app.json"),
+        source.path().join("app.json"),
+    )?;
+    let contract = source.path().join("app.contract");
+    fs::write(
+        &contract,
+        r#"type Reader = { accessibilityTextSize: bool }
+
+component App:
+  resource reader = exactViewport() as shape Reader
+  view:
+    column align-items="flex-start" font-size=12:
+      text "東京駅" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)" testId="title"
+      text "東京駅" font-family="MissingFace, system-ui" lang="ja" font-size="-exact-scaled(20px, -exact-title2)" testId="fallback"
+      text "東京駅" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(21px, -exact-headline)" testId="headline"
+      text (reader.accessibilityTextSize ? "Enlarged" : "Standard")
+"#,
+    )?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "scaled-fonts", &contract)?;
+    let check = r#"import CoreText
+import XCTest
+
+final class Observe: XCTestCase {
+  @MainActor func testLarge() throws { try check(.large, "Standard") }
+  @MainActor func testAccessibility() throws { try check(.accessibilityMedium, "Enlarged") }
+
+  @MainActor func check(_ category: UIContentSizeCategory, _ marker: String) throws {
+    let app = XCUIApplication(bundleIdentifier: "APP_ID")
+    app.activate()
+    XCTAssertTrue(app.staticTexts[marker].waitForExistence(timeout: 20))
+    let traits = UITraitCollection(preferredContentSizeCategory: category)
+    for id in ["title", "fallback", "headline"] {
+      let style: UIFont.TextStyle = id == "headline" ? .headline : .title2
+      let base = try XCTUnwrap(UIFont(name: "HiraginoSans-W3", size: id == "headline" ? 21 : 20))
+      let face = id == "fallback" ? UIFont.systemFont(ofSize: 20) : base
+      let font = UIFontMetrics(forTextStyle: style).scaledFont(for: face, compatibleWith: traits)
+      let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+      let width = ("東京駅" as NSString).size(withAttributes: [.font: font, language: "ja"]).width
+      let frame = app.staticTexts[id].firstMatch.frame
+      print("UIKIT FIELD \(id) \(font.pointSize) pt, frame \(frame.width), expected \(width)")
+      XCTAssertEqual(frame.width, width, accuracy: 0.5, id)
+    }
+  }
+}"#
+    .replace("APP_ID", &product.identifier);
+    let mut device = Simulator::named_for_automation("scaled-fonts")?;
+    let result = (|| {
+        device.content_size("large")?;
+        device.install(&product)?;
+        let pid = device.start(&product, &[])?;
+        ui::run_xctest(&device, "testLarge", &check)?;
+        device.content_size("accessibility-medium")?;
+        ui::run_xctest(&device, "testAccessibility", &check)?;
+        device.stop(pid)
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
