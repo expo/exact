@@ -140,7 +140,6 @@
         "implicit": true,
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitytraits/image"
       },
-      "appkit": "implicit",
       "name_from": "author",
       "control": false
     },

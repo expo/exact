@@ -948,7 +948,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
 fn image_role_is_shared_but_the_trait_needs_artwork_or_the_accessibility_presenter() {
     assert_eq!(Role::authored("unknown IMG heading"), Ok(Some(Role::Image)));
     assert!(Role::Image.presented(Host::Uikit));
-    assert_eq!(Role::Image.presented(Host::Appkit), cfg!(any(exact_vectors, exact_canvas_images)));
+    assert!(Role::Image.presented(Host::Appkit));
     assert!(exact_scene_images::Role::Image.presented(exact_scene_images::Host::Appkit));
     assert!(!Role::Image.control() && !Role::Image.from_content());
     assert_eq!(Role::SPELLINGS, exact_scene_images::Role::SPELLINGS);

@@ -1446,6 +1446,32 @@ fn only_standalone_apps_that_await_motion_link_the_reply() {
 }
 
 #[test]
+fn a_box_can_be_an_image_without_linking_artwork() {
+    let config = MacosAppConfig::defaults_for("Rating");
+    for (role, image) in [
+        (r#""group""#, false),
+        (r#""image""#, true),
+        (r#""img""#, true),
+        (r#"(open ? "tab" : "button")"#, false),
+        (r#"(open ? "group" : "unknown IMG")"#, true),
+        (r#""group img""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row role={role} aria-label="Rated 2 of 3":
+      text "★★☆"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(!selected.archive_plan.images);
+        assert_eq!(selected.image_role, image, "{role}");
+    }
+}
+
+#[test]
 fn only_a_possible_meter_links_the_numeric_range_reader() {
     let config = MacosAppConfig::defaults_for("Goal");
     for (element, meter) in [
