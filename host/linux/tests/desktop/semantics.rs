@@ -1182,6 +1182,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
+        groups: Default::default(),
         motion: None,
         reorder: None,
         receipt: Rc::default(),

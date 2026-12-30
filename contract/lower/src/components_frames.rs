@@ -9,6 +9,7 @@
 //! - interactive controls (`button`, `link`, `input`, `scroll`) and inline `Node::WithStyle`
 
 use crate::components::component_inputs;
+use crate::components_empty::EmptyProps;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ref, Scope, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
@@ -852,11 +853,14 @@ pub(crate) fn grouped_calls<'a>(
 ///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
 ///   component's body before lowering.
 ///   `copied` names the ones whose inputs and elements lower alike there.
+///
+/// It may also hold any other call under an `if` that a `""` or `false` prop closes. The result
+/// names those props of each kept component: only a call that passes them so can share the body.
 pub(crate) fn prune_nested_dag(
     file: &contract_syntax::File,
     keep: &mut BTreeSet<String>,
     copied: &BTreeSet<&str>,
-) {
+) -> EmptyProps {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -886,41 +890,44 @@ pub(crate) fn prune_nested_dag(
     };
     // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
     //    nor a self-contained stateless helper safe to inline into the def body.
-    loop {
+    let guards = loop {
         let mut drop_list = Vec::new();
+        let mut guards = EmptyProps::new();
         for name in keep.iter() {
             let Some(&c) = by_name.get(name.as_str()) else {
                 drop_list.push(name.clone());
                 continue;
             };
-            let bad_use = Node::walk(&c.view).any(|n| match n {
+            let unkept = |n: &Node| match n {
                 Node::Use {
                     name: target, args, ..
                 } => {
-                    if keep.contains(target) {
-                        return false;
-                    }
-                    has_children_slot(c)
-                        || !inlineable_pure_child(target)
-                        || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                file, child, args,
-                            )
-                        })
+                    !keep.contains(target)
+                        && (has_children_slot(c)
+                            || !inlineable_pure_child(target)
+                            || by_name.get(target.as_str()).is_some_and(|child| {
+                                crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                    file, child, args,
+                                )
+                            }))
                 }
                 _ => false,
-            });
-            if bad_use {
-                drop_list.push(name.clone());
+            };
+            match crate::components_empty::guards_of(c, &unkept) {
+                None => drop_list.push(name.clone()),
+                Some(props) if props.is_empty() => {}
+                Some(props) => {
+                    guards.insert(name.clone(), props);
+                }
             }
         }
         if drop_list.is_empty() {
-            break;
+            break guards;
         }
         for name in drop_list {
             keep.remove(&name);
         }
-    }
+    };
     // 2. Drop cycles or DAG chains deeper than 16.
     let names: Vec<String> = keep.iter().cloned().collect();
     let mut color: BTreeMap<&str, u8> = BTreeMap::new();
@@ -978,8 +985,9 @@ pub(crate) fn prune_nested_dag(
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep, copied);
+        return prune_nested_dag(file, keep, copied);
     }
+    crate::components_empty::forward(file, keep, guards)
 }
 
 /// Resolve an action-prop argument expression (`actionName` or `actionName(arg0, arg1, ...)`)
