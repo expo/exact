@@ -299,7 +299,7 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
 - Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
-- On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
+- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard never opens for it, whatever its `inputmode`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
 - On the web, a phone opens its keyboard only for a field. A canvas under `surfaces` with `inputmode="text"` has a hidden one, and a tap opens the keyboard. `exact check web` warns about any other canvas that asks for it, which takes a hardware keyboard alone.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
@@ -324,6 +324,8 @@ component Menu:
         text "Choose a view"
         button "Close" commandfor="menu" command="close"
 ```
+
+On an iPhone this box lies inside the safe area. With `viewport-fit="cover"` on the app's root it lies in the whole window instead, so one of full height reaches under the status bar and the home indicator. To keep its content clear of them, write `padding-top="var(--exact-safe-area-inset-top)"` and `padding-bottom="var(--exact-safe-area-inset-bottom)"` on the `dialog`. Android shows the box as a sheet that ends below the status bar, where the top padding is 0. `env(safe-area-inset-top)` would leave a gap there.
 
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
@@ -1028,6 +1030,8 @@ call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
 
+When a keyed row arrives, leaves or changes height above the top edge of a vertical `scroll`, what the person reads stays in place on iOS, Android and the web, in Safari from version 27. On iOS and Android this needs a scroll at rest: during a drag or a glide the rows move. A reader at the very start sees the new row. macOS, Linux and Windows keep the distance from the top instead, so there the rows move by the height of the new one. On macOS, use a [virtualized list](#long-and-grouped-lists).
+
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
@@ -1697,9 +1701,44 @@ component App:
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
 - On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
-On macOS, put `button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C"` in the list’s menu. Leave off `-exact-menu`. The standard **Edit > Copy** item and Command-C run `action copyCards(e: ListActionEvent)` with the selected keys in list order. Use `Meta+X` for Cut. Each command needs an enabled button and a selection in the focused list. A focused text field keeps its editing commands.
+On macOS and iPad, put `aria-keyshortcuts="Meta+C"` on an enabled menu button that takes a `ListActionEvent`. Leave off `-exact-menu`. With the list focused, Command-C gives the button the selected keys in list order. On macOS, **Edit > Copy** does the same. Use `Meta+X` on macOS for Cut and remove the cards only after the write succeeds.
 
-The action writes the copy. For several cards, pass one [clipboard item](../../@main/modules/PACKAGES.md) per key to `writeItems`. Remove cut cards only after the write succeeds. On iPad, use an explicit Copy button. Neither host delivers typed items to a list on Paste.
+To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap the first list below its two selected rows and press Command-C. Click or tap the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
+
+```contract
+use writeItems, ClipboardItem from "@exact/clipboard"
+
+component App:
+  state chosen: string[2] = ["Two", "One"]
+  state selected: string[256] = []
+  state deck: ClipboardItem[256] = []
+  state note = ""
+  mutation copied as shape bool
+  action copyCards(e: ListActionEvent):
+    let cards = e.keys.slice(0, 2).map(k => ClipboardItem(text=`${k} = ${k == "One" ? "1" : "2"}`, type="x-exact/card", data=`${k}:${k == "One" ? "1" : "2"}`))
+    send copied = writeItems(items=cards)
+  action receive(e: ClipboardEvent):
+    let cards = e.items.slice(0, 256).filter(item => item.type == "x-exact/card")
+    if cards.length > 0:
+      deck = cards
+      selected = []
+      note = ""
+    else:
+      note = e.text
+  view:
+    column padding=24:
+      column id="actions" role="menu" popover="auto":
+        button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C" popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=chosen contextPopover="actions" height=160 estimated-item-height=56:
+        for key in ["One", "Two"] key=key:
+          button key height=56
+      list virtualized=true bind=selected paste=receive height=160 estimated-item-height=56:
+        for card in deck key=card.data:
+          button card.text height=56
+      text note
+```
+
+Each [clipboard item](../../@main/modules/PACKAGES.md) gives other apps readable `text`. Only the session that called `writeItems` can receive the original `type` and `data` through `e.items`. After another copy, even of identical text, the list gets an empty `e.items` and the public text in `e.text`. Handle that case to accept text from another app.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
@@ -2459,7 +2498,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `longpress` | After a long press | Yes | Yes | Yes | Yes | Yes |
 | `dblclick` | After a double click or tap | Yes | Yes | Yes | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
-| `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
+| `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
@@ -2570,7 +2609,24 @@ While the pan is off, a drag can go to a `pan` on an element around it. A pan th
 
 ### Place a card beside the hovered element
 
-To read where the pointer entered or left a row and whether Shift was down, take a `PointerEvent` after the boolean. This works on the web, iOS, macOS and Linux.
+On the web, iOS, macOS, Android and Linux, take a `PointerEvent` to tell which pointer entered or left a toolbar item. The offsets start inside the item's border.
+
+```contract
+component App:
+  state report = ""
+  action over(inside: bool, e: PointerEvent):
+    report = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.shiftKey}`
+  view:
+    column:
+      box id="pad" width=160 height=80 hover=over
+      text report
+```
+
+On Android, take both arguments on the canvas. A handler that takes only the boolean can receive events from a module’s native view, but the canvas won’t call it. Android refuses the pointer on text fields, `iframe` elements, native views and inline text. For a word in a paragraph, put `hover` on the outer `text`.
+
+A mouse click on the item keeps it hovered. If the item becomes disabled or covered, it gets one leave. A removed item gets no event. If an item moves under a resting pointer, it gets its entry on the next pointer event.
+
+On the web, iOS, macOS and Linux, read `e.target` to identify the row.
 
 ```contract
 component App:

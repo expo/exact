@@ -57,8 +57,9 @@ a host that cannot link these providers.
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision). On iOS, macOS
-  and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
+  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
+  Android apps without collections can find faces with `detectFaces`. On iOS,
+  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -923,6 +924,12 @@ only its nonblank `text`. The session keeps its `type` and `data` private.
 Start the type with `x-exact/`, followed by one or more ASCII letters,
 digits or characters from `-._+`, as in `x-exact/card`. All fields together
 can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
+
+On iPad and macOS, give a bound list a `paste=` action that takes a
+`ClipboardEvent`. Command-V delivers the original items in order through
+`e.items` while the session's copy is still on the pasteboard. For text
+from another app, `e.items` is empty and `e.text` holds the public text.
+The paste action needs no clipboard read grant.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.

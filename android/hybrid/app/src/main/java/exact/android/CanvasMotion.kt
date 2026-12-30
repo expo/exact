@@ -39,7 +39,7 @@ internal data class CanvasMotion(
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
     val immediate: Int = 0, val rotateTiming: CanvasTiming? = null, val rotate: Float = 0f,
-    val scaleY: Float = scale, val keyframes: String? = null,
+    val scaleY: Float = scale, val program: MotionProgram? = null,
 ) {
     /**
      * The ways that `touch-action` closes to a scroll. `pan_policy` in `presentation.rs` writes the bits.
@@ -58,12 +58,12 @@ internal data class CanvasMotion(
     val observesOpacity get() = opacityTiming != null || immediate and 16 != 0
     val observesTranslate get() = translateTiming != null || immediate and 32 != 0
     val observesRotate get() = rotateTiming != null || immediate and 256 != 0
-    val hasTransform get() = hasScale || tx != 0f || ty != 0f || observesOpacity || observesTranslate || observesRotate
+    val hasTransform get() = LIST_TRANSITIONS && list != null || hasScale || tx != 0f || ty != 0f || observesOpacity || observesTranslate || observesRotate
     val empty get() = kind == 0 && policy == 0 && !hasTransform
 }
 
 /** The app chose `none` for the whole list. */
-private const val NONE = 512
+internal const val NONE = 512
 
 /**
  * How translation, scale and rotation reach the values that the app writes on an element with a gesture. The columns
@@ -153,7 +153,8 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val scale = buf.float
         val scaleY = buf.float
         val timed = buf.int
-        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && scaleY.isFinite() && timed and (if (KEYFRAMES) 1023 else 895).inv() == 0)
+        val allowed = 895 or (if (KEYFRAMES) 128 else 0) or (if (LIST_TRANSITIONS) 1024 else 0)
+        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && scaleY.isFinite() && timed and allowed.inv() == 0)
         // Only layout timing is valid without the gesture controller.
         if (!GESTURE_TRANSFORMS) check(timed == 0 || timed == 2) { "Rebuild with the gesture controller for transitions" }
         val style = if (GESTURE_TRANSFORMS) timed else 0
@@ -177,13 +178,14 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val rotate = if (turns) buf.float else 0f
         check(rotate.isFinite())
         val keyframes = if (KEYFRAMES && style and 128 != 0) readUtf8(buf) else null
-        val empty = kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
+        val program = readProgram(buf, style, keyframes)
+        val empty = (!LIST_TRANSITIONS || style and 1024 == 0) && kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null && rotateTiming == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
             (prev.policy xor policy) and POLICY_KIND == 0 && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
             prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate &&
-            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.keyframes == keyframes
+            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.program == program
         if (empty && prev == null) return@repeat
         if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) {
             if (prev.policy != policy) node.motion = prev.copy(policy = policy)
@@ -191,7 +193,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         }
 
         val next = if (empty) null else CanvasMotion(
-            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, keyframes,
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, program,
         )
         node.motion = next
         if (next == null) motionIds.remove(id) else motionIds.add(id)
