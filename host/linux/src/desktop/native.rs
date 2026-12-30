@@ -1409,20 +1409,23 @@ impl Native {
                     .and_then(|p| p.enter_key.as_deref())
                     == Some("next"),
             );
-            let inked = edit.ink.borrow().any(c);
-            if !inked {
+            if !edit.ink.borrow().any(c) {
                 fields::speak_entry(field, c.language);
             }
+            let inks = edit.ink.borrow().differs(c);
             let differs = || field.text().as_str() != c.title;
-            if edit.ready(ack, || inked || differs()) {
+            if edit.ready(ack, || inks || differs()) {
+                // Without its ranges, the field does not paint them in each step of the write.
+                let ink = inks.then(|| edit.ink.take());
                 if differs() {
                     self.applying.set(true);
                     history::invalidate(edit);
                     replace_entry(field, &c.title);
                     self.applying.set(false);
                 }
-                if inked {
-                    edit.ink.borrow_mut().show(&ink::Editor::Entry(field), c);
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Entry(field), c);
+                    edit.ink.replace(ink);
                 }
             }
             if let Some(text) = field
@@ -1468,9 +1471,10 @@ impl Native {
             let markdown = c.meta.markup_markdown || self.markdown.is_some();
             #[cfg(not(feature = "commands"))]
             let markdown = false;
-            let inked = !markdown && edit.ink.borrow().any(c);
-            if edit.ready(ack, || markdown || inked || differs()) {
+            let inks = !markdown && edit.ink.borrow().differs(c);
+            if edit.ready(ack, || markdown || inks || differs()) {
                 self.applying.set(true);
+                let ink = inks.then(|| edit.ink.take());
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
@@ -1482,8 +1486,9 @@ impl Native {
                 } else if differs() {
                     replace_text(field, &c.title);
                 }
-                if inked {
-                    edit.ink.borrow_mut().show(&ink::Editor::Area(&buffer), c);
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Area(&buffer), c);
+                    edit.ink.replace(ink);
                 }
                 self.applying.set(false);
             }

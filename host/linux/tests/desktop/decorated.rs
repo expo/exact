@@ -124,7 +124,11 @@ impl Field {
 
     fn show(&mut self, text: &str, serial: u64) {
         let c = answer(&self.source, text);
-        self.native.apply(&c, serial, &mut Default::default());
+        self.apply(&c, serial);
+    }
+
+    fn apply(&mut self, c: &Control, serial: u64) {
+        self.native.apply(c, serial, &mut Default::default());
     }
 
     /// The characters with the colour of the comment, and whether all of them are italic.
@@ -236,7 +240,7 @@ fn seeded_decorations_follow_edits_in_an_entry() {
     check_edits("input", "", "\u{1f600} // note", false);
 }
 
-/// The slant and the weight change the letters, and a scheme changes the colour alone.
+/// The slant and the weight change the letters.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_decorations_change_the_letters_of_an_area() {
@@ -254,7 +258,7 @@ fn seeded_decorations_change_the_letters_of_an_area() {
     let mut field = Field::new(&app(kind, ITALIC), TEXT);
     let mut c = answer(&field.source, TEXT);
     c.meta.preferences.as_mut().unwrap().decorations = None;
-    field.native.apply(&c, 0, &mut Default::default());
+    field.apply(&c, 0);
     assert_eq!(field.comment().0, "");
     assert_eq!(greens(&field.pixels()), 0);
     assert!(!field.area().buffer().can_undo());
@@ -305,5 +309,90 @@ fn seeded_a_composition_across_the_start_of_a_range_stays_whole() {
         let decorated = compose(&source, text, ("// note", italic));
         let plain = compose(&app(kind, style), text, ("", kind == "textarea"));
         assert_eq!(decorated, plain, "{kind}");
+    }
+}
+
+/// How many pixels of a picture have each colour.
+fn count(pixels: &[u8], colour: u32) -> usize {
+    let [_, r, g, b] = colour.to_be_bytes();
+    let near = |p: &&[u8]| [b, g, r].iter().zip(*p).all(|(a, b)| a.abs_diff(*b) < 8);
+    pixels.chunks_exact(4).filter(near).count()
+}
+
+/// Each colour, background and line reaches the pixels of both editors, in the scheme of the window.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_decorations_paint_backgrounds_lines_and_schemes() {
+    for kind in ["textarea", "input"] {
+        let field = |style: &str| {
+            let source =
+                app(&format!("{kind} decorations=marks"), "").replace("color=\"#15803d\"", style);
+            Field::new(&source, "a // note")
+        };
+        let bare = field(r##"color="#ff0000""##);
+        let red = count(&bare.pixels(), 0xff0000);
+        bare.window.close();
+        // A line is as long as the comment, so it adds more pixels than its letters vary by.
+        for lines in ["underline", "line-through", "underline line-through"] {
+            let lined = field(&format!(
+                r##"color="#ff0000" text-decoration-line="{lines}""##
+            ));
+            let drawn = count(&lined.pixels(), 0xff0000);
+            assert!(drawn > red + 20, "{kind} {lines}: {drawn} after {red}");
+            lined.window.close();
+        }
+        let mut pair = field(
+            r##"color="light-dark(#ff0000, #00ff00)" background-color="light-dark(#ffff00, #0000ff)""##,
+        );
+        let mut c = answer(&pair.source, "a // note");
+        for (dark, ink, back) in [
+            (false, 0xff0000, 0xffff00),
+            (true, 0x00ff00, 0x0000ff),
+            (false, 0xff0000, 0xffff00),
+        ] {
+            c.palette.dark = dark;
+            pair.apply(&c, 0);
+            let pixels = pair.pixels();
+            assert!(count(&pixels, back) > 200, "{kind} dark={dark}");
+            for other in [0xff0000, 0xffff00, 0x00ff00, 0x0000ff] {
+                if other != ink && other != back {
+                    assert_eq!(count(&pixels, other), 0, "{kind} dark={dark} {other:06x}");
+                }
+            }
+        }
+        pair.window.close();
+    }
+}
+
+/// A frame that changes nothing in a field leaves its composition and its attributes alone, and the
+/// field paints once when the app writes another text.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_decorations_paint_only_what_changes() {
+    for (kind, text) in [("textarea", TEXT), ("input", "a // note")] {
+        let mut field = Field::new(&app(&format!("{kind} decorations=marks"), ""), text);
+        field
+            .editor
+            .emit_by_name::<()>("preedit-changed", &[&"\u{306b}"]);
+        field.show(text, 0);
+        field.editor.emit_by_name::<()>("preedit-changed", &[&""]);
+        settle_composition();
+        let refreshes = |field: &Field| {
+            let actions = field.heard.try_iter();
+            actions
+                .filter(|a| matches!(a, Action::RefreshField(_)))
+                .count()
+        };
+        assert_eq!(refreshes(&field), 0, "{kind}");
+        if let Some(entry) = field.native.widget.downcast_ref::<gtk4::Entry>().cloned() {
+            let paints = Rc::new(Cell::new(0));
+            let seen = paints.clone();
+            entry.connect_attributes_notify(move |_| seen.set(seen.get() + 1));
+            field.select(0, 3);
+            field.show("wider // note", 0);
+            assert_eq!(paints.get(), 1);
+            assert_eq!(field.comment().0, "// note");
+        }
+        field.window.close();
     }
 }

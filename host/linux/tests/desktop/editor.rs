@@ -440,6 +440,8 @@ component App
     };
     describe("textarea value=draft input=edit decorations=marks").unwrap();
     describe("input value=draft input=edit decorations=marks").unwrap();
+    // A field that Linux draws is no place of the refusal beside it.
+    let field = "textarea value=draft input=edit decorations=marks aria-label=\"Good\"\n      ";
     for (view, reason) in [
         (
             "text draft decorations=marks",
@@ -447,8 +449,10 @@ component App
         ),
         ("textarea value=draft decorations=marks", "`input` handler"),
     ] {
-        let refusals = describe(view).unwrap_err();
-        assert!(refusals.contains(reason), "{}", &*refusals);
-        assert_eq!(refusals.list()[0].sites.len(), 1);
+        let alone = describe(view).unwrap_err();
+        assert!(alone.contains(reason), "{}", &*alone);
+        assert_eq!(alone.list()[0].sites.len(), 1);
+        let beside = describe(&format!("column\n      {field}{view}")).unwrap_err();
+        assert_eq!(beside.list()[0].sites.len(), 1, "{view}");
     }
 }

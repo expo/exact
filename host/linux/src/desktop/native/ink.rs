@@ -3,7 +3,7 @@
 use super::*;
 use crate::{paint, shaped::spoken};
 use exact_core_engine::FieldDecoration;
-use exact_schema::decorations::Edit;
+use exact_schema::{decorations::Edit, Language};
 use gtk4::{TextBuffer, TextIter, TextTag};
 use std::collections::BTreeSet;
 
@@ -96,6 +96,8 @@ struct Last {
     text: String,
     spans: Box<[FieldDecoration]>,
     palette: paint::Palette,
+    /// An entry holds its language in the attributes that hold the ranges.
+    language: Language,
 }
 
 impl Shown {
@@ -104,53 +106,54 @@ impl Shown {
         self.0.is_some() || spans(c).is_some()
     }
 
+    /// Whether `c` paints anything that the editor does not show yet.
+    pub fn differs(&self, c: &Control) -> bool {
+        let new = spans(c);
+        let Some(old) = &self.0 else {
+            return new.is_some();
+        };
+        *old.spans != *new.unwrap_or_default()
+            || old.palette.dark != c.palette.dark
+            || old.language != c.language
+            || old.text != c.title
+    }
+
     /// Paint an editor that shows the text of `c`.
     pub fn show(&mut self, editor: &Editor, c: &Control) {
-        let new = spans(c).unwrap_or_default();
-        let same = |old: &Last| {
-            *old.spans == *new && old.palette.dark == c.palette.dark && old.text == c.title
-        };
-        if !self.0.as_ref().is_some_and(same) {
-            self.0 = Some(Last {
-                text: c.title.clone(),
-                spans: new.into(),
-                palette: c.palette,
-            });
-        } else if matches!(editor, Editor::Area(_)) {
-            return;
-        }
-        self.paint(editor, spoken(c.language).map(Into::into));
+        self.0 = Some(Last {
+            text: c.title.clone(),
+            spans: spans(c).unwrap_or_default().into(),
+            palette: c.palette,
+            language: c.language,
+        });
+        self.paint(editor);
     }
 
     /// Until the app answers an edit, move the ranges as a DOM range moves.
     pub fn changed(&mut self, editor: &Editor) {
         let Some(last) = &mut self.0 else { return };
-        let (text, language) = match editor {
-            Editor::Area(b) => (b.text(&b.start_iter(), &b.end_iter(), true), None),
-            Editor::Entry(field) => {
-                let language = |a: &pango::Attribute| a.type_() == pango::AttrType::Language;
-                let attrs = field.attributes().map(|attrs| attrs.attributes());
-                let held = attrs.and_then(|attrs| attrs.into_iter().find(language));
-                (field.text(), held)
-            }
+        let text = match editor {
+            Editor::Area(b) => b.text(&b.start_iter(), &b.end_iter(), true),
+            Editor::Entry(field) => field.text(),
         };
         let edit = Edit::between(&last.text, &text);
         for span in &mut last.spans {
             span.range = span.range.map(|at| edit.boundary(at));
         }
         last.text = text.into();
-        self.paint(editor, language);
+        self.paint(editor);
     }
 
-    /// `language` is what an entry holds beside the ranges.
-    fn paint(&self, editor: &Editor, language: Option<pango::Attribute>) {
+    fn paint(&self, editor: &Editor) {
         let Some(last) = &self.0 else { return };
         let runs = runs(&last.text, &last.spans, last.palette);
         match editor {
             Editor::Area(buffer) => tag_runs(buffer, &runs),
             Editor::Entry(field) => {
                 let attrs = pango::AttrList::new();
-                language.into_iter().for_each(|attr| attrs.insert(attr));
+                if let Some(language) = spoken(last.language) {
+                    attrs.insert(language);
+                }
                 runs.iter().for_each(|run| attribute_run(&attrs, run));
                 if field.attributes().as_ref() != Some(&attrs) {
                     field.set_attributes(&attrs);
@@ -170,7 +173,7 @@ fn spans(c: &Control) -> Option<&[FieldDecoration]> {
 }
 
 fn attribute_run(attrs: &pango::AttrList, run: &Run) {
-    let mut add = |mut attr: pango::Attribute| {
+    let add = |mut attr: pango::Attribute| {
         attr.set_start_index(run.ends[0].bytes);
         attr.set_end_index(run.ends[1].bytes);
         attrs.insert(attr);

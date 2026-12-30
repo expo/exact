@@ -1,8 +1,10 @@
 //! Compile the scoped declarations once. The host never parses CSS.
 use super::style;
 use exact_core_plan::{handles, node_bindings, AdmissionHost, BindingKey};
-use exact_kernel_style::{style::theme, ColorValue, PropId, StyleId, StyleProps, StyleTable};
-use exact_plan::{EventKind, Plan};
+use exact_kernel_style::{
+    style::theme, ColorValue, NodeType, PropId, StyleId, StyleProps, StyleTable,
+};
+use exact_plan::{EventKind, NodesRow, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
 /// Report decoration errors even when shared admission prevents link generation.
@@ -11,6 +13,15 @@ pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String>
         field(plan, host)?;
     }
     Ok(())
+}
+
+/// Report what is wrong with the `decorations` of one node, apart from their styles.
+pub fn check_node_decorations(
+    plan: &Plan,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> Result<(), String> {
+    table(plan, node, host).map(drop)
 }
 
 const COLOUR_REPAIR: &str = "Use a literal colour or a `light-dark` pair.";
@@ -117,6 +128,42 @@ pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable,
     styles.map_err(|e| format!("{kind}s: {e}"))
 }
 
+/// The styles that the ranges of a node name. `None` when it has no ranges.
+fn table<'a>(
+    plan: &'a Plan,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> Result<Option<&'a str>, String> {
+    let prop = |id| node_bindings(plan, node).find(|b| b.is_prop(id));
+    if prop(PropId::Decorations).is_none() {
+        return Ok(None);
+    }
+    if node.node_type == NodeType::Text as u8 {
+        let fields_only = match host {
+            AdmissionHost::AndroidCanvas => Some("Android"),
+            AdmissionHost::Gtk => Some("Linux"),
+            _ => None,
+        };
+        if let Some(name) = fields_only {
+            return Err(format!("{name} draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web."));
+        }
+        if node_bindings(plan, node).any(|b| {
+            b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")
+        }) {
+            return Err(
+                "Vertical text cannot draw `decorations`. Remove `writing-mode` or `decorations`."
+                    .into(),
+            );
+        }
+    } else if prop(PropId::Value).is_none() || !handles(plan, node, EventKind::Input) {
+        return Err("Use `decorations` on a field with `value` and an `input` handler.".into());
+    }
+    prop(PropId::DecorationStyles)
+        .and_then(|b| b.direct_text(plan))
+        .map(Some)
+        .ok_or("Recompile the app to include its decorations table.".into())
+}
+
 /// The link's `decoration` field.
 pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> {
     if !matches!(
@@ -133,33 +180,11 @@ pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> 
     let mut tables = BTreeSet::new();
     let mut labels = false;
     for node in plan.nodes.iter() {
-        let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
-        if prop(PropId::Decorations).is_none() {
+        let Some(table) = table(plan, &node, host)? else {
             continue;
-        }
-        if node.node_type == exact_kernel_style::NodeType::Text as u8 {
-            let fields_only = match host {
-                AdmissionHost::AndroidCanvas => Some("Android"),
-                AdmissionHost::Gtk => Some("Linux"),
-                _ => None,
-            };
-            if let Some(name) = fields_only {
-                return Err(format!("{name} draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web."));
-            }
-            if node_bindings(plan, &node).any(|b| {
-                b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")
-            }) {
-                return Err("Vertical text cannot draw `decorations`. Remove `writing-mode` or `decorations`.".into());
-            }
-            labels = true;
-        } else if prop(PropId::Value).is_none() || !handles(plan, &node, EventKind::Input) {
-            return Err("Use `decorations` on a field with `value` and an `input` handler.".into());
-        }
-        tables.insert(
-            prop(PropId::DecorationStyles)
-                .and_then(|b| b.direct_text(plan))
-                .ok_or("Recompile the app to include its decorations table.")?,
-        );
+        };
+        labels |= node.node_type == NodeType::Text as u8;
+        tables.insert(table);
     }
     if labels && crate::plan_needs_tier2_text(plan) {
         return Err("Tier-2 text cannot draw `decorations`. Remove them from `text` or omit the styles that need Tier-2 text.".into());
