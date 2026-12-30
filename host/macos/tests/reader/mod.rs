@@ -1,4 +1,5 @@
 use super::{exercise_window, fs, workspace_root};
+use exact_pkg_webview::artifact_jail::WEBKIT_DOCUMENT_RULES;
 
 #[test]
 #[ignore = "builds a signed macOS reader and exercises WebKit and Core layout"]
@@ -159,7 +160,9 @@ body { margin: 0 } p { margin: 0; height: 312px }
         app.path(),
         &out,
         "Reader",
-        &include_str!("../ReaderWindow.swift").replace("expectWorker", &worker.to_string()),
+        &include_str!("../ReaderWindow.swift")
+            .replace("expectWorker", &worker.to_string())
+            .replace("documentRules", &format!("{WEBKIT_DOCUMENT_RULES:?}")),
         false,
     );
 }

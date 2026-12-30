@@ -373,3 +373,21 @@ fn tree_samples_live_traits_per_session() -> Result<()> {
         },
     )
 }
+
+#[test]
+#[ignore = "presses a pair of buttons on one UIKit glass background"]
+fn glass_pair_keeps_separate_actions() -> Result<()> {
+    let source = contract_source("glass-pair", include_str!("glass-pair.contract"))?;
+    check_products(
+        "glass-pair",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "glass-pair.json", &["--glass-pair"], None)?;
+            if tree["pairSteps"] != 12 {
+                return Err(format!("glass pair stopped at step {}", tree["pairSteps"]).into());
+            }
+            Ok(())
+        },
+    )
+}

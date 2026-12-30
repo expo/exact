@@ -53,7 +53,7 @@ internal object UniformNative {
         view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
         pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long,
     ): Int
-    @JvmStatic external fun rest(view: Long)
+    @JvmStatic external fun rest(view: Long): Boolean
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int)
@@ -205,9 +205,10 @@ internal class UniformPage {
             val wait = drawn + REST_MS - SystemClock.uptimeMillis()
             rests = wait > 0 && view != 0L && main.postDelayed(this, wait)
             if (rests || view == 0L) return
-            UniformNative.rest(view)
+            val covered = UniformNative.rest(view)
             letGo()
             while (true) images?.give(UniformNative.letGo(view) ?: break)
+            if (covered) screen?.freeWindow()
         }
     }
 
@@ -623,10 +624,16 @@ internal class UniformPage {
         givePictures(host)
     }
 
+    private fun forget(host: ExactCanvasView, url: String) {
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        host.images.takeBack(url)
+    }
+
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) UniformNative.forget(view, url) } }
+        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
         for ((url, nodes) in scene.imageNodesByUrl) {
             val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                 .maxByOrNull { it.width } ?: continue

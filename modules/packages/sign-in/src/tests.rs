@@ -479,6 +479,21 @@ final class Sheet: ASAuthorizationController {
   override func cancel() { stopped?() }
 }
 
+struct GoogleReply: ExactGoogleSignInBridge {
+  let replay: Bool
+
+  func presentGoogleSignIn(clientId: String, hashedNonce: String, requestId: UInt64) async throws
+    -> SignInCredential
+  {
+    let payload = try JSONSerialization.data(withJSONObject: [
+      "sub": "account", "nonce": replay ? "old" : hashedNonce
+    ])
+    let token = "a.\(ExactGoogleWebAuthBridge.base64Url(payload)).b"
+    let data = try JSONSerialization.data(withJSONObject: ["id_token": token])
+    return try ExactGoogleWebAuthBridge.credential(fromTokenResponse: data)
+  }
+}
+
 @main
 struct GoogleBridgeDriver {
   static let iosId = "1234-abcdef.apps.googleusercontent.com"
@@ -515,6 +530,21 @@ struct GoogleBridgeDriver {
   @MainActor
   static func main() async {
     var failures: [String] = []
+    for replay in [false, true] {
+      let session = ExactSignInGoogleSession(
+        googleClientId: serverId, bridge: GoogleReply(replay: replay))
+      do {
+        let credential = try await session.signInWithGoogle(
+          context: CallContext(
+            sessionId: 1, generation: 1, owner: 1, requestId: 7, origin: .userGesture,
+            userActivation: true, foreground: true),
+          args: ExactSignIn_SignInWithGoogleArgs(nonce: "0123456789abcdef"))
+        if replay || credential.userId != "account" || credential.provider != .google {
+          failures.append("wrong Google credential")
+        }
+      } catch ModuleCallError.custom("NonceMismatch", _) where replay {
+      } catch { failures.append("unexpected Google failure \(error)") }
+    }
     for destroy in [false, true] {
       let sheet = Sheet(authorizationRequests: [ASAuthorizationAppleIDProvider().createRequest()])
       let session = ExactSignInSession(appleClientId: "dev.example")
@@ -596,6 +626,26 @@ struct GoogleBridgeDriver {
       }
       if bridge.redirectUri != "com.googleusercontent.apps.1234-abcdef:/oauthredirect" {
         failures.append("redirect \(bridge.redirectUri)")
+      }
+      for (query, expected) in [
+        ("state=s&code=c", "c"),
+        ("state=s&error=access_denied", "Cancelled"),
+        ("state=s&error=login_required", "AccountUnavailable"),
+        ("state=other&error=access_denied", "SignInFailed"),
+        ("state=s&state=s&code=c", "SignInFailed"),
+        ("state=s", "InvalidCredential")
+      ] {
+        let result: String
+        do {
+          result = try ExactGoogleWebAuthBridge.extractAuthorizationCode(
+            callbackUrl: URL(string: bridge.redirectUri + "?" + query)!,
+            redirectUri: bridge.redirectUri, expectedState: "s", requestId: 7)
+        } catch ModuleCallError.cancelled {
+          result = "Cancelled"
+        } catch ModuleCallError.custom(let code, _) {
+          result = code
+        }
+        if result != expected { failures.append("callback \(query) returned \(result)") }
       }
       weak let held = bridge.presentationContextProvider
       if held == nil {

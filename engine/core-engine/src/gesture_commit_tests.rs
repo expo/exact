@@ -49,7 +49,9 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (PointerUp, "3,4,5,6,0,0,0!-7"),
         (PointerUp, "3,4,5,6,0,0,0!7;1,1"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
-        (PointerMove, "3,4,5,6,0,2,0"),
+        (PointerMove, "3,4,5,6,0,-1,0"),
+        (PointerMove, "3,4,5,6,0,1.5,0"),
+        (PointerMove, "3,4,5,6,0,65536,0"),
         (Contextmenu, "3,4,5,6,0,0,0"),
         (Contextmenu, "3,4,5,6,0,2,0,-1,1"),
         (Contextmenu, "3,4,5,6,0,2,0,3,3"),
@@ -60,13 +62,14 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     ] {
         assert!(parse_core_gesture_commit(kind, payload, [0.; 2], [false, true, false]).is_none());
     }
-    assert!(parse_core_gesture_commit(
-        PointerMove,
-        "-120,4,5,6,0.5,1,3",
-        [0.; 2],
-        [false, true, false]
-    )
-    .is_some());
+    for buttons in [0, 1, 2, 4, 7, 32, u16::MAX] {
+        let sample = format!("-120,4,5,6,0.5,{buttons},3");
+        assert!(
+            parse_core_gesture_commit(PointerMove, &sample, [0.; 2], [false, true, false])
+                .is_some(),
+            "{sample}"
+        );
+    }
     let click = |pointer, button, buttons, flags, character| {
         super::super::pointer_record(
             (pointer, 1.),

@@ -156,6 +156,8 @@ import AppKit
     if let section = group(item) {
       let cell = SidebarHeading()
       cell.configure(section.heading.title, focused: cursor == section.item)
+      host.trackPointer(
+        in: cell, activity: .activeInKeyWindow, events: .mouseEnteredAndExited, for: cell)
       for action in section.actions {
         let button = SidebarButton(title: action.title, target: self, action: #selector(invoke))
         button.item = action
@@ -272,10 +274,6 @@ private final class SidebarHeading: NSTableCellView {
     stack.autoresizingMask = [.width, .height]
     addSubview(stack)
     self.focused = focused
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
-        owner: self))
   }
 
   override func mouseEntered(with event: NSEvent) {

@@ -26,7 +26,9 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
+pub use admission_sites::{
+    binding_declarations, by_message, cache_only_image, unheeded_uses, WRITING_MODE_REPAIR,
+};
 pub(crate) use admission_sites::{check_saved_host_support, reorder_refusals};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
@@ -412,11 +414,11 @@ impl SourceMap {
         if !needed_locally && !retain {
             return Ok(None);
         }
-        let text = crate::typescript_exporting(
-            widget_plan.as_ref().unwrap_or(plan),
-            exports.as_deref(),
-            rust_sources,
-        )?;
+        let plan = widget_plan.as_ref().unwrap_or(plan);
+        let mut text = crate::typescript_exporting(plan, exports.as_deref(), rust_sources)?;
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.declare_actor_reads(plan, &mut text);
+        }
         Ok(Some(PublicationDeclarations {
             text,
             replay: retain,

@@ -6,6 +6,7 @@ import android.net.Uri
 import exact.android.ExactModuleContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -15,7 +16,27 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.suspendCoroutine
 import org.json.JSONObject
 
-/** Only the subject lives as long as the activity. Credentials never enter an answer. */
+/** Credentials stay in the activity and never enter an answer. */
+internal class Login(
+    val subject: String = "",
+    private val bearer: String? = null,
+    private val expires: Long = Long.MAX_VALUE,
+) {
+    fun authorization(resource: String, destination: String, now: Long): String? {
+        if (bearer == null || now >= expires) return null
+        fun origin(url: String): Pair<String, Int>? {
+            val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
+            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null) return null
+            val host = uri.host ?: return null
+            val port = if (uri.port == -1) 443 else uri.port
+            if (port !in 1..65535) return null
+            return host.lowercase() to port
+        }
+        val allowed = origin(resource) ?: return null
+        return if (allowed == origin(destination)) "Bearer $bearer" else null
+    }
+}
+
 internal class Account(
     private val issuer: String,
     private val authorization: String,
@@ -24,6 +45,8 @@ internal class Account(
     private val client: String,
     private val callback: String,
     private val scope: String,
+    private val secret: String,
+    private val resource: String,
     private val encode: (String, ResultFields) -> ByteArray,
 ) {
     internal class ResultFields(val subject: String, val code: String) {
@@ -42,15 +65,21 @@ internal class Account(
 
     private class UserInfoFailure(val code: String) : Exception()
 
-    private var subject = ""
+    private var login = Login()
+
+    @Synchronized fun authorization(name: String, destination: String): String? {
+        if (name != secret) return null
+        return login.authorization(resource, destination, android.os.SystemClock.elapsedRealtime())
+    }
+
     private var generation = 0L
 
     suspend fun reply(context: ExactModuleContext, operation: String): ByteArray {
         if (operation == "exactAccount") return synchronized(this) {
-            encode(operation, ResultFields(subject, ""))
+            encode(operation, ResultFields(login.subject, ""))
         }
         val ticket = synchronized(this) { ++generation }
-        if (operation == "exactSignOut") return finish(operation, ticket, "", "signed_out")
+        if (operation == "exactSignOut") return finish(operation, ticket, Login(), "signed_out")
         require(operation == "exactSignIn")
         return try {
             val identity = signIn(context)
@@ -63,15 +92,15 @@ internal class Account(
         }
     }
 
-    @Synchronized private fun finish(operation: String, ticket: Long, identity: String?, code: String): ByteArray {
+    @Synchronized private fun finish(operation: String, ticket: Long, identity: Login?, code: String): ByteArray {
         if (ticket != generation) return encode(operation, ResultFields("", "cancelled"))
-        if (identity != null) subject = identity
-        return encode(operation, ResultFields(subject, code))
+        if (identity != null) login = identity
+        return encode(operation, ResultFields(login.subject, code))
     }
 
     private fun base64(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
-    private suspend fun signIn(context: ExactModuleContext): String? {
+    private suspend fun signIn(context: ExactModuleContext): Login? {
         val random = SecureRandom()
         val state = base64(ByteArray(32).also(random::nextBytes))
         val verifier = base64(ByteArray(32).also(random::nextBytes))
@@ -113,14 +142,20 @@ internal class Account(
         }
     }
 
-    private fun exchange(body: String): String {
+    private fun exchange(body: String): Login {
+        val start = android.os.SystemClock.elapsedRealtime()
         val response = read(token, body, null)
         val bearer = response.get("access_token") as String
         require(bearer.matches(Regex("[A-Za-z0-9._~+/-]+=*")))
         require(response.getString("token_type").equals("Bearer", true))
-        if (response.has("expires_in")) require(response.getLong("expires_in") > 0)
+        val expires = if (response.has("expires_in")) {
+            val seconds = response.getLong("expires_in")
+            require(seconds > 0)
+            if (seconds > (Long.MAX_VALUE - start) / 1000) Long.MAX_VALUE else start + seconds * 1000
+        } else Long.MAX_VALUE
         return try {
-            identity(response, read(userInfo, null, bearer))
+            val subject = identity(response, read(userInfo, null, bearer))
+            if (resource.isEmpty()) Login(subject) else Login(subject, bearer, expires)
         } catch (_: IOException) {
             throw UserInfoFailure("userinfo_unavailable")
         } catch (_: Exception) {

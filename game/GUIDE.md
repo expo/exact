@@ -943,7 +943,7 @@ To time the same route, run `--seconds 20 --input FILE` in a window or add `--of
 
 ### Android below API 33
 
-If your app declares a game under `worlds`, its minimum Android version defaults to API 33. Set `host.android.minSdkVersion` to `30` in `app.json` to include Android 11. Choose an integer from 30 through 36 supported by your NDK. The app still requires ARM64 and Vulkan 1.1. The standalone `game.apk` built by [`exact-android-tool game`](guide/CRATES.md) requires API 33.
+Apps with a game under `worlds` default to API 33 and ARM64. Set `host.android.minSdkVersion` in `app.json` to an integer from 30 (Android 11) through 36 supported by your NDK. For a direct APK on 32-bit Arm, [select `armeabi-v7a`](../contract/reference/APP-JSON.md#identity-and-install). Both ABIs require Vulkan 1.1. Play builds require ARM64. The standalone [`game.apk`](guide/CRATES.md) requires ARM64 and API 33.
 
 | System | What changes for the game |
 |---|---|
