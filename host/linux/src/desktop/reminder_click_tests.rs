@@ -1,7 +1,7 @@
 use super::*;
 use crate::providers::{tests::private_log, Package};
 use exact_module_schema::local;
-use gtk4::{gio, glib, glib::Variant, prelude::*};
+use gtk4::{gio, glib, glib::Variant};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver as Calls};
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 
 const ID: &str = "org.example.clicks";
 const LIMIT: Duration = Duration::from_secs(8);
-const ORDINARY: &str = r#"use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+const ORDINARY: &str = r#"use scheduleLocal, notificationclick, NotificationEvent from "PACKAGE"
 routes nav:
   home "/":
     note "/notes/:id"
@@ -80,6 +80,21 @@ fn until(what: &str, done: impl Fn() -> bool) {
         assert!(start.elapsed() < LIMIT, "no {what}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether the app's window has the time of this click, or of a later focus.
+fn started_at(time: u32) -> bool {
+    // Some window managers have the time on a window of its own.
+    let read = r#"for window in $(xdotool search --name '^Clicks$'); do
+        own=$(xprop -notype -id $window _NET_WM_USER_TIME_WINDOW | grep -o '0x.*')
+        for id in $window $own; do xprop -notype -id $id _NET_WM_USER_TIME; done
+    done"#;
+    let output = std::process::Command::new("sh").args(["-c", read]).output();
+    let output = String::from_utf8(output.unwrap().stdout).unwrap();
+    let mut times = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("_NET_WM_USER_TIME = "));
+    times.any(|shown| shown.parse::<u32>().unwrap() >= time)
 }
 
 /// The action copies the title of its reminder.
@@ -167,14 +182,19 @@ impl Desk {
 
     /// Activate the app as the portal does, once the app owns its name. The token has the
     /// time of the click, by which an X11 desktop decides whether to give the focus.
-    fn click(&self, token: &str) {
+    /// Return that time, as X11 counts it.
+    fn click(&self, token: &str) -> u32 {
         until("app on the bus", || self.runs());
-        let activation = format!("click_TIME{}", glib::monotonic_time() / 1000);
+        let time = (glib::monotonic_time() / 1000) as u32;
+        // X11 refuses a time ahead of the server's clock, which can lag by a tick.
+        std::thread::sleep(Duration::from_millis(10));
+        let activation = format!("click_TIME{time}");
         let platform = BTreeMap::from([("activation-token", activation.to_variant())]);
         let args = ("open-reminder", vec![token.to_variant()], platform).to_variant();
         let path = format!("/{}", ID.replace('.', "/"));
         let interface = "org.freedesktop.Application";
         self.call(ID, &path, interface, "ActivateAction", args);
+        time
     }
 
     /// Time for a second delivery to show.
@@ -299,6 +319,7 @@ fn click_in_each_state(source: &str) {
     let root = glib::user_data_dir().join("app");
     fs::create_dir(&root).unwrap();
     let package = exact_pkg_notifications::PACKAGE_ID;
+    let source = source.replace("PACKAGE", package);
     let manifest = serde_json::json!({
         "app": {"id": ID, "name": "Clicks"},
         "packages": [package], "grants": ["notifications.deliver"]
@@ -341,8 +362,9 @@ fn click_in_each_state(source: &str) {
             desk.close();
             until("exit", || !desk.runs());
             left.send(()).unwrap();
-            desk.click(&last);
+            let time = desk.click(&last);
             copies();
+            assert!(started_at(time));
             heard(1);
             assert!(shows("Page home".into()));
             desk.click(&last);
@@ -355,9 +377,9 @@ fn click_in_each_state(source: &str) {
             std::process::exit(101);
         }
     });
-    run(&root, source, false);
+    run(&root, &source, false);
     exited.recv_timeout(LIMIT).unwrap();
-    run(&root, source, true);
+    run(&root, &source, true);
     person.join().unwrap();
 }
 

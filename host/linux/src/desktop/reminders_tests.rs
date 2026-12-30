@@ -9,13 +9,18 @@ fn seeded_rejected_ticket_does_not_end_activation() {
         app: None,
         signal: None,
         first: None,
+        token: None,
     };
-    send.unbounded_send(Request::Open("invalid".into(), None))
-        .unwrap();
-    send.unbounded_send(Request::Present).unwrap();
+    send.unbounded_send(Request::Open {
+        ticket: "invalid".into(),
+        id: None,
+        token: Some("invalid click".into()),
+    })
+    .unwrap();
+    send.unbounded_send(Request::Present(None)).unwrap();
     drop(send);
     glib::MainContext::new().block_on(async {
-        assert_eq!(receiver.next().await, Some(None));
+        assert_eq!(receiver.next().await, Some((None, None)));
         assert_eq!(receiver.next().await, None);
     });
 }
@@ -99,7 +104,7 @@ component App:
             .unwrap()
             .unwrap();
         assert!(!ticket.exists());
-        assert_eq!(receiver.token().as_deref(), Some("click"));
+        assert_eq!(receiver.token.as_deref(), Some("click"));
         if name == "notes" {
             let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while fs::read_dir(&tickets).unwrap().count() != 128 {
@@ -112,6 +117,69 @@ component App:
         host.frame().unwrap();
         assert_eq!(host.text("page").as_deref(), Some(expected));
     }
+}
+
+#[test]
+fn seeded_each_activation_keeps_its_own_token() {
+    use std::{collections::BTreeMap, fs};
+    if !crate::providers::tests::private_session() {
+        return;
+    }
+    const ID: &str = "org.example.tokens";
+    let root = glib::user_data_dir();
+    let applications = root.join("applications");
+    fs::create_dir_all(&applications).unwrap();
+    let program = std::env::current_exe().unwrap();
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Tokens\nExec={}\nDBusActivatable=true\n",
+        program.display()
+    );
+    fs::write(applications.join(format!("{ID}.desktop")), entry).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Home\"\n").unwrap();
+    let mut app = api::describe(&root, &plan, false).unwrap();
+    app.id = ID.into();
+    let mut receiver = Receiver::register(&app, &plan, &mut LaunchUrl::default(), false)
+        .unwrap()
+        .unwrap();
+    let ticket = glib::uuid_string_random().to_string();
+    let tickets = notifications::tickets(&data_dir(&app).unwrap());
+    fs::create_dir_all(&tickets).unwrap();
+    fs::write(
+        tickets.join(&ticket),
+        serde_json::to_vec(&("one", "/")).unwrap(),
+    )
+    .unwrap();
+
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+    let call = |method: &str, args: glib::Variant| {
+        bus.call_future(
+            Some(ID),
+            "/org/example/tokens",
+            "org.freedesktop.Application",
+            method,
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            5000,
+        )
+    };
+    let token = |key: &'static str, value: &str| BTreeMap::from([(key, value.to_variant())]);
+    let click = (
+        "open-reminder",
+        vec![ticket.to_variant()],
+        token("activation-token", "click"),
+    );
+    glib::MainContext::default().block_on(async {
+        // All of them wait while the host is busy with an earlier click.
+        call("ActivateAction", click.to_variant()).await.unwrap();
+        for platform in [token("desktop-startup-id", "launch"), BTreeMap::new()] {
+            call("Activate", (platform,).to_variant()).await.unwrap();
+        }
+        let click = Some(Tap::Open("/".into()));
+        assert_eq!(receiver.next().await, Some((click, Some("click".into()))));
+        assert_eq!(receiver.next().await, Some((None, Some("launch".into()))));
+        assert_eq!(receiver.next().await, Some((None, None)));
+    });
 }
 
 fn seed(folder: &std::path::Path, count: usize, age: u64) {
@@ -136,6 +204,7 @@ fn seeded_portable_launch_keeps_the_installed_copys_recent_tickets() {
         app: None,
         signal: None,
         first: None,
+        token: None,
     };
     let folder = notifications::tickets(&receiver.directory);
     std::fs::create_dir_all(&folder).unwrap();
@@ -172,6 +241,7 @@ fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
             app: None,
             signal: None,
             first: Some(Tap::Run(serde_json::json!({}))),
+            token: None,
         };
         let (input, actions) = std::sync::mpsc::channel();
         let listener = receiver.listen(&window, input);
