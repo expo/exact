@@ -134,7 +134,15 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     );
     let split = !plan.route_splits.is_empty();
     let source = crate::routes::select_template(&source, "compact-split", split);
+    let source = crate::routes::select_template(&source, "changes", super::changes_pages(plan));
     let source = crate::routes::select_template(&source, "compact", compact_sheets(plan));
+    let stacked = super::stacked_sheets(plan);
+    let source = crate::routes::select_template(&source, "stacked", stacked);
+    let source = crate::routes::select_template(
+        &source,
+        "sheet-scroll",
+        stacked && crate::route_scroll::places(plan),
+    );
     let source = crate::routes::select_template(&source, "focus-claim", claims);
     let source = crate::routes::select_template(&source, "asks", asks_overlay(plan));
     let under = !split && !top_only(plan);
@@ -250,6 +258,11 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     let css = crate::routes::select_template(&css, "placement", placed);
     let css = limit_template(plan, &css);
     let mut out = css.replace(MODAL, selector);
+    if super::stacked_sheets(plan) {
+        out.push_str(
+            "[data-route-top=false]:has(+dialog[data-route-sheet]:modal){visibility:visible}",
+        );
+    }
     if declared_sheets(plan) {
         out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
         out.push_str(&stop_heights(plan));

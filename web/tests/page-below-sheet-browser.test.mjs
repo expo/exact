@@ -446,3 +446,65 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 }
+
+for (const [name, root] of [['stack', 'Home'], ['split', 'split Home width=320']]) {
+  test.concurrent(`three sheets over a ${name}`, async () => {
+    const ids = ['home', 'note', 'next', 'last'];
+    const source = `routes nav:
+  home "/" ${root} render=build:
+    detail "/detail" Detail
+    note "/note" modal detents="large" Note render=build:
+      next "/note/next" modal detents="medium" Next render=build:
+        last "/note/next/last" modal detents="180" Last render=build
+
+component App:
+  action open(path: string):
+    nav = push(nav, path)
+  action leave:
+    nav = back(nav)
+  provide:
+    open = open
+    leave = leave
+  view:
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
+      outlet
+
+component Detail:
+  view:
+    column:
+      text "Detail"
+` + ['Home', 'Note', 'Next', 'Last'].map((component, i) => `
+component ${component}:
+  inject:
+    open: action(string)
+    leave: action
+  view:
+    column position="absolute" inset=0 overflow="auto" testId="${ids[i]}":
+      button "Close" press=leave testId="close-${i}"
+      button "Open" press=open("/${ids.slice(1, i + 2).join('/')}") testId="open-${i}"
+      text "End" min-height=1500
+`).join('');
+    const at = await open(name, source, {width: name === 'split' ? 1000 : 520});
+    const check = async depth => {
+      for (const [i, id] of ids.slice(0, depth + 1).entries()) {
+        expect(await at.drawn(id)).toEndWith(i === depth ? ' shown live' : ' shown inert');
+        if (i) expect(await at.node(id).evaluate(n => n.matches('dialog:modal'))).toBe(true);
+        if (i < depth) expect(await at.node(id).evaluate(n => n.scrollTop)).toBe(12);
+      }
+    };
+    for (let i = 0; i < 3; i++) {
+      await at.node(ids[i]).evaluate(n => n.scrollTop = 12);
+      await at.press(`open-${i}`);
+      await check(i + 1);
+    }
+    await at.press('close-3');
+    await check(2);
+    expect(await at.node('open-2').evaluate(n => n === document.activeElement)).toBe(true);
+    await at.page.reload();
+    await check(2);
+    await at.press('close-2');
+    await check(1);
+    expect(await at.node('open-1').evaluate(n => n === document.activeElement)).toBe(true);
+    await at.close();
+  }, 60000);
+}

@@ -1,12 +1,28 @@
 const sheetShown=new Set();
-function routeSheetSpec(visit/*compact{*/,asked/*}else{*//*}compact*/){
+/*stacked{*/function routeSheetBelow(id){
+  const stack=nav.stack;
+  for(let i=stack.length-1;i>0;i--){
+    if(!routeSheetAt(stack[i],stack[i-1]))break;
+    if(stack[i-1][0]===id)return true;
+  }
+  return false;
+}
+/*}else{*//*}stacked*/function routeSheetSpec(visit/*compact{*/,asked/*}else{*//*}compact*/){
   const stack=[nav.stack,...(nav.tabs||[]).map(tab=>tab[1])].find(stack=>stack.some(e=>e[0]===visit?.[0]));
   const under=stack?.[stack.findIndex(e=>e[0]===visit[0])-1];
-  const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
+  /*stacked{*/return routeSheetAt(visit,under/*compact{*/,asked/*}else{*//*}compact*/);
+}
+function routeSheetAt(visit,under/*compact{*/,asked/*}else{*//*}compact*/){
+  // A cold address can have the same ancestors without ever having shown them.
+  if(!published&&nav===current().router&&!sheetShown.size&&Array.isArray(current().presenters)){
+    for(const id of current().presenters)sheetShown.add(id);
+  }
+  /*}else{*//*}stacked*/const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
   return /*compact{*/spec&&spec[3]&&!asked&&!routeCompact()?undefined:/*}else{*//*}compact*/spec;
 }
 /*under{*/function routeUnder(visit){
-  return nav.stack.at(-2)?.[0]===visit[0]&&!!routeSheetSpec(routeTop()/*asks{*/,$asksOnTop/*}else{*//*}asks*/);
+  /*stacked{*/if(routeSheetBelow(visit[0]))return true;
+  /*}else{*//*}stacked*/return nav.stack.at(-2)?.[0]===visit[0]&&!!routeSheetSpec(routeTop()/*asks{*/,$asksOnTop/*}else{*//*}asks*/);
 }
 /*}else{*//*}under*//*compact{*//*compact-split{*/function routeCompact(){return routeSplitWidth()<600;}
 /*}else{*/const routeCompactMedia=matchMedia('(width < 600px)');
@@ -15,7 +31,7 @@ routeCompactMedia.addEventListener('change',routeCompactChanged);
 /*}compact-split*/function routeCompactChanged(){
   if(nav.stack.some(visit=>routeSheets['$'+visit[1]]?.[3]))turn(()=>{});
 }
-function routeSheetWas(node,row){
+/*}else{*//*}compact*//*changes{*/function routeSheetWas(node,row){
   return node&&node.localName!==row.tag&&(row.sheet||node.dataset.routeSheet)?node:null;
 }
 function routeSheetMove(was,node,cursor){
@@ -40,7 +56,7 @@ function routeSheetMove(was,node,cursor){
   page._held=true;
   return [page,cursor];
 }
-/*}else{*//*}compact*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
+/*}else{*//*}changes*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
   if(!spec)return row;
   const [stops,width]=spec;
@@ -80,7 +96,8 @@ function routeSheetMove(was,node,cursor){
 }
 function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limit*/}){
   /*limit{*/if(stops.length&&node.open)routeLimit(node,stops,left);/*}else{*/if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);/*}limit*/
-  if(node.inert){
+  /*stacked{*/const below=node.inert&&routeSheetBelow(attrs['data-route-sheet']);
+  /*}else{*//*}stacked*/if(node.inert/*stacked{*/&&!below/*}else{*//*}stacked*/){
     if(node.open)node.close();
     return;
   }
@@ -91,14 +108,32 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
-    /*limit{*/// Contents have a height only once the page is in the document.
+    /*stacked{*/if(below){
+      if(node.isConnected&&!node.open)node.showModal();
+      return;
+    }
+    /*}else{*//*}stacked*//*limit{*/// Contents have a height only once the page is in the document.
     if(stops.length&&node.isConnected&&!node.inert)routeLimit(node,stops,left);
     /*}else{*//*}limit*//*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
     const held=(/*compact{*/node._held||/*}else{*//*}compact*/r._claim)&&r.getRootNode().activeElement;
     node.showModal();
     if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });
-  if(node._sheet)return;
+  /*sheet-scroll{*/// Each presenter saved its own scroll boxes when the sheet above it opened.
+  if(!published&&!below&&nav===current().router)queueMicrotask(()=>{
+    if(!node.isConnected||node.inert)return;
+    const here=historyEntry().index;
+    for(const entry of navigation.entries()){
+      if(entry.index>=here)break;
+      const state=entry.getState(),saved=state?.scroll;
+      if(state?.scope!==routeScope||!saved||!routeSheetBelow(saved.visit))continue;
+      for(const [path,left,top] of saved.nodes){
+        const box=routeNode(path);
+        if(box?.closest('[inert]'))box.scrollTo({left,top,behavior:'instant'});
+      }
+    }
+  });
+  /*}else{*//*}sheet-scroll*/if(node._sheet)return;
   node._sheet=true;
   const back=()=>{
     if(node.inert||!node.isConnected)return;

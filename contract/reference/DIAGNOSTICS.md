@@ -1186,6 +1186,24 @@ component Bad:
 6:3 [syntax-no-two-way-binding] `in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead
 ```
 
+### `syntax-outlet-content`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet padding=20
+component Home:
+  view:
+    text "Home"
+```
+
+```text
+6:14 [syntax-outlet-content] Move `padding` to the box around `outlet`.
+```
+
 ### `syntax-outlet-key`
 
 ```contract
@@ -6647,7 +6665,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -6683,7 +6701,7 @@ component App:
   state shown = true
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         text("Tabs")
 component P:
@@ -6704,7 +6722,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -6725,7 +6743,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false

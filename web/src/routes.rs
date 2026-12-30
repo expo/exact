@@ -1149,6 +1149,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
+    let source = select_template(&source, "stacked", split::stacked_sheets(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
