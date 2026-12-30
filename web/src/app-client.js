@@ -29,8 +29,8 @@ class $clientReader{
     await this.iterator.return?.();
   }
 }
-// A mutation ends in a later task than the values that were ready before it. A hidden tab delays
-// timers, but not messages.
+// A mutation or a page of results ends in a later task than the values that were ready before it. A
+// hidden tab delays timers, but not messages.
 const $clientTask=()=>new Promise(done=>{
   const {port1,port2}=new MessageChannel();
   port1.onmessage=()=>{port1.close();done();};

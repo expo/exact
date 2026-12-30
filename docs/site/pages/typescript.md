@@ -342,7 +342,7 @@ export function messages(channel: string): AsyncIterator<string[]> {
     error => { failure = error; wake?.() })
   return {
     async next(): Promise<IteratorResult<string[]>> {
-      while (!closed && !failure && !latest) {
+      while (!closed && !failure && latest === undefined) {
         await new Promise<void>(resolve => { wake = resolve })
       }
       wake = undefined

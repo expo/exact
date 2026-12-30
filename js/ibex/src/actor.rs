@@ -373,6 +373,11 @@ impl IbexActorRuntime {
         std::mem::take(&mut self.replies)
     }
 
+    /// The answers that `take_replies` has yet to give, in the order in which their calls ended.
+    pub fn replies(&self) -> &[(ActorTicket, Reply)] {
+        &self.replies
+    }
+
     pub fn complete(&mut self, operation: &ActorOperation, result: Result<Vec<u8>, String>) {
         self.complete_reply(operation, result.map_err(Host::unavailable));
     }
