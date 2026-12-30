@@ -186,6 +186,7 @@ final class SessionView: SessionViewBase {
   func retireWindow() {
     guard !retired else { return }
     retired = true
+    stopMacUpdates(self)
     closeMacWakelock(self)
     closeSounds(self)
     closeEventStreams(self)
@@ -423,6 +424,7 @@ final class SessionView: SessionViewBase {
   }
 
   private func sessionOpened(startControl: Bool) {
+    observeMacUpdates(self)
     paneChoice.restore(self)
     publishWindowPage(self)
     if startControl { startMacControlServerIfRequested(self) }
