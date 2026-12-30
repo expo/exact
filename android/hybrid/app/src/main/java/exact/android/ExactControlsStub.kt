@@ -42,5 +42,6 @@ internal fun ExactControls.clear() {}
 
 internal fun ExactCanvasView.mountButtons(scene: SceneState) {}
 internal fun View.standFor(id: Int) {}
+internal fun NativeButtons.faceFor(node: SceneNode): View? = null
 internal fun NativeButtons.drawSwitch(canvas: Canvas, node: SceneNode, x: Float, y: Float) = false
 internal fun NativeButtons.draw(canvas: Canvas, node: SceneNode, width: Float, height: Float) {}
