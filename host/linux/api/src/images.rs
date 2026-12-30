@@ -5,6 +5,7 @@ use exact_plan::{Opcode, TypeKind};
 use image::{metadata::Orientation, ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod colours;
 #[cfg(feature = "photos")]
 mod copied;
 #[cfg(feature = "photos")]
@@ -307,9 +308,9 @@ impl Images {
     /// Let an app with a module of its own show what the module saves in `folder`.
     #[cfg(feature = "providers")]
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
-        self.folder = folder.filter(|_| saves_files(plan)).map(|root| {
+        self.folder = saves_files(plan).then(|| {
             Box::new(providers::Saved {
-                root,
+                root: folder,
                 decoders: Default::default(),
             })
         });
@@ -822,10 +823,14 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Baked, String> {
     Ok((data, reduced))
 }
 
-/// The PNG again with its pixels turned, or `None` if it is upright. The presenters then
+/// The PNG again with its pixels turned and in sRGB, or `None` if they are. The presenters then
 /// decode a packaged PNG as it is.
 fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    if orientation(png_reader(bytes)?.info()) == Orientation::NoTransforms {
+    let reader = png_reader(bytes)?;
+    let profile = reader.info().icc_profile.as_deref();
+    if orientation(reader.info()) == Orientation::NoTransforms
+        && profile.and_then(colours::Colours::read).is_none()
+    {
         return Ok(None);
     }
     let photo = png(bytes)?;
@@ -839,6 +844,15 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
 }
 
 impl Raster {
+    /// The picture in sRGB, as the windows draw it, from the colours that the profile of its file
+    /// describes.
+    pub fn in_srgb(mut self, profile: Option<&[u8]>) -> Self {
+        if let Some(colours) = profile.and_then(colours::Colours::read) {
+            colours.show(&mut self.rgba);
+        }
+        self
+    }
+
     /// The picture as a file, for a renderer that keeps files.
     pub fn png(&self) -> Result<Vec<u8>, String> {
         pack(self, png::ColorType::Rgba, &self.rgba)
@@ -1060,6 +1074,7 @@ fn reduced<const OWN: bool>(
     debug_assert_eq!(scaled, (rw as u16, rh as u16));
     decoder.set_max_decoding_buffer_size((rw * rh * 3) as usize);
     let data = decoder.decode().map_err(damaged)?;
+    let profile = decoder.icc_profile();
     drop(decoder);
     let pixels = match info.pixel_format {
         PixelFormat::L8 => GrayImage::from_raw(rw, rh, data).map(DynamicImage::ImageLuma8),
@@ -1074,7 +1089,8 @@ fn reduced<const OWN: bool>(
             width: pixels.width(),
             height: pixels.height(),
             rgba: pixels.into_rgba8().into_raw(),
-        },
+        }
+        .in_srgb(profile.as_deref()),
         natural: upright((w, h)),
         more: steps().any(|larger| larger > step),
         large: true,
@@ -1190,7 +1206,7 @@ fn coloured<const OWN: bool>(bytes: &[u8]) -> Option<Raster> {
         .and_then(|exif| Orientation::from_exif_chunk(exif));
     let pixels = image::RgbaImage::from_raw(w, h, decoder.decode().ok()?)?;
     let turn = turn.unwrap_or(Orientation::NoTransforms);
-    Some(upright(pixels.into(), turn))
+    Some(upright(pixels.into(), turn).in_srgb(decoder.icc_profile().as_deref()))
 }
 
 fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster, String> {
@@ -1201,8 +1217,9 @@ fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster,
         return Err("expected an image within 8192 pixels per side and 4 megapixels".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let profile = decoder.icc_profile().map_err(|e| e.to_string())?;
     let pixels = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    Ok(upright(pixels, orientation))
+    Ok(upright(pixels, orientation).in_srgb(profile.as_deref()))
 }
 
 fn upright(mut pixels: image::DynamicImage, turn: Orientation) -> Raster {
@@ -1305,17 +1322,20 @@ pub fn png(bytes: &[u8]) -> Result<Raster, String> {
 fn png_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
     let reader = png_reader_of::<OWN>(bytes)?;
     let turn = orientation(reader.info());
+    let profile = reader.info().icc_profile.as_deref().map(<[u8]>::to_vec);
     let (width, height, rgba) =
         read_png(reader, |[r, g, b]| [r, g, b, 255], std::convert::identity)?;
-    if turn == Orientation::NoTransforms {
-        return Ok(Raster {
+    let raster = if turn == Orientation::NoTransforms {
+        Raster {
             width,
             height,
             rgba,
-        });
-    }
-    let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid PNG size")?;
-    Ok(upright(pixels.into(), turn))
+        }
+    } else {
+        let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid PNG size")?;
+        upright(pixels.into(), turn)
+    };
+    Ok(raster.in_srgb(profile.as_deref()))
 }
 
 /// Expand opaque rows in the destination layout. Only images with alpha

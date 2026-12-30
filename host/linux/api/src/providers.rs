@@ -422,7 +422,8 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
 /// Files the app can show, and the decoder of each module that owns them.
 #[derive(Clone)]
 pub struct Saved {
-    pub root: std::path::PathBuf,
+    /// None if the session has no folder for the app's data.
+    pub root: Option<std::path::PathBuf>,
     pub decoders: std::collections::BTreeMap<String, Decoder>,
 }
 
@@ -440,8 +441,15 @@ impl std::fmt::Debug for Saved {
 }
 
 impl Saved {
+    /// What can decode the picture of `source`. A file that a module saved is for that module
+    /// alone. The others go to each module in the order of their names, until one knows the format.
     pub fn decoder(&self, source: &str) -> Option<Decoder> {
-        self.decoders.get(Self::owner(source)?).cloned()
+        if own_file(source) {
+            return self.decoders.get(Self::owner(source)?).cloned();
+        }
+        let all: Vec<_> = self.decoders.values().cloned().collect();
+        let ask = move |file: &[u8], cover| all.iter().find_map(|decode| decode(file, cover));
+        (!self.decoders.is_empty()).then(|| std::sync::Arc::new(ask) as Decoder)
     }
 
     pub fn owner(source: &str) -> Option<&str> {
@@ -449,12 +457,18 @@ impl Saved {
         Some(slug)
     }
 
-    /// A recognized file stays with its decoder even if damaged or over budget.
-    pub fn accepts(bytes: &[u8]) -> bool {
+    /// Whether a module can get the file of `source`. A recognized file stays with its decoder
+    /// even if damaged or over budget.
+    pub fn accepts(source: &str, bytes: &[u8]) -> bool {
         use image::ImageFormat::*;
         if heif(bytes) {
             return heif_fits(bytes).is_ok() && heif_size(bytes).is_ok();
         }
-        bytes.len() <= STILL_BYTES && !matches!(image::guess_format(bytes), Ok(Png | Jpeg | WebP))
+        let most = if own_file(source) {
+            STILL_BYTES
+        } else {
+            8 << 20
+        };
+        bytes.len() <= most && !matches!(image::guess_format(bytes), Ok(Png | Jpeg | WebP))
     }
 }

@@ -1053,8 +1053,15 @@ impl Display {
                 return self.shown(engine, generation, Event::Press { node });
             }
             #[cfg(feature = "notifications")]
-            Action::Reminder(url) => {
-                reminders::open(engine, &url);
+            Action::Reminder(tap) => {
+                match tap {
+                    reminders::Tap::Open(url) => reminders::open(engine, &url),
+                    reminders::Tap::Run(event) => {
+                        reminders::run(&event, |package, name, decode| {
+                            engine.module_activation(package, name, decode)
+                        })
+                    }
+                }
                 return Ok(());
             }
             #[cfg(feature = "surfaces")]
