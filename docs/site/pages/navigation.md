@@ -396,7 +396,9 @@ The system's colour stays in these cases:
 - **Clock and battery, before iOS 26:** when the app's content area reaches the top of the window, as with `viewport-fit="cover"` on the root element.
 - **Clock and battery, on iOS 26:** when the content area reaches the top of the window and the screen's bar is `opaque`.
 
-`clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
+On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
+
+Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
 

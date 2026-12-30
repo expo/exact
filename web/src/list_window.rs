@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lazy;
 pub(crate) use lazy::lazy_parent;
 mod runtime;
-pub(crate) use runtime::{runtime, Adoption};
+pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Widget {

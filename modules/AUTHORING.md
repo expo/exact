@@ -248,16 +248,29 @@ call fails or the user declines.
 - Run `exact module install system-audio` and add `local/system-audio` to
   `packages`. Grant `device.system-audio-recording` and explain the
   recording in `apple.permissions.NSAudioCaptureUsageDescription`.
-  From a button, call `startProcessRecording(pid=meetingPID)` with the
-  process ID that plays the meeting audio. The recorder refuses its own
-  PID. It records only that process, including all its windows. If the
-  process exits, stop and choose a new PID. From another button call
-  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  On macOS 14.2 or later, pass the PID of another process that has opened
+  audio. Capture includes all its windows. Other hosts cannot use this module.
+  From a button, call `openProcessAudio(pid=meetingPID)` to monitor the level.
+  Call `readProcessAudio()` for the largest absolute sample on either channel
+  since the previous read (`peak`, with 1 at full scale) and `state`. If a
+  buffer arrives during a read, its peak carries over to the next buffer
+  or the final reading when the process exits. A live track can read zero
+  during silence or before the first buffer arrives. Call `closeProcessAudio()`
+  to stop monitoring. Reads then report `closed` with a peak of zero.
+
+  A Record button calls `startProcessRecording(pid=meetingPID)`. Monitoring
+  and recording can start in either order and must use the same PID.
+  Call `stopProcessRecording()` to save a stereo CAF file. The last consumer
+  to stop releases the tap. If the process quits, the tap closes and the
+  open meter reports `process-exited` instead of `live`. Stop to save the take
+  and close the meter before selecting another PID.
+
   Canceling the sheet returns false. After cancellation or a failed write,
   call Stop again to retry or `discardProcessRecording()` to delete the take.
   A cleanup error after a successful save says the file was saved and gives
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
+  Speech recognition still uses the microphone.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
@@ -1693,12 +1706,26 @@ component Editor:
   action edit(value: ReadingDocument):
     doc = value
   view:
-    reading-editor(document=doc, changed=edit, width="100%", height=180)
+    reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
 ```
 
 Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
+
+To correct an existing reading, save its range and the document revision
+when the prompt opens. Send those values with the new reading. For example,
+after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+
+```contract
+  action correct(savedRevision: number, value: string):
+    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+```
+
+The editor sends one `changed` document. Undo restores the old reading
+before it undoes the insertion. The editor ignores corrections during
+conversion, for an older revision, or without an exact range match.
+An empty or unchanged reading also leaves history alone.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
@@ -6966,8 +6993,7 @@ module:
 
 On iOS, the second grant adds `bluetooth-central` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Exact does not restore Bluetooth state after iOS ends the app. A Linux module
-cannot require these grants. On Android, declare
+A Linux module cannot require these grants. On Android, declare
 [`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
@@ -6985,6 +7011,193 @@ filter some beacons out of scan results.
 
 Keep the permission in `android.permissions`. A module may request it with
 or without this flag. If a library sets the flag, the app must set it too.
+
+To rejoin a subscription after iOS reclaims the process, give the same
+Swift module all three grants. Add `requires app.launch` to the module
+above and `"app.launch"` to the app's `grants`. Use one of the module's
+operations in the app so the builder links it. The
+[launch hook](#run-a-module-at-launch-on-ios) gives the first window the
+instance that ran before any window opened. Core Bluetooth restores the
+subscription. The module owns the manager and saves incoming data.
+
+Check [Apple's relaunch rules](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)
+for the target OS and accessory setup. A pending subscription needs a
+matching event. After a restart, unlock the phone once before testing.
+The grants alone cannot guarantee a wake. This example covers system
+termination under memory pressure and excludes a user force-quit.
+
+<details>
+<summary>Restore one accessory and read a buffered batch on iOS</summary>
+
+Add this to the provider alongside its generated operation methods. In a
+foreground operation, after opt-in and Bluetooth authorization, call
+`try enable(peripheral.identifier)` for a known accessory. Keep the
+restoration identifier stable across builds. The manager delivers callbacks
+on the main queue. Reattach the peripheral delegate immediately in
+`willRestoreState` and wait for `.poweredOn` before issuing commands.
+
+Replace the example service and characteristic UUIDs with the accessory's.
+Here the accessory holds one batch at a time. It signals on `FF01` and
+returns the batch in a single read of `FF02`. The first eight bytes are a
+unique batch ID. A signal that arrives before discovery completes stays
+pending until the module can read the batch. Use a file protection class
+that permits access while locked after the first unlock only if the
+app's data policy allows it.
+
+```swift
+import CoreBluetooth
+import ExactAppModules
+import Foundation
+
+final class StrapModule: ExactModule {
+  private var receiver: Receiver?
+
+  static let selection = URL.applicationSupportDirectory.appending(path: "strap.selection")
+
+  func enable(_ id: UUID) throws {
+    try FileManager.default.createDirectory(
+      at: URL.applicationSupportDirectory,
+      withIntermediateDirectories: true)
+    try Data(id.uuidString.utf8).write(
+      to: Self.selection,
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    startIfEnabled()
+  }
+
+  func launch() { startIfEnabled() }
+
+  private func startIfEnabled() {
+    guard receiver == nil, let id = try? String(contentsOf: Self.selection, encoding: .utf8),
+      let selected = UUID(uuidString: id),
+      CBManager.authorization == .allowedAlways
+    else { return }
+    receiver = Receiver(selected)
+  }
+
+  override func destroy() { receiver = nil }
+}
+
+@MainActor
+private final class Receiver: NSObject, @preconcurrency CBCentralManagerDelegate,
+  @preconcurrency CBPeripheralDelegate
+{
+  private var central: CBCentralManager!
+  private var strap: CBPeripheral?
+  private var pending = false
+  private let ready = CBUUID(string: "FF01")
+  private let batch = CBUUID(string: "FF02")
+
+  private let selected: UUID
+  private let service = CBUUID(string: "FF00")
+
+  init(_ selected: UUID) {
+    self.selected = selected
+    super.init()
+    central = CBCentralManager(
+      delegate: self, queue: nil,
+      options: [CBCentralManagerOptionRestoreIdentifierKey: "strap.batches"])
+  }
+
+  func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
+    let devices = state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]
+    strap = devices?.first { $0.identifier == selected }
+    strap?.delegate = self
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state == .poweredOn else { return }
+    if strap == nil {
+      strap = central.retrievePeripherals(withIdentifiers: [selected]).first
+      strap?.delegate = self
+    }
+    guard let strap else { return }
+    if strap.state == .disconnected { central.connect(strap) }
+    if strap.state == .connected { resume(strap) }
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
+    if device === strap { resume(device) }
+  }
+
+  private func resume(_ device: CBPeripheral) {
+    if let found = device.services?.first(where: { $0.uuid == service }) {
+      if !subscribe(device, found) { device.discoverCharacteristics([ready, batch], for: found) }
+    } else {
+      device.discoverServices([service])
+    }
+  }
+
+  func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
+    if error == nil, let found = device.services?.first(where: { $0.uuid == service }) {
+      device.discoverCharacteristics([ready, batch], for: found)
+    }
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService,
+    error: Error?
+  ) {
+    if error == nil { _ = subscribe(device, found) }
+  }
+
+  private func subscribe(_ device: CBPeripheral, _ found: CBService) -> Bool {
+    guard let values = found.characteristics, values.contains(where: { $0.uuid == batch }),
+      let signal = values.first(where: { $0.uuid == ready })
+    else { return false }
+    if !signal.isNotifying { device.setNotifyValue(true, for: signal) }
+    readPending(device, found)
+    return true
+  }
+
+  private func readPending(_ device: CBPeripheral, _ found: CBService) {
+    guard pending, central.state == .poweredOn,
+      let data = found.characteristics?.first(where: { $0.uuid == batch })
+    else { return }
+    pending = false
+    device.readValue(for: data)
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didUpdateValueFor value: CBCharacteristic,
+    error: Error?
+  ) {
+    guard device === strap, error == nil, let found = value.service, found.uuid == service
+    else { return }
+    if value.uuid == ready {
+      pending = true
+      readPending(device, found)
+    } else if value.uuid == batch, let bytes = value.value, bytes.count > 8 {
+      let id = bytes.prefix(8).map { String(format: "%02x", $0) }.joined()
+      let file = URL.applicationSupportDirectory.appending(path: "strap-\(id)")
+      do {
+        try bytes.write(
+          to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch {
+        NSLog("Could not store strap batch: %@", error.localizedDescription)
+      }
+    }
+  }
+}
+```
+
+Have the page operation list the `strap-` files in Application Support
+and key rows by batch ID. A repeated read replaces the same file. Keep
+the receiver on the module when the window opens. Creating another
+manager there would compete for the same restoration identifier.
+If the accessory requires an acknowledgment, send it only after the
+write succeeds. Handle failed reads and missed signals by querying the
+accessory for outstanding batches on reconnect. On opt-out, unsubscribe,
+cancel the connection, release the receiver and remove `strap.selection`.
+
+To check on a physical iPhone, confirm the subscription, disconnect the
+debugger and lock the phone. Confirm a system memory termination in the
+device logs before triggering a batch. Record the process launch,
+restoration callback, successful write and first window with timestamps
+without logging the payload. Verify that the write precedes the first
+window, that opening the app shows one row and that a second signal
+causes one read and adds one row.
+
+</details>
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.
