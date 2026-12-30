@@ -36,7 +36,25 @@ The app opens in its own window and relaunches after each saved change to the ap
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
-The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+To compare a row at different widths, add a preview of it as in this app and run `exact dev macos --preview "Long title"`.
+
+```contract
+component App:
+  view:
+    Row(title="Lunch")
+
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The window centres the row in a 320 × 400 point viewport with a visible edge. Save a different width, height, scheme or text scale to update the open preview. Large examples scale down to fit after layout. A scale of 1.5 sets the root font to 24 points. Omitted options follow the window, and the Mac’s settings stay unchanged.
+
+Use `reduced-motion=true` to test a reduced motion media query. The window uses the live clock. For a fixed `now`, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
