@@ -265,7 +265,13 @@ pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
         && node_bindings(plan, node).any(|b| {
             matches!(
                 b.style_id(),
-                Some(StyleId::Scale | StyleId::Translate | StyleId::Rotate | StyleId::Transform)
+                Some(
+                    StyleId::Scale
+                        | StyleId::Translate
+                        | StyleId::TranslatePercent
+                        | StyleId::Rotate
+                        | StyleId::Transform
+                )
             )
         })
 }

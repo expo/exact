@@ -349,31 +349,29 @@ component App:
                 assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
             }
         }
-        for host in ["android", "windows"] {
+        for (host, platform, transition) in [
+            ("android", "Android", "cannot transition `transform`"),
+            (
+                "windows",
+                "Windows",
+                "`transition` only as a literal `none`",
+            ),
+        ] {
             let out = check(host, &list);
-            if host == "android" && !list.contains("keyframes") && !list.contains("transition=") {
-                assert_eq!(out.exit_code, 0, "{list}: {:?}", out.findings);
+            let reason = if list.contains("transition=") {
+                transition.to_owned()
+            } else if list.contains("keyframes") {
+                format!("{platform} draws {named} only at rest")
+            } else {
+                assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
                 continue;
-            }
+            };
             assert_ne!(out.exit_code, 0, "{host}: {list}");
-            if host == "android" {
-                let reason = if list.contains("transition=") {
-                    "cannot transition `transform`".to_owned()
-                } else {
-                    format!("Android draws {named} only at rest")
-                };
-                assert!(
-                    out.findings.iter().any(|f| f.message.contains(&reason)),
-                    "{:?}",
-                    out.findings
-                );
-                continue;
-            }
-            let refusal =
-                format!("{named} is not drawn on `{host}`, only on the web, iOS, macOS and Linux");
             assert!(
-                (out.findings.iter()).any(|f| f.message.contains(&refusal) && f.range.is_some()),
-                "{host}: {list}{:?}",
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&reason) && f.range.is_some()),
+                "{host}: {list} {:?}",
                 out.findings
             );
         }

@@ -480,9 +480,11 @@ impl<
                     label == node || self.inside(label, node) || self.inside(node, label)
                 })
             };
-            let mut labels = frame.labels.iter();
-            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
-            let labelled = label.and_then(|label| {
+            let mut labels = frame.labels.iter().enumerate();
+            let label = labels.rfind(|(at, c)| {
+                c.covers(x, y) && frame.shows(Target::Label(*at), x, y) && near(c.node)
+            });
+            let labelled = label.and_then(|(_, label)| {
                 let mut controls = frame.controls.iter();
                 let at = controls.position(|c| {
                     !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
@@ -494,8 +496,12 @@ impl<
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
             // An element that takes the pointer and lies over the control.
-            let mut over = frame.pointers.iter().filter(|(_, before)| *before > at);
-            !over.any(|(p, _)| p.covers(x, y) && !self.inside(p.node, node))
+            !frame.pointers.iter().enumerate().any(|(i, (p, before))| {
+                *before > at
+                    && p.covers(x, y)
+                    && frame.shows(Target::Pointer(i), x, y)
+                    && !self.inside(p.node, node)
+            })
         });
         hit.map(|(at, _)| frame.controls[at].node)
     }

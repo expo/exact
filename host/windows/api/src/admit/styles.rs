@@ -244,10 +244,10 @@ impl Report<'_> {
                 exact_kernel_style::style::space::translate_z(text).is_some_and(|z| z != 0.)
             };
             if result_literals(self.plan, b.expr)
-                .is_some_and(|values| values.iter().any(|v| v.as_str().is_some_and(depth)))
+                .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(depth)))
             {
                 return self.refuse(
-                    "Windows draws only 2D transforms. Remove the third length from `translate`."
+                    "Windows draws only 2D transforms. Remove the third length from `translate`. Use a literal or a choice of literals."
                         .into(),
                     Some(site),
                 );

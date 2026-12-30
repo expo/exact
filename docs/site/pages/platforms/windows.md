@@ -494,7 +494,7 @@ component App:
     box width=200 height=80 background-color="red" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0"
 ```
 
-The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it.
+The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 

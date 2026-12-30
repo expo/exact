@@ -210,6 +210,22 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
         let ports = out.scrollers.iter().enumerate().skip(layer.scrollers);
         let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port, s.port));
         let targets = controls.chain(ports);
+        #[cfg(feature = "toggles")]
+        let targets = targets.chain(
+            out.labels
+                .iter()
+                .enumerate()
+                .skip(layer.labels)
+                .map(|(at, c)| (Target::Label(at), c.rect, c.clip)),
+        );
+        #[cfg(feature = "pointing")]
+        let targets = targets.chain(
+            out.hovers
+                .iter()
+                .enumerate()
+                .skip(layer.hovers)
+                .map(|(at, c)| (Target::Hover(at), c.rect, c.clip)),
+        );
         #[cfg(feature = "pointer-events")]
         let targets = targets.chain(
             (out.pointers.iter().enumerate().skip(layer.pointers))

@@ -305,3 +305,40 @@ fn check(display: Display) {
     }
     assert_eq!(pixel(&display, 170, 115), RED);
 }
+
+#[test]
+fn a_turned_button_leaves_its_empty_corner_to_the_button_below() {
+    let source = page("rotate=45").replace(
+        "      button testId=\"box\"",
+        r#"      button "Below" press=go pointerdown=down position="absolute" left=90 top=30 width=60 height=60
+      button testId="box""#,
+    );
+    let mut display = open(&source);
+    assert_ne!(pixel(&display, 102, 76), RED);
+    send(&mut display, MouseMove(102, 76, NONE, Button::Up));
+    press(&mut display, 102, 76);
+    assert_eq!(heard(&mut display), "down 12,46 at 102,76 press 12,46");
+    press(&mut display, 120, 60);
+    assert_eq!(heard(&mut display), "down 20,10 at 120,60 in press 20,10");
+}
+
+#[test]
+fn a_turned_label_toggles_only_inside_its_edges() {
+    let mut display = open(
+        r#"component App:
+  state on = false
+  action flip(value: bool):
+    on = value
+  view:
+    column width=400 height=400:
+      label position="absolute" left=100 top=100 width=100 height=30 rotate=45:
+        input type="checkbox" checked=on change=flip width=16 height=16
+        text "Ready"
+      text `${on}` testId="on" position="absolute" top=300 left=0
+"#,
+    );
+    press(&mut display, 110, 150);
+    assert_eq!(display.host.text("on").unwrap(), "false");
+    press(&mut display, 165, 130);
+    assert_eq!(display.host.text("on").unwrap(), "true");
+}

@@ -103,3 +103,45 @@ fn resting_transforms_use_the_painted_layer() {
         assert!(why.contains(name) && why.contains("Move"), "{why}");
     }
 }
+
+#[test]
+fn a_computed_translation_cannot_hide_a_depth() {
+    let check = |value: &str| {
+        let page = plan(&format!(
+            r#"component App:
+  state shift = "0px"
+  state z = 3
+  action moveBox:
+    shift = "1px 2px 3px"
+  view:
+    button "Move" translate={value} press=moveBox
+"#
+        ));
+        refused(&page)
+    };
+    assert_eq!(check(r#"(z == 3 ? "12px 0" : "0 0")"#), "");
+    let reasons = ["shift", "`0px 0px ${z}px`"].map(check);
+    assert!(
+        reasons.iter().all(|why| why.contains("third length")),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn a_saved_percentage_translation_also_moves_its_children() {
+    use exact_core_plan::BindingKey;
+    use exact_schema::StyleId;
+    let mut page = plan(
+        "component App:\n  view:\n    box translate=\"50%\":\n      input aria-label=\"Name\"\n",
+    );
+    let percent = page
+        .bindings
+        .iter()
+        .position(|b| b.is_style(StyleId::TranslatePercent))
+        .unwrap();
+    let bindings = &mut page.nodes.to_mut()[0].bindings;
+    bindings.start = percent as u32;
+    bindings.len = 1;
+    let why = refused(&page);
+    assert!(why.contains("text field"), "{why}");
+}

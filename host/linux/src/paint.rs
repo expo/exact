@@ -191,6 +191,10 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(feature = "toggles")]
+    Label(usize),
+    #[cfg(feature = "pointing")]
+    Hover(usize),
     #[cfg(feature = "pointer-events")]
     Pointer(usize),
 }
