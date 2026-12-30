@@ -367,8 +367,7 @@ class SurfaceHostTest {
     fun toolsFollowContacts() {
         shows(row(4, "meter", ""))
         val samples = mounted().samples
-        for (tool in 1..4) {
-            val buttons = if (tool == 3) 2 else 0
+        for ((tool, buttons) in listOf(1 to 0, 2 to 0, 2 to 32, 2 to 64, 3 to 2, 4 to 0)) {
             for (action in listOf(0, 2, 1)) {
                 val event = android.view.MotionEvent(action, 8 to 40f)
                 event.tools[0] = tool
@@ -380,10 +379,13 @@ class SurfaceHostTest {
         }
         val enter = android.view.MotionEvent(9, 0 to 40f)
         enter.tools[0] = 2
+        enter.buttonState = 32
         check(page.dispatchGenericMotionEvent(enter))
-        expect(listOf(9, 0, 2, 0, 0), samples.last())
-        page.dispatchGenericMotionEvent(android.view.MotionEvent(10, 0 to 40f))
-        expect(listOf(10, 0, 2, 0, 0), samples.last())
+        val exit = android.view.MotionEvent(10, 0 to 40f)
+        exit.tools[0] = 2
+        exit.metaState = 1
+        page.dispatchGenericMotionEvent(exit)
+        expect(listOf(listOf(9, 0, 2, 0, 0), listOf(10, 0, 2, 0, 1)), samples.takeLast(2))
         val down = android.view.MotionEvent(0, 8 to 40f)
         down.tools[0] = 1
         page.listener!!.onTouch(page, down)

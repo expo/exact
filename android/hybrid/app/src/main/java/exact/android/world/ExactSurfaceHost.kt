@@ -588,11 +588,9 @@ internal class SurfaceInput(
     private val row: ShownSurface,
     private val surface: ExactAppSurface,
 ) {
-    private class Finger(event: MotionEvent, index: Int, var x: Float, var y: Float) {
+    private class Finger(event: MotionEvent, index: Int, var x: Float, var y: Float, val buttons: Int) {
         val id = event.getPointerId(index)
         val tool = event.getToolType(index)
-        // Android clears buttonState on release. The canvas needs the button that began the drag.
-        val buttons = event.buttonState
         var meta = event.metaState
     }
 
@@ -694,7 +692,7 @@ internal class SurfaceInput(
             leave(event)
             return false
         }
-        val finger = Finger(event, 0, at[0], at[1])
+        val finger = Finger(event, 0, at[0], at[1], buttons = 0)
         hovered = finger
         finger.send(event.actionMasked, 0)
         return true
@@ -782,7 +780,8 @@ internal class SurfaceInput(
         val slot = fingers.indexOfFirst { it == null }
         if (slot < 0 || pinching) return
         val at = local(event.getX(index), event.getY(index)) ?: return
-        val finger = Finger(event, index, at[0], at[1])
+        // Android clears buttonState on release. Keep the button that began the drag.
+        val finger = Finger(event, index, at[0], at[1], event.buttonState)
         fingers[slot] = finger
         finger.send(MotionEvent.ACTION_DOWN, slot)
         span = distance()

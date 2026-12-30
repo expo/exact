@@ -39,8 +39,9 @@ pub(crate) fn pointer(
             _ => PointerKind::Unknown,
         },
         button: match buttons & buttons.wrapping_neg() {
-            2 => 2,
-            4 => 1,
+            // Stylus barrel buttons act like the right and middle mouse buttons.
+            2 | 32 => 2,
+            4 | 64 => 1,
             8 => 3,
             16 => 4,
             _ => 0,
@@ -194,6 +195,8 @@ mod tests {
             (0, Unknown, 0, 0),
             (1, Touch, 0, 0),
             (2, Pen, 0, 0),
+            (2, Pen, 32, 2),
+            (2, Pen, 64, 1),
             (3, Mouse, 2, 2),
             (3, Mouse, 4, 1),
             (4, Pen, 0, 0),

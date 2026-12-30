@@ -166,7 +166,7 @@ who receives the start, the rest of the scroll and its momentum. A wheel step de
 Check `a_surface_hears_the_mouse_the_wheel_and_a_pinch`.
 
 On Android, a mounted canvas receives points through the same projection as a local tap.
-The topmost canvas under the mouse receives `Hover`. Moving onto another element or out of
+The topmost canvas under the mouse or pen receives `Hover`. Moving onto another element or out of
 the view sends `Leave` at the last local point. Hover leaves keyboard focus unchanged. A page
 scroll cancels its contacts on the first move the scroller takes. Until then the scroller alone
 watches the touch, and no element around the canvas is pressed. Back, a hidden window, and a page,
@@ -176,7 +176,8 @@ takes up to 256 queued contact samples, reserving the last 16 slots for releases
 
 `Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. On Android,
 each contact keeps its `MotionEvent` tool and press button through release or cancellation.
-A stylus and its eraser both give `Pen`. Hover and leave keep the pointing device.
+A stylus and its eraser both give `Pen`. The two barrel buttons act like the right and
+middle mouse buttons. Hover and leave keep the pointing device and carry no press button.
 The event supplies the modifiers.
 
 A key has the `code` and the `key` of a `KeyboardEvent`. Every host fills `key`

@@ -452,7 +452,7 @@ use exact_gpu_surface::{Input, Phase, PointerKind};
 
 fn action(input: Input<'_>) -> &'static str {
     match input {
-        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+        Input::Pointer(p) if p.phase == Phase::Move && p.button == 0 => match p.kind {
             PointerKind::Touch => "scroll",
             PointerKind::Pen | PointerKind::Mouse => "select",
             PointerKind::Unknown => "drag",
@@ -648,9 +648,11 @@ that `device` makes everything again.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
 - In [the terminal](../../../../apps/surface-terminal), drag with a finger to scroll or with
-  a mouse or pen to select text. Both ends of a stylus give `PointerKind::Pen`.
-  A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`. The button
-  stays the same through release. The modifiers follow each event.
+  the main mouse button or a pen tip to select text. Both ends of a stylus give `PointerKind::Pen`.
+  Its primary and secondary barrel buttons give `p.button` values of 2 and 1, like the right
+  and middle mouse buttons. A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`.
+  The button stays the same through release. Hover and leave carry zero.
+  The modifiers follow each event.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
   with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
