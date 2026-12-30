@@ -1336,6 +1336,38 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture` and `poster`.
 
+On Android, the floating video window includes a Play or Pause button.
+To float a playing video when the viewer presses Home or switches apps, set
+`canStartPictureInPictureAutomaticallyFromInline=true`. The default is
+`false`. A video behind an open dialog stays on the page.
+The same enter and leave events tell you when the window opens
+and closes, whether Home or your button started it. If Android refuses
+to open the window, only a request from your app sends
+`pictureinpictureerror`.
+
+```contract
+component App
+  state status = "Closed"
+  action start
+    requestPictureInPicture("clip")
+  action entered
+    status = "Started"
+  action left
+    status = "Stopped"
+  view
+    column
+      video "assets/film.mp4" id="clip" controls=true loop=true autoplay=true canStartPictureInPictureAutomaticallyFromInline=true width=320 height=180 enterpictureinpicture=entered leavepictureinpicture=left
+      button "Float" press=start
+      text status
+```
+
+Put the film in `assets/film.mp4`. If several visible videos opt in and
+are playing, the frontmost one floats. `disablepictureinpicture=true`
+prevents both ways of entering. Expand the window to keep watching on
+the page. Close it to stop playback and save the position for your return.
+If you paused in the window, the video stays paused when you return or
+scroll it out of view and back, even without inline controls.
+
 On Android and in standalone iOS and Mac apps, the poster uses the video's
 `object-fit`. It stays until the video first plays or moves to another time
 and the player has a frame to show. Changing `src` restores the poster.
