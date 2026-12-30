@@ -657,6 +657,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let prev_env = self.window.layout_env();
         core_env.display_corner = prev_env.display_corner;
+        #[cfg(exact_mac_margins)]
+        {
+            core_env.mac_margins = if let Some(window) = window {
+                let [Ok(l), Ok(r)] = window.margins.map(exact_core::layout_seam::point_units)
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some([l, r])
+            } else {
+                prev_env.mac_margins
+            };
+        }
         #[cfg(exact_host_appkit)]
         {
             let hidden = window
@@ -805,6 +817,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             || core_env.window_content.is_some()
             || core_env.screen.is_some()
             || core_env.regions.present
+            || (cfg!(exact_mac_margins) && window.is_some())
             || (self.window.points.is_some() && sample_in.safe_area != inset_points(next_insets))
             || core_env.fold != default_fold
             || core_env.keyboard_height != 0.0
@@ -1108,17 +1121,18 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         0
     };
+    let port = row.layout.map(|layout| layout.scroll_port(extended));
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
     let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
         1
-    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    } else if SELECT & (exact_core_plan::SCROLL_ACTIONS | exact_core_plan::WINDOWS) == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
-    } else if extended.is_some_and(|e| e.horizontal_scroll())
-        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
-    {
+    } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
+        2
+    } else if extended.is_some_and(|e| e.horizontal_scroll()) {
         1
     } else {
         2
@@ -1147,10 +1161,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         publish(sides, 0., 0.);
         return Ok(());
     }
-    let p = row
-        .layout
-        .ok_or("missing scrollport layout")?
-        .scroll_port(extended);
+    let p = port.ok_or("missing scrollport layout")?;
     side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
     #[cfg(any(
         exact_scroll_clip,

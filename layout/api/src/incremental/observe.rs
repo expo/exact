@@ -83,6 +83,10 @@ pub(crate) enum Missed {
     Height,
     /// A run asked more than is recorded.
     Asked,
+    /// So did a fast run, which measured the height of the box in one layout and placed another:
+    /// the records below the box cover only one of the two. The general solver records both, and
+    /// answers the parent once an edit comes up from here.
+    Unmatched,
     /// So did a measuring frame: a later run's list is not complete either.
     Standing,
 }

@@ -286,7 +286,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner): (&api::App, api::Runner),
+    (app, runner, embedded): (&api::App, api::Runner, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -326,8 +326,8 @@ pub(super) fn link(
         };
     }
     let uniform = uniform(root)?;
-    let (stage, manifest) = program(
-        (stage, uniform),
+    let (mut stage, manifest) = program(
+        (stage, uniform, embedded.is_some()),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -336,6 +336,17 @@ pub(super) fn link(
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
+    if let Some(bytes) = embedded {
+        stage.files.insert("src/app.exact".into(), bytes.to_vec());
+        for name in libraries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(surfaces.map(|_| "surface.dll"))
+        {
+            let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            stage.files.insert(format!("src/{name}"), bytes);
+        }
+    }
     let sdk = Sdk {
         host: "Windows",
         root: &source,
@@ -344,20 +355,70 @@ pub(super) fn link(
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        let more = if uniform { UNIFORM_FLAGS } else { "" };
-        cargo.env(
-            "RUSTFLAGS",
-            format!("-Ctarget-feature=+crt-static {more}").trim_end(),
-        );
-    })?;
+    sdk.build(
+        &stage,
+        cargo,
+        release,
+        (PROGRAM, output),
+        |cargo, target, vendor| configure(cargo, release, uniform, &source, target, vendor),
+    )?;
     Ok(built_surface)
 }
 
+fn configure(
+    cargo: &mut Command,
+    release: bool,
+    uniform: bool,
+    source: &Path,
+    target: &Path,
+    vendor: Option<&Path>,
+) -> Result<(), String> {
+    // Every crate, including those that compile C or C++, needs the same static runtime.
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    if uniform {
+        flags.extend(UNIFORM_FLAGS.split_whitespace().map(str::to_owned));
+    }
+    if release {
+        use local::rust::build::{remap_paths, variables};
+        let cwd = cargo.get_current_dir().expect("SDK workspace");
+        let mut roots = vec![
+            (target.to_owned(), "target"),
+            (sysroot(cwd)?, "rust"),
+            (source.to_owned(), "exact"),
+        ];
+        if let Some(vendor) = vendor {
+            roots.push((vendor.to_owned(), "cargo"));
+        }
+        let env = variables(std::env::vars_os(), cfg!(windows));
+        flags.push(remap_paths(cwd, &env, roots));
+    }
+    cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    Ok(())
+}
+
+/// Ask in the staged workspace, where the SDK pins Cargo's toolchain.
+fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rust = Command::new(compiler)
+        .current_dir(cwd)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|e| format!("Cannot run rustc --print sysroot: {e}"))?;
+    let root = std::str::from_utf8(&rust.stdout)
+        .unwrap_or_default()
+        .trim_end();
+    if !rust.status.success() || !Path::new(root).is_absolute() {
+        return Err(format!(
+            "Cannot locate the Rust toolchain. Run rustc --print sysroot. {}",
+            String::from_utf8_lossy(&rust.stderr)
+        ));
+    }
+    Ok(root.into())
+}
+
 fn program(
-    (stage, uniform): (&Stage, bool),
+    (stage, uniform, portable): (&Stage, bool, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
@@ -373,8 +434,31 @@ fn program(
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    let mut lookup = String::new();
+    if portable {
+        feature.push_str(r#", "portable""#);
+        extra_args.push_str(r#", include_bytes!("app.exact")"#);
+    }
+    if !libraries.is_empty() {
+        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
+        if portable {
+            lookup.push_str("match name {\n");
+            for (name, digest) in libraries {
+                lookup.push_str(&format!(
+                    "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
+                ));
+            }
+            lookup.push_str("_ => Err(name.into()), }\n");
+        } else {
+            lookup.push_str("Ok(name.into())\n");
+        }
+        lookup.push_str("}\n");
+    }
     if let Some((digest, capture)) = surface {
-        extra_args = format!(", {digest:?}");
+        extra_args.push_str(&format!(", {digest:?}"));
+        if portable {
+            extra_args.push_str(r#", include_bytes!("surface.dll")"#);
+        }
         feature.push_str(r#", "surfaces""#);
         if capture {
             feature.push_str(r#", "canvas-capture""#);
@@ -406,6 +490,7 @@ fn program(
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
 {modules}
+{lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
     main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});

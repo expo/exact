@@ -29,6 +29,7 @@ export function empty() {
     return() { note("unexpected"); }
   };
 }
+export function ready() { return { next() { return {value: "more"}; } }; }
 export function stalled() {
   return {
     next() { return new Promise(() => {}); },
@@ -74,8 +75,8 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "watch", "empty", "stalled", "read", "order", "every", "again", "later", "broken", "spin",
-        "many", "text",
+        "watch", "empty", "ready", "stalled", "read", "order", "every", "again", "later", "broken",
+        "spin", "many", "text",
     ] {
         plan.source(name, &[], text);
     }
@@ -233,9 +234,12 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
     let (ticket, ActorRead::Open) = a.take_reads().pop().unwrap() else {
         panic!()
     };
-    assert_eq!(call(&mut a, &app, "read"), "");
+    // An answer waits until the owner has taken what an iterator had ready.
+    start(&mut a, &app, "read");
+    assert!(a.take_replies().is_empty());
     a.resume_read(&ticket, false);
     a.resume_read(&ticket, false);
+    assert_eq!(answer(&mut a).unwrap(), "");
     assert_eq!(call(&mut a, &app, "read"), "pull");
     start(&mut a, &app, "stalled");
     let (stalled, ActorRead::Open) = a.take_reads().pop().unwrap() else {
@@ -247,8 +251,10 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
         panic!()
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("one"));
-    assert_eq!(call(&mut a, &app, "read"), "pull");
+    start(&mut a, &app, "read");
+    assert!(a.take_replies().is_empty());
     a.resume_read(&ticket, false);
+    assert_eq!(answer(&mut a).unwrap(), "pull");
     a.resume_read(&ticket, true);
     assert_eq!(call(&mut a, &app, "read"), "pullpullstop");
     assert_eq!(run(&mut a, 20.), 1);
@@ -264,6 +270,21 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
     );
     let [(retired, _)] = a.take_replies().try_into().unwrap();
     assert_eq!(retired, stalled);
+}
+
+#[test]
+fn an_iterator_that_never_waits_does_not_hold_an_answer_for_ever() {
+    let (mut a, app) = (actor(), app());
+    start(&mut a, &app, "ready");
+    let (ticket, _) = a.take_reads().pop().unwrap();
+    start(&mut a, &app, "read");
+    let mut replies = a.take_replies();
+    for _ in 0..64 {
+        assert!(replies.is_empty());
+        a.resume_read(&ticket, false);
+        replies = a.take_replies();
+    }
+    assert_eq!(replies.len(), 1);
 }
 
 #[test]

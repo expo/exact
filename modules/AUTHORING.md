@@ -248,16 +248,29 @@ call fails or the user declines.
 - Run `exact module install system-audio` and add `local/system-audio` to
   `packages`. Grant `device.system-audio-recording` and explain the
   recording in `apple.permissions.NSAudioCaptureUsageDescription`.
-  From a button, call `startProcessRecording(pid=meetingPID)` with the
-  process ID that plays the meeting audio. The recorder refuses its own
-  PID. It records only that process, including all its windows. If the
-  process exits, stop and choose a new PID. From another button call
-  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  On macOS 14.2 or later, pass the PID of another process that has opened
+  audio. Capture includes all its windows. Other hosts cannot use this module.
+  From a button, call `openProcessAudio(pid=meetingPID)` to monitor the level.
+  Call `readProcessAudio()` for the largest absolute sample on either channel
+  since the previous read (`peak`, with 1 at full scale) and `state`. If a
+  buffer arrives during a read, its peak carries over to the next buffer
+  or the final reading when the process exits. A live track can read zero
+  during silence or before the first buffer arrives. Call `closeProcessAudio()`
+  to stop monitoring. Reads then report `closed` with a peak of zero.
+
+  A Record button calls `startProcessRecording(pid=meetingPID)`. Monitoring
+  and recording can start in either order and must use the same PID.
+  Call `stopProcessRecording()` to save a stereo CAF file. The last consumer
+  to stop releases the tap. If the process quits, the tap closes and the
+  open meter reports `process-exited` instead of `live`. Stop to save the take
+  and close the meter before selecting another PID.
+
   Canceling the sheet returns false. After cancellation or a failed write,
   call Stop again to retry or `discardProcessRecording()` to delete the take.
   A cleanup error after a successful save says the file was saved and gives
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
+  Speech recognition still uses the microphone.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
@@ -1458,13 +1471,53 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
+On iOS, pass `audioSession="ambient"` for autoplay that respects silent
+mode. Use `audioSession="voicePrompt"` for a Listen button that plays
+even in silent mode. To keep the app's usual settings, omit `audioSession`
+in Contract or pass `audioSession: null` in TypeScript. Do this on every
+call outside iOS. On those hosts, `exact check` refuses either policy in
+Contract and literal policies in TypeScript. If TypeScript computes the
+policy at runtime, the provider rejects it with `invalidArgument`.
+
+```contract
+use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+
+component Card:
+  state word = "tea"
+  mutation reading as shape SpeechUtteranceInfo
+  action show(next: string):
+    word = next
+    send reading = speak(text=next, lang="en-US", audioSession="ambient")
+  action listen:
+    send reading = speak(text=word, lang="en-US", audioSession="voicePrompt")
+  view:
+    column:
+      text word
+      button "New card" press=show("coffee")
+      button "Listen" press=listen
+      text (match failure(reading) {
+        case some(error) => error.code == "busy" ? "" : "Speech unavailable",
+        case none => ""
+      })
+```
+
+Listen stops autoplay and releases its hold before starting the prompt.
+When speech ends, the last hold restores the previous category, mode and
+options. If an Exact recorder holds the session, `speak` fails with
+`busy` and leaves the recorder running. The example skips that word.
+Speech that was playing without a hold keeps playing.
+
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
-`cancelSpeech()` stops the whole queue. A dictionary pronunciation can
-replace it by omitting `queue`.
+A dictionary pronunciation can replace the queue by omitting `queue`.
+
+For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
+save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
+The provider stops the whole queue only if that utterance is speaking
+or paused. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
@@ -1583,6 +1636,7 @@ of the [Web Speech API](https://webaudio.github.io/web-speech-api/#speechsynthes
 | --- | --- |
 | `"canceled"` | Stopped or replaced before the voice began |
 | `"interrupted"` | Stopped or replaced while it was spoken |
+| `"audio-busy"`, `"audio-hardware"` | On iOS a queued change of session met a conflicting hold or failed to activate |
 | `"synthesis-failed"`, `"network"` or another code | The voice failed. iOS and macOS do not report this. |
 
 If a voice cannot start, `speak` itself fails and there is no ID. Ask for
@@ -1595,9 +1649,10 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-A module installed before `queue` was added needs
-the new files. Take `local/speech-synthesis` out of `packages`, move
-`modules/speech-synthesis` away and install it again.
+If your installed `speak` lacks `audioSession`, save any local edits,
+remove `local/speech-synthesis` from `packages`, move the
+`modules/speech-synthesis` directory aside and run
+`exact module install speech-synthesis` again.
 
 ## Put readings above a sentence
 
@@ -1656,9 +1711,10 @@ component App:
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
 
+Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
-た in one run and べる in the next. A change to `runs` replaces the text
-and clears a selection in it.
+た in one run and べる in the next. A valid change to `runs` replaces the
+text and clears the selection. A rejected change leaves both intact.
 
 For a vocabulary row, set `singleLine=true`. The label drops whole annotated
 bases at the ellipsis and shows them again when the row widens. It has no
@@ -1693,12 +1749,26 @@ component Editor:
   action edit(value: ReadingDocument):
     doc = value
   view:
-    reading-editor(document=doc, changed=edit, width="100%", height=180)
+    reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
 ```
 
 Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
+
+To correct an existing reading, save its range and the document revision
+when the prompt opens. Send those values with the new reading. For example,
+after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+
+```contract
+  action correct(savedRevision: number, value: string):
+    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+```
+
+The editor sends one `changed` document. Undo restores the old reading
+before it undoes the insertion. The editor ignores corrections during
+conversion, for an older revision, or without an exact range match.
+An empty or unchanged reading also leaves history alone.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
@@ -3028,7 +3098,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. The entry can [run the module's provider in Rust](#run-a-provider-in-rust-on-the-web). |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot use custom protocol handlers. It can have [live Rust queries](https://exact.expo.dev/docs/learn/rust-data) if it has no `app.ts`, collection or reminders, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. Windows refuses published values, views and `present` operations except for the installed `global-pointer` module’s `startListening()`, which requires a user action and opens no window. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 An app that declares `surfaces` or `worlds` in `app.json` can use Swift modules
@@ -6966,8 +7036,7 @@ module:
 
 On iOS, the second grant adds `bluetooth-central` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Exact does not restore Bluetooth state after iOS ends the app. A Linux module
-cannot require these grants. On Android, declare
+A Linux module cannot require these grants. On Android, declare
 [`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
@@ -6985,6 +7054,193 @@ filter some beacons out of scan results.
 
 Keep the permission in `android.permissions`. A module may request it with
 or without this flag. If a library sets the flag, the app must set it too.
+
+To rejoin a subscription after iOS reclaims the process, give the same
+Swift module all three grants. Add `requires app.launch` to the module
+above and `"app.launch"` to the app's `grants`. Use one of the module's
+operations in the app so the builder links it. The
+[launch hook](#run-a-module-at-launch-on-ios) gives the first window the
+instance that ran before any window opened. Core Bluetooth restores the
+subscription. The module owns the manager and saves incoming data.
+
+Check [Apple's relaunch rules](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)
+for the target OS and accessory setup. A pending subscription needs a
+matching event. After a restart, unlock the phone once before testing.
+The grants alone cannot guarantee a wake. This example covers system
+termination under memory pressure and excludes a user force-quit.
+
+<details>
+<summary>Restore one accessory and read a buffered batch on iOS</summary>
+
+Add this to the provider alongside its generated operation methods. In a
+foreground operation, after opt-in and Bluetooth authorization, call
+`try enable(peripheral.identifier)` for a known accessory. Keep the
+restoration identifier stable across builds. The manager delivers callbacks
+on the main queue. Reattach the peripheral delegate immediately in
+`willRestoreState` and wait for `.poweredOn` before issuing commands.
+
+Replace the example service and characteristic UUIDs with the accessory's.
+Here the accessory holds one batch at a time. It signals on `FF01` and
+returns the batch in a single read of `FF02`. The first eight bytes are a
+unique batch ID. A signal that arrives before discovery completes stays
+pending until the module can read the batch. Use a file protection class
+that permits access while locked after the first unlock only if the
+app's data policy allows it.
+
+```swift
+import CoreBluetooth
+import ExactAppModules
+import Foundation
+
+final class StrapModule: ExactModule {
+  private var receiver: Receiver?
+
+  static let selection = URL.applicationSupportDirectory.appending(path: "strap.selection")
+
+  func enable(_ id: UUID) throws {
+    try FileManager.default.createDirectory(
+      at: URL.applicationSupportDirectory,
+      withIntermediateDirectories: true)
+    try Data(id.uuidString.utf8).write(
+      to: Self.selection,
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    startIfEnabled()
+  }
+
+  func launch() { startIfEnabled() }
+
+  private func startIfEnabled() {
+    guard receiver == nil, let id = try? String(contentsOf: Self.selection, encoding: .utf8),
+      let selected = UUID(uuidString: id),
+      CBManager.authorization == .allowedAlways
+    else { return }
+    receiver = Receiver(selected)
+  }
+
+  override func destroy() { receiver = nil }
+}
+
+@MainActor
+private final class Receiver: NSObject, @preconcurrency CBCentralManagerDelegate,
+  @preconcurrency CBPeripheralDelegate
+{
+  private var central: CBCentralManager!
+  private var strap: CBPeripheral?
+  private var pending = false
+  private let ready = CBUUID(string: "FF01")
+  private let batch = CBUUID(string: "FF02")
+
+  private let selected: UUID
+  private let service = CBUUID(string: "FF00")
+
+  init(_ selected: UUID) {
+    self.selected = selected
+    super.init()
+    central = CBCentralManager(
+      delegate: self, queue: nil,
+      options: [CBCentralManagerOptionRestoreIdentifierKey: "strap.batches"])
+  }
+
+  func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
+    let devices = state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]
+    strap = devices?.first { $0.identifier == selected }
+    strap?.delegate = self
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state == .poweredOn else { return }
+    if strap == nil {
+      strap = central.retrievePeripherals(withIdentifiers: [selected]).first
+      strap?.delegate = self
+    }
+    guard let strap else { return }
+    if strap.state == .disconnected { central.connect(strap) }
+    if strap.state == .connected { resume(strap) }
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
+    if device === strap { resume(device) }
+  }
+
+  private func resume(_ device: CBPeripheral) {
+    if let found = device.services?.first(where: { $0.uuid == service }) {
+      if !subscribe(device, found) { device.discoverCharacteristics([ready, batch], for: found) }
+    } else {
+      device.discoverServices([service])
+    }
+  }
+
+  func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
+    if error == nil, let found = device.services?.first(where: { $0.uuid == service }) {
+      device.discoverCharacteristics([ready, batch], for: found)
+    }
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService,
+    error: Error?
+  ) {
+    if error == nil { _ = subscribe(device, found) }
+  }
+
+  private func subscribe(_ device: CBPeripheral, _ found: CBService) -> Bool {
+    guard let values = found.characteristics, values.contains(where: { $0.uuid == batch }),
+      let signal = values.first(where: { $0.uuid == ready })
+    else { return false }
+    if !signal.isNotifying { device.setNotifyValue(true, for: signal) }
+    readPending(device, found)
+    return true
+  }
+
+  private func readPending(_ device: CBPeripheral, _ found: CBService) {
+    guard pending, central.state == .poweredOn,
+      let data = found.characteristics?.first(where: { $0.uuid == batch })
+    else { return }
+    pending = false
+    device.readValue(for: data)
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didUpdateValueFor value: CBCharacteristic,
+    error: Error?
+  ) {
+    guard device === strap, error == nil, let found = value.service, found.uuid == service
+    else { return }
+    if value.uuid == ready {
+      pending = true
+      readPending(device, found)
+    } else if value.uuid == batch, let bytes = value.value, bytes.count > 8 {
+      let id = bytes.prefix(8).map { String(format: "%02x", $0) }.joined()
+      let file = URL.applicationSupportDirectory.appending(path: "strap-\(id)")
+      do {
+        try bytes.write(
+          to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch {
+        NSLog("Could not store strap batch: %@", error.localizedDescription)
+      }
+    }
+  }
+}
+```
+
+Have the page operation list the `strap-` files in Application Support
+and key rows by batch ID. A repeated read replaces the same file. Keep
+the receiver on the module when the window opens. Creating another
+manager there would compete for the same restoration identifier.
+If the accessory requires an acknowledgment, send it only after the
+write succeeds. Handle failed reads and missed signals by querying the
+accessory for outstanding batches on reconnect. On opt-out, unsubscribe,
+cancel the connection, release the receiver and remove `strap.selection`.
+
+To check on a physical iPhone, confirm the subscription, disconnect the
+debugger and lock the phone. Confirm a system memory termination in the
+device logs before triggering a batch. Record the process launch,
+restoration callback, successful write and first window with timestamps
+without logging the payload. Verify that the write precedes the first
+window, that opening the app shows one row and that a second signal
+causes one read and adds one row.
+
+</details>
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.

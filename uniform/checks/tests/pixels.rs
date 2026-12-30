@@ -18,9 +18,9 @@ mod support;
 use area::Seen;
 use device::{Pages, Screen, Step, Window};
 use exact_painted::{Part, Read, read_part};
-use exact_scene::Snapshot;
+use exact_scene::{ClipRect, Placed, ScrollExtent, Snapshot};
 use exact_uniform::{
-    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Vectors, lower,
+    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
 };
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
@@ -605,6 +605,72 @@ fn feed() -> String {
          text \"Below\" font-size=13 color=\"#fff\"\n",
         cards.collect::<String>()
     )
+}
+
+/// A list with a field below it on a page of a height, as the keyboard leaves it.
+fn chat(height: u32) -> exact_plan::Plan {
+    let rows = (0..12).map(|nth| {
+        format!(
+            "          row padding=8 border-radius=8 flex-shrink=0 background-color=\"#fff\":\n            \
+             text \"Message {nth}\" font-size=15\n"
+        )
+    });
+    let page = format!(
+        "component Chat:\n  view:\n    \
+         column width=180 height={height} background-color=\"#efe9dd\":\n      \
+         box height=30 flex-shrink=0 background-color=\"#1c1b19\":\n        \
+         text \"Anna\" font-size=15 color=\"#fff\"\n      \
+         scroll flex-grow=1 flex-basis=0 min-height=0:\n        \
+         column padding=8 gap=8:\n{}      \
+         row padding=6 flex-shrink=0 border-top-width=1 border-color=\"#777\" background-color=\"#ffffffc0\":\n        \
+         text \"Write to Anna\" font-size=13\n",
+        rows.collect::<String>()
+    );
+    contract::compile(&page).unwrap()
+}
+
+/// So the page that the keyboard moves has the pixels of one that is laid out at each height.
+#[test]
+fn a_page_whose_boxes_are_placed_is_the_page_laid_out_so() {
+    // What the host's view has read already is kept from one height to the next.
+    let mut texts = Texts::default();
+    let mut read = |scene: &Snapshot| {
+        let read = texts.read(scene, Part::default()).unwrap();
+        page(&(read, Vectors::default()), 2)
+    };
+    let place = |scene: &Snapshot| {
+        let places = (0..scene.node_count()).map(|at| {
+            let node = scene.item_at(at).unwrap().node;
+            let clip = scene.row::<ClipRect>(node.node).map(|(clip, _)| clip);
+            let extent = scene.row::<ScrollExtent>(node.node);
+            Placed {
+                node: node.node,
+                frame: [node.x, node.y, node.width, node.height],
+                clip: clip.map_or([0.; 4], |clip| [clip.x, clip.y, clip.width, clip.height]),
+                content: extent.map_or(0., |(extent, _)| extent.height),
+            }
+        });
+        let read = exact_painted::read(scene).unwrap();
+        (
+            page(&(read, Vectors::default()), 2),
+            places.collect::<Vec<_>>(),
+        )
+    };
+    let mut shown = with_scene(chat(400), Snapshot::clone);
+    let first = read(&shown);
+    for height in [380, 301, 200, 333] {
+        let (page, places) = with_scene(chat(height), place);
+        assert!(read(&shown) != page, "{height}");
+        for placed in places {
+            shown.place(placed);
+        }
+        assert!(read(&shown) == page, "{height}");
+    }
+    let (_, places) = with_scene(chat(400), place);
+    for placed in places {
+        shown.place(placed);
+    }
+    assert!(read(&shown) == first);
 }
 
 /// Frames of a scroll, each of which copies what it can from the one before, are the page drawn in each

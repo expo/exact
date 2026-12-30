@@ -56,6 +56,31 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if host == "ios" {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
+        {
+            if !source_ios {
+                return Err("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs and use `--sdk simulator` or `--sdk device --unsigned`. Sign device bundles separately.".into());
+            }
+            let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
+                .ok_or("Set app.id before using host.ios.extensions.")?;
+            let sdk = if request.verb == "build" {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?
+            } else {
+                exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
+                    .map_err(|error| error.message)?
+            };
+            exact_apple_tool::build::extensions::check(
+                root,
+                manifest,
+                id,
+                sdk == exact_apple_stamp::SdkTarget::Simulator,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
     use exact_apple_tool::build::app_code;
     if app_code::file(root).is_some() {
         if host == "ios" {

@@ -44,6 +44,7 @@ internal object UniformNative {
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
+    @JvmStatic external fun place(view: Long, revision: Long, boxes: IntArray)
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
@@ -184,6 +185,8 @@ internal class UniformPage {
     private val ids = LinkedHashSet<Int>()
     /** Those of them that are where the scene has them, so that the host does nothing to them. */
     private val still = HashSet<Int>()
+    /** The boxes that the renderer has between two layouts. */
+    private var placed = emptySet<Int>()
     /** Whether the canvas has the pixels of the screen, for what is painted now. */
     private var onPixels = false
     /** The canvas of the page or dialog that is drawn now. Any other is recorded, and shown elsewhere. */
@@ -260,6 +263,7 @@ internal class UniformPage {
         giveLetters(fonts, density)
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
+        if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
         if (whole(host, canvas, ground, density, moves)) return true
         val news = UniformNative.refresh(
@@ -598,6 +602,24 @@ internal class UniformPage {
             moves[at++] = node.bgColor
         }
         return moves
+    }
+
+    /** Tells the renderer, whose scene has only the layout, where the keyboard has boxes now. */
+    private fun place(scene: SceneState) {
+        val moving = scene.keyboardMotion.moving
+        if (moving.isEmpty() && placed.isEmpty()) return
+        // Those that arrived are where the layout has them again.
+        val nodes = (placed + moving).mapNotNull { scene.nodes[it] }
+        val boxes = IntArray(nodes.size * 10)
+        var at = 0
+        for (node in nodes) {
+            boxes[at++] = node.id
+            for (part in floatArrayOf(
+                node.x, node.y, node.width, node.height, node.clipX, node.clipY, node.clipW, node.clipH, node.contentHeight,
+            )) boxes[at++] = part.toBits()
+        }
+        UniformNative.place(view, scene.revision, boxes)
+        placed = moving.toSet()
     }
 
     /** Takes a view that shows `top` until it is gone. The page leaves out what another view shows. */

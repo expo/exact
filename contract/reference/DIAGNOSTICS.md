@@ -11041,7 +11041,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedResourceUsage, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedResourceUsage, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, liquidGlassAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -13006,6 +13006,8 @@ failed to set deterministic preview clock: …
 ### `preview-invalid-option`
 
 ```text
+Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
+Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
 preview option `now` must be a finite epoch millisecond number
 preview option `reduced-motion` must be a boolean (`true` or `false`)
@@ -13034,7 +13036,7 @@ failed to apply preview text-scale: …
 ### `preview-unknown-option`
 
 ```text
-unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`
+unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, `setup`, or `now`
 ```
 
 ### `tool-action`

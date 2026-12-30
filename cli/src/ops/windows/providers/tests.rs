@@ -221,7 +221,7 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     }
     for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
-            (&stage, false),
+            (&stage, false, false),
             &source,
             package.runner,
             "picture",
@@ -253,7 +253,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
@@ -299,7 +299,7 @@ component App:
     let package = super::super::compile(root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, manifest) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "login",
@@ -359,8 +359,15 @@ fn installed_screenshots_save_to_a_redirected_folder() {
     let package = screenshot_program("fs.read app:/data/shot.png");
     let (stage, _) = package.modules.unwrap();
     let source = contract::root::checkout();
-    let (files, manifest) =
-        super::program((&stage, false), &source, package.runner, "shot", &[], None).unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "shot",
+        &[],
+        None,
+    )
+    .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
@@ -418,4 +425,75 @@ fn redirected_save() {
     if cfg!(windows) {
         assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
     }
+}
+
+#[test]
+fn portable_program_includes_only_its_own_package_and_libraries() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
+    let main = |portable| {
+        let (files, _) = super::program(
+            (&stage, false, portable),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &libraries,
+            Some(([1; 32], true)),
+        )
+        .unwrap();
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+    };
+    assert!(!main(false).contains("include_bytes!"));
+    let code = main(true);
+    syn::parse_file(&code).unwrap();
+    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+        assert!(
+            code.contains(&format!("include_bytes!({file:?})")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sdk = root.join("Windows SDK");
+    let target = sdk.join("build output");
+    let vendor = root.join("Windows vendor");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir(&vendor).unwrap();
+    let flags = |release, uniform| {
+        let mut cargo = std::process::Command::new("cargo");
+        cargo.current_dir(contract::root::checkout());
+        super::configure(&mut cargo, release, uniform, &sdk, &target, Some(&vendor)).unwrap();
+        cargo
+            .get_envs()
+            .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
+            .and_then(|(_, value)| value?.to_str())
+            .expect("Cargo must keep each path in one argument")
+            .split('\u{1f}')
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let crt = "-Ctarget-feature=+crt-static";
+    let mut uniform = vec![crt];
+    uniform.extend(super::UNIFORM_FLAGS.split_whitespace());
+    assert_eq!(flags(false, false), [crt]);
+    assert_eq!(flags(false, true), uniform);
+
+    let release = flags(true, false);
+    assert_eq!(release[0], crt);
+    let position = |root: &std::path::Path, label: &str| {
+        let rule = format!("--remap-path-prefix={}={label}", root.display());
+        release.iter().position(|arg| arg == &rule).expect(label)
+    };
+    assert!(position(&sdk, "exact") < position(&target, "target"));
+    position(&vendor, "cargo");
+    assert!(release.iter().any(|flag| flag.ends_with("=rust")));
+
+    let drawn = flags(true, true);
+    assert_eq!(drawn[..uniform.len()], uniform);
+    assert_eq!(drawn[uniform.len()..], release[1..]);
 }

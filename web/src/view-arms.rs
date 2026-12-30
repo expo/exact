@@ -220,7 +220,7 @@ pub(super) fn emit(
             // In an indexed view each key would copy the parent array.
             let key_arguments = joined && index.is_some() && !census.development;
             let key_expr = if key_arguments {
-                key(&item_scope.clone().key_arguments())?
+                key(&item_scope.clone().key_arguments(plan, "a"))?
             } else {
                 key(&item_scope)?
             };

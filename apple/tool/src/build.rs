@@ -65,6 +65,17 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
+    if manifest.json.pointer("/host/ios/extensions").is_some() {
+        let id = manifest_id
+            .as_deref()
+            .filter(|_| !shared_host)
+            .ok_or_else(|| {
+                Failure::check(
+                    "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
+                )
+            })?;
+        extensions::check(app_dir, &manifest, id, options.simulator)?;
+    }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;

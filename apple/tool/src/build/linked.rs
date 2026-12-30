@@ -338,6 +338,9 @@ fn inputs(
             "{name} changed while copying the package");
     }
     named_files(app_dir, &manifest.json, &mut inputs)?;
+    for name in extensions::paths(manifest, options.simulator) {
+        tree(app_dir, Path::new(name), &|_, _| true, &mut inputs)?;
+    }
     widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
