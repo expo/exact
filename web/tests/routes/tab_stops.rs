@@ -468,19 +468,30 @@ const KEPT_ARROWS: &str = r#"component App:
       column role="grid" aria-label="Captured" keycapture=watch:
         row role="row":
           Tool(name="grid-capture")
+          column popover="manual" testId="panel":
+            button "I" popovertarget="sort" testId="panel-button"
+            Shared(name="panel-shared")
+          dialog aria-label="Edit" testId="dialog":
+            button "J" popovertarget="sort" testId="dialog-button"
       column role="grid" aria-label="Row":
         row role="row" keycapture=watch:
           button "C" role="gridcell" popovertarget="sort" testId="row-capture"
         row role="row" keycapture=watch:
           Shared(name="row-shared")
+          row role="toolbar" aria-label="Row":
+            button "K" popovertarget="sort" testId="row-toolbar"
         Keyed(name="row-inside")
         row role="row":
           button "G" role="gridcell" popovertarget="sort" testId="row-free"
         row role="row":
           button "H" role="gridcell" popovertarget="sort" keycapture=watch testId="own-capture"
       Shared(name="alone")
+      Pair(name="pair-alone", watch=watch)
       column role="toolbar" aria-label="Side" aria-orientation="vertical" keycapture=watch:
         button "D" popovertarget="sort" testId="vertical-capture"
+      column role="toolbar" aria-label="Tools" aria-orientation="vertical":
+        Pair(name="pair-inside", watch=watch)
+        button "L" popovertarget="sort" testId="pair-beside"
       row role="toolbar" aria-label="Top" keyup=hear:
         button "E" popovertarget="sort" testId="toolbar-keyup"
       row role="toolbar" aria-label="Bottom" keycapture=watch:
@@ -503,6 +514,10 @@ component Keyed(name: string):
     row role="row" keycapture=watch:
       button name role="gridcell" popovertarget="sort" testId=name
       text last
+component Pair(name: string, watch: action(key: string, e: KeyboardEvent)):
+  view:
+    row keycapture=watch:
+      button name popovertarget="sort" testId=name
 "#;
 
 const PLAIN: &str = r#"component App

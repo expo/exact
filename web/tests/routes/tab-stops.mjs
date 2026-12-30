@@ -1329,8 +1329,9 @@ export function tabStopTests({test,tab,afterAll}) {
       await key(p,'ArrowDown','First');
     }),300000);
     test(`tab lists a group with authored keys keeps Up and Down/${mode}`,()=>serve('local-kept-arrows',mode,async p=>{
-      const kept=['grid-keyup','grid-capture','row-capture','row-shared','row-inside','vertical-capture','toolbar-keyup'];
-      const opening=['row-free','own-capture','alone','toolbar-capture'];
+      const kept=['grid-keyup','grid-capture','row-capture','row-shared','row-inside','vertical-capture','pair-inside','toolbar-keyup'];
+      const opening=['row-free','own-capture','row-toolbar','alone','pair-alone','pair-beside','toolbar-capture','panel-button','panel-shared','dialog-button'];
+      await p.evaluate(`${node('panel')}.showPopover();${node('dialog')}.show()`);
       for(const [name,item] of [['ArrowDown','name'],['ArrowUp','date']]){
         const seen={};
         for(const id of [...kept,...opening]){

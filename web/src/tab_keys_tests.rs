@@ -451,8 +451,12 @@ fn a_grid_or_a_vertical_toolbar_with_authored_keys_keeps_both_arrows() {
 
 #[test]
 fn a_keyed_row_reserves_the_arrows_of_its_own_buttons() {
-    // A button marks itself unless it also stands outside the group. Its row does then.
-    for (outside, marked) in [("", "button"), ("Tool()", "row")] {
+    // A button marks itself unless it also stands outside the group. Its row does then, and the
+    // script tests the button's place.
+    for (outside, marked) in [
+        ("", ("button", "data-exact-keyup")),
+        ("Tool()", ("row", "data-exact-group-keys")),
+    ] {
         let compiled = contract::compile(&format!(
             r#"component App:
   state key = ""
@@ -478,16 +482,17 @@ component Tool:
         ))
         .unwrap();
         let plan = Plan::new(&compiled);
-        let sites = select(&plan).guarded_openers;
-        let found: Vec<_> = sites
-            .iter()
-            .map(|&id| {
-                let direct = |prop| props::direct(&plan, id as usize, prop);
-                direct(PropId::AccessibilityRole)
-                    .or(direct(PropId::Popovertarget).and(Some("button")))
+        let selection = select(&plan);
+        let found: Vec<_> = (0..plan.nodes.len())
+            .filter_map(|id| {
+                let direct = |prop| props::direct(&plan, id, prop);
+                let site = direct(PropId::AccessibilityRole)
+                    .or(direct(PropId::Popovertarget).and(Some("button")));
+                site.zip(selection.marker(id as u32))
             })
             .collect();
-        assert_eq!(found, [Some(marked)], "{outside}");
+        assert_eq!(found, [marked], "{outside}");
+        assert_eq!(selection.script.unwrap().group_keys, !outside.is_empty());
     }
 }
 
@@ -661,6 +666,7 @@ component Item:
         grid: false,
         own_grid: false,
         own_groups: false,
+        group_keys: false,
         press: false,
     };
     assert_eq!(script, Some(expected));
