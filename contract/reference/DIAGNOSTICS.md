@@ -3710,6 +3710,24 @@ component A:
 `…`: `empty` takes `field=value` pairs; `…` got a positional argument
 ```
 
+### `type-placeholder-fn`
+
+```contract
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
+```
+
+```text
+7:50 [type-placeholder-fn] `radio`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+```
+
 ### `type-placeholder-reads`
 
 ```contract
@@ -3742,7 +3760,7 @@ component A:
 ```
 
 ```text
-6:47 [type-placeholder-shape] `todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+6:47 [type-placeholder-shape] `todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
 ```
 
 ### `type-placeholder-type`

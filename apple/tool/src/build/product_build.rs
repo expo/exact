@@ -156,6 +156,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
+                app_code,
+                app_direct: own.config.app_direct,
                 app_http,
                 app_upload,
                 app_download,
@@ -795,7 +797,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
-        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        if let Some(app) = origin.as_ref().filter(|app| app.account.is_some()) {
+            account_origin::link_wall_clock(app.archive, &mut header, &mut registry);
+        } else {
+            own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        }
         own.link_page(
             (&plan, &manifest),
             (worker_engine, is_resident),
@@ -1271,7 +1277,13 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             );
         }
         if let Some(target) = app_target {
-            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
+            share_target::link(
+                &target.json,
+                &identifier,
+                share_code.as_ref(),
+                &mut registry,
+                &mut sources,
+            );
         }
         registry += world::motion_stub(&app_worlds);
         motion::link(

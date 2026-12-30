@@ -591,7 +591,7 @@ impl CachedRun {
     pub(crate) async fn build(run: Run, shaped: ShapedRun, work: &mut crate::work::Work) -> Self {
         // Shaping replies are monotone in run direction. For LTR runs whose
         // glyphs have strictly ascending cluster offsets, omit the duplicate
-        // cluster table completely and binary-search `glyphs` directly.
+        // cluster table completely and use `glyphs` directly.
         let n = shaped.glyphs.len();
         let rtl = run.level.0 & 1 != 0;
         let clusters = if !rtl && {
@@ -659,15 +659,28 @@ impl CachedRun {
         }
     }
     pub fn safe_at(&self, byte: usize) -> bool {
-        if byte == self.run.bytes.start || byte == self.run.bytes.end {
-            return true;
+        self.safe_cut(byte).is_some()
+    }
+    fn safe_cut(&self, byte: usize) -> Option<usize> {
+        if byte == self.run.bytes.start {
+            return Some(0);
         }
+        if byte == self.run.bytes.end {
+            return Some(self.glyphs.len());
+        }
+        if matches!(self.safe, SafeBits::AllUnsafe) {
+            return None;
+        }
+        // The byte offset is often the glyph index. A ligature or a
+        // multibyte character can shift it, so check the cluster.
+        let i = byte.checked_sub(self.run.bytes.start)?;
         let key = byte as u32;
-        let idx = match &self.clusters {
-            None => self.glyphs.binary_search_by_key(&key, |g| g.cluster).ok(),
-            Some(clusters) => clusters.binary_search(&key).ok(),
+        let index = match &self.clusters {
+            Some(clusters) => clusters.binary_search(&key).ok()?,
+            None if self.glyphs.get(i).is_some_and(|g| g.cluster == key) => i,
+            None => self.glyphs.binary_search_by_key(&key, |g| g.cluster).ok()?,
         };
-        idx.is_some_and(|i| self.safe.is_safe(i))
+        self.safe.is_safe(index).then_some(index)
     }
     fn glyph_range(&self, range: Range<usize>) -> Range<usize> {
         let gs = &self.glyphs;
@@ -710,15 +723,26 @@ impl CachedRun {
     ) -> LineSource {
         let whole = joining == Joining::WholeRun && (edges.join_start || edges.join_end);
         let (start, end) = (self.run.bytes.start, self.run.bytes.end);
-        let ok = |b: usize| caps.unsafe_to_break && caps.unsafe_to_concat && self.safe_at(b);
-        let left_safe = range.start == start || ok(range.start);
-        let right_safe = range.end == end || ok(range.end);
+        let cut = |b, edge| {
+            if b == edge || caps.unsafe_to_break && caps.unsafe_to_concat {
+                self.safe_cut(b)
+            } else {
+                None
+            }
+        };
+        let left = cut(range.start, start);
+        let right = cut(range.end, end);
         if !edges.hyphen
-            && (left_safe || whole && edges.join_start)
-            && (right_safe || whole && edges.join_end)
+            && (left.is_some() || whole && edges.join_start)
+            && (right.is_some() || whole && edges.join_end)
             && (whole || !edges.join_start && !edges.join_end)
         {
-            return LineSource::Cached(self.glyph_range(range));
+            // With strictly increasing clusters, the two safety checks
+            // have already found the glyph range.
+            return LineSource::Cached(match (&self.clusters, left, right) {
+                (None, Some(a), Some(b)) => a..a.max(b),
+                _ => self.glyph_range(range),
+            });
         }
         if whole {
             // Keep the ordinary edge isolated even when the opposite edge joins.

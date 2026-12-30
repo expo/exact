@@ -214,8 +214,10 @@ fn protocol(provider: api::Provider) -> String {
     let files = Some(api::live::FILES);
     #[cfg(not(feature = "query-files"))]
     let files = None::<&str>;
+    let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
+        .chain(sidebar)
         .chain(links)
         .chain(turns)
         .chain(video)

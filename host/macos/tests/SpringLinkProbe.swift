@@ -1,5 +1,7 @@
 let macCoreOffMain = false
 
+@MainActor func macCustomSidebarPane(_ host: SessionView) -> NSView? { nil }
+
 struct ExactSceneDragOffer {
   var moves: UInt32 = 0
   var drag_start: UInt32 = 0

@@ -779,10 +779,13 @@ pub(crate) fn emit_use_call(
     ) -> Result<String, String>,
 ) -> Result<String, String> {
     let u = plan.component_use(use_id);
-    if plan.visit_timers(u.def) {
-        return Ok(screen_timers(plan, u.def, scope, census));
-    }
     let def = plan.component_def(u.def);
+    if plan.visit_timers(u.def) {
+        // The plan counts the frame of these tasks, which holds no row.
+        let own = scope.with(None, None, false);
+        let own = own.in_region(plan.arm(def.arm).region.0);
+        return Ok(screen_timers(plan, u.def, &own, census));
+    }
     let df = plan.def_frame(u.def);
     let uf = plan.use_frame(use_id);
     let idx = u.def.0;

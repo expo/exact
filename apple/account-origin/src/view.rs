@@ -313,6 +313,31 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
     v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
 });
 
+#[cfg(exact_wall_clock)]
+entry!(exact_account_view_refresh_wall_clock(v) -> i32 {
+    let mut ran = false;
+    let changed = v.call(|engine| {
+        let before = engine.next_turn_index();
+        let mut sample = Ok(false);
+        engine.measured(|core| {
+            sample = core.refresh_place();
+            match sample {
+                Ok(true) => Verdict::Accepted,
+                Ok(false) => Verdict::Idle,
+                Err(_) => Verdict::CommitRefused,
+            }
+        });
+        // A refused sample can follow input that measured already committed.
+        ran = engine.next_turn_index() != before;
+        sample.map_err(Into::into)
+    });
+    if ran || changed == Some(true) {
+        v.prune();
+        v.post_released();
+    }
+    changed.map_or(-1, |updated| i32::from(updated || ran))
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {

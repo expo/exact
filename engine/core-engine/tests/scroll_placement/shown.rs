@@ -43,7 +43,10 @@ impl Case {
     /// The first row of a `led` list keeps its key, as a "Loading…" row does.
     fn open(start: f64, port: u32, height: u32, options: &str, led: bool) -> Self {
         let count = if height == 80 { 60 } else { 200 };
-        let plan = contract::compile(&format!(r#"component App:
+        Self::from_source(
+            start,
+            &format!(
+                r#"component App:
   state first = 0
   state extra = 0
   state edit = 0
@@ -121,7 +124,14 @@ impl Case {
       list id="inbox" virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) {options}:
         for i in range({count} + extra - first) key=({led} && i == 0 ? 9999 : edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
           row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : puffed && (i + first == 20 || i + first == 24) ? 58 : {height}) testId=`row-${{i + first}}`
-"#, page = if height == 80 {20} else {2})).unwrap();
+"#,
+                page = if height == 80 { 20 } else { 2 }
+            ),
+        )
+    }
+
+    fn from_source(start: f64, source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut engine = CoreEngine::new(
             &plan,
             1,
@@ -463,6 +473,24 @@ pub fn exercise(command: &mut Command) {
         BufReader::new(child.stdout.take().unwrap()),
     );
     let mut errors = vec![];
+    let short_row = r#"component App
+  state rows = range(80)
+  view
+    column width="100%" height="100%"
+      list id="messages" virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200
+        for i in rows key=`r${i}`
+          row width="100%" height=(i == 73 ? 20 : 40)
+            text `Row ${i}` font-size=16
+"#;
+    // While held, stay inside the measured range so the replay needs no elastic return.
+    // Cross the new end with a revision in flight at release, then with one taken later.
+    for (steps, finish) in [
+        ("2975 flush drain lift queue", 2975.),
+        ("2990 flush take lift =0 queue", 2980.),
+        ("2990 lift queue", 2980.),
+    ] {
+        errors.extend(Case::from_source(0., short_row).run(&mut host, steps, finish));
+    }
     for (start, port, height, follow, steps, finish) in [
         (
             1200.,

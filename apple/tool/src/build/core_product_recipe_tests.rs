@@ -1121,6 +1121,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             package: "sample-data".into(),
             constructor: "sample_data::Queries".into(),
             stateful: false,
+            queries: true,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
