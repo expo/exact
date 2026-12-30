@@ -1,14 +1,6 @@
 import UIKit
 
-final class FieldChecks {
-  weak var host: SessionView?
-  var stage = 0, comparisons = 0, failures: [String] = []
-  private weak var firstWord: UIView?
-  private weak var firstDefinition: UIView?
-  init(_ host: SessionView) {
-    self.host = host
-    DispatchQueue.main.async { self.next() }
-  }
+extension FieldChecks {
   @MainActor func next() {
     if let host, CommandLine.arguments.contains("--vertical-input") {
       Task { @MainActor in await checkVerticalInput(host) }
@@ -25,24 +17,6 @@ final class FieldChecks {
     }
     if let host, CommandLine.arguments.contains("--field-actions") {
       Task { @MainActor in await checkFieldActions(host) }
-      return
-    }
-    if let host, CommandLine.arguments.contains("--clear-shaped") {
-      Task { @MainActor in
-        defer { finish() }
-        await expect("mount") { host.window?.isKeyWindow == true && host.snapshot != nil }
-        guard
-          let glyph = host.views.first(where: {
-            type(of: $0.value) == host.tier2TextViewType($0.key)
-          })?.value
-        else { return failures.append("missing shaped label") }
-        glyph.selectAll(nil)
-        guard glyph.accessibilityValue == "Shaped" else {
-          return failures.append("select shaped label")
-        }
-        press("Clear")
-        await expect("clear shaped label") { glyph.accessibilityValue == nil }
-      }
       return
     }
     if let host, CommandLine.arguments.contains("--a-edit-rotor") {
@@ -473,18 +447,6 @@ final class FieldChecks {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }
   }
 
-  @MainActor private func expect(_ name: String, _ ready: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(5)
-    while host!.acknowledgement != nil || host!.postedRuns != 0 || !ready() {
-      guard Date() < deadline else {
-        let labels = host!.views.values.compactMap { ($0 as? UILabel)?.text }
-        return failures.append("\(name): \(labels)")
-      }
-      try? await Task.sleep(nanoseconds: 20_000_000)
-    }
-    comparisons += 1
-  }
-
   @MainActor private func menu(_ input: TextInputView) -> [UIMenuElement] {
     guard let range = input.textInputSelection else { return [] }
     let menu: UIMenu?
@@ -505,13 +467,6 @@ final class FieldChecks {
 
   @MainActor private func select(_ input: TextInputView, _ range: NSRange) {
     input.selectedTextRange = input.textInputRange(range)
-  }
-
-  @MainActor private func press(_ label: String) {
-    host!.press(
-      host!.views.values.compactMap { $0 as? UIButton }.first {
-        ($0.accessibilityLabel ?? $0.currentTitle) == label
-      }!)
   }
 
   @MainActor private func checkScan(_ host: SessionView) async {
@@ -1273,8 +1228,11 @@ final class FieldChecks {
     await expect("menu") { shows("saved 2:3:1:生") }
     guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
     await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
+    guard view.becomeFirstResponder() else { return failures.append("focus paragraph") }
     press("Clear")
-    await expect("collapse") { view.selectedRange.length == 0 && shows("0:0:0:") }
+    await expect("collapse") {
+      view.selectedRange.length == 0 && !view.isFirstResponder && shows("0:0:0:")
+    }
     if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
       || rotor.actionHandler?(rotor) == true
     {
@@ -1400,13 +1358,6 @@ final class FieldChecks {
     }
 
     override func convert(_ rect: CGRect, to view: UIView?) -> CGRect { rect }
-  }
-
-  private func finish() {
-    let row: [String: Any] = ["failures": failures, "comparisons": comparisons]
-    let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("fields.json")
-    try! JSONSerialization.data(withJSONObject: row).write(to: path, options: .atomic)
   }
 }
 

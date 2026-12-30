@@ -15,30 +15,50 @@ func paragraphSourceRange(
   var cursor = 0
   var start = 0
   func unit() -> unichar? { cursor < original.length ? original.character(at: cursor) : nil }
-  func space() -> Bool {
-    switch unit() {
+  func space(_ c: unichar?) -> Bool {
+    switch c {
     case 9, 12, 32: return true
     case 10, 13: return mode != .preline
     default: return false
     }
   }
-  for i in 0..<NSMaxRange(range) {
-    let c = display.character(at: i)
-    if collapse && c != 32 { while space() { cursor += 1 } }
-    if i == range.location { start = cursor }
-    if c == 32 && collapse && space() {
-      repeat { cursor += 1 } while space()
+  func skipSpaces() {
+    while space(unit()) { cursor += 1 }
+  }
+  func consume(_ c: unichar) -> Bool {
+    if collapse && space(c) {
+      // A whitespace run can cross the edge of a pill.
+      guard space(unit()) else {
+        return cursor > 0 && space(original.character(at: cursor - 1))
+      }
+      skipSpaces()
     } else if c == 10 && unit() == 13 {
       cursor += 1
       if unit() == 10 { cursor += 1 }
-    } else if c == 0xfffc, let label = labelAt(i) {
-      cursor += label.utf16.count
     } else {
-      guard unit() == c else { return nil }
+      guard unit() == c else { return false }
       cursor += 1
     }
+    return true
   }
-  guard cursor <= original.length else { return nil }
-  if range.length == 0 { start = cursor }
+  for i in 0..<NSMaxRange(range) {
+    let c = display.character(at: i)
+    if collapse && !space(c) { skipSpaces() }
+    if i == range.location { start = cursor }
+    if c == 0xfffc, let label = labelAt(i) {
+      for letter in label.utf16 {
+        guard consume(letter) else { return nil }
+      }
+    } else if !consume(c) {
+      return nil
+    }
+  }
+  if range.length == 0 {
+    if collapse && range.location < display.length && !space(display.character(at: range.location))
+    {
+      skipSpaces()
+    }
+    start = cursor
+  }
   return NSRange(start..<cursor)
 }

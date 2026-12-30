@@ -250,16 +250,28 @@ extension ExactMacAppDelegate {
     }
     let badge = MacParagraph.reader(host.views[find("badge")!] as! SceneTextView)!
     precondition(badge.string == "By \u{fffc} now")
-    // Markdown folds the label to one line before the scene sees it. Also exercise
-    // the TextKit boundary with a label that retains both spaces.
-    for (range, word, offsets, source) in [
-      (0..<2, "By", "0:2:", 0..<2), (3..<4, "A B", "4:7:", 4..<8),
-      (5..<8, "now", "9:12:", 10..<13),
+    for (source, shown, mode, caret, offset) in [
+      ("  One", "One", SceneKernelWhiteSpace.normal, 0, 2),
+      ("  One", "One", .nowrap, 0, 2),
+      ("A  \n  B", "A\nB", .preline, 2, 6),
     ] {
       let mapped = paragraphSourceRange(
-        NSRange(range), "By  A  B  now", badge.string, SceneKernelWhiteSpace.nowrap.rawValue,
-        labelAt: { $0 == 3 ? "A  B" : nil })
-      precondition(mapped == NSRange(source))
+        NSRange(caret..<caret), source, shown, mode.rawValue, labelAt: { _ in nil })
+      precondition(mapped == NSRange(offset..<offset))
+    }
+    // Markdown folds the badge label. Match the mounted pill against a source
+    // that retains both spaces and reject an unrelated label of the same size.
+    func mappedBadge(_ range: Range<Int>, _ source: String) -> NSRange? {
+      paragraphSourceRange(
+        NSRange(range), source, badge.string, SceneKernelWhiteSpace.nowrap.rawValue,
+        labelAt: { paragraphLabel(badge.textStorage!, $0) })
+    }
+    precondition(mappedBadge(3..<4, "By  A  B  now") == NSRange(4..<8))
+    precondition(mappedBadge(5..<8, "By  A  B  now") == NSRange(10..<13))
+    precondition(mappedBadge(3..<4, "By  X B  now") == nil)
+    for (range, word, offsets) in [
+      (0..<2, "By", "0:2:"), (3..<4, "A B", "4:7:"), (5..<8, "now", "9:12:"),
+    ] {
       badge.setSelectedRange(NSRange(range))
       until(word) { text("reading") == word && text("fragments")?.hasPrefix(offsets) == true }
     }

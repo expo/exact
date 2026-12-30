@@ -193,6 +193,7 @@ private final class ParagraphContainer: NSTextContainer {
   for case let reader as SelectableParagraph in host.views.values
   where reader.selectedRange.length > 0 {
     reader.selectedRange = NSRange()
+    if reader.isFirstResponder { reader.resignFirstResponder() }
     reader.delegate?.textViewDidChangeSelection?(reader)
   }
 }

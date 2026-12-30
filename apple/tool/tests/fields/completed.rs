@@ -1318,7 +1318,6 @@ fn clear_shaped_selection() -> Result<()> {
     column:
       text "Shaped" text-wrap-style="balance" color="red" width=200
       button "Clear" press=clear
-      textarea aria-label="Notes"
 "#,
     )?
     .delete()

@@ -155,10 +155,12 @@ import AppKit
       {
         offsets = own
         selected = (original as NSString).substring(with: own)
-      } else {
+      } else if original.isEmpty {
         // A paragraph made of child runs has no single source string.
         offsets = atomOffsets(owner, range)
         selected = atomWords(owner, range, (value as NSString).substring(with: range))
+      } else {
+        return
       }
     }
     var record =
