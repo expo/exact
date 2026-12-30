@@ -1,5 +1,6 @@
 {
   "app": { "id": "org.example.clicks", "name": "Clicks" },
   "packages": ["@exact/notifications"],
-  "grants": ["notifications.deliver"]
+  "grants": ["notifications.deliver"],
+  "permissions": {"android.permission.POST_NOTIFICATIONS": "Show visitor alerts."}
 }
