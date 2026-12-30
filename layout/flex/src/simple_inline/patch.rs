@@ -434,10 +434,11 @@ impl<'a> FlexPatch<'a, '_> {
             let cs = self.ctx.tree.style(ch);
             let parent = (self.m.node, Solver::Flex, serial);
             let obs = ColdObs::layout(parent, (ch, cs.display.child_solver(), item.run), item.id);
-            // A line can have given the item its width and its height.
+            // A line or its content can have given the item its width, and a line its height.
             let ineligible = self.m.a == 0
                 && (!cs.flex_basis.is_auto()
-                    || cs.size[0].is_auto_or_intrinsic()
+                    || cs.size[0].is_auto()
+                    || cs.uses_intrinsic_keyword(0)
                     || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
         }
@@ -713,7 +714,9 @@ impl<'a> FlexPatch<'a, '_> {
         let ch = kids[di];
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
+        // A safeguard: nothing below checks what its content does to such a limit.
         if !patchable(cs, &cinfo)
+            || cs.has_intrinsic_bounds(0)
             || !cs.size[1].is_auto()
             || !cs.min_size[1].is_auto()
             || !matches!(
@@ -791,24 +794,27 @@ impl<'a> FlexPatch<'a, '_> {
             Some(list.get(j)?.offset.y - margin.unwrap_or(ZERO))
         };
         let line_top = top(di)?;
-        // Lines without a height share their top, and the next one starts further left.
-        let follows = |j: usize| {
-            let before = list.get(j - 1)?;
-            let width = ctx.arena.with(before.fragment, |f| f.size.width);
-            Some(before.offset.x + width <= list.get(j)?.offset.x)
-        };
         let (mut line_start, mut line_end) = (di, di + 1);
         while line_start > 0 && top(line_start - 1)? == line_top {
             line_start -= 1;
-            if di - line_start >= 32 || !follows(line_start + 1)? {
+            if di - line_start >= 32 {
                 return None;
             }
         }
         while line_end < kids.len() && top(line_end)? == line_top {
             line_end += 1;
-            if line_end - line_start > 32 || !follows(line_end - 1)? {
+            if line_end - line_start > 32 {
                 return None;
             }
+        }
+
+        // The next line has the same top as one without a height.
+        let first = list.get(line_start)?;
+        let margin = tree.style(kids[line_start]).margin;
+        let margin = resolve_lengths(margin, [m.item_basis[0]; 4], calc).ok()?;
+        let height = ctx.arena.with(first.fragment, |f| f.size.height);
+        if margin[0].unwrap_or(ZERO) + height + margin[2].unwrap_or(ZERO) <= ZERO {
+            return None;
         }
 
         let mut old_line_cross = ZERO;

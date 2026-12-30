@@ -113,8 +113,9 @@ Every host accepts all nine fields of `exactTime()`.
 On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
 `en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
-GNOME's time format setting. Windows, the web and a macOS app with an account
-collection do not tell this choice.
+GNOME's time format setting. Windows and the web do not tell this choice. A
+macOS app with an account collection tells it only when the app has
+[translated text](../docs/site/pages/contract.md#translated-text).
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
@@ -673,7 +674,7 @@ picture or the preview even without a background. The report includes its
 so it stays out of the picture. The web and Android refuse `preview=` in
 a call that can run there.
 
-In a standalone iOS app, either ID can name a
+In a standalone iOS or macOS app, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element) outside the window.
 For example, `template id="report" width=360 scale=2:` around a report
 component produces a picture 720 pixels wide at the full height of its content.

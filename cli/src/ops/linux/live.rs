@@ -1,9 +1,8 @@
 //! Build and pin the selected live query worker.
 use super::*;
 pub(super) use exact_engine_carrier::live::{selection, Selection};
-use exact_engine_carrier::{app_lock, built_queries, query_inputs, Supply};
+use exact_engine_carrier::{app_lock, built_queries, Supply};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 
 /// The digest of the app's lock, if the SDK's alone does not decide the worker.
 fn lock(input: &Selection) -> Result<Option<String>, String> {
@@ -51,22 +50,6 @@ pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
         return Err("Cargo.lock changed during the build. Build again.".into());
     }
     Ok(())
-}
-
-/// The files and folders that decide the worker of the app at `root`, if it brings any beside its
-/// data crate.
-pub(super) fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    let manifest = contract::Manifest::read(root)?;
-    let package = manifest.json.pointer("/rust/module/package");
-    let package = package.and_then(|name| name.as_str());
-    let Some(package) = package.filter(|_| !root.join("rust").exists()) else {
-        return Ok(BTreeSet::new());
-    };
-    let input = selection(root, package)?;
-    if input.supply == Supply::Sdk {
-        return Ok(BTreeSet::new());
-    }
-    query_inputs(&input.data, &input.package, &input.sdk, input.supply)
 }
 
 pub(super) fn build(root: &Path, app: &api::App, release: bool) -> Result<Option<PathBuf>, String> {

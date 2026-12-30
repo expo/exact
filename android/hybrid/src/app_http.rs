@@ -12,13 +12,15 @@ use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
 use exact_core_engine::Capability;
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
-use exact_js_ibex::capsec_carriers::{
-    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
-};
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::download::Read as ReadDownload;
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::upload::Read as ReadUpload;
+#[cfg(feature = "ibex-carrier")]
+use exact_js_ibex::JsHttpTransport;
+use exact_service_http::{
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
+};
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -87,14 +89,6 @@ impl HttpTransport for NoRequests {
         Err("requests need the app's worker".into())
     }
 
-    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
-        FILE_BODIES
-    }
-
-    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
-        FILE_REPLIES
-    }
-
     fn send_hop(
         &self,
         _: &HttpRequest,
@@ -104,6 +98,17 @@ impl HttpTransport for NoRequests {
         Err(CarrierError::Transport(
             "requests need the app's worker".into(),
         ))
+    }
+}
+
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+impl JsHttpTransport for NoRequests {
+    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
+        FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
     }
 }
 
@@ -160,30 +165,20 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         Ok(found.map(|address| address.ip()).collect())
     }
 
-    #[cfg(feature = "ibex-carrier")]
-    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
-        FILE_BODIES
-    }
-
     #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
-    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
+    fn open_file(&self, path: &str) -> Result<exact_service_http::upload::AppFile, String> {
         upload::open(&self.client, path)
-    }
-
-    #[cfg(feature = "ibex-carrier")]
-    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
-        FILE_REPLIES
     }
 
     #[cfg(exact_app_download)]
     fn stage_file(
         &self,
         path: &str,
-    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+    ) -> Result<Box<dyn exact_service_http::download::StagedFile>, String> {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let folder = (self.client)(Step::Data, 0, &[]).ok_or("the app has no folder")?;
         let folder = std::path::Path::new(OsStr::from_bytes(&folder));
-        exact_js_ibex::download::stage(folder, path)
+        exact_service_http::download::stage(folder, path)
     }
 
     fn send_hop(
@@ -253,6 +248,17 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
     }
 }
 
+#[cfg(feature = "ibex-carrier")]
+impl<T: Send + Sync + 'static> JsHttpTransport for Sender<T> {
+    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
+        FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
+    }
+}
+
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 enum Job {
     Call(Call<Capability>),
@@ -314,7 +320,12 @@ fn failed() -> Reply {
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 impl AppHttp {
     /// Start the worker for the first call that can send.
-    fn run(&mut self, carrier: &IbexAppCarrier, next: Arc<AtomicU64>) {
+    fn run(
+        &mut self,
+        carrier: &IbexAppCarrier,
+        next: Arc<AtomicU64>,
+        #[cfg(exact_app_direct)] direct: Vec<exact_library_session::Library>,
+    ) {
         if self.host.is_none() || self.issued.is_empty() {
             return;
         }
@@ -338,6 +349,14 @@ impl AppHttp {
                 // A mutation that sends can also keep a secret, so this carrier shares the store.
                 #[cfg(exact_app_secrets)]
                 let carrier = carrier.and_then(crate::kept_secrets::keep);
+                #[cfg(exact_app_direct)]
+                let carrier = carrier.and_then(|carrier| {
+                    if direct.is_empty() {
+                        Ok(carrier)
+                    } else {
+                        carrier.with_direct_libraries(direct)
+                    }
+                });
                 let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
@@ -413,8 +432,15 @@ impl Session {
             let next = self.app_libraries.http_next();
             #[cfg(not(exact_app_library))]
             let next = self.app_http.next.clone();
+            #[cfg(exact_app_direct)]
+            let direct = self.app_libraries.direct_libraries();
             if let Some(carrier) = &self.ibex {
-                self.app_http.run(carrier, next);
+                self.app_http.run(
+                    carrier,
+                    next,
+                    #[cfg(exact_app_direct)]
+                    direct,
+                );
             }
         }
         #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
@@ -455,12 +481,19 @@ impl Session {
         let next = self.app_libraries.http_next();
         #[cfg(not(exact_app_library))]
         let next = self.app_http.next.clone();
+        #[cfg(exact_app_direct)]
+        let direct = self.app_libraries.direct_libraries();
         let http = &mut self.app_http;
         http.calls.issue(info.ticket, call.capability.clone());
         http.issued
             .insert(info.ticket, (call.capability.clone(), activation));
         let _ = http.jobs.send(Job::Call(call));
-        http.run(carrier, next);
+        http.run(
+            carrier,
+            next,
+            #[cfg(exact_app_direct)]
+            direct,
+        );
         None
     }
 

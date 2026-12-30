@@ -1,5 +1,7 @@
 //! Answer the clipboard package in the window that sent the call (LLP 1172.008 E3).
 use crate::providers::{Json, Notice, Package, Sender};
+#[cfg(feature = "clipboard-paste")]
+use exact_module_schema::local::clipboard::READ_IMAGE;
 #[cfg(feature = "clipboard-image")]
 use exact_module_schema::local::clipboard::WRITE_IMAGE;
 use exact_module_schema::local::clipboard::{CHANGES, MAX_READ_BYTES, READ_TEXT};
@@ -14,6 +16,8 @@ use std::time::Duration;
 
 #[cfg(feature = "clipboard-image")]
 pub(super) mod image;
+#[cfg(feature = "clipboard-paste")]
+mod paste;
 #[cfg(feature = "clipboard-rich")]
 mod rich;
 
@@ -32,6 +36,9 @@ pub(super) struct Reads {
     pub wait: Duration,
     #[cfg(feature = "clipboard-image")]
     pub pictures: image::Pictures,
+    /// Shared with the window's `image` elements.
+    #[cfg(feature = "clipboard-paste")]
+    pub pasted: exact_linux_api::pasted::Pasted,
 }
 
 impl Reads {
@@ -42,6 +49,8 @@ impl Reads {
             wait,
             #[cfg(feature = "clipboard-image")]
             pictures: Default::default(),
+            #[cfg(feature = "clipboard-paste")]
+            pasted: Default::default(),
         }
     }
 
@@ -51,6 +60,8 @@ impl Reads {
         let (wait, write) = (self.wait, &write);
         #[cfg(feature = "clipboard-image")]
         let pictures = &self.pictures;
+        #[cfg(feature = "clipboard-paste")]
+        let pasted = &self.pasted;
         let answer = |notice| async move {
             let mut request = match notice {
                 Notice::Read(request) => request,
@@ -72,6 +83,11 @@ impl Reads {
             } else if request.operation == READ_TEXT {
                 text(parent, wait).await.map(|text| json!({ "text": text }))
             } else {
+                #[cfg(feature = "clipboard-paste")]
+                if request.operation == READ_IMAGE {
+                    let result = paste::read(parent, &request, pasted, wait).await;
+                    return request.finish(result);
+                }
                 #[cfg(feature = "clipboard-image")]
                 if request.operation == WRITE_IMAGE {
                     let result = pictures.write(parent, &request).await;
@@ -222,7 +238,7 @@ mod tests {
 
     impl ContentProviderImpl for Silent {
         fn formats(&self) -> ContentFormats {
-            ContentFormats::new(&["text/plain;charset=utf-8"])
+            ContentFormats::new(&["text/plain;charset=utf-8", "image/png"])
         }
 
         fn write_mime_type_future(
@@ -437,6 +453,8 @@ mod tests {
         host: std::cell::RefCell<crate::Host<Services, ()>>,
         window: Window,
         serving: Option<glib::JoinHandle<()>>,
+        #[cfg(feature = "clipboard-paste")]
+        pasted: exact_linux_api::pasted::Pasted,
     }
 
     #[cfg(feature = "clipboard-rich")]
@@ -454,6 +472,10 @@ mod tests {
                 let reads = inbox.as_mut().unwrap().reads.as_mut().unwrap();
                 reads.pictures = image::tests::pictures(&plan);
             }
+            #[cfg(feature = "clipboard-paste")]
+            let pasted = inbox.as_ref().unwrap().reads.as_ref().unwrap();
+            #[cfg(feature = "clipboard-paste")]
+            let pasted = pasted.pasted.clone();
             let foreground = calls.foreground.clone();
             let window = Window::new();
             focus(&window);
@@ -473,6 +495,8 @@ mod tests {
                 host: host.unwrap().into(),
                 window,
                 serving: Some(serving),
+                #[cfg(feature = "clipboard-paste")]
+                pasted,
             }
         }
 
@@ -493,6 +517,16 @@ mod tests {
             let button = host.find(id).unwrap();
             host.press(button).unwrap();
             host.settle().unwrap();
+        }
+
+        /// The bytes of the picture that the page shows.
+        #[cfg(feature = "clipboard-paste")]
+        fn picture(&self) -> Vec<u8> {
+            let rows = self.host.borrow().engine.image_and_vector_rows().unwrap().0;
+            let [row] = &rows[..] else {
+                panic!("the page shows one picture")
+            };
+            self.pasted.read(&row.source, u64::MAX).unwrap()
         }
 
         fn has(&self, id: &str) -> bool {
@@ -611,6 +645,164 @@ mod tests {
                 assert!(near, "{button}: {corner:?} is not {wanted:?}");
             }
         }
+    }
+
+    /// Makes a second process of this test the app that copied a photo.
+    #[cfg(all(feature = "clipboard-paste", feature = "clipboard-rich"))]
+    const OWNER: &str = "EXACT_CLIPBOARD_OWNER";
+
+    #[cfg(all(feature = "clipboard-paste", feature = "clipboard-rich"))]
+    fn encoded(kind: &str, bytes: Vec<u8>) -> ContentProvider {
+        ContentProvider::for_bytes(kind, &glib::Bytes::from_owned(bytes))
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display with xdotool"]
+    #[cfg(all(feature = "clipboard-paste", feature = "clipboard-rich"))]
+    fn a_press_pastes_the_picture_that_is_on_the_clipboard() {
+        let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../modules/packages/clipboard/tests/image/assets/photo.jpg");
+        let photo = encoded("image/jpeg", std::fs::read(photo).unwrap());
+        if std::env::var_os(OWNER).is_some() {
+            let clipboard = gdk::Display::default().unwrap().clipboard();
+            clipboard.set_content(Some(&photo)).unwrap();
+            until("another owner", || !clipboard.is_local());
+            return;
+        }
+        let page = Page::open("paste-picture");
+        let clipboard = page.window.clipboard();
+        let paste = |shown: &str, code: &str| {
+            page.press("paste");
+            assert_eq!(page.text("status").as_deref(), Some("Reading"));
+            page.shows("status", shown);
+            assert_eq!(page.text("code").unwrap_or_default(), code);
+            // A refused paste leaves the last picture on the page.
+            assert!(shown == "Refused" || page.has("picture") == (shown != "0 by 0"));
+        };
+        paste("0 by 0", "");
+        clipboard.set_text("npm run build");
+        paste("0 by 0", "");
+
+        let pixels = glib::Bytes::from_static(&[255, 0, 0, 255, 0, 255, 0, 255]);
+        let format = gdk::MemoryFormat::R8g8b8a8;
+        let texture: Texture = gdk::MemoryTexture::new(2, 1, format, &pixels, 8).upcast();
+        clipboard.set_texture(&texture);
+        paste("2 by 1", "");
+        let read = Texture::from_bytes(&glib::Bytes::from_owned(page.picture())).unwrap();
+        let mut held = [0; 8];
+        read.download(&mut held, 8);
+        // Red and green, in the order blue, green, red, alpha.
+        assert_eq!(held, [0, 0, 255, 255, 0, 255, 0, 255]);
+
+        // GDK alone reads a TIFF, which it offers as a texture.
+        let tiff = ContentProvider::for_bytes("image/tiff", &texture.save_to_tiff_bytes());
+        clipboard.set_content(Some(&tiff)).unwrap();
+        paste("2 by 1", "");
+        clipboard
+            .set_content(Some(&encoded("image/png", b"no picture".to_vec())))
+            .unwrap();
+        paste("Refused", "INVALID_IMAGE");
+
+        // A damaged picture does not hide a good one of another kind.
+        let damaged = encoded("image/png", b"no picture".to_vec());
+        let both = ContentProvider::new_union(&[damaged, tiff]);
+        clipboard.set_content(Some(&both)).unwrap();
+        paste("2 by 1", "");
+
+        // Another app copied a photo that is stored on its side, 32 by 16 pixels.
+        let name =
+            "desktop::clipboard_read::tests::a_press_pastes_the_picture_that_is_on_the_clipboard";
+        let mut owner = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", name])
+            .env(OWNER, "1")
+            .spawn()
+            .unwrap();
+        until("the photo", || {
+            clipboard.formats().contain_mime_type("image/jpeg")
+        });
+        assert!(!clipboard.is_local());
+        paste("16 by 32", "");
+        let png = page.picture();
+        assert!(png.starts_with(b"\x89PNG"));
+        let private = b"taken at home";
+        assert!(!png.windows(private.len()).any(|part| part == private));
+        clipboard.set_text("Tea");
+        until("the owner's end", || owner.try_wait().unwrap().is_some());
+        assert!(owner.wait().unwrap().success());
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    #[cfg(feature = "clipboard-paste")]
+    fn a_paste_ends_when_the_app_that_copied_the_picture_is_silent() {
+        let clipboard = gdk::Display::default().unwrap().clipboard();
+        let owner: SilentOwner = glib::Object::new();
+        clipboard.set_content(Some(&owner)).unwrap();
+        let read = paste::picture(&clipboard, Duration::from_millis(100));
+        let read = glib::MainContext::default().block_on(read);
+        assert_eq!(read.unwrap_err(), "UNAVAILABLE");
+        assert_eq!(owner.imp().0.get(), 1);
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    #[cfg(feature = "clipboard-paste")]
+    fn a_paste_never_takes_what_was_copied_after_the_press() {
+        let texture = |width: i32| -> Texture {
+            let pixels = glib::Bytes::from_owned(vec![255; width as usize * 4]);
+            let format = gdk::MemoryFormat::R8g8b8a8;
+            gdk::MemoryTexture::new(width, 1, format, &pixels, width as usize * 4).upcast()
+        };
+        let clipboard = gdk::Display::default().unwrap().clipboard();
+        let copy = |png: &glib::Bytes, width| {
+            let png = ContentProvider::for_bytes("image/png", png);
+            let tiff = texture(width).save_to_tiff_bytes();
+            let tiff = ContentProvider::for_bytes("image/tiff", &tiff);
+            let both = ContentProvider::new_union(&[png, tiff]);
+            clipboard.set_content(Some(&both)).unwrap();
+        };
+        let damaged = glib::Bytes::from_static(b"no picture");
+        for (later, pasted) in [(false, Ok(2)), (true, Err("INVALID_IMAGE".to_owned()))] {
+            copy(&damaged, 2);
+            // The PNG is read first, and the later copy comes while it is.
+            let read = futures_util::future::join(paste::picture(&clipboard, WAIT), async {
+                if later {
+                    copy(&texture(3).save_to_png_bytes(), 3);
+                }
+            });
+            let (read, ()) = glib::MainContext::default().block_on(read);
+            assert_eq!(read.map(|picture| picture.unwrap().1), pasted);
+        }
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    #[cfg(feature = "clipboard-paste")]
+    fn a_picture_that_is_over_the_limit_only_as_a_png_is_too_large() {
+        let (width, height) = (22_360, 1000);
+        // Noise does not compress, so the PNG is the pixels and its own overhead.
+        let mut noise = 1_u64;
+        let words = std::iter::repeat_with(|| {
+            noise ^= noise << 13;
+            noise ^= noise >> 7;
+            noise ^= noise << 17;
+            noise.to_le_bytes()
+        });
+        let pixels: Vec<u8> = words.take(width * height * 3 / 8).flatten().collect();
+        let texture = gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::R8g8b8,
+            &glib::Bytes::from_owned(pixels),
+            width * 3,
+        );
+        let tiff = texture.save_to_tiff_bytes();
+        assert!(tiff.len() <= exact_pkg_clipboard::MAX_CLIPBOARD_BYTES);
+        let clipboard = gdk::Display::default().unwrap().clipboard();
+        let tiff = ContentProvider::for_bytes("image/tiff", &tiff);
+        clipboard.set_content(Some(&tiff)).unwrap();
+        let read = glib::MainContext::default().block_on(paste::picture(&clipboard, WAIT));
+        assert_eq!(read.unwrap_err(), "PAYLOAD_TOO_LARGE");
     }
 
     #[gtk4::test]

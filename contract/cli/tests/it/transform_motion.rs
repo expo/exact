@@ -139,8 +139,8 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
-        (sway("transform=\"skewX(5deg)\""), "android windows"),
-        (sway("transform=\"scale(2) rotate(5deg)\""), "android windows"),
+        (sway("transform=\"skewX(5deg)\""), "windows"),
+        (sway("transform=\"scale(2) rotate(5deg)\""), "windows"),
         (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "windows"),
         (sway("transform=\"scaleY(0)\""), "windows"),
         (sway("scale=\"0.5 1\""), "windows"),
@@ -149,7 +149,7 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         // Keyframes that stay a list, beside a function that no property has.
         (
             format!("keyframes up:\n  from transform=\"translateY(8px)\"\n{}", app("column:\n      box scale=2 animation=\"up 1s\"\n      box transform=\"skewX(5deg)\"")),
-            "android windows",
+            "windows",
         ),
         // Text that a condition compares is no list.
         (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), "windows"),

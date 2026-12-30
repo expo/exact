@@ -121,7 +121,16 @@ pub(super) fn resolve_for_host(
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
         let reserved = reserved()?;
-        let bytes = calls::compile_app_keeping_secrets(
+        let direct_surface = if super::app_code::file(dir).is_some() {
+            let inspected = super::app_code::direct::inspect(dir)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        let bytes = calls::compile_app_with_direct(
             dir,
             &declarations.text,
             &expected,
@@ -129,8 +138,15 @@ pub(super) fn resolve_for_host(
             &env,
             &actor,
             &reserved,
+            direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        if map.collection_source().is_some()
+            && !actor.is_empty()
+            && (super::app_http(Some(&bytes)) || super::app_socket(Some(&bytes), &actor))
+        {
+            return Err("An iOS account dataActor cannot use fetch or WebSocket. Use a declared HTTP source and pass its result to the actor.".into());
+        }
         return Ok(Some(bytes));
     }
     if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {

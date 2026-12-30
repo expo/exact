@@ -32,7 +32,7 @@ mod app_store {
 
 type Ticket = <Interim as Engine>::Capability;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-type Calls = exact_js_ibex::capsec_carriers::HttpCalls<Ticket>;
+type Calls = exact_service_http::HttpCalls<Ticket>;
 type Batch = Vec<Call<Ticket>>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
@@ -216,6 +216,8 @@ mod sockets;
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
+    #[cfg(exact_app_direct)]
+    DirectLibraries(Vec<exact_library_session::Library>),
     #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
     Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
     #[cfg(feature = "data-actor")]
@@ -255,6 +257,10 @@ struct Worker {
     waiting: usize,
     #[cfg(exact_app_library)]
     libraries: library::Libraries,
+    #[cfg(exact_app_library)]
+    plan_bytes: Vec<u8>,
+    #[cfg(exact_app_direct)]
+    bytecode: Vec<u8>,
     #[cfg(exact_live_queries)]
     woken: Arc<AtomicBool>,
     #[cfg(exact_live_queries)]
@@ -266,6 +272,7 @@ struct Worker {
 impl Worker {
     fn start(
         plan: BootBytes,
+        #[cfg(exact_app_library)] plan_bytes: Vec<u8>,
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
@@ -293,6 +300,8 @@ impl Worker {
         let wake = Arc::new(wake);
         #[cfg(exact_app_library)]
         let libraries = library::Libraries::new(&wake);
+        #[cfg(exact_app_direct)]
+        let direct_bytecode = bytecode.clone();
         #[cfg(exact_live_queries)]
         let woken = Arc::new(AtomicBool::new(false));
         #[cfg(exact_live_queries)]
@@ -362,6 +371,16 @@ impl Worker {
                             runtime.ibex = runtime.ibex.and_then(|ibex| {
                                 ibex.with_http_transport(std::sync::Arc::new(sender))
                             });
+                            if scripted && runtime.ibex.is_err() {
+                                wake.post(true);
+                            }
+                            continue;
+                        }
+                        #[cfg(exact_app_direct)]
+                        Request::DirectLibraries(libs) => {
+                            runtime.ibex = runtime
+                                .ibex
+                                .and_then(|ibex| ibex.with_direct_libraries(libs));
                             if scripted && runtime.ibex.is_err() {
                                 wake.post(true);
                             }
@@ -466,6 +485,10 @@ impl Worker {
             waiting: 0,
             #[cfg(exact_app_library)]
             libraries,
+            #[cfg(exact_app_library)]
+            plan_bytes,
+            #[cfg(exact_app_direct)]
+            bytecode: direct_bytecode,
             #[cfg(exact_live_queries)]
             woken,
             #[cfg(exact_live_queries)]
@@ -569,6 +592,9 @@ impl Worker {
         #[cfg(exact_app_library)]
         {
             let engine = &session.engine()?.engine;
+            if !self.libraries.has_plan() {
+                self.libraries.set_plan(engine.plan());
+            }
             self.libraries.retain(|cap| engine.accepts_reply(cap));
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -823,10 +849,47 @@ pub unsafe extern "C" fn exact_app_libraries_install(
     let (Some(worker), libraries) = (raw.cast::<Worker>().as_mut(), libraries.as_ref()) else {
         return false;
     };
-    let installed = libraries.map_or(Ok(()), |libraries| worker.libraries.install(libraries));
-    installed
-        .inspect_err(|why| eprintln!("exact: this app's compiled code did not open: {why}"))
-        .is_ok()
+    let mut staged = worker.libraries.sibling();
+    if let Some(app) = libraries {
+        if let Err(why) = staged.install(app) {
+            eprintln!("exact: this app's compiled code did not open: {why}");
+            return false;
+        }
+    }
+    #[cfg(exact_app_direct)]
+    let direct_libs = {
+        let bytecode = std::mem::take(&mut worker.bytecode);
+        if bytecode.is_empty() {
+            None
+        } else {
+            let opened = staged.libraries();
+            if let Err(why) =
+                exact_js_ibex::capsec_direct::check_direct_libraries(&bytecode, &opened)
+            {
+                eprintln!("exact: this app's compiled code did not open: {why}");
+                return false;
+            }
+            Some(opened)
+        }
+    };
+    let plan_bytes = std::mem::take(&mut worker.plan_bytes);
+    if !staged.is_empty() && !plan_bytes.is_empty() {
+        if let Ok(plan) = exact_plan::Plan::decode(&plan_bytes) {
+            staged.set_plan(&plan);
+        }
+    }
+    worker.libraries = staged;
+    #[cfg(exact_app_direct)]
+    if let Some(libs) = direct_libs {
+        if worker
+            .requests
+            .send(Request::DirectLibraries(libs))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -910,6 +973,12 @@ pub unsafe extern "C" fn exact_mac_calls_start(
             _ => return std::ptr::null_mut(),
         }
     };
+    #[cfg(exact_app_library)]
+    let plan_bytes = if plan.is_null() || plan_len == 0 {
+        Vec::new()
+    } else {
+        slice::from_raw_parts(plan, plan_len).to_vec()
+    };
     // Only the script carrier reads the plan.
     let plan = if cfg!(feature = "ibex-carrier") {
         BootBytes::from(slice::from_raw_parts(plan, plan_len))
@@ -923,6 +992,8 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     };
     Worker::start(
         plan,
+        #[cfg(exact_app_library)]
+        plan_bytes,
         input,
         library,
         wake,

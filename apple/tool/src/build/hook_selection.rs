@@ -118,11 +118,13 @@ impl SwiftHooks {
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.find_button = reloadable || selection::find_button(plan);
         self.undo_button = reloadable || selection::undo_button(plan);
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -186,7 +188,10 @@ impl SwiftHooks {
             "restoration/CanvasLaunch",
         );
         if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.group(
+                "swift",
+                &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
+            );
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             if self.restoration_lookup {
@@ -277,10 +282,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
-            "list-selection/ListMenu",
-        );
+        self.list_menus =
+            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
+        if self.list_menus {
+            sources.group("list-selection", &["ListMenu", "ListActionRows"]);
+        }
         let previews = menus
             && contexts
             && self.hrefs
@@ -352,7 +358,7 @@ impl SwiftHooks {
         if self.accessibility_acceptance {
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "Tree"],
+                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
             );
         }
         Ok(())
@@ -375,6 +381,7 @@ impl SwiftHooks {
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
+        self.find_checks = app == "textarea-find" && config.editor_find;
         self.format_checks = app == "formats" && self.field;
         for (linked, file) in [
             (self.atom_checks, "AtomChecks"),
@@ -387,6 +394,7 @@ impl SwiftHooks {
             (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
+            (self.find_checks, "FindChecks"),
             (self.format_checks, "FormatProbe"),
             (self.format_checks, "FormatChecks"),
         ] {
@@ -464,6 +472,14 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(
+            development && app == "list-menu",
+            "tool/tests/gestures/list-menu/ListActions",
+        );
+        sources.swift(
+            simulator && development && app == "keyboard-focus",
+            "tool/tests/accessibility/KeyboardFocus",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -473,14 +489,19 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "sidebar-disclosure"
+                | "keyboard-focus"
                 | "collection-items"
+                | "radio-size"
                 | "system-actions"
+                | "list-menu"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"
                 | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
+                | "a-rotor-window"
+                | "a-rotor-quiet"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

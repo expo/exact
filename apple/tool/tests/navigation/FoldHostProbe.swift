@@ -1112,3 +1112,7 @@ struct FoldHostProbeMain {
     exit(0)
   }
 }
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
+}

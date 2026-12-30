@@ -73,7 +73,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
         "-exact-rotor" => Some(
-            "On iOS and macOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+            "On iOS and macOS, offer a named subset of a list in row order. The list can use `virtualized=true`. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
@@ -373,7 +373,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Android draws other lists at rest on canvas boxes. Only the web and Linux transition a list";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest, in `keyframes` and in transitions. Android draws other lists at rest on canvas boxes";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -388,7 +388,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("template", r##"In a standalone iOS app, `template id="report" width=360 scale=2:` lays out a report offscreen. Use `share(files=["#report"])` or `preview="#report"`. Width is in points and scale is 1 (default), 2 or 3. Style the children."##),
+    ("template", r##"In a standalone iOS or macOS app, `template id="report" width=360 scale=2:` lays out a report offscreen. Use `share(files=["#report"])` or `preview="#report"`. Width is in points and scale is 1 (default), 2 or 3. Style the children."##),
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all."),
     ("datalist", "The suggestions of an `input`, which names it: `datalist id=\"goals\":` and its `option`s, then `input type=\"range\" list=\"goals\"`. It shows nothing itself. See `contract vocab list`."),

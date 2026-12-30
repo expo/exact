@@ -204,7 +204,12 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
-    for (line, reads) in [(asks, true), ("draftText = \"\"", false)] {
+    for (line, reveal) in [
+        (asks, false),
+        (r#"scrollIntoView("list")"#, true),
+        ("scrollBy(0, 120)", true),
+        ("draftText = \"\"", false),
+    ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -217,6 +222,11 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            for entry in ["take_host_commands", "acknowledge_host_commands"] {
+                let symbol = format!("exact_{owner}_view_{entry}(");
+                assert_eq!(header.contains(&symbol), reveal);
+                assert_eq!(swift.contains(&symbol), reveal);
+            }
             assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
@@ -226,10 +236,22 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} {line}");
             }
         }
     }
+}
+
+#[test]
+fn a_macos_account_collection_refuses_focus_even_when_it_scrolls() {
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_with(app.path(), "scrollBy(0, 120)\n    focus(\"editor\")");
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(
+        error.contains("host commands other than scrolling"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -846,7 +868,11 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
             "protocol_handlers": [{"protocol": "shop", "url": "/open?u=%s"}],
             "host": {"macos": {
                 "activationPolicy": "accessory", "infoPlist": keys,
-                "appTransportSecurity": {"allowsLocalNetworking": true}, "workspace": {
+                "appTransportSecurity": {
+                    "allowsLocalNetworking": true,
+                    "allowsArbitraryLoadsInWebContent": true
+                },
+                "workspace": {
                     "panes": ["a", "b"], "dividers": ["c"], "rows": "d",
                     "documentField": "e", "documentTitle": "f"
                 },
@@ -889,8 +915,13 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
         let error = MacosAppConfig::parse_json(&doc, "shop").unwrap_err();
         assert!(error.contains("host.macos.appTransportSecurity"), "{error}");
     }
-    let local = serde_json::json!({"NSAllowsLocalNetworking": true});
-    assert_eq!(written["NSAppTransportSecurity"], local);
+    assert_eq!(
+        written["NSAppTransportSecurity"],
+        serde_json::json!({
+            "NSAllowsLocalNetworking": true,
+            "NSAllowsArbitraryLoadsInWebContent": true
+        })
+    );
     assert!(written.len() > 18, "{written:?}");
     assert_eq!(written["CFBundleDevelopmentRegion"], "en");
     // An app's own list of languages replaces the derived one before rendering.

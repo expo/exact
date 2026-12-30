@@ -8,9 +8,14 @@ const APPEARANCES: [&[&str]; 3] = [
 ];
 
 fn write_harness(path: &Path, fixture: &str) {
-    let stubs = include_str!("LaunchStubs.swift");
-    let launch = include_str!("../../swift/Launch.swift");
-    fs::write(path, format!("{fixture}\n{stubs}\n{launch}")).unwrap();
+    let sources = [
+        fixture,
+        include_str!("LaunchStubs.swift"),
+        include_str!("../../swift/Launch.swift"),
+        include_str!("../../swift/NoWindowRecord.swift"),
+        include_str!("../../swift/NoWorkerRecord.swift"),
+    ];
+    fs::write(path, sources.join("\n")).unwrap();
 }
 
 #[test]

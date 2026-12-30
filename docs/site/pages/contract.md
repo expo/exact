@@ -758,6 +758,34 @@ component Section(title: string):
       children
 ```
 
+### Let a disclosure decide when to show its body
+
+An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
+
+```contract
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    Details():
+      @content:
+        button("Add", press=add)
+        text(`Count ${count}`)
+
+component Details(@content: view):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button("Details", press=flip, aria-expanded=open)
+      if open:
+        @content
+```
+
+A wrapper can also put `@content` inside a named fill such as `@body:` on another component. Closing the disclosure removes the body. The count survives because it belongs to the caller.
+
 ### Let a group own the selection
 
 Use a `slot:` block when the caller arranges the items and the group keeps their state. The group lists the values and actions it shares. Each item asks for them by name in `inject:`. Two groups on the same screen keep separate selections.
@@ -832,7 +860,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`).
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
 - Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. An `if` around the `outlet` resets the screens, and an element with `inert` cannot hold it, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
@@ -1956,7 +1984,7 @@ component Note:
 - a narrow window or the person hides the page's pane of a [`split`](navigation.md)
 - another tab is selected
 
-A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address, every declared sheet of an [embedded app](../../@main/web/REFERENCE.md), and a `modal-on-compact` page in an app without a `split`. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address and every declared sheet of an [embedded app](../../@main/web/REFERENCE.md). While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
 
 The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
 
@@ -1973,7 +2001,7 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 
 `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. On iOS, macOS and Windows it follows the region and the person’s own choice in system settings. Android, Linux and the web follow `formatLocale` (7 in `en-US` and 1 in `de-DE`), and a browser that does not report week data gives 7. On Android 14 and later, `formatLocale` includes the person’s own choice.
 
-`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows, the web and a macOS app with an account [collection](data.md) do not tell this choice.
+`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows and the web do not tell this choice. A macOS app with an account [collection](data.md) tells it only when the app has [translated text](#translated-text).
 
 `direction` is `"rtl"` while the app shows a [strings table](#translated-text) of a language that reads right to left, and `"ltr"` otherwise. Rows and text alignment mirror without it. Read it for what the layout cannot turn, such as an arrow: `text (time.direction == "rtl" ? "←" : "→")`.
 
@@ -2055,7 +2083,7 @@ On iOS and macOS, apps with a [collection](data.md) follow the same list, both b
 
 The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app. An Android build with two or more tables also declares their languages, so Android 13 and later can offer them in the app’s language setting.
 
-Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS and Android, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS, Android and a GNOME desktop, a 12- or 24-hour choice that `exactTime().formatLocale` names still applies after you switch languages. Text saved in a state initializer keeps its original language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 

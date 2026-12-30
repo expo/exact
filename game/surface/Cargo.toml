@@ -9,6 +9,7 @@ license.workspace = true
 capture = ["exact-gpu-surface/capture"]
 edits = ["exact-gpu-surface/edits"]
 device = ["dep:exact-game-session"]
+metal = ["dep:exact-gpu-metal"]
 
 [dependencies]
 exact-game-host = { path = "../host" }
@@ -18,3 +19,17 @@ exact-gpu-surface = { path = "../../gpu/surface" }
 
 [dev-dependencies]
 exact-game-mount.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+exact-gpu-metal = { path = "../../gpu/metal", optional = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-game-bake.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_env = "sim"))'.dev-dependencies]
+exact-game-drift.workspace = true
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLBlitCommandEncoder", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
+
+[[test]]
+name = "shared"
+required-features = ["metal"]

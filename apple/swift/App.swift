@@ -516,6 +516,7 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        pageOrigin = nil
         // A page shown again at its old size has no layout of its own. Its bar can be another.
         if window != nil { setNeedsLayout() }
         guard window == nil, let host,
@@ -546,7 +547,9 @@ class ScreenController: WindowScreen {
         sceneContentDidLayoutHook(host, self)
         // Another title or page can change the bar alone. What stands below the page ends with it.
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
+        followOrigin(host)
       }
+      var pageOrigin: CGPoint?
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
         followBar()

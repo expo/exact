@@ -70,6 +70,7 @@ macro_rules! helpers {
 
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
+    DeriveWork => "const $wd=(i,d=$work.derives)=>d[i]=(d[i]||0)+1;",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
     // Unicode's grapheme boundaries are the same in every locale.
     Clusters => "const $clusters=new Intl.Segmenter('en');",
@@ -134,6 +135,28 @@ helpers! {
     ActionEach => "function $ae(s,a,f,g){const r=[];for(let i=0;i<a.length;i++){s(1);const v=g(a[i],i);if(f&&!v)continue;r.push(f?a[i]:v)}return r}",
     // A component call appends its step to the parent's key, a JSON array. The first step has no comma.
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
+    RecordUpdate => "function $ru(b,n,...p){const r=b.slice(0,n);for(let i=0;i<p.length;i+=2)r[p[i]]=p[i+1];return r}",
+    // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
+    CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
+    CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
+    CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",
+    CountedConcat => "function $cc(s,a,b){s(a.length+b.length);return a.concat(b)}",
+    CountedFlat => "function $cf(s,a){s(a.length);for(const x of a)s(x.length);return a.flat()}",
+    CountedSplit => "function $cp(s,a,b,l){const p=a.split(b,l);s(p.length);return p.map(x=>x.toWellFormed())}",
+    CountedGraphemes => "function $cg(s,a){const p=$segments(a);s(p.length);return p}",
+    CountedSlice => concat!(
+        "function $cs(s,a,b,c){if(typeof a==='string')return a.slice(b,c).toWellFormed();",
+        "const i=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
+        "s(Math.max(0,i(c)-i(b)));return a.slice(b,c)}"
+    ),
+    CountedIncludes => concat!(
+        "function $ci(s,a,b){if(typeof a==='string')return a.includes(b);",
+        "for(const x of a){s(1);if(x===b||x!==x&&b!==b)return true}return false}"
+    ),
+    CountedIndexOf => concat!(
+        "function $cx(s,a,b){if(typeof a==='string')return a.indexOf(b);",
+        "for(let i=0;i<a.length;i++){s(1);if(a[i]===b)return i}return -1}"
+    ),
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
     Time => "const $time=(t,o,s)=>{const w=Math.trunc(t)+o*6e4;if(!(Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999))return'';const m=(w%864e5+(w<0?864e5:0))%864e5/6e4|0,h=m/60|0,d=h%12||12;return(s=='2-digit'&&d<10?'0':'')+d+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')};",
     Sort => "const $sort=(a,k,d)=>{const c=(x,y)=>(x=x!==x?0:x,y=y!==y?0:y,x<y?-1:x>y?1:0);return a.map((_,i)=>i).sort((i,j)=>d?c(k[j],k[i]):c(k[i],k[j])).map(i=>a[i])};",
@@ -409,6 +432,9 @@ impl Helpers {
             Exp | Pow => self.with(High).with(ExpKernel),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
+            CountedRange => self.with(Range),
+            CountedJoin => self.with(CheckedJoin),
+            CountedGraphemes => self.with(Graphemes),
             Day => self.with(Date).with(Time),
             ZoneNames | TimestampAt => self.with(UtcOffsetAt),
             NamedTimestampAt => self.with(TimestampAt).with(ZoneNames),

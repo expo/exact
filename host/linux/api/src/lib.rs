@@ -51,6 +51,8 @@ pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
+#[cfg(feature = "pasted")]
+pub use images::pasted;
 #[cfg(feature = "photos")]
 pub use images::{copied_png, copied_raster};
 pub use images::{
@@ -914,7 +916,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
-                    || MOTION && !gesture && motion::moves(style)
+                    || MOTION && (!gesture || style == Visibility) && motion::moves(style)
                     || MOTION && motion::names_drag(style)
                 {
                     return Ok(());
@@ -1205,6 +1207,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityBusy
                         | AccessibilityControls
                         | AccessibilityElementsHidden
+                        | AccessibilityOrientation
                         | Command
                         | Commandfor
                         | Closedby

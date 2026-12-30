@@ -129,15 +129,22 @@ fn build_at(
     // A shared host links both before it has seen an app's code.
     let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
     let live = own.module_host || resident_live;
-    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code_present = !shared_host
+        && compiled
+            .as_ref()
+            .is_some_and(|((plan, _), ..)| app_code::uses_any(app_dir, plan));
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
+    let app_direct = resident_live
+        || (options.development && app_code_present && ibex_carrier)
+        || app_code_present && ibex_carrier && app_direct(app_bytecode.as_deref());
     let app_http = live
         || ibex_carrier && app_http(app_bytecode.as_deref())
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
     own.config.app_code = app_code;
+    own.config.app_direct = app_direct;
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
@@ -151,6 +158,7 @@ fn build_at(
     );
     if let Some(archive) = &mut session_archive {
         archive.activities &= declares_activities;
+        archive.app_direct = app_direct;
         archive.app_http = app_http;
         archive.app_upload = app_upload;
         archive.app_download = app_download;

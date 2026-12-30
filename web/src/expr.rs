@@ -93,6 +93,8 @@ pub(crate) struct Scope {
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
+    /// Compiler-owned callee capture used during single-pass derive lowering.
+    pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,
@@ -106,7 +108,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
-    named_key: bool,
+    named_frames: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,
@@ -162,6 +164,8 @@ struct Entry {
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
     scalar: bool,
+    /// A closed literal or a reference to one. Reading it cannot fail or observe a write.
+    const_literal: bool,
     option: bool,
     option_tag: Option<bool>,
     failure: bool,
@@ -213,11 +217,6 @@ impl Entry {
             "false" => Some(false),
             _ => None,
         }
-    }
-
-    fn literal_text(&self) -> Option<&str> {
-        let text = self.value.as_ref()?.as_str()?;
-        (self.js == quote(text)).then_some(text)
     }
 
     fn selected_arm(&self, scope: &Scope) -> Option<bool> {
@@ -280,6 +279,7 @@ fn known(v: Value) -> Option<Entry> {
     Some(Entry {
         js: literal(&v)?,
         scalar: !option,
+        const_literal: true,
         option,
         option_tag: match &v {
             Value::Option(payload) => Some(payload.is_some()),

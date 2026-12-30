@@ -1186,7 +1186,7 @@ impl LayoutDriver for CoreLayoutDriver {
     fn remeasure_text(&mut self) {
         #[cfg(exact_host_appkit)]
         system_spacing! { self.mark_all_spacing(); }
-        self.refresh_text_leaves();
+        self.refresh_text_leaves::<{ cfg!(exact_host_appkit) }>();
         self.restyle_lines();
     }
 

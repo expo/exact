@@ -111,6 +111,85 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "fits a row of actions on an owned iOS simulator"]
+fn fit_actions_tracks_width_and_text_size() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
+
+    let app = tempfile::tempdir()?;
+    for (name, content) in exact_module_schema::local::install::files("fit-actions")? {
+        let file = app.path().join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+    )?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/fit-actions/row.contract"),
+        &entry,
+    )?;
+    let compiled =
+        contract::compile_path_for_build(&entry, Default::default(), Some("ios")).unwrap();
+    let plan = compiled.compiled.0.unwrap().0;
+    let out = app.path();
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    local::ios(&plan, out)?.attach(
+        &local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: sdk.trim(),
+            sdk_name: "iphonesimulator",
+            triple,
+            has_exact_modules: false,
+        },
+        &mut vec![],
+    )?;
+    let probe = app.path().join("layout");
+    let module = app.path().join("modules/fit-actions");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-target",
+        triple,
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend(
+        [
+            out.join("LocalFitActionsBindings.swift"),
+            module.join("apple/Provider.swift"),
+            repo_root().join("apple/tool/tests/native_views/ActionLayout.swift"),
+        ]
+        .map(|path| path.display().to_string()),
+    );
+    args.extend(["-o".into(), probe.display().to_string()]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::named("fit-actions")?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "taps and selects a sentence on an owned iOS simulator"]
 fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{run_swift, simulator::simctl, strings};
@@ -959,14 +1038,16 @@ fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
     ]);
     run_swift_in(out, &args, out)?;
     let mut device = Simulator::named("reading-editor")?;
-    let result = device.run_probe(&probe);
-    device.delete()?;
-    let output = result?;
+    let output = device.run_probe(&probe)?;
     assert!(
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    Ok(())
+    device.install(&product)?;
+    let source =
+        include_str!("ReadingForm.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadingForm", &source)?;
+    device.delete()
 }
 
 #[test]

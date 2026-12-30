@@ -127,15 +127,16 @@ pub(super) fn compile_loaded_once(
             related: Box::new([]),
         }]);
     }
-    // The whole program still has a stream target before platform branches are selected.
-    let stream_host = host.or(cx.page_target.as_deref());
-    if let Err(error) = manifest.check_sockets(&file, stream_host, sources.allow_web_options) {
+    // Manifest admission knows the requested host even when checking all platform branches.
+    let requested_host = host.or(cx.page_target.as_deref());
+    if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
+    let ios = requested_host == Some("ios");
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
-        stream_host,
+        requested_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
@@ -264,6 +265,13 @@ pub(super) fn compile_loaded_once(
         .iter()
         .map(|v| (v.tag.clone(), v.declared.clone()))
         .collect();
+    if declared_views
+        .values()
+        .flat_map(|view| view.props.values())
+        .any(|ty| contract_types::native_view::has_list_maximum(ty))
+    {
+        file.names.vnext_mut().bounded_view_props = true;
+    }
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
@@ -471,7 +479,15 @@ pub(super) fn compile_loaded_once(
                 .map_err(|e| vec![sources.resolve(e.into())])?;
         }
         native::implementation_imports(path, &app_root, plan, &manifest.json)?;
-        reach::from_manifest(path, &app_root, &file, plan, manifest, &sources)
+        reach::from_manifest(
+            path,
+            &app_root,
+            &file,
+            plan,
+            manifest,
+            &sources,
+            account && ios,
+        )
     };
     let mut finalization_errors = None;
     const ACCOUNT_REFUSED: &str = "lower-account-admission";

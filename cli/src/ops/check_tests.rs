@@ -611,7 +611,16 @@ component Gym:
             "preview": {"set": "Set 1"}}]}"#;
     let widgets_json = std::fs::read_to_string(app.path().join("app.json")).unwrap();
     write("app.json", activity);
-    write("app.contract", &(text + REST));
+    let gym = r#"type NextProps = { set: string }
+type Started = { id: string }
+component Gym:
+  mutation started as shape Started
+  action start:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    button "Start" press=start
+"#;
+    write("app.contract", &format!("{gym}{REST}"));
     let findings = run("check ios --strict");
     assert!(findings.is_empty(), "{findings:?}");
     assert!(warned(true, false).contains("live activity rest: an iPhone app with a collection"));
@@ -640,9 +649,22 @@ component Gym:
     );
     let said = "live_activities needs a standalone iOS development build";
     assert!(
-        findings.iter().any(|f| f.message.contains(said)),
+        findings
+            .iter()
+            .any(|f| f.message.contains(said) && f.message.contains("--sign-identity")),
         "{findings:?}"
     );
+    #[cfg(target_os = "macos")]
+    {
+        let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("org.example.gym.widgets")
+                    && f.message.contains("one --provisioning-profile per bundle")),
+            "{findings:?}"
+        );
+    }
     write("app.json", &widgets_json);
     source(next, "video \"set.mp4\"");
     let findings = run("check ios");

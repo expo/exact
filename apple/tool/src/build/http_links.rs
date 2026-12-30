@@ -20,6 +20,10 @@ pub fn app_http(ibc: Option<&[u8]>) -> bool {
     ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
 }
 
+pub fn app_direct(ibc: Option<&[u8]>) -> bool {
+    ibc.is_some_and(|bytes| exact_js_ibex::has_direct_trailer(bytes).unwrap_or(false))
+}
+
 /// `HttpSender.swift` calls the installer. An app that sends no file gets the empty one.
 pub const APP_UPLOAD_STUB: &str =
     "@inline(__always) func installIbexUpload(_ worker: UnsafeMutableRawPointer) {}\n";

@@ -130,11 +130,21 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         IOS_DEVELOPMENT,
         "exact_typography",
         "exact_pointer_samples",
+        "exact_split_detail_bar",
         "exact_update_refusals",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
+    let phone = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-typography", "inputs"),
+        &Selected::of(&BuildAction::PhoneHost),
+    );
+    let saves = |arg: &String| arg.contains("exact_phone_saves");
+    assert!(phone.iter().any(saves));
+    assert!(!dev.iter().any(saves));
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
     host.config.images = true;
@@ -853,6 +863,46 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
     let archive =
         crate::build::session_archive::SessionArchive::for_plan(&plan, false, None).unwrap();
     assert!(archive.key_routes);
+}
+
+#[test]
+fn only_a_split_with_a_detail_header_links_its_bar_and_sidebar_button() {
+    use crate::build::prebuilt_reader_tests::split_header;
+    let title = "header:\n  h2 \"All Decks\"";
+    for (detail, body, linked) in [
+        ("", title, false),
+        ("empty=Decks", "text \"Pick a deck\"", false),
+        ("default=all", title, true),
+        ("empty=Decks", title, true),
+        (
+            "empty=Decks",
+            "header appearance=\"none\":\n  h2 \"Inline\"",
+            false,
+        ),
+        (
+            "default=all",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+        ),
+        (
+            "default=all",
+            "text \"First\"\nheader:\n  h2 \"Later\"",
+            false,
+        ),
+        (
+            "default=all",
+            "head title=\"Library\"\nheader:\n  h2 \"All Decks\"",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&split_header(detail, body)).unwrap();
+        let args = native_archive_args(&plan, false);
+        let bar = args
+            .iter()
+            .any(|arg| arg.contains("exact_split_detail_bar"));
+        let sidebar = swift_hooks::owner_policy(&plan).split_detail_bar;
+        assert_eq!((bar, sidebar), (linked, linked), "{detail} {body}");
+    }
 }
 
 #[test]

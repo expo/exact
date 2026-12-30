@@ -699,7 +699,7 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it to keep the plain editable field. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app."
+                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
                         .into(),
                     Some(site),
                 ),
@@ -1052,10 +1052,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         );
     }
     let calls = exact_core_plan::has_app_sources(plan);
-    for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script) {
+    #[cfg(feature = "modules")]
+    let queries = app
+        .providers
+        .as_deref()
+        .is_some_and(|id| id.starts_with("queries:"));
+    #[cfg(not(feature = "modules"))]
+    let queries = false;
+    for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script && !queries) {
         report.refuse(
             format!(
-                "Export `{name}` from app.ts. Windows runs app functions written in TypeScript."
+                "Export `{name}` from app.ts. To answer it in Rust, build a Windows program with rust.module.package."
             ),
             None,
         );
@@ -1203,7 +1210,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
-        Ok(()) if calls => Ok(Runner::Script),
+        Ok(()) if calls && app.script => Ok(Runner::Script),
         #[cfg(feature = "picture-cache")]
         Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
         Ok(()) => Ok(Runner::Standard),

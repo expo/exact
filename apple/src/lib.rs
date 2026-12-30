@@ -256,6 +256,23 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     }
 }
 
+#[cfg(not(exact_apple_canvas))]
+impl SessionState<CoreEngine> {
+    pub fn fonts_changed(&mut self) -> bool {
+        self.engine()
+            .is_ok_and(|s| s.engine.fonts_changed(exact_core_layout::refresh_fonts))
+    }
+
+    /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
+    pub fn measure(&mut self, width: f32) -> f32 {
+        let answer = |s: &mut SessionLoader<CoreEngine>| {
+            s.engine
+                .measure_view(width, exact_core_layout::root_margins)
+        };
+        self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
+    }
+}
+
 /// Validate a host monotonic clock reading before mutating session state (P13).
 #[inline]
 pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
@@ -263,6 +280,25 @@ pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
         .is_finite()
         .then_some(sample)
         .ok_or("live clock returned a non-finite timestamp; supply finite monotonic milliseconds")
+}
+
+/// Send engine refusals to the development host's log.
+pub fn log_limits(_engine: &mut impl Engine) {
+    // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+    #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+    while let Some(why) = _engine.next_limit() {
+        eprintln!("exact-macos refusal: {why}");
+    }
+    // `exact dev ios` shows this log.
+    #[cfg(exact_ios_development)]
+    while let Some(why) = _engine.next_limit() {
+        unsafe extern "C" {
+            fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+        }
+        let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+        // SAFETY: Both strings end in a zero byte and outlive the call.
+        unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+    }
 }
 
 impl<E: Engine> SessionState<E> {
@@ -407,20 +443,8 @@ impl<E: Engine> SessionState<E> {
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
-        // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
-        #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            eprintln!("exact-macos refusal: {why}");
-        }
-        // `exact dev ios` shows this log.
-        #[cfg(exact_ios_development)]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            unsafe extern "C" {
-                fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
-            }
-            let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
-            // SAFETY: Both strings end in a zero byte and outlive the call.
-            unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+        if let Some(loaded) = self.engine.as_mut() {
+            log_limits(&mut loaded.engine);
         }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
@@ -830,6 +854,13 @@ macro_rules! session_entries {
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// Refresh text measurements after the host registers a font.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_fonts_changed() -> bool => "fonts_changed", fonts_changed();
+            /// The height of the content at a positive `width`, its least width for 0 or its ideal
+            /// width for infinity. NaN before the session shows content.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_measure(width: f32) -> f32 => "measure", measure(width);
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -1109,9 +1140,12 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 /// # Safety
 /// `cells` holds `count` records and `out` has space for `capacity` indices.
 /// Returns 0 and writes nothing when there are no cells or the order does not fit.
-#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
+#[cfg(any(
+    all(target_os = "ios", any(not(exact_core_product), exact_control_focus)),
+    all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups))
+))]
 #[no_mangle]
-pub unsafe extern "C" fn exact_mac_recovery_order(
+pub unsafe extern "C" fn exact_apple_recovery_order(
     cells: *const exact_core_engine::recovery::FocusCell,
     count: usize,
     focused: usize,

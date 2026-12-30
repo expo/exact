@@ -27,9 +27,13 @@ struct Device {
 struct Installed {
     package: String,
     minimum: u32,
-    /// What `app.rs` answers there. The rest of the app was built for these.
+    language: app_code::Language,
+    /// What compiled app code answers there. The rest of the app was built for these.
     sources: Vec<String>,
+    direct: Vec<(String, String)>,
 }
+
+use super::direct_fingerprint;
 
 pub(super) struct AndroidRunner {
     app: PathBuf,
@@ -37,8 +41,10 @@ pub(super) struct AndroidRunner {
     pub(super) active: bool,
     device: Option<Device>,
     installed: Option<Installed>,
-    /// What `app.rs` was compiled from.
+    /// What compiled app code was compiled from.
     code_files: Vec<PathBuf>,
+    /// Session-owned warm JVM worker for fast `app.kt` reloads (P12: dropped with runner).
+    kotlin_compiler: Option<app_code::KotlinDevCompiler>,
 }
 
 impl AndroidRunner {
@@ -50,6 +56,7 @@ impl AndroidRunner {
             device: None,
             installed: None,
             code_files: Vec::new(),
+            kotlin_compiler: None,
         }
     }
 
@@ -69,6 +76,9 @@ impl AndroidRunner {
             session.compile_path_ported_for_target(&entry, "android")
         });
         paths.extend_from_slice(&self.code_files);
+        let target = self.device.as_ref().map(Device::target);
+        let min = self.installed.as_ref().map_or(29, |i| i.minimum);
+        paths.extend(app_code::c_headers(&self.app, target, min));
         inputs.observe(SourceTarget::Android, paths, built.is_ok());
     }
 
@@ -106,34 +116,75 @@ impl AndroidRunner {
         dev_cache(&self.app, "dev-android").join(serial)
     }
 
+    fn ensure_kotlin_compiler(
+        &mut self,
+        code_work: &Path,
+    ) -> Result<&mut app_code::KotlinDevCompiler, String> {
+        if self.kotlin_compiler.is_none() {
+            let d8 = app_code::find_d8_jar()?;
+            let android_jar = app_code::find_android_jar()?;
+            let worker = app_code::KotlinDevCompiler::start(
+                &contract::root::checkout(),
+                code_work,
+                &d8,
+                &android_jar,
+            )?;
+            self.kotlin_compiler = Some(worker);
+        }
+        Ok(self.kotlin_compiler.as_mut().expect("initialized above"))
+    }
+
     /// `None` means that the edit needs a whole build.
     fn reload_app_code(&mut self) -> Option<Result<(), String>> {
         let (device, installed) = (self.device.clone()?, self.installed.as_ref()?);
+        let lang = match app_code::detect_for(&self.app, app_code::Host::Android) {
+            Ok(Some((lang, _))) if lang == installed.language => lang,
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why)),
+        };
         match app_code::sources(&self.app) {
             Ok(sources) if sources == installed.sources => {}
             Ok(_) => return None,
             Err(why) => return Some(Err(why)),
         }
-        let work = self.work(&device);
-        let library = work.join("libexact_app_code.so");
-        let code = work.join("app-code");
-        let built = app_code::build(
-            &self.app,
-            &code,
-            device.target(),
-            installed.minimum,
-            false,
-            &library,
-        );
-        match built {
-            Ok(files) => self.code_files = files,
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
             Err(why) => return Some(Err(why)),
         }
+        let work = self.work(&device);
+        let code = work.join("app-code");
+        let file = lang.file_name();
+        let package = installed.package.clone();
+        let minimum = installed.minimum;
+
+        let (artifact, ext) = if lang == app_code::Language::Kotlin {
+            let app = self.app.clone();
+            let compiled = self
+                .ensure_kotlin_compiler(&code)
+                .and_then(|worker| worker.compile_dex(&app, minimum, &work.join("kotlin-dex")));
+            match compiled {
+                Ok((dex, files)) => {
+                    self.code_files = files;
+                    (dex, "dex")
+                }
+                Err(why) => return Some(Err(why)),
+            }
+        } else {
+            let library = work.join("libexact_app_code.so");
+            match app_code::build(&self.app, &code, device.target(), minimum, false, &library) {
+                Ok(files) => {
+                    self.code_files = files;
+                    (library, "so")
+                }
+                Err(why) => return Some(Err(why)),
+            }
+        };
         self.generation += 1;
-        let name = format!("{}-{}.so", std::process::id(), self.generation);
-        let sent = device.send(&installed.package, &library, &name);
+        let name = format!("{}-{}.{ext}", std::process::id(), self.generation);
+        let sent = device.send(&package, &artifact, &name, file);
         if sent.is_ok() {
-            eprintln!("exact dev (Android): reloaded app.rs on {}", device.serial);
+            eprintln!("exact dev (Android): reloaded {file} on {}", device.serial);
         }
         Some(sent)
     }
@@ -161,15 +212,33 @@ impl AndroidRunner {
             "exact dev (Android): running {package} on {}",
             device.serial
         );
-        if app_code::present(&self.app) {
+        if let Some((language, _)) =
+            app_code::detect_for(&self.app, app_code::Host::Android).map_err(refusal)?
+        {
+            if language != app_code::Language::Kotlin {
+                self.kotlin_compiler = None;
+            }
             let manifest = Manifest::read(&self.app).map_err(refusal)?;
-            let minimum = exact_android_tool::minimum_sdk(&manifest.json, manifest.draws_in_rust());
-            self.code_files = app_code::files(&work.join("app-code"), device.target());
+            let minimum = exact_android_tool::minimum_sdk(&manifest.json, manifest.draws_in_rust())
+                .map_err(refusal)?;
+            let code_work = work.join("app-code");
+            self.code_files = app_code::files(&self.app, &code_work, device.target());
+            if language == app_code::Language::Kotlin {
+                let app = self.app.clone();
+                if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
+                    // Warm the JIT once so the first edit stays well under 2 s.
+                    let _ = worker.compile_dex(&app, minimum, &work.join("kotlin-dex-warm"));
+                }
+            }
             self.installed = Some(Installed {
                 package,
-                minimum: minimum.map_err(refusal)?,
+                minimum,
+                language,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
+                direct: direct_fingerprint(&self.app).map_err(refusal)?,
             });
+        } else {
+            self.kotlin_compiler = None;
         }
         Ok(())
     }
@@ -249,7 +318,13 @@ impl Device {
 
     /// Writes the library where only the app and the shell of a debuggable app can, under a new
     /// name and read-only, and starts the app again.
-    fn send(&self, package: &str, library: &Path, name: &str) -> Result<(), String> {
+    fn send(
+        &self,
+        package: &str,
+        library: &Path,
+        name: &str,
+        file_label: &str,
+    ) -> Result<(), String> {
         let unread = |e: std::io::Error| format!("{}: {e}", library.display());
         let file = fs::File::open(library).map_err(unread)?;
         let size = file.metadata().map_err(unread)?.len();
@@ -259,12 +334,12 @@ impl Device {
              cat > {name}; [ $(wc -c < {name}) -eq {size} ] || \
              {{ rm -f {name}; echo The device got a part of the library. >&2; exit 1; }}; \
              chmod 400 {name}; echo {name} > next; mv next current; \
-             for old in *.so; do [ $old = {name} ] || rm -f $old; done"
+             for old in *.so *.dex; do [ \"$old\" = \"{name}\" ] || rm -f \"$old\"; done"
         );
         let mut adb = self.command(&["shell", "-T", "run-as", package, "sh", "-c"]);
         adb.arg(format!("'{write}' && {}", starting(package, true)))
             .stdin(file);
-        started(&output(adb, "send app.rs to the app")?.stdout)
+        started(&output(adb, &format!("send {file_label} to the app"))?.stdout)
     }
 
     fn start(&self, package: &str, again: bool) -> Result<(), String> {

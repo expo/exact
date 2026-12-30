@@ -830,11 +830,13 @@ same edit count on rollback (`a_lone_child_edit_stays_in_the_turn_buffer`).
 
 After checking the base, parent, head and anchors, a single replacement
 of the whole current order keeps no earlier child spans or move origins.
-Keep the acknowledged length for the removal count. A whole base or
-insertion needs only its origin tag until a partial edit or move needs
-separate spans. This keeps the initial order, a clear and up to two
-new handles inline. Longer replacements allocate the handle slice
-and its leaf. The tag shares the space for a move's second tree, keeping
+Keep the acknowledged length for the removal count. Keep a whole base
+inline until an edit needs separate spans. A replacement stores up to
+two new handles inline and shares a single slice for longer orders.
+On the first partial edit, build a tree from the surviving spans and
+the insertion. After a whole replacement the order alone describes
+every remaining handle, even through moves. Keep its origin tag.
+The tag shares the space for a move's second tree, keeping
 the pending order at 96 bytes on a 64-bit build
 (`replacing_all_children_builds_only_the_retained_spans`).
 
@@ -872,13 +874,14 @@ is measured at its final size only where a box around it reads its baseline
 or how far its lines reach. Its height is given by its style in pixels, or
 by the flex column it is in: the text then has a flex basis in pixels or
 percent, and a minimum height in pixels or that of a scroll container.
-Elsewhere the driver publishes that the baseline is not known, −1 point, for
-the text and for each box that would take its baseline from it.
-`LayoutDriver::text_baseline` asks the host for it. Beyond 16.7 million
-points layout cannot tell a baseline that is not known from a known one
-(`Baselines::UNREAD`). The driver then publishes the top edge of a box as its
-baseline where a text that was not asked is that far down in it, and "not
-known" for a baseline that far above its box. A plain platform
+Elsewhere the driver publishes that the baseline of the text is not known,
+−1 point. `LayoutDriver::text_baseline` asks the host for it. Of all boxes,
+only those that the host measures publish a baseline: texts, buttons, form
+controls, images and other native content. A box that holds boxes always
+publishes "not known", as its layout can keep an old baseline that no box
+reads (LLP 1186 §3.4). A tool takes the baseline of a text in it instead.
+Beyond 16.7 million points layout cannot tell a baseline that is not known
+from a known one (`Baselines::UNREAD`). A plain platform
 label keeps its unwrapped measurement and, when requested, the minimum
 width. A partial answer rules out reuse as a single fixed-width offer.
 Reservations, styled runs and custom measurers take the full query.

@@ -128,6 +128,15 @@
 -keep class exact.android.CompositionNative {
     public static native <methods>;
 }
+-keep class exact.android.KeptSecretsNative {
+    public static native <methods>;
+}
+-keep class exact.android.KeptSecretsCipher {
+    public byte[] seal(boolean, java.lang.String, byte[]);
+}
+-keep class exact.android.QueryFolders {
+    public java.lang.String folder(int);
+}
 -keep class exact.android.RustSources {
     public static native <methods>;
 }
@@ -142,6 +151,9 @@
     public static native <methods>;
 }
 -keep class exact.android.ExitNative {
+    public static native <methods>;
+}
+-keep class exact.android.FocusNative {
     public static native <methods>;
 }
 -keep class exact.android.KeyNative {

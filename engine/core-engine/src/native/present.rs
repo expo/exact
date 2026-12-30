@@ -11,6 +11,7 @@ pub(in super::super) fn field(
     control: Option<&str>,
     source: &TextNode,
     linked: Option<NativeTables>,
+    _plan: &Plan,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
     let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
@@ -50,6 +51,16 @@ pub(in super::super) fn field(
         scroll_margin_bottom: margins[1],
         ..FieldHints::default()
     };
+    #[cfg(any(not(exact_core_product), exact_inline_cancel))]
+    if row.search != 0
+        && exact_core_plan::handles(
+            _plan,
+            &_plan.node(exact_plan::NodesId(site.declaration)),
+            EventKind::Cancel,
+        )
+    {
+        row.editor_events |= 256;
+    }
     if let Some(read) = linked.and_then(|rows| rows.field) {
         read(&source.properties, ty, &mut row)?;
     }
@@ -238,6 +249,16 @@ pub(in super::super) fn present<const SELECT: u32>(
                     }
                 }
             }
+            #[cfg(exact_box_transforms)]
+            if <exact_scene::Transform as exact_scene::Side>::HAS_TEXT
+                && tr.transitions & exact_core_plan::presentation::LIST_TRANSITION != 0
+            {
+                let functions = paint.and_then(|p| p.transform_list).unwrap_or("none");
+                insert(sides, tr, functions.to_owned());
+            } else {
+                side(sides, tr);
+            }
+            #[cfg(not(exact_box_transforms))]
             side(sides, tr);
         }
     } else {

@@ -1122,6 +1122,19 @@ impl Lowerer<'_> {
                     if let Some(sites) = &mut self.sites {
                         sites.list_rotors.get_or_insert(a.span);
                     }
+                    if let Expr::Call(_, fields, _) = &a.value {
+                        let (mut asm, mut depth) = (Asm::new(), locals);
+                        expr::compile(self, &mut asm, &fields[0], scope, &mut depth)?;
+                        asm.call(exact_plan::Stdlib::EncodeURIComponent);
+                        asm.str(self.b.str("\n"));
+                        asm.simple(exact_plan::Opcode::Concat);
+                        expr::compile(self, &mut asm, &fields[1], scope, &mut depth)?;
+                        self.encode_list(&mut asm, a.span, &mut depth)?;
+                        asm.simple(exact_plan::Opcode::Concat);
+                        // The list owns this declaration. A membership test on a row is inherited.
+                        bindings.push(prop_row(prop, self.b.code(asm), true));
+                        return Ok(());
+                    }
                 }
                 if prop == PropId::AccessibilityInputLabels {
                     if let Some(sites) = &mut self.sites {

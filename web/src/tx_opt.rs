@@ -381,6 +381,7 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
         || (allow_local_item && route_scroll::is_scroller(plan, id, &node))
         || !node.handlers.is_empty()
         || crate::control::row_kind(plan, id, &node) != 0
+        || crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Decorations)
         || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
         || crate::projection::props::artwork::role_inputs(plan, node_id)
@@ -1110,18 +1111,18 @@ pub(crate) fn emit_source_tables(
 ) -> Result<bool, String> {
     let route = hoist_mutations_eligible(plan, development).then(|| route_requests(plan));
     let mut reply_source = false;
-    js.push_str("const sources=[");
+    let mut sources_js = String::from("const sources=[");
     for (index, f) in plan.fetches.iter().enumerate() {
         if route.as_ref().is_some_and(|r| !r.fetches.contains(&index)) {
-            js.push_str("null");
+            sources_js.push_str("null");
         } else if page.request_head.sources.contains(&index) {
-            js.push_str(&format!("formatters[{index}]"));
+            sources_js.push_str(&format!("formatters[{index}]"));
         } else {
-            js.push_str(&request_factory(plan, f)?);
+            sources_js.push_str(&request_factory(plan, f)?);
         }
-        js.push(',');
+        sources_js.push(',');
     }
-    js.push_str("],resources=[");
+    let mut resource_rows: Vec<String> = Vec::with_capacity(plan.resources.len());
     for (i, row) in plan.resources.iter().enumerate() {
         use crate::resource::sources;
         let mut scalar = false;
@@ -1147,57 +1148,196 @@ pub(crate) fn emit_source_tables(
                 sources::scalar_row(plan, row, direct)?
             }
         };
-        js.push_str(&emitted);
-        js.push(',');
+        resource_rows.push(emitted);
         let key = format!("resource {i}");
         if !scalar || !census.drops(&key) {
             census.record(key, "script");
         }
     }
     // Account changes reset every mutation, including on a read-only account page.
-    if crate::resource::sources::read_only(plan) && !crate::admission::auth::declared(plan) {
-        return Ok(reply_source);
+    let emit_mutations =
+        !(crate::resource::sources::read_only(plan) && !crate::admission::auth::declared(plan));
+    let mut mutation_rows: Vec<String> = Vec::new();
+    if emit_mutations {
+        mutation_rows.reserve(plan.mutations.len());
+        for (mutation_id, row) in plan.mutations.iter().enumerate() {
+            let slot = reached
+                .binary_search(&row.slot.0)
+                .map_err(|_| "mutation slot")?;
+            if route
+                .as_ref()
+                .is_some_and(|r| !r.mutations.contains(&mutation_id))
+            {
+                mutation_rows.push(format!(
+                    "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:null,due:Infinity}}"
+                ));
+                continue;
+            }
+            let mut handlers = format!(
+                "then:{}",
+                mutation_handler(plan, census, mutation_id, row.then)
+            );
+            if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
+                let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
+                handlers.push_str(&format!(
+                    ",slots:[{slot},{},{}]",
+                    at(pending.0),
+                    at(failure.0)
+                ));
+            }
+            handlers.push_if(plan.receives_replies(mutation_id), ",takes:true");
+            let failure = plan.failure_action(mutation_id);
+            if failure.is_some() || plan.receives_replies(mutation_id) {
+                let failed = mutation_handler(plan, census, mutation_id, failure);
+                handlers.push_str(&format!(",completed:[],failed:{failed}"));
+            }
+            let id = exact_plan::MutationsId(mutation_id as u32);
+            if plan.send_key_type(id).is_some() {
+                handlers.push_str(",keys:[]");
+            }
+            let dec = mutation_decoder(plan, mutation_id)?;
+            let mut row_js = mutation_row(plan, development, row, slot, &handlers, &dec);
+            if row_js.ends_with(',') {
+                row_js.pop();
+            }
+            mutation_rows.push(row_js);
+        }
     }
-    js.push_str("],mutations=[");
-    for (mutation_id, row) in plan.mutations.iter().enumerate() {
-        let slot = reached
-            .binary_search(&row.slot.0)
-            .map_err(|_| "mutation slot")?;
-        if route
-            .as_ref()
-            .is_some_and(|r| !r.mutations.contains(&mutation_id))
-        {
-            js.push_str(&format!(
-                "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:null,due:Infinity}},"
-            ));
-            continue;
+    let hoisted = intern_source_table_closures(&mut resource_rows, &mut mutation_rows);
+    js.push_str(&hoisted);
+    js.push_str(&sources_js);
+    js.push_str("],resources=[");
+    for row in &resource_rows {
+        js.push_str(row);
+        js.push(',');
+    }
+    if emit_mutations {
+        js.push_str("],mutations=[");
+        for row in &mutation_rows {
+            js.push_str(row);
+            js.push(',');
         }
-        let mut handlers = format!(
-            "then:{}",
-            mutation_handler(plan, census, mutation_id, row.then)
-        );
-        if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
-            let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
-            handlers.push_str(&format!(
-                ",slots:[{slot},{},{}]",
-                at(pending.0),
-                at(failure.0)
-            ));
-        }
-        handlers.push_if(plan.receives_replies(mutation_id), ",takes:true");
-        let failure = plan.failure_action(mutation_id);
-        if failure.is_some() || plan.receives_replies(mutation_id) {
-            let failed = mutation_handler(plan, census, mutation_id, failure);
-            handlers.push_str(&format!(",completed:[],failed:{failed}"));
-        }
-        let id = exact_plan::MutationsId(mutation_id as u32);
-        if plan.send_key_type(id).is_some() {
-            handlers.push_str(",keys:[]");
-        }
-        let dec = mutation_decoder(plan, mutation_id)?;
-        js.push_str(&mutation_row(plan, development, row, slot, &handlers, &dec));
     }
     Ok(reply_source)
+}
+
+/// Extract exact top-level `field:<value>` spans from a single-line JS object literal `{...}`
+/// for pure structural closure fields (`decode`, `gate`, `args`).
+fn top_level_field_span(obj: &str, target: &str) -> Option<(usize, usize)> {
+    let bytes = obj.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_str: Option<u8> = None;
+    let mut esc = false;
+    let mut start = 1usize;
+    let end = bytes.len() - 1;
+    for i in 1..=end {
+        let at_end = i == end;
+        let c = if at_end { b',' } else { bytes[i] };
+        if let Some(q) = in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == q {
+                in_str = None;
+            }
+            continue;
+        }
+        if !at_end && matches!(c, b'"' | b'\'' | b'`') {
+            in_str = Some(c);
+            continue;
+        }
+        if !at_end {
+            match c {
+                b'{' | b'[' | b'(' => depth += 1,
+                b'}' | b']' | b')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if c == b',' && depth == 0 {
+            let field = &obj[start..i];
+            if let Some(rest) = field.strip_prefix(target) {
+                if rest.starts_with(':') {
+                    return Some((start + target.len() + 1, i));
+                }
+            }
+            start = i + 1;
+        }
+    }
+    None
+}
+
+/// Intern exact repeated structural closures (`decode`, `gate`, `args`) across `resources` and
+/// `mutations` rows when net UTF-8 bytes strictly decrease. Preserves every row index, evaluation
+/// order, cache scope, diagnostic message, and runtime semantics.
+fn intern_source_table_closures(
+    resource_rows: &mut [String],
+    mutation_rows: &mut [String],
+) -> String {
+    // Exclude `platform`: runtime mutates per-row fields (`observed`, `sequence`, `gateFrom`, `gateKey`) directly on `row.platform`.
+    const FIELDS: &[&str] = &["decode", "gate", "args"];
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for row in resource_rows.iter().chain(mutation_rows.iter()) {
+        for &field in FIELDS {
+            if let Some((lo, hi)) = top_level_field_span(row, field) {
+                let val = &row[lo..hi];
+                if val.len() >= 18 {
+                    *counts.entry(val.to_owned()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut defs = String::new();
+    let mut next_id = 0usize;
+    for (val, count) in counts {
+        if count < 2 {
+            continue;
+        }
+        let name = format!("$rd{next_id}");
+        // Declaration cost: `name=val,` (plus 6 B `const ` amortized once) vs `(count-1)*val.len() - count*name.len()`.
+        let saved = (count - 1) * val.len();
+        let declaration = if defs.is_empty() { "const ".len() } else { 0 };
+        let overhead = (count + 1) * name.len() + 2 + declaration;
+        if saved <= overhead {
+            continue;
+        }
+        if defs.is_empty() {
+            defs.push_str("const ");
+        } else {
+            defs.push(',');
+        }
+        defs.push_str(&name);
+        defs.push('=');
+        defs.push_str(&val);
+        names.insert(val, name);
+        next_id += 1;
+    }
+    if defs.is_empty() {
+        return defs;
+    }
+    defs.push(';');
+    for row in resource_rows.iter_mut().chain(mutation_rows.iter_mut()) {
+        let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+        for &field in FIELDS {
+            if let Some((lo, hi)) = top_level_field_span(row, field) {
+                if let Some(name) = names.get(&row[lo..hi]) {
+                    edits.push((lo, hi, name.as_str()));
+                }
+            }
+        }
+        if edits.is_empty() {
+            continue;
+        }
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (lo, hi, name) in edits {
+            row.replace_range(lo..hi, name);
+        }
+    }
+    defs
 }
 
 /// Emit `regionRegisterMutations(srcs, muts);` inside a sibling `regions/<hash>.js` module for

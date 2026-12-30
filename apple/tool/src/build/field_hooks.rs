@@ -89,7 +89,15 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
+        if config.editor_find {
+            sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+        }
         self.field_decorations = config.field_decorations;
+        sources.swift(
+            self.field_decorations && selection::text_decorations(plan),
+            "controls/DecoratedLabel",
+        );
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);
@@ -98,6 +106,8 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.inline_cancel = self.field && enabled(selection::inline_cancel);
+        sources.swift(config.uikit.inline_cancel, "search/InlineSearch");
         config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
@@ -167,6 +177,77 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn inline_search_links_cancel_only_for_a_handler_or_reload() {
+    let header = contract::compile(include_str!(
+        "../../tests/navigation/header_search.contract"
+    ))
+    .unwrap();
+    assert!(!selection::inline_cancel(&header));
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("cancel=clear", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state query = ""
+  action clear:
+    query = ""
+  view:
+    scroll height=300:
+      column:
+        input type="search" bind=query {attribute} aria-label="Find a word"
+        text query
+"#
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        assert_eq!(config.uikit.inline_cancel, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("InlineSearch.swift")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn editor_find_links_only_for_the_opt_in_or_reload() {
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("-exact-find=false", false, false),
+        ("-exact-find=true", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("TextAreaFind.swift"));
+        assert_eq!(config.editor_find, expected);
+        assert_eq!(linked(&sources), expected);
+        let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
+        assert_eq!(escape(&sources), expected);
+        if !reloadable {
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .command_drain()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), expected);
+            assert!(!escape(&host.required_sources));
+            assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
+        }
+    }
 }
 
 #[test]

@@ -5,12 +5,14 @@
 //! declared source signatures, and [`IbexEngine`] with zero process-wide mutable state and
 //! zero compile-time/Oxc dependencies.
 
-use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
-use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
+use crate::{verify_ibc_bytes, CachedEntry, IbexEngine, JsHttpTransport};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
 use exact_plan::{Plan, TypesId, Value};
+use exact_service_authority::CapSecSession;
+use exact_service_http::download::NO_REPLY_FILES;
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -30,7 +32,7 @@ struct SourceSpec {
 
 // Keep the resolver out of hosts that only run local operations.
 pub(crate) struct InstallHttp {
-    pub(crate) session: crate::CapSecSession,
+    pub(crate) session: CapSecSession,
     /// What the transport does with `exactBodyTo`.
     pub(crate) replies: Result<crate::download::Read, &'static str>,
     stateless: Box<dyn Fn(&mut IbexEngine)>,
@@ -40,10 +42,18 @@ pub(crate) struct InstallHttp {
 }
 
 /// The host services the app's capabilities reach.
+#[cfg(feature = "direct")]
+enum DirectBinding {
+    Libraries(Vec<exact_library_carrier::Library>),
+    Stub,
+}
+
 #[derive(Default)]
 struct Services {
-    http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
+    http: Option<std::sync::Arc<dyn JsHttpTransport>>,
     secrets: Option<crate::capsec_secrets::Bind>,
+    #[cfg(feature = "direct")]
+    direct: Option<DirectBinding>,
 }
 
 /// By import and operation: the package the plan links, the options and the reply.
@@ -106,6 +116,8 @@ impl HttpTransport for Unsent {
         Err(CarrierError::Transport("a check sends nothing".into()))
     }
 }
+
+impl JsHttpTransport for Unsent {}
 
 struct Unkept;
 
@@ -273,6 +285,26 @@ impl IbexAppCarrier {
         carrier.verify_exports(native)
     }
 
+    /// As [`Self::verify_sending_and_keeping`], for a host with compiled app code (`exact:app` and
+    /// `exact:table`) whose target library cannot be loaded on the build host.
+    #[cfg(feature = "direct")]
+    pub fn verify_sending_with_direct(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+        keeps: bool,
+    ) -> Result<(), String> {
+        let mut carrier =
+            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
+        if keeps {
+            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        }
+        carrier.services.direct = Some(DirectBinding::Stub);
+        carrier.install_services(None)?;
+        carrier.verify_exports(native)
+    }
+
     fn verify_exports(self, native: &[String]) -> Result<(), String> {
         let mut carrier = self;
         for name in native {
@@ -292,7 +324,7 @@ impl IbexAppCarrier {
     /// sees it. A module without those lines gets no HTTP capability.
     pub fn with_http_transport(
         mut self,
-        transport: std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
     ) -> Result<Self, String> {
         self.services.http = Some(transport);
         self.install_services(None)?;
@@ -315,10 +347,22 @@ impl IbexAppCarrier {
     pub fn with_wake_http(
         mut self,
         handler: &str,
-        transport: std::sync::Arc<dyn HttpTransport>,
+        transport: std::sync::Arc<dyn JsHttpTransport>,
     ) -> Result<Self, String> {
         self.services.http = Some(transport);
         self.install_services(Some(handler))?;
+        Ok(self)
+    }
+
+    /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+    /// libraries, verifying every required direct function's SHA-256 type digest immediately.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_libraries(
+        mut self,
+        libraries: Vec<exact_library_carrier::Library>,
+    ) -> Result<Self, String> {
+        self.services.direct = Some(DirectBinding::Libraries(libraries));
+        self.install_services(None)?;
         Ok(self)
     }
 
@@ -334,7 +378,28 @@ impl IbexAppCarrier {
         } else {
             Vec::new()
         };
-        if fetch.is_empty() && secrets.is_empty() {
+        #[cfg(feature = "direct")]
+        let direct_mints = if let Some(binding) = &self.services.direct {
+            if module.direct.is_empty() {
+                None
+            } else {
+                let trailer = exact_js_api::direct::DirectTrailer::decode(&module.direct)
+                    .ok_or_else(|| {
+                        "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
+                    })?;
+                Some(match binding {
+                    DirectBinding::Libraries(libs) => crate::capsec_direct::bind(&trailer, libs)?,
+                    DirectBinding::Stub => crate::capsec_direct::bind_stub(&trailer),
+                })
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "direct"))]
+        let has_direct = false;
+        #[cfg(feature = "direct")]
+        let has_direct = direct_mints.is_some();
+        if fetch.is_empty() && secrets.is_empty() && !has_direct {
             return Ok(());
         }
         let lines = fetch.iter().chain(&secrets).cloned().collect::<Vec<_>>();
@@ -345,7 +410,7 @@ impl IbexAppCarrier {
         }
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
-        let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
+        let session = CapSecSession::new(std::sync::Arc::new(policy));
         let gate = crate::CallGate {
             sends: match wake {
                 Some(handler) => [(None, handler.to_owned())].into(),
@@ -357,6 +422,15 @@ impl IbexAppCarrier {
         let mut resolver = crate::CapSecResolver::new(session.clone());
         if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
             resolver = resolver.with_gated_http(transport, gate.armed.clone());
+        }
+        #[cfg(feature = "direct")]
+        if let Some((app_mint, table_mint)) = direct_mints {
+            if let Some(mint) = app_mint {
+                resolver = resolver.with_direct_app(mint);
+            }
+            if let Some(mint) = table_mint {
+                resolver = resolver.with_direct_table(mint);
+            }
         }
         let bind = self.services.secrets.clone();
         let bind = bind.filter(|_| !secrets.is_empty());
@@ -385,7 +459,7 @@ impl IbexAppCarrier {
         let http = self.services.http.as_ref();
         self.install_http = Some(Box::new(InstallHttp {
             session,
-            replies: http.map_or(Err(crate::download::NO_REPLY_FILES), |to| to.file_replies()),
+            replies: http.map_or(Err(NO_REPLY_FILES), |to| to.file_replies()),
             stateless: Box::new(install),
             fetches,
         }));

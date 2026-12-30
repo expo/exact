@@ -298,6 +298,7 @@ impl<'a> Lowerer<'a> {
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
         owners: &[contract_syntax::Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -309,7 +310,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
-        let styled = self.styled_defs(&comp_by_name, defs, owners)?;
+        let styled = self.styled_defs(&comp_by_name, defs, owners, keyed)?;
         let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
@@ -872,6 +873,7 @@ impl<'a> Lowerer<'a> {
             let outer = std::mem::replace(&mut self.parents, parents);
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
+            let outer_radio = std::mem::take(&mut self.in_radio_row);
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
@@ -888,6 +890,7 @@ impl<'a> Lowerer<'a> {
             self.fills.pop();
             self.parents = outer;
             self.parent_horizontal_flex = outer_flex;
+            self.in_radio_row = outer_radio;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

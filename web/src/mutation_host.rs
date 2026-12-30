@@ -107,7 +107,16 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         format!("  if(stamp!==hostStamp){{hostStamp=stamp;hostAdvance();}}\n{finish}}};\n");
     let panes = crate::routes::joined(plan)
         && (crate::output::plan_has_tabpanel(plan) || crate::resource::outlet_key(plan).is_some());
-    let host = select_template(include_str!("host-dev.js"), "panes", panes);
+    let host = select(
+        include_str!("host-dev.js"),
+        &[
+            ("panes", panes),
+            (
+                "frame",
+                plan.facts.flat_view.get() && crate::routes::joined(plan),
+            ),
+        ],
+    );
     let mut runtime = String::with_capacity(32 * 1024);
     for part in [
         include_str!("host-dev-start.js"),
@@ -174,6 +183,8 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let asks = crate::commands::selected(plan).permission_send;
+    let end = select_template(&end, "permission", asks);
     let end = select_template(&end, "snaps", census.list_windows.snaps);
     let end = select_template(&end, "across", census.list_windows.across);
     let end = select_template(&end, "windows", census.list_windows.enabled());

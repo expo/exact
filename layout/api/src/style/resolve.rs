@@ -196,7 +196,7 @@ impl BoxStyle {
     /// [`Self::is_plain_item`], for an item that already stands where its `order` puts it.
     #[inline]
     pub fn is_plain_once_ordered(&self) -> bool {
-        matches!(self.position, Position::Static | Position::Relative)
+        crate::in_flow(self)
             && self.float == FloatSide::None
             && self.writing == Writing::default()
             && self.block.is_none()
@@ -225,6 +225,10 @@ impl BoxStyle {
                     justify_content: self.justify_content,
                     align_items: self.align_items,
                     align_self: self.align_self,
+                    grid_item: GridItemStyle {
+                        align_self: self.grid_item.align_self,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 }
     }
@@ -247,7 +251,7 @@ impl BoxStyle {
         let flex = self.display == Display::Flex
             && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
             && self.has_no_gutter();
-        let item = matches!(self.position, Position::Static | Position::Relative)
+        let item = crate::in_flow(self)
             & (self.order == 0)
             & (self.float == FloatSide::None)
             & (self.flex_item_keywords == FlexItemKeywords::default());

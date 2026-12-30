@@ -391,9 +391,18 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
-On macOS, write `textarea bind=note -exact-find=true aria-label="Note"` to search a long note. With the editor focused, press ⌘F to open Find, ⌘G for the next match and ⇧⌘G for the previous one. Press Escape to return to the editor with the match selected. Typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+On iOS and macOS, add `-exact-find=true` to search a long note with the system Find bar.
 
-Omit `-exact-find` on iOS, the web, Android, Linux and Windows. On macOS it takes a literal `true` or `false` and defaults to `false`.
+```contract
+component App:
+  state note = "first match\nsecond match"
+  view:
+    textarea bind=note -exact-find=true aria-label="Note" height=120
+```
+
+Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+
+`-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
 
@@ -887,6 +896,8 @@ The page updates the existing control. A text field can change its `placeholder`
 
 ## Tabs and segmented choices
 
+For an independent yes or no choice, a drawn button can use `role="checkbox"` with `aria-checked`. Reserve `aria-pressed` for a toggle button. For one choice among several, expose the group and each option. On the web, test that Tab enters at the selected option, an arrow moves the selection and Tab leaves the group.
+
 A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Bind each button’s state to the current choice.
 
 ```contract
@@ -910,11 +921,13 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
+On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
+
 Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
 ## Toolbars and grids
 
-On the web and macOS, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. Your app writes no key handling.
+On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iOS, the grid has these keys too. For a row of buttons on iOS, use `role="group"` in place of the toolbar below. Each button in the group has its own Tab stop.
 
 ```contract
 component App:
@@ -929,7 +942,7 @@ component App:
       row role="toolbar" aria-label="Format" gap=4:
         button "Bold" aria-pressed=bold press=embolden
         button "Plain" disabled=(!bold) press=embolden
-        link "Help" href="#help"
+        link "Help" href="https://example.com/help"
       column role="grid" aria-label="Days":
         for week in [0, 1] key=week:
           row role="row":
@@ -938,20 +951,37 @@ component App:
 ```
 
 - In a toolbar, Left and Right move between its buttons, links and checkboxes, and go around at the ends. With `aria-orientation="vertical"`, Up and Down do. Home and End reach the first and the last.
-- In a grid, put the cells of each line in a `role="row"`. A cell is a `gridcell`, `columnheader` or `rowheader`. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
-- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, the arrows skip a cell without a control.
-- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS goes by where the cells stand and needs no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
+- In a grid, put the cells of each line in a `role="row"`. Give each cell `role="gridcell"`. On the web, macOS and Linux, a `columnheader` or `rowheader` can also be a cell. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
+- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, Linux and iOS, the arrows skip a cell without a control.
+- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS, Linux and iOS use the positions of the cells on screen and need no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
 - Tab returns to the control that had the focus last, or in a grid to the cell with `aria-selected=true`.
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
+A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-On Linux desktop, a toolbar or grid keeps each button in the Tab order. Even with a `keydown` action, removing, disabling or setting `aria-hidden=true` on the focused button moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. Android, iOS and Windows lack this automatic recovery.
+On iPad with a keyboard, removing or disabling the focused button, link, checkbox or switch gives focus to the next available control in the row. If none follows, focus goes back. In a `role="group"` row you can wrap each button in a layout column. In a grid, if the row disappears, Exact tries the same column below and then above. Focus stays inside an open sheet or dialog. To choose another control, call `focus("id")` in the same action. If that control is disabled, Exact still tries the nearest available one. Keyboard recovery leaves VoiceOver focus alone.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys. Put each `gridcell` in a plain layout row and omit `role="row"` on iOS. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+In this example, removing Underline gives Code the focus. Removing Code then gives Italic the focus.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  action drop(name: string):
+    tools = tools.filter(tool => tool != name)
+  view:
+    row role="group" aria-label="Formatting":
+      for tool in tools key=tool:
+        button tool press=drop(tool)
+```
+
+On Android, use `role="toolbar"` in place of `role="group"` in the example above. Each control in a toolbar or grid keeps its own Tab stop. Keyboard focus recovery applies to pressable controls such as buttons, links, checkboxes and switches. Text fields, sliders and links inside a paragraph do not take part.
+
+On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
+
+Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 
@@ -1126,6 +1156,8 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
+A range can show its title and current value side by side. Hide the number from assistive technology when the range already announces it. If the whole caption has `aria-hidden=true`, put the name on the range itself, as in `input(type="range", aria-label="Volume", value=volume)`. The hidden caption cannot supply a missing or blank name.
+
 An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web, iOS and macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. On iOS and macOS the closed control has it as its value too. The menus of Android, Linux and Windows read the text.
 
 On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
@@ -1139,10 +1171,12 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | Roles | Refused on |
 | --- | --- |
 | `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `complementary`, `main`, `meter`, `navigation`, `note`, `row`, `table`, `toolbar` and `tooltip` | iOS |
+| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table`, `toolbar` and `tooltip` | iOS |
 | `treegrid` | macOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
 | `img` | macOS |
+
+On iOS, put `role="row"` on a layout row and `press` on a button inside it.
 
 These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist`, `tabpanel`, `tree`, `treeitem`, `gridcell` and `option`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
 

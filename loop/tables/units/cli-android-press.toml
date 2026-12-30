@@ -1,18 +1,20 @@
+prepare = '''
+case "${ANDROID_SERIAL-}" in
+    emulator-*) adb -s "$ANDROID_SERIAL" get-state | grep -qx device || exit 77 ;;
+    *) echo "Set ANDROID_SERIAL to the serial of a running emulator." >&2; exit 77 ;;
+esac
+'''
 check = "cargo test -p exact-cli --test all process::android_press::seeded_android_element_actions_use_the_names_talkback_offers -- --ignored --exact --nocapture"
 
 builds = "The test builds a development APK with the exact command."
-exclusive = ["build-directory"]
+exclusive = ["android-emulator", "build-directory", "build:android-tool-apk"]
+unavailable_exit = 77
 
 gate = false
 daily = true
 platform = "macos"
 package = "exact-cli"
 paths = ["android", "cli/src/ops", "cli/tests/fixtures/element-actions.contract", "cli/tests/process/android_press.rs"]
-requires = [
-    "command -v java",
-    'test -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/ndk"',
-    "command -v adb",
-    "adb get-state",
-]
+requires = ["command -v adb"]
 
-reason = "On the Android device that adb selects, `exact press android` runs an element's named accessibility action and refuses a wrong name, a hidden element and an element behind a dialog."
+reason = "On the Android emulator selected by ANDROID_SERIAL, `exact press android` runs an element's named accessibility action and refuses a wrong name, a hidden element and an element behind a dialog."

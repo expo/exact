@@ -6,6 +6,7 @@ mod android;
 mod interactive_tests;
 mod ios;
 mod macos;
+mod phone;
 mod preview;
 mod server;
 mod sharing;
@@ -53,6 +54,9 @@ pub fn run(request: &Request) -> Outcome {
         .fix(super::help::step("dev", "See `exact dev` usage"))]);
     }
 
+    if let Err(why) = phone::check(request) {
+        return Outcome::refused(vec![refused(why.to_string(), None)]);
+    }
     let host = request.host;
     let (ios_share, mac_share) = match Sharing::pair(request) {
         Ok(sharing) => sharing,
@@ -115,8 +119,9 @@ pub fn run(request: &Request) -> Outcome {
 
     let mut ios = IosRunner::new(app.clone());
 
+    let mut phone = None;
     let mut ios_host = None;
-    if host == Some("ios") {
+    if host == Some("ios") && !request.flag("phone") {
         ios.preview = preview.map(str::to_owned);
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
@@ -176,6 +181,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut android = android::AndroidRunner::new(app.clone());
     macos.sharing = Some(mac_share);
     ios.sharing = Some(ios_share);
+    ios.keys = interactive;
     let mut last_mac = host == Some("macos");
     if host == Some("macos") {
         macos.data_dir = data_dir;
@@ -187,8 +193,17 @@ pub fn run(request: &Request) -> Outcome {
     let launch = match host {
         Some("ios") => {
             ios::observe(&mut inputs, &ios);
-            ios.stamp_and_launch(ios_host)
-                .map_err(|err| ios_refusals(request, err))
+            if request.flag("phone") {
+                phone::Phone::launch(request)
+                    .map(|running| {
+                        phone = Some(running);
+                        ios.generation += 1;
+                    })
+                    .map_err(|why| vec![refused(why.to_string(), None)])
+            } else {
+                ios.stamp_and_launch(ios_host)
+                    .map_err(|err| ios_refusals(request, err))
+            }
         }
         Some("macos") => macos
             .launch(&mut inputs)
@@ -201,7 +216,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     if interactive {
-        print_keybar();
+        print_keybar(phone.is_some());
     }
 
     let mut stdin = io::stdin();
@@ -214,6 +229,7 @@ pub fn run(request: &Request) -> Outcome {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
                 }
+                Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
@@ -266,7 +282,7 @@ pub fn run(request: &Request) -> Outcome {
                             eprintln!("exact dev (logs): {err}");
                         }
                     }
-                    b'?' => print_keybar(),
+                    b'?' => print_keybar(phone.is_some()),
                     _ => {}
                 },
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
@@ -291,8 +307,14 @@ pub fn run(request: &Request) -> Outcome {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
                 }
-                if ios.active_sim.is_some() {
+                if ios.active_sim.is_some() || phone.is_some() {
                     ios::observe(inputs, &ios);
+                }
+                if let Some(phone) = &mut phone {
+                    ios.generation += 1;
+                    if let Err(error) = phone.reload(request, manual) {
+                        eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
+                    }
                 }
                 if manual {
                     ios.running = None;
@@ -312,6 +334,7 @@ pub fn run(request: &Request) -> Outcome {
             interval = poll_interval(
                 macos.active
                     || android.active
+                    || phone.is_some()
                     || ios.active_sim.is_some()
                     || (server.is_some() && app_code::file(&app).is_some()),
                 scan.elapsed(),
@@ -524,8 +547,22 @@ struct InstalledAppCode {
     identifier: String,
     manifest: serde_json::Value,
     sources: Vec<String>,
+    direct: Vec<(String, String)>,
     /// The digest of its library.
     code: String,
+}
+
+pub(super) fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+        .functions
+        .into_iter()
+        .map(|f| {
+            let digest = f.digest();
+            (f.name, digest)
+        })
+        .collect();
+    sigs.sort();
+    Ok(sigs)
 }
 
 fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
@@ -542,6 +579,8 @@ struct IosRunner {
     listener: Option<tempfile::TempDir>,
     /// Whether that app takes a save in place.
     accepts_edits: bool,
+    /// Whether a person can press `r`. Without a terminal, a save that needs a new launch gets it.
+    keys: bool,
     /// How the app's session reaches the running app.
     sharing: Option<Sharing>,
     modules: ios::Modules,
@@ -572,6 +611,7 @@ impl IosRunner {
             current: None,
             listener: None,
             accepts_edits: false,
+            keys: false,
             sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
@@ -703,6 +743,11 @@ impl IosRunner {
             Ok(_) => return None,
             Err(why) => return refused(why),
         }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
+            Err(why) => return refused(why),
+        }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
         let built = match built.compile_bundle() {
@@ -764,10 +809,9 @@ impl IosRunner {
         host: Option<InteractiveHost>,
         saving: bool,
     ) -> exact_apple_tool::Result<()> {
-        let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
+        let Some((sim, host)) = self.active_sim.clone().zip(host) else {
             return Ok(());
         };
-        let installed = self.installed.take();
         prune_stale_runs(self.run_root.parent().unwrap());
         fs::create_dir_all(&self.run_root)
             .map_err(|e| format!("create {}: {e}", self.run_root.display()))?;
@@ -794,7 +838,6 @@ impl IosRunner {
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         if open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
-            self.installed = installed;
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
@@ -828,6 +871,12 @@ impl IosRunner {
                         }
                         Err(why) if self.preview.is_some() => {
                             eprintln!("exact dev (iOS): {why} Reopening the selected preview.");
+                        }
+                        Err(why) if !self.keys => {
+                            eprintln!(
+                                "exact dev (iOS): {why} Opening the app again with this save."
+                            );
+                            restart_url = ios::current_url(listener.path());
                         }
                         Err(why) => {
                             drop(publication);
@@ -864,12 +913,14 @@ impl IosRunner {
             .and_then(|pub_| {
                 let container = interactive::app_container(&sim, &identifier).ok()?;
                 let sources = app_code::sources(&self.app).ok()?;
+                let direct = direct_fingerprint(&self.app).ok()?;
                 let code = fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?;
                 Some(InstalledAppCode {
                     container,
                     identifier: identifier.clone(),
                     manifest: pub_.manifest().json.clone(),
                     sources,
+                    direct,
                     code: exact_toolchain::digest(&code),
                 })
             });
@@ -1256,7 +1307,10 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     }
 }
 
-fn print_keybar() {
+fn print_keybar(phone: bool) {
+    if phone {
+        return eprintln!("{}", phone::KEYS);
+    }
     eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input for last app · l logs · ? keys · q quit");
 }
 

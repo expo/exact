@@ -4,7 +4,7 @@ use alloc::rc::Rc;
 use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
-use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
+use exact_core::layout_seam::{LayoutEnv, MeasurePoints, RefreshFonts, RootMargins, TextRequest};
 use exact_core::CoreFault;
 use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
@@ -309,7 +309,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             env.safe_area,
             true,
         )?;
-        let (mut overlap, reach, gap, local) = session.port_observation(slot, Some(document))?;
+        #[cfg(not(exact_native))]
+        let awaits_owner = |_| false;
+        #[cfg(exact_native)]
+        let awaits_owner = |root| {
+            if !self.admitted.links().uikit_scene() {
+                return false;
+            }
+            let Some(node) = self.view.numbers.held(root) else {
+                return false;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((dialog, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            // LLP 1123 D7. Match UIKit's document placement for painted
+            // dialogs and banners. Only sheets and anchored popovers report.
+            let painted = dialog.has_detents == 0
+                && dialog.grabber == 0
+                && scene
+                    .row::<exact_scene::Paint>(node)
+                    .is_some_and(|(paint, _)| {
+                        (paint.background_light | paint.background_dark) & 255 != 0
+                    });
+            match dialog.kind {
+                1 => !painted,
+                3 => !painted || dialog.closedby != 0,
+                _ => false,
+            }
+        };
+        let (mut overlap, reach, gap, local) =
+            session.port_observation(slot, document, awaits_owner)?;
         // System clearance must not create travel on a clipped axis. Under
         // `always` UIKit adjusts every edge, so keep the full overlap.
         let [clip_x, clip_y] = session
@@ -401,6 +431,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Verdict::Idle => Verdict::Accepted,
             verdict => verdict,
         }
+    }
+
+    /// A host font became available. Publish the resulting layout at the placed width.
+    pub fn fonts_changed(&mut self, refresh: RefreshFonts) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session.refresh_fonts(refresh).is_err() {
+            return false;
+        }
+        self.view.status.changed(true);
+        true
+    }
+
+    /// The size of the current content for a host that places the view in a layout of its own.
+    /// It runs no turn of the plan and changes neither the layout nor the revision. A positive
+    /// width answers the height at that width, in points. Zero answers the least width at which
+    /// the content fits, and infinity the width at which it does not wrap.
+    ///
+    /// `None` before the session is open and for a width that no window can have.
+    pub fn measure_view(&mut self, width: f32, margins: RootMargins) -> Option<f32> {
+        let mut points = self.window.layout_env().viewport;
+        let fit = [0., f32::INFINITY].iter().position(|&end| end == width);
+        if fit.is_none() {
+            points[0] = width;
+        }
+        let space = Constraints::from_points(points[0], points[1])?;
+        let linked = self.admitted.links().styles;
+        let linked = linked.is_some_and(|style| style.insets.is_some());
+        let env = (linked && self.window.env.is_some()).then(|| LayoutEnv {
+            viewport: points,
+            ..self.window.layout_env()
+        });
+        let roots = &self.view.sites.roots;
+        let session = self.session.as_mut().filter(|_| !roots.is_empty())?;
+        let fit = fit.map(|at| at == 0);
+        let size = session
+            .measure_roots(roots, space, points, env, fit, margins)
+            .ok()?;
+        Some(size[usize::from(fit.is_none())] as f32 / 64.)
     }
 
     fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {

@@ -47,6 +47,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
+- An app that [answers live resource queries in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or copies a picture with [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
@@ -71,7 +72,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, native module or uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -575,7 +576,7 @@ The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has
 
 ### Exchange messages with a document
 
-With `sandbox="allow-scripts"` and a `message` handler, a document runs its own scripts. It sends the app a text, and the app answers with `postMessage`.
+With `sandbox="allow-scripts"` and a `message` or `navigate` handler, a document runs its own scripts. With `message`, it can send the app a text. The app sends it one with `postMessage`.
 
 ```contract
 component App:
@@ -612,6 +613,8 @@ The document has no page above it, so `parent` is its own window, and it hears w
 - A new `src` ends the messages of the old document. The posts of the same action go to the new one.
 
 `reload("board")` opens the document again, as it was at first. `load` runs again too.
+
+To open the links of such a document in the browser, [take them with `navigate=`](../contract-grammar.md#frames-and-canvases).
 
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
 
@@ -845,5 +848,11 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
 An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas or a box with `scale`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+
+On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). Each change shows at once:
+
+- `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color` and `opacity`, on the element or a named child (`#name:`). `exact check windows` refuses `scale` there. It accepts `box-shadow` and `outline`, but they draw nothing.
+- `:active` draws `background-color`. `exact check windows` refuses `opacity`, `scale`, `color`, `cursor` and `#name:` there.
+- In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
 
 The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.

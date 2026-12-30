@@ -4,10 +4,70 @@ import UIKit
   SelectableParagraph.self
 }
 
+// UIKit resizes the container with the view. A rounded height can discard the last line.
+private final class ParagraphContainer: NSTextContainer {
+  override var size: CGSize {
+    get { super.size }
+    set { super.size = CGSize(width: newValue.width, height: .greatestFiniteMagnitude) }
+  }
+}
+
+#if TYPOGRAPHY
+  private final class PrewrapBreaks: NSObject, NSTextLayoutManagerDelegate {
+    let text: NSString
+    weak var original: NSTextLayoutManagerDelegate?
+
+    init(_ text: NSString, _ original: NSTextLayoutManagerDelegate?) {
+      self.text = text
+      self.original = original
+    }
+
+    // UITextView owns the delegate we forward to for the lifetime of the view.
+    override func responds(to selector: Selector!) -> Bool {
+      super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { original }
+
+    func textLayoutManager(
+      _ manager: NSTextLayoutManager, shouldBreakLineBefore location: NSTextLocation,
+      hyphenating: Bool
+    ) -> Bool {
+      let i = manager.offset(from: manager.documentRange.location, to: location)
+      guard i > 0, i < text.length else { return true }
+      if prewrapJoins(text.character(at: i - 1), text.character(at: i)) { return false }
+      return original?.textLayoutManager?(
+        manager, shouldBreakLineBefore: location, hyphenating: hyphenating) ?? true
+    }
+  }
+#endif
+
 @MainActor class SelectableParagraph: UITextView {
   weak var readingHost: SessionView?
 
+  #if TYPOGRAPHY
+    private var breaks: PrewrapBreaks?
+
+    fileprivate func setPrewrap(_ enabled: Bool) {
+      guard enabled || breaks != nil, let manager = textLayoutManager else { return }
+      if manager.delegate !== breaks { breaks = nil }
+      // The glyph presenter supplies its own measured line starts.
+      guard manager.delegate !== self, enabled != (breaks != nil) else { return }
+      if enabled {
+        breaks = PrewrapBreaks(textStorage.mutableString, manager.delegate)
+        manager.delegate = breaks
+      } else {
+        manager.delegate = breaks?.original
+        breaks = nil
+      }
+      manager.invalidateLayout(for: manager.documentRange)
+    }
+  #endif
+
   func resetForReuse() {
+    #if TYPOGRAPHY
+      setPrewrap(false)
+    #endif
     observeParagraph(self, nil, 0)
     readingHost = nil
     if isFirstResponder { resignFirstResponder() }
@@ -20,7 +80,8 @@ import UIKit
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(level(source), white)
+      let painted = labelHighlights(host, id)?(source) ?? source
+      return paragraphText(level(painted), white)
     #else
       return source
     #endif
@@ -46,7 +107,16 @@ import UIKit
   }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
-    super.init(frame: frame, textContainer: textContainer)
+    if let textContainer {
+      super.init(frame: frame, textContainer: textContainer)
+    } else {
+      let storage = NSTextContentStorage()
+      let layout = NSTextLayoutManager()
+      storage.addTextLayoutManager(layout)
+      layout.textContainer = ParagraphContainer(size: frame.size)
+      super.init(frame: frame, textContainer: layout.textContainer)
+      withExtendedLifetime(storage) {}
+    }
     isAccessibilityElement = true
     accessibilityTraits = .staticText
     isEditable = false
@@ -88,7 +158,13 @@ import UIKit
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
     let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
-    paragraph.display(paragraph.formatted(atomText(host, id, source, paragraph), host, id, white))
+    let content = paragraph.formatted(atomText(host, id, source, paragraph), host, id, white)
+    paragraph.display(content)
+    #if TYPOGRAPHY
+      paragraph.setPrewrap(
+        white == SceneKernelWhiteSpace.prewrap.rawValue
+          && needsPrewrapHints(content.string, includeHyphens: false))
+    #endif
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY

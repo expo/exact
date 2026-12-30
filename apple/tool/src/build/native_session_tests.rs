@@ -994,18 +994,39 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
 #[test]
 fn embedding_adapters_link_independently() {
     let plan = plan(r#"text "Notes""#);
-    for (host, title, visits) in [
-        (Host::default(), false, false),
-        (Host::default().title_sizing(), true, false),
-        (Host::default().host_visits(), false, true),
+    for (host, title, visits, scene) in [
+        (Host::default(), false, false, false),
+        (Host::default().title_sizing(), true, false, false),
+        (Host::default().host_visits(), false, true, false),
+        (Host::default().scene_sizing(), false, false, true),
     ] {
-        let files = host.emit(&plan).unwrap().required_sources;
+        let bindings = host.emit(&plan).unwrap();
+        let files = bindings.required_sources;
         let linked =
             |name: &str| files.contains(&crate::root().join(format!("apple/{name}.swift")));
         assert_eq!(linked("embedding/TitleSurface"), title);
         assert_eq!(linked("embedding/TitleFit"), title);
         assert_eq!(linked("swift/FittingWidth"), title);
         assert_eq!(linked("embedding/HostVisits"), visits);
+        assert_eq!(linked("embedding/SceneSurface"), scene);
+        assert_eq!(
+            bindings.swift.contains("let exact_session_fonts_changed ="),
+            scene
+        );
+        assert_eq!(
+            bindings
+                .header
+                .contains("bool exact_clock_shown_fonts_changed("),
+            scene
+        );
+        assert_eq!(
+            bindings.swift.contains("let exact_session_measure ="),
+            scene
+        );
+        assert_eq!(
+            bindings.header.contains("float exact_clock_shown_measure("),
+            scene
+        );
     }
 }
 
@@ -1093,12 +1114,28 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
     assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(!bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings.header.contains("exact_snapshot_list_rotor"));
     assert!(bindings.swift.contains("func listRotorName("));
     assert!(bindings
         .required_sources
         .iter()
         .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+    let plan = contract::compile(include_str!(
+        "../../tests/accessibility/a-rotor-quiet.contract"
+    ))
+    .unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_window_rotors"));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/WindowRotors.swift")));
+    for method in ["reports", "row_recycle"] {
+        assert!(refusals(host_without(method), &plan)
+            .iter()
+            .any(|(name, _)| name == method));
+    }
 }
 
 #[test]
@@ -1277,4 +1314,34 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
         .err()
         .expect("missing checkbox");
     assert!(error.to_string().contains("checkbox"), "{error}");
+}
+
+#[test]
+fn embedded_host_refuses_inline_search_cancel() {
+    let app = plan(r#"input type="search" bind=text cancel=go aria-label="Search""#);
+    let dir = tempfile::tempdir().unwrap();
+    crate::build::EmbeddedSwift::check_inputs(dir.path(), &app).unwrap();
+    let error = host_without("").emit(&app).err().expect("embedded Cancel");
+    assert!(error.to_string().contains("Remove `cancel`"));
+}
+
+#[test]
+fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
+    for (view, controls, custom, grid) in [
+        ("text \"Hello\"", false, false, false),
+        (r#"button "Mode" role=(text != "" ? "radio" : "button") press=go"#, true, false, false),
+        ("column role=(open ? \"group\" : \"grid\"):\n      button \"Day\" press=go", true, false, true),
+        ("button \"Bold\" press=go", true, false, false),
+        ("row role=\"button\" press=go:\n      text \"Bold\"", true, true, false),
+        ("text \"Bold\" role=\"button\" press=go", true, true, false),
+        ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true, true),
+    ] {
+        let bindings = host_without("").emit(&plan(view)).unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|source| source.ends_with(file));
+        assert_eq!(linked("ControlFocus.swift"), controls, "{view}");
+        assert_eq!(linked("GridKeys.swift"), grid, "{view}");
+        assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
+        assert_eq!(bindings.swift.contains("extension SceneControlBase { override var canBecomeFocused:"), custom, "{view}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_control_focus"), controls, "{view}");
+    }
 }

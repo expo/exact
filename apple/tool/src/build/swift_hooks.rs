@@ -427,10 +427,14 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub find_button: bool,
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
     pub press_activation: bool,
+    pub custom_controls: bool,
+    pub control_focus: bool,
+    pub grid_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -441,6 +445,7 @@ pub(super) struct SwiftHooks {
     pub popover_rect: bool,
     pub popover_range: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -453,6 +458,7 @@ pub(super) struct SwiftHooks {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub window_rotors: bool,
     pub accessibility_actions: bool,
     pub page_turn: bool,
     pub access_focus: bool,
@@ -484,6 +490,7 @@ pub(super) struct SwiftHooks {
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
+    pub find_checks: bool,
     pub format_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
@@ -625,6 +632,7 @@ pub(super) struct SwiftHooks {
     pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,
+    pub list_menus: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -850,6 +858,7 @@ impl SwiftHooks {
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
+            find_checks, "find", "FindChecks";
             format_checks, "formats", "FormatProbe";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
@@ -999,7 +1008,9 @@ struct HistoryPop {
 "#];
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
-            !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
+            !self.scroll_touch && !self.hrefs => [
+                swift(self.custom_controls, "class SceneControlBase: UIControl {}\n", "typealias SceneControlBase = UIControl\n")
+            ];
             !self.scroll_touch && self.button => ["typealias SceneButtonBase = UIButton\n"];
             !self.row_recycle => ["typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n"];
             !self.text_size_limit => ["@inline(__always) func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }\n\
@@ -1027,7 +1038,7 @@ struct HistoryPop {
         let field = [
             (self.field, "fieldFace(id);"),
             (
-                self.field_decorations,
+                self.field_decorations && self.field,
                 " (views[id] as? UITextField)?.applyDecorations();",
             ),
             (

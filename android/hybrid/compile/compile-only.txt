@@ -50,6 +50,7 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FilePickerStubKt.class
+FocusGroupsStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
@@ -104,6 +105,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+QueryFoldersStubKt.class
 RefusalsStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class

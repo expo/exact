@@ -130,6 +130,7 @@ impl WindowConfig {
 pub struct TransportSecurity {
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
 }
 
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
@@ -234,6 +235,10 @@ fn sanitized_name(raw: &str, extra: char, fallback: &str) -> String {
 }
 
 impl MacosAppConfig {
+    fn uses_uniform(value: &serde_json::Value) -> bool {
+        value["renderer"] == "uniform"
+    }
+
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
@@ -305,7 +310,7 @@ impl MacosAppConfig {
         let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
-        config.uniform = value["renderer"] == "uniform";
+        config.uniform = Self::uses_uniform(value);
         // The build refuses an invalid `worlds`.
         let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
         config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
@@ -501,7 +506,7 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
-    fn deployment_target(&self) -> Result<[u32; 3], String> {
+    pub(crate) fn deployment_target(&self) -> Result<[u32; 3], String> {
         let mut version = [0; 3];
         for (i, part) in self.minimum_os.split('.').enumerate() {
             reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");

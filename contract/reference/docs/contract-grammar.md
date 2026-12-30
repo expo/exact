@@ -543,9 +543,8 @@ preferred languages, in order. Android tries its display language first. For
 each language, Exact tries the full tag and then shorter prefixes, so someone who
 prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
-Exact uses the base table. Some apps do not read this list yet: terminal apps
-and macOS apps with an account collection. Their texts and formats use the base
-table.
+Exact uses the base table. Terminal apps do not read this list yet. Their texts
+and formats use the base table.
 
 In native apps and live standalone web pages, `setLocale("de-AT")` chooses the
 first available table among `de-AT`, `de` and the base table. In a native app
@@ -574,9 +573,10 @@ plan; a host carries none.
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
   `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
   when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
-  phone in the United States that is set to 24-hour time. Other Linux desktops, Windows,
-  the web and a macOS app with an account collection leave it out. The viewer's region
-  does not otherwise change a format.
+  phone in the United States that is set to 24-hour time. That choice still applies after
+  `setLocale` switches languages. Other Linux desktops, Windows and the web leave it out,
+  and so does a macOS app with an account collection and no strings tables.
+  The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -780,7 +780,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
-| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), `edit` (the sequence changed before it starts) or `clock` (the MIDI clock that the sequence follows moved it or started again). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `exact test` runs it in an app with a `sequence`, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. Nothing is heard. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
+| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), `edit` (the sequence changed before it starts) or `clock` (the MIDI clock that the sequence follows moved it or started again). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `gain`, `playbackRate` and `pan` are the values last set. `exact test` runs it without a host, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. [Nothing is heard](#check-a-sound). | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 | `expect midi sent "<output>" BYTE… [at MS]`, `expect midi missing "<output>" BYTE… [at MS]` | Whether a `sequence` has queued this message since launch or the last `reload`, due at MS on the test's clock if given. | `expect midi sent "synth" 90 3c 64 at 500` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
@@ -805,6 +805,24 @@ The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
 base as an endpoint's path is joined to its `api` group's `url`.
+
+### Check a sound
+
+`expect sound` reads what the app asked a player to do, so the test makes no noise. One sound
+has to match every clause of the line:
+
+```contract-test
+test "a second hit cuts the first":
+  tap "kick"
+  clock +20
+  tap "kick"
+  expect sound has "assets/kick.wav" at 0 ends 20 by group
+  expect sound has "assets/kick.wav" at 20 by end
+```
+
+A sound that `setSounds` slows or speeds up ends later or earlier, and `ends` follows it. While
+a change still glides, `gain`, `playbackRate` and `pan` already read as its target. The path has to
+be one that the app declares with `sound`.
 
 ### Compare with an earlier box
 

@@ -35,9 +35,9 @@ func drawColumns(
     reader.isHorizontallyResizable = false
     reader.isVerticallyResizable = false
     reader.textContainer?.widthTracksTextView = !vertical
-    reader.textContainer?.heightTracksTextView = !vertical
+    reader.textContainer?.heightTracksTextView = false
     if reader.frame != rect { reader.frame = rect }
-    if !vertical { reader.textContainer?.size = rect.size }
+    if !vertical { reader.textContainer?.size.width = rect.width }
   }
   // AppKit rotates the bounds. Tracking the physical width would shorten each column.
   if vertical, let container = reader.textContainer, container.size.width != rect.height {

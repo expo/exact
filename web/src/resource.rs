@@ -436,13 +436,18 @@ impl<'a> NodeContext<'a> {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
         let label = range_rows::plain_label(plan, node_id, tag);
-        for id in node.bindings.iter().chain(label.map(|l| l.text)) {
+        for (owner, id) in node
+            .bindings
+            .iter()
+            .map(|id| (node_id, id))
+            .chain(label.map(|l| (l.node, l.text)))
+        {
             let b = plan.binding(id);
             if props::inert_binding(&b)
                 || label.is_some_and(|l| l.omits(&b))
                 || crate::markup::row::source_binding(row_markup.is_some(), &b)
             {
-                census.record(format!("binding {}", id.0), "script");
+                census.record(crate::census::binding_key(owner, id), "script");
                 continue;
             }
             let site = format!("binding:{}", id.0);
@@ -589,6 +594,13 @@ impl<'a> NodeContext<'a> {
                     if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                         return Ok(());
                     }
+                    // Attribute printers inspect literal strings before choosing a runtime helper.
+                    // Routed views can move to separate modules, where a shared label needs a getter.
+                    let value = if prop != PropId::Text || plan.router.is_some() {
+                        crate::expr::fns::shared_string(plan, &value).unwrap_or(value)
+                    } else {
+                        value
+                    };
                     if prop == PropId::NavigationDetent && split::limits_stops(plan, node_site) {
                         sheet_limit = format!(",{}", keep(census, value.clone())?);
                     }
@@ -719,7 +731,7 @@ impl<'a> NodeContext<'a> {
             if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                 continue;
             }
-            let key = format!("binding {}", id.0);
+            let key = crate::census::binding_key(owner, id);
             if !census.drops(&key) {
                 census.record(key, "script");
             }
@@ -1115,8 +1127,12 @@ impl<'a> NodeContext<'a> {
                         let media = split_width
                             .as_ref()
                             .map_or("&&routeSplitMedia.matches", |_| "");
+                        let entry = split::visit_entry(plan, scope, node.arm);
+                        let entry = entry.unwrap_or_else(|| split::visit_by_key(plan, key, false));
+                        let below = split::beneath(plan, "v")
+                            .map_or_else(String::new, |test| format!("||(v=>v&&{test})({entry})"));
                         format!(
-                            "...routeSplitView('s{id}'+k,{key}==={outlet}||splitActive{media},shown=>{children})"
+                            "...routeSplitView('s{id}'+k,{key}==={outlet}||splitActive{media}{below},shown=>{children})"
                         )
                     } else {
                         format!("children:{children}")
@@ -1459,7 +1475,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census, &[])?.into();
+    page.activation = crate::expr::script(plan, js, false, false, census, None)?.into();
     Ok(())
 }
 

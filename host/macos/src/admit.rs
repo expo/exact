@@ -82,9 +82,16 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
+    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+        dir,
+        exact_apple_tool::build::app_code::Host::Macos,
+    )? {
+        return Err(format!(
+            "Use {} in a standalone app without collections.",
+            lang.file_name()
+        ));
+    }
     let collection = &compiled.plan;
-    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
-        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
     let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
@@ -128,7 +135,7 @@ pub(crate) fn collection_product(
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
-        || selected.host_commands
+        || selected.non_scroll_commands(plan)
         || selected.custom_fonts
         || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
@@ -138,7 +145,7 @@ pub(crate) fn collection_product(
         || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -474,6 +481,18 @@ pub(super) fn plan_refusals(
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
                 SPINBUTTON_REPAIR,
             ),
+            Ok(Some(Role::Image))
+                if !matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::View | NodeType::Pressable | NodeType::Image | NodeType::Svg)
+                ) =>
+            {
+                refuse(
+                    "host.macos.unpresented-role.image".into(),
+                    "AppKit cannot present role=\"image\" on this element.".into(),
+                    "Put the image role and its aria-label on a box around the content.",
+                )
+            }
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),
@@ -625,6 +644,17 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
+    if (is_origin
+        || manifest
+            .as_ref()
+            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
+        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
+    {
+        out.push(keyed(
+            "node.template",
+            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+        ));
+    }
     if exact_core_plan::show_file_required(plan) {
         let grants = manifest.as_ref().map_err(Clone::clone).and_then(|m| {
             if is_origin || gpu == Ok(true) {

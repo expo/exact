@@ -127,8 +127,9 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
         let envelope = run(line, &files(entry.input));
         if envelope.findings.len() != 1 {
             return vec![format!(
-                "{name}: `{line}` gives {} findings, not one",
-                envelope.findings.len()
+                "{name}: `{line}` gives {} findings, not one: {:?}",
+                envelope.findings.len(),
+                envelope.findings
             )];
         }
         (envelope.findings[0].clone(), Some(envelope))

@@ -16,8 +16,13 @@ for f in "$host_dir"/*.kt; do
         AppCodeStub.kt)
             if [ "$has_app_code" = 1 ]; then
                 set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
-                f="$host_dir/appcode/AppCode.kt"
-                [ "$app_code_dev" = 0 ] || f="$host_dir/appcode/AppCodeDev.kt"
+                if [ "$app_code_dev" = 1 ]; then
+                    set -- "$@" "$host_dir/appcode/AppCodeDev.kt"
+                    f="$host_dir/appcode/AppCodeKotlinStub.kt"
+                    [ "$app_code_kotlin" = 0 ] || f="$host_dir/appcode/AppCodeKotlinDev.kt"
+                else
+                    f="$host_dir/appcode/AppCode.kt"
+                fi
             fi
             ;;
         UniformStub.kt)
@@ -37,6 +42,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeySurfaceStub.kt) [ "$has_key_routes" = 0 ] || f="$host_dir/keyboard/KeySurface.kt" ;;
+        FocusGroupsStub.kt) [ "$has_focus_groups" = 0 ] || f="$host_dir/keyboard/FocusGroups.kt" ;;
         FocusStopsStub.kt) [ "$has_focus_stops" = 0 ] || f="$host_dir/keyboard/FocusStops.kt" ;;
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;

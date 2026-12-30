@@ -100,6 +100,7 @@ pub(super) fn write_host_headers(
         (plan.apple_backdrop, "EXACT_APPLE_BACKDROP"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
         (plan.box_transforms, "EXACT_BOX_TRANSFORMS"),
+        (plan.list_transitions, "EXACT_LIST_TRANSITIONS"),
         (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),

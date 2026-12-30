@@ -40,6 +40,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = { version = "0.7", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 url = { version = "2", optional = true }
@@ -50,6 +51,7 @@ exact-motion = { path = "../../motion" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-data-seam = { path = "../../data/seam", optional = true }
 exact-engine-carrier = { path = "../../engine/carrier", optional = true }
 exact-engine-api = { path = "../../engine/api" }
 exact-image-api = { path = "../../engine/api/images", optional = true }
@@ -231,6 +233,8 @@ clipboard-read = ["providers", "exact-core-engine/clipboard-order", "exact-engin
 clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 # `writeImage`, with the pictures below `assets/`.
 clipboard-image = ["clipboard-rich", "exact-linux-api/photos"]
+# `readImage`, whose pictures the window shows.
+clipboard-paste = ["clipboard-read", "dep:exact-pkg-clipboard", "exact-linux-api/pasted", "exact-linux-api/photos"]
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
@@ -239,6 +243,7 @@ providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linu
 services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
+linked-queries = ["dep:exact-engine-carrier", "dep:exact-data-seam"]
 # Kept secrets for the live queries (LLP 1231.000 D28), over a store that the host gives.
 query-needs = ["queries", "dep:exact-secrets"]
 # The same over the desktop keyring.
@@ -266,9 +271,9 @@ canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
-script-worker = ["dep:exact-js-ibex"]
+script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
-app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-js-ibex/reply-files"]
+app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
 documents = ["script", "dep:sha2"]

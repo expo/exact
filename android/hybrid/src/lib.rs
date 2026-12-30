@@ -56,6 +56,8 @@ mod exit_player;
 mod field_decorations;
 pub mod fields;
 pub mod flight;
+#[cfg(any(test, exact_focus_groups))]
+mod focus;
 #[cfg(all(exact_native, exact_android_frames))]
 mod frames;
 pub mod gestures;
@@ -69,6 +71,8 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(all(exact_app_secrets, exact_rust_sources))]
+pub use kept_secrets::query_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -134,6 +138,8 @@ pub use delta::{wire_role, POSN_MAGIC};
 pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+#[cfg(exact_query_files)]
+pub use sources::query_files;
 #[cfg(exact_rust_sources)]
 pub use sources::{
     query_worker, SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession,

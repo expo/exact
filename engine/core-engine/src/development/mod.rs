@@ -618,10 +618,10 @@ impl CoreEngine {
         }
         let mut dev = app.dev.clone();
         dev.authored = test;
-        if silent {
+        if silent || test && !plan.sounds.is_empty() {
             let manifest = app.map.compiled_app_root().join("app.json");
             let manifest = exact_core_link::app_manifest(&manifest)?;
-            let midi = test && app.map.declares_device("midi");
+            let midi = silent && test && app.map.declares_device("midi");
             dev.transport = Some(Box::new(transport::Recorder::new(&manifest, midi)));
         }
         dev.unlaid = unlaid;

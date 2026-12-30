@@ -19,7 +19,7 @@ exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
-exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","event-streams","socket-streams"] }
+exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","event-streams","socket-streams","pasted"] }
 same-file = "1"
 tempfile = "3"
 url = "2"
@@ -64,7 +64,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25.10", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 exact-filesystem = { path = "../filesystem" }
 
 [target.'cfg(any(unix, windows))'.dependencies]

@@ -30,6 +30,7 @@ pub(super) struct SessionArchive {
     pub pinch: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
+    pub app_direct: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -56,6 +57,7 @@ pub(super) struct SessionArchive {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
@@ -68,6 +70,7 @@ pub(super) struct SessionArchive {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
@@ -115,6 +118,7 @@ impl SessionArchive {
         app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
+        let box_transforms = exact_core_link::plan_uses_box_lists(plan);
         let archive = Self {
             // An update can introduce the first read of the installed build flavor.
             development: development_app.is_some_and(|app| {
@@ -146,6 +150,7 @@ impl SessionArchive {
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
             app_code,
+            app_direct: false,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -172,6 +177,7 @@ impl SessionArchive {
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
@@ -183,7 +189,9 @@ impl SessionArchive {
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             popover_rect: crate::selection::popover_rect(plan),
-            box_transforms: exact_core_link::plan_uses_box_lists(plan),
+            box_transforms,
+            list_transitions: box_transforms
+                && exact_core_plan::presentation::uses_list_transition(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
@@ -311,6 +319,7 @@ impl SessionArchive {
             (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.window_rotors, "-window-rotors", "exact_window_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
             (
                 self.accessibility_actions,
@@ -344,6 +353,11 @@ impl SessionArchive {
                 "exact_box_transforms",
             ),
             (
+                self.list_transitions,
+                "-list-transitions",
+                "exact_list_transitions",
+            ),
+            (
                 self.background_layers,
                 "-background-layers",
                 "exact_background_layers",
@@ -351,6 +365,7 @@ impl SessionArchive {
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
+            (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),

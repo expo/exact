@@ -123,19 +123,18 @@ impl BoxStyle {
 
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
+    /// Between other insets an alignment changes no size.
     pub fn has_simple_absolute_sizing(&self) -> bool {
         self.is_simple_absolute_but_for_alignment()
-            && [0, 1]
-                .into_iter()
-                .all(|axis| match abspos_self_alignment(self, axis) {
-                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
-                    // Between two insets, a stretched box can overflow and move.
-                    GridAlignment::Standard(AlignSelf::Stretch) => {
-                        let [low, high] = [[3, 1], [0, 2]][axis];
-                        self.inset[low].is_auto() || self.inset[high].is_auto()
-                    }
-                    _ => false,
-                })
+            && [0, 1].into_iter().all(|axis| {
+                let [low, high] = [[3, 1], [0, 2]][axis];
+                // Between two insets, even a stretched box can overflow and move.
+                matches!(
+                    abspos_self_alignment(self, axis),
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal)
+                ) || self.inset[low].is_auto()
+                    || self.inset[high].is_auto()
+            })
     }
 
     /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an

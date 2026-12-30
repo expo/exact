@@ -617,7 +617,12 @@ unsafe fn create_with_kept_and_ibc_inner(
         return 0;
     };
     #[cfg(exact_rust_sources)]
-    let inputs = inputs.with_linked_sources(sources, wake);
+    let inputs = inputs.with_linked_sources(
+        sources,
+        wake,
+        #[cfg(exact_query_files)]
+        window::query_folders(env, waker),
+    );
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let (vm, measurer) = (measure.vm, measure.measurer);
@@ -936,6 +941,22 @@ session_jni!(Java_exact_android_CompositionNative_report(
     };
     u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
 });
+
+/// One big-endian record per previous control. Adjacent controls in the same
+/// cell share its bounds and keep their positions inside it.
+#[cfg(exact_focus_groups)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
+    env: JNIEnv,
+    _: JClass,
+    data: JByteArray,
+    focused: JInt,
+) -> JIntArray {
+    let Some(bytes) = read_byte_array(env, data) else {
+        return ptr::null_mut();
+    };
+    raw::new_int_array(env, &crate::focus::focus_order(&bytes, focused))
+}
 
 #[cfg(all(exact_native, exact_key_routes))]
 session_jni!(Java_exact_android_KeyNative_send(

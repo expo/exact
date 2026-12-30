@@ -169,7 +169,7 @@ fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
 #[inline]
 pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
     let style = info.style;
-    matches!(style.position, Position::Static | Position::Relative)
+    in_flow(style)
         && style.writing == Writing::default()
         && style.block.is_none()
         && !info.has_text
@@ -1210,7 +1210,7 @@ pub(crate) fn try_answer_cold_grid(
                 }
             };
             let node = (it.node, &cinfo);
-            insert_or_reuse_childless(ctx.arena, cold, slot, node, &fgeo.space, solved)
+            insert_or_reuse_childless(ctx, cold, slot, node, &fgeo.space, solved)
         };
 
         let Some((offset, flow)) = positioned_item_offset(&fgeo, cs, child.size, calc) else {
