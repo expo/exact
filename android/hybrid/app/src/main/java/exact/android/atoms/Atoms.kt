@@ -20,7 +20,7 @@ import org.json.JSONArray
 internal const val ATOM_PRESS = 62
 
 /** The first of the pills' actions, after the numbers of [CanvasAccessibility]. */
-private const val AX_ATOM = 0x02040000
+internal const val AX_ATOM = 0x02040000
 
 /** What a pill is in the laid out text. It takes no part in its direction and a line can break beside it. */
 internal const val PLACE = '￼'
@@ -66,9 +66,13 @@ internal class Atom(
 
     fun event(metaState: Int): String {
         val (from, to) = checkNotNull(place)
+        return event(metaState, from, to, source)
+    }
+
+    fun event(metaState: Int, from: Int, to: Int, token: String): String {
         val keys = intArrayOf(KeyEvent.META_SHIFT_ON, KeyEvent.META_CTRL_ON, KeyEvent.META_ALT_ON, KeyEvent.META_META_ON)
             .withIndex().sumOf { (bit, key) -> if (metaState and key != 0) 1 shl bit else 0 }
-        return "$from $to $keys\n$source"
+        return "$from $to $keys\n$token"
     }
 
     /** A pair of 0xRRGGBBAA colours, for the light and the dark scheme. */
@@ -216,7 +220,7 @@ internal open class AtomSpan(
         }
         pen.color = ink
         pen.isUnderlineText = atom.underline
-        pen.isStrikeThruText = false
+        pen.isStrikeThruText = style.isStrikeThruText
         // The rounded width can be a fraction of a pixel less than the label's own.
         val shown = TextUtils.ellipsize(label, pen, right - left + 1f, TextUtils.TruncateAt.END).toString()
         canvas.drawText(shown, if (rtl) right - pen.measureText(shown) else left, y.toFloat(), pen)
