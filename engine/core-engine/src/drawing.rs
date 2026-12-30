@@ -843,6 +843,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
     }
 
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        self.update_viewport(|core| core.set_window_corners(frame, radii))
+    }
+
     pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
         self.update_viewport(|core| core.set_display_corner(radius))
     }
