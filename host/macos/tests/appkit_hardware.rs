@@ -663,6 +663,9 @@ private let macSendSplitWidth = ";
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
+    if selected.form_controls && selected.native_hints {
+        compile.arg(ws.join("apple/controls/SwitchWidth.swift"));
+    }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
     }

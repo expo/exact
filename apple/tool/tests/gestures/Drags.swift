@@ -1288,6 +1288,31 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
   }
 
+  /// One drag starts on a grip that also listens for `pointerdown`. The other scrolls its own row
+  /// out of the list.
+  func testLongOrder() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let moved = app.staticTexts["moved"]
+    let first = app.descendants(matching: .any)["grip-r1"]
+    let third = app.descendants(matching: .any)["grip-r3"]
+    XCTAssertTrue(third.waitForExistence(timeout: 10), app.debugDescription)
+    let start = CGPoint(x: third.frame.midX, y: third.frame.midY)
+    let below = CGPoint(x: start.x, y: start.y + 120)
+    try touches([[(start, 0), (below, 0.4), (below, 0.7)]])
+    let listened = moved.wait(for: \.label, toEqual: "r3 at 5, 1 downs", timeout: 5)
+    XCTAssertTrue(listened, "a grip with pointerdown: \(moved.label)")
+    let top = CGPoint(x: first.frame.midX, y: first.frame.midY)
+    let edge = CGPoint(x: top.x, y: app.frame.maxY - 45)
+    try touches([[(top, 0), (edge, 0.5), (edge, 8)]])
+    let far = NSPredicate(format: "label MATCHES 'r1 at [0-9]{2,3}, 1 downs'")
+    let landed = XCTNSPredicateExpectation(predicate: far, object: moved)
+    XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 5), .completed, "\(moved.label)")
+    let at = Int(moved.label.split(separator: " ")[2].dropLast()) ?? 0
+    XCTAssertGreaterThan(at, 45, "the drag ended after \(at) rows")
+  }
+
   private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {
     let scale = picture.image.scale
     let place = CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)
