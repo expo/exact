@@ -181,8 +181,6 @@ fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
             target,
             paths: files
                 .iter()
-                .copied()
-                .filter(|name| *name != "WritePng" || target == Target::Ios)
                 .map(|name| format!("swift/{name}.swift"))
                 .collect(),
         })

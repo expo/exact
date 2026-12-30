@@ -653,6 +653,7 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
+                let across = host.engine.reports_scroll_x(node);
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -662,13 +663,13 @@ pub(super) fn project<const MOTION: bool>(
                     } else {
                         host.engine.scroll_quiet_interval(node)
                     },
-                    across: host.engine.reports_scroll_x(node),
+                    across,
                     joins_press: host.joins_press,
                     program,
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         Some(Box::new(scroll::MountedRows {
-                            bounds: scroll::mounted_rows(scene, &item.children)?,
+                            bounds: scroll::mounted_rows(scene, &item.children, across)?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
                     }),
