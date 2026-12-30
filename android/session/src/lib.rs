@@ -44,7 +44,13 @@ pub fn app_create(
     files_dir: PathBuf,
     cache_dir: PathBuf,
 ) -> Result<Arc<App>, String> {
-    app_create_product::<{ exact_plan::table_id::ALL_MASK }, false>(bytes, files_dir, cache_dir)
+    // Delivery uses this decoder for both the embedded plan and its replacements.
+    const TABLES: u128 = if cfg!(exact_text_root) {
+        exact_plan::input::TEXT_ROOT_TABLES
+    } else {
+        exact_plan::table_id::ALL_MASK
+    };
+    app_create_product::<TABLES, false>(bytes, files_dir, cache_dir)
 }
 
 /// [`app_create`] for a product, which decodes only the tables of its plan.
