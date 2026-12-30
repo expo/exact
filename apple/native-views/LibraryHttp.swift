@@ -61,6 +61,9 @@ class LibraryHttpPool: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     config.httpCookieStorage = nil
     config.urlCache = nil
     config.urlCredentialStorage = nil
+    // HTTP/1.1 has one request on a connection at a time. The system's 6 would let a few slow
+    // replies hold up all others, and opening more than about 100 at once slows a first burst.
+    config.httpMaximumConnectionsPerHost = 100
     config.timeoutIntervalForRequest = Self.unlimitedSeconds
     config.timeoutIntervalForResource = Self.unlimitedSeconds
     self.session = URLSession(configuration: config, delegate: self, delegateQueue: queue)

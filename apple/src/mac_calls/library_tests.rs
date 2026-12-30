@@ -127,23 +127,20 @@ impl<'a> OrderRowRef<'a> {
 }
 
 extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library {
-    static LIBRARY: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        exact_app::__private::library::<Probe>(
-            exact_app::__private::exports(&[
-                "count",
-                "held",
-                "release",
-                "add",
-                "put",
-                "blocks",
-                "boom",
-                "spin",
-                "sumOrders",
-            ]),
-            &[],
-        )
-    })
+    Box::leak(Box::new(exact_app::__private::library::<Probe>(
+        exact_app::__private::exports(&[
+            "count",
+            "held",
+            "release",
+            "add",
+            "put",
+            "blocks",
+            "boom",
+            "spin",
+            "sumOrders",
+        ]),
+        &[],
+    )))
 }
 
 pub struct Seen(Mutex<[usize; 2]>, Condvar);

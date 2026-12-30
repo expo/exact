@@ -215,12 +215,14 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
     let s_stop = stop.clone();
     let s_acc = accepted.clone();
     let s_srv = served.clone();
+    let held = Arc::new(std::sync::Barrier::new(100));
     let server = std::thread::spawn(move || {
         while !s_stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     s_acc.fetch_add(1, Ordering::SeqCst);
                     let s_srv = s_srv.clone();
+                    let s_held = held.clone();
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -228,7 +230,14 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                         let mut reader = BufReader::new(stream);
                         while let Some((_, path, _, _)) = read_http_request(&mut reader) {
                             s_srv.fetch_add(1, Ordering::SeqCst);
-                            if path == "/big" {
+                            if path == "/held" {
+                                // Answers once 100 requests wait here together.
+                                s_held.wait();
+                                let reply = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                                if writer.write_all(reply.as_bytes()).is_err() {
+                                    break;
+                                }
+                            } else if path == "/big" {
                                 let big = vec![b'A'; (16 << 20) + 8192];
                                 let head = format!(
                                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
@@ -292,9 +301,34 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
     }
     let conns = accepted.load(Ordering::SeqCst);
     assert!(
-        conns < 32,
+        conns <= 100,
         "expected connection reuse across 200 requests, opened {conns} TCP sockets"
     );
+
+    // Slow replies of an HTTP/1.1 server do not hold up other requests.
+    let (tx, rx) = mpsc::channel();
+    for id in 400..500 {
+        let tx = tx.clone();
+        client.start(
+            id,
+            HopRequest {
+                url: format!("http://127.0.0.1:{port}/held"),
+                origin: Origin::new("http", "127.0.0.1", port),
+                method: HttpMethod::Get,
+                headers: Vec::new(),
+                body: Vec::new(),
+                timeout: HopTimeout::Idle,
+                writes: false,
+            },
+            Box::new(move |res| {
+                let _ = tx.send(res);
+            }),
+        );
+    }
+    for _ in 0..100 {
+        let reply = rx.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+        assert_eq!(reply.status, 200);
+    }
 
     // >16 MiB reply succeeds without truncation.
     let (tx, rx) = mpsc::channel();

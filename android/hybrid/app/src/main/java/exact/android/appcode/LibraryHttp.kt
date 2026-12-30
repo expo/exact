@@ -34,6 +34,10 @@ internal const val LIBRARY_HTTP = true
 
 internal const val LIBRARY_HTTP_DEFAULT_IDLE_MS = 60_000L
 
+// HTTP/1.1 has one request on a connection at a time. Opening more than about 100 at once slows a
+// first burst.
+private const val CONNECTIONS_PER_HOST = 100
+
 internal object LibraryHttpNative {
     @JvmStatic
     external fun install(handle: Long, factory: LibraryHttpFactory)
@@ -268,7 +272,7 @@ internal class UrlConnectionLibraryHttpPool(
             val port = if (u.port > 0) u.port else u.defaultPort
             "${u.protocol.lowercase()}://${u.host.lowercase()}:$port"
         }.getOrDefault(parsed.url)
-        val slot = hostSlots.computeIfAbsent(hostKey) { Semaphore(32) }
+        val slot = hostSlots.computeIfAbsent(hostKey) { Semaphore(CONNECTIONS_PER_HOST) }
         if (timeoutKind == 2) {
             val delay = timeoutMs.coerceAtLeast(1L)
             try {
@@ -294,8 +298,10 @@ internal class UrlConnectionLibraryHttpPool(
                     acquired = true
                     runHop(entry, parsed, bodyBytes, timeoutKind, timeoutMs, writes)
                 } catch (_: InterruptedException) {
-                    if (entry.timedOut.get() && !entry.cancelled.get() && !closed.get()) {
-                        deliverFailure(id, "The request timed out.")
+                    // `abort` of the request that used this thread before can also interrupt it.
+                    if (!entry.cancelled.get() && !closed.get()) {
+                        val why = if (entry.timedOut.get()) "The request timed out." else "The request was interrupted."
+                        deliverFailure(id, why)
                     }
                 } finally {
                     entry.thread.set(null)
@@ -451,10 +457,9 @@ internal class UrlConnectionLibraryHttpPool(
             }
             val raw = Socket()
             entry.socket.set(raw)
-            if (entry.cancelled.get() || entry.timedOut.get() || closed.get()) {
-                raw.close()
-                return
-            }
+            sock = raw
+            if (entry.cancelled.get() || closed.get()) return
+            if (entry.timedOut.get()) throw IOException("The request timed out.")
             raw.connect(InetSocketAddress(url.host, port), timeout)
             raw.soTimeout = timeout
             sock = if (https) {

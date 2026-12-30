@@ -140,7 +140,7 @@ class Notes(private val afterFailure: Boolean) : App {
             }
             source == "spawnWork" && args.isEmpty() && tables.isEmpty() -> {
                 spawn {
-                    runCatching { Http.get("https://notes.test/bg").noTimeout().send() }
+                    Http.get("https://notes.test/bg").noTimeout().send()
                 }
                 answer(Http.get("https://notes.test/fg").send())
             }

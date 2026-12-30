@@ -196,7 +196,7 @@ object LibraryHttpTest {
             check(r.ok && r.status == 200) { "req $i failed: $r" }
             check(r.body.toString(StandardCharsets.UTF_8) == "/r/$i")
         }
-        check(accepted.get() < 180) { "expected keep-alive reuse, opened ${accepted.get()} sockets" }
+        check(accepted.get() < 200) { "expected keep-alive reuse, opened ${accepted.get()} sockets" }
 
         // Reply larger than 16 MiB succeeds.
         val big = send(pool, futures, 300L, "http://127.0.0.1:$port/big", timeoutKind = 1)
