@@ -216,3 +216,33 @@ fn covered_rows_extend_the_encoded_owner_path() {
     assert!(!reader.contains("JSON.parse("), "{reader}");
     assert!(!reader.contains("...[]"), "{reader}");
 }
+
+#[test]
+fn covered_keys_use_row_arguments_and_keep_the_parent_index() {
+    let compiled = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    column:
+      for title, i in ["a", "b"] key=title:
+        if open:
+          for name, j in ["x", "y"] key=`${i}:${name}:${j}`:
+            text name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    let code = rows.join(",");
+    assert!(!code.contains("((items)=>"), "{code}");
+    crate::tests::run_js(&format!(
+        "const items=[],k='[]',s0=true,keys=[];
+         function each(rows,key,emit){{return rows.flatMap(row=>{{
+            const id=key(row);keys.push(id);return emit(row,id)
+         }})}}
+         [{code}];
+         if(keys.join()!=='a,0:x:0,0:y:1,b,1:x:0,1:y:1')throw Error(keys);"
+    ));
+}
