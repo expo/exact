@@ -202,7 +202,7 @@ fn cached_probes_check_the_glyph_budget_before_visiting_a_cluster() {
             b,
             shaper.capabilities(),
             limit,
-            |(_, glyphs)| visited += glyphs.len(),
+            |_, glyphs| visited += glyphs.len(),
         );
         assert_eq!(line.is_some(), limit == count);
         assert_eq!(visited, if limit == count { count } else { 0 });
@@ -256,7 +256,7 @@ fn fast_paint_charges_for_every_cell_including_the_newline() {
 }
 
 #[test]
-fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
+fn streaming_measure_and_paint_match_slow_across_fallback_fonts() {
     struct AlternatingShaper;
     impl Shaper for AlternatingShaper {
         fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
@@ -319,7 +319,6 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
         }
     }
 
-    // 20 alternating ASCII/non-ASCII runs on a single line exceed the 16-run inline buffer.
     let text = "aé".repeat(10);
     let mut shaper = AlternatingShaper;
     let style = TextStyle::default();
@@ -394,4 +393,52 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
         (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
         (30., 19.)
     );
+}
+
+#[test]
+fn mixed_cached_runs_match_cell_order_and_source_ranges() {
+    let mut shaper = DeterministicShaper { em: 13.3 };
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        for text in [
+            "ab אב مرحبا 123.45 דה cd",
+            "ab   אב مرحبا 123.45 דה cd",
+            &"aב٣".repeat(10),
+        ] {
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle::default()],
+                Settings {
+                    direction,
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            let b = *p.breaks.last().unwrap();
+            let slow = paint_slow(&p, 0, b, 0., 800., &mut shaper);
+            let mut job = PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., 800.);
+            let fast = job.try_paint_simple_ltr(p.as_ref(), &mut shaper, &mut Budget::new(1));
+            assert_eq!(fast, Some(Poll::Ready(slow)));
+        }
+    }
+}
+
+/// The final joiner and the separator each take the paragraph's level on the
+/// line, whatever the run around them has (UAX #9 L1 and X9).
+#[test]
+fn a_line_that_resets_a_level_is_left_to_the_cell_painter() {
+    let mut shaper = DeterministicShaper { em: 13.3 };
+    for text in ["א\u{200d}", "א\u{1f}א"] {
+        let p = Prepared::new(
+            &Items::plain(text),
+            &[TextStyle::default()],
+            Settings::default(),
+            &mut shaper,
+        )
+        .unwrap();
+        let b = *p.breaks.last().unwrap();
+        let mut job = PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., 800.);
+        let fast = job.try_paint_simple_ltr(p.as_ref(), &mut shaper, &mut Budget::new(1));
+        assert_eq!(fast, None, "{text:?}");
+    }
 }
