@@ -69,6 +69,8 @@ Writes to the copy don’t trigger a rebuild. Keep the folder separate from the 
 
 Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` in release builds and when you use neither `--data-dir` nor preview setup.
 
+For a private [in-memory SQLite database](ios.md#seed-a-swift-preview), use `setup="words/threeWords:memory"`. Exact calls `threeWords(_ db: OpaquePointer)` in the app before it opens the provider. Use `context.previewDatabase` in that provider. Layout saves keep committed rows and pressing `r` restores the seed.
+
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
 ```text

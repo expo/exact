@@ -81,6 +81,33 @@ fn a_grading_button_keeps_its_two_captions() {
 }
 
 #[test]
+fn styled_radios_keep_their_group() {
+    let palette = plan(
+        r#"component App:
+  state tool = "Pen"
+  action choose(name: string):
+    tool = name
+  view:
+    row role="radiogroup" aria-label="Tool":
+      for label in ["Pen", "Line"] key=label:
+        button background-color="transparent" role="radio" aria-label=label aria-checked=(tool == label) press=choose(label):
+          text label
+"#,
+    );
+    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Plain);
+
+    for row in [
+        r#"row role="group" appearance="none""#,
+        r#"row role="radiogroup" appearance="auto""#,
+    ] {
+        assert!(
+            refused(&view(row)).contains("does not draw `appearance`"),
+            "{row}"
+        );
+    }
+}
+
+#[test]
 fn seeded_a_named_radio_needs_the_standard_program() {
     let radio = view(r#"input type="radio" name="size" aria-label="Small""#);
     assert_eq!(admit(&radio, &App::default()).unwrap(), Runner::Standard);
@@ -158,6 +185,9 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
 fn a_package_round_trips() {
     let (app, plan) = hello();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let header = bytes[32..].split(|&b| b == b'\n').next().unwrap();
+    let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+    assert!(header["art"].get("video").is_none());
     let (read, back, _) = decode(&bytes, Runner::Plain).unwrap();
     assert_eq!((read, back.encode()), (app, plan.encode()));
 }

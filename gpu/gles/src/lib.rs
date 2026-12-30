@@ -42,17 +42,43 @@
 //! # }
 //! ```
 //!
+//! A native Android host can enable `frame-pacing` on `exact-gpu-gles`. This uses
+//! the Android display clock in `exact-gpu-vulkan` without opening a Vulkan device.
+//! Give the executor and device to the frame host and mount on the same thread.
+//! The mount registers the shaders baked for `gles` and requests a fresh context
+//! after device loss. The stock Android game package still requires Vulkan.
+//!
+//! ```no_run
+//! # #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+//! # fn open() -> Result<(), String> {
+//! use exact_gpu_device::FrameExecutor;
+//! use exact_gpu_gles::GlesFrameExecutor;
+//!
+//! let mut executor = GlesFrameExecutor::default();
+//! let device = executor.recover(None, 1)?;
+//! println!("OpenGL ES on {}", device.adapter());
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! Detach before returning a destroyed window to Android. A replacement window can reuse the
 //! textures. After device loss, use `GlesDevice::open_at` and rebuild them for the new generation.
 #![cfg(any(target_os = "android", target_os = "linux"))]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 mod convert;
+#[cfg(test)]
+mod copy_tests;
 mod encode;
 mod ffi;
 mod limits;
 mod objects;
 mod preflight;
+
+#[cfg(all(target_os = "android", feature = "frame-pacing"))]
+mod pacing;
+#[cfg(all(target_os = "android", feature = "frame-pacing"))]
+pub use pacing::GlesFrameExecutor;
 
 use encode::{Encoder, Framebuffers, Readback};
 use exact_gpu_device::*;
@@ -86,6 +112,8 @@ pub struct GlesDevice {
     table: ResourceTable,
     shaders: BTreeMap<ShaderKey, Rc<BakedPlatformShader>>,
     replies: Vec<Reply>,
+    #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+    poll_deadline: std::cell::Cell<Option<u64>>,
     lost: bool,
 }
 
@@ -116,6 +144,8 @@ impl GlesDevice {
             replies: vec![],
             #[cfg(target_os = "android")]
             window: None,
+            #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+            poll_deadline: Default::default(),
             lost: false,
         })
     }
@@ -150,7 +180,7 @@ impl GlesDevice {
 
     /// Waits until the GPU has done everything that was given.
     pub fn finish(&mut self) {
-        self.settle(PATIENCE_NS);
+        self.settle(|| Some(PATIENCE_NS));
     }
 
     /// How many submitted frames the GPU has not done. [`Device::poll`] finds out what it has.
@@ -188,9 +218,16 @@ impl GlesDevice {
         self.reply(SubmissionId(0), ReplyBody::DeviceLost { generation });
     }
 
-    /// Answers for the frames that the GPU has done, in their order, and waits up to `nanos` for
-    /// each of the others. A frame that takes longer than the device's patience loses it.
-    fn settle(&mut self, nanos: u64) {
+    fn check_context(&mut self) {
+        if self.cx.lost.get() && !self.lost {
+            self.lose("OpenGL ES context lost".into());
+        }
+    }
+
+    /// Poll in order. A caller that waits supplies the remaining nanoseconds
+    /// for each fence. Exhausting that budget loses the device.
+    fn settle(&mut self, wait: impl Fn() -> Option<u64>) {
+        self.check_context();
         if self.lost || self.flight.is_empty() {
             return;
         }
@@ -198,9 +235,10 @@ impl GlesDevice {
             return self.lose(why);
         }
         while let Some(oldest) = self.flight.front() {
-            match oldest.fence.wait(nanos) {
+            let timeout = wait();
+            match oldest.fence.wait(timeout.unwrap_or(0)) {
                 Ok(true) => {}
-                Ok(false) if nanos < PATIENCE_NS => return,
+                Ok(false) if timeout.is_none() => return,
                 Ok(false) => return self.lose("OpenGL ES completion timed out".into()),
                 Err(why) => return self.lose(why),
             }
@@ -208,7 +246,14 @@ impl GlesDevice {
             for readback in done.readbacks {
                 match readback.read(&self.cx) {
                     Some(body) => self.reply(done.id, body),
-                    None => self.fault(done.id, "OpenGL ES readback does not map".into()),
+                    None => {
+                        let why = self.cx.error().unwrap_or("buffer unavailable");
+                        self.fault(done.id, format!("OpenGL ES readback does not map: {why}"));
+                        self.check_context();
+                        if self.lost {
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -297,9 +342,12 @@ impl Device for GlesDevice {
         if let Err(refusal) = self.run(submission, frame) {
             self.reply(submission, ReplyBody::Refused(refusal));
         }
+        self.check_context();
     }
     fn poll(&mut self) -> Vec<Reply> {
-        self.settle(0);
+        #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+        self.poll_deadline.set(None);
+        self.settle(|| None);
         std::mem::take(&mut self.replies)
     }
 }
