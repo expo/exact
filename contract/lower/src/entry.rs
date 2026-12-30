@@ -688,7 +688,7 @@ fn lower_expanded<'a>(
     if let Some(sites) = &mut sites {
         crate::action_bodies::event_readers(&mut plan, sites);
     }
-    plan.compact_strings();
+    crate::sites::compact_strings(&mut plan, sites.as_mut());
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
         let tier = if used_fallback && selective.is_none() {
