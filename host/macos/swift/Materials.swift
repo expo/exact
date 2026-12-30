@@ -5,7 +5,8 @@ private enum MacMaterial {
 }
 
 // AppKit can clear the whole visible rect behind a glass effect during
-// cacheDisplay. Bound just its decoration while copying the window.
+// cacheDisplay. Bound the effect while copying the window. This also
+// clips overhanging grouped content because AppKit draws it in the same subtree.
 @MainActor struct MacMaterialCapture {
   private var changed: [NSView] = []
 
@@ -102,6 +103,7 @@ private final class MacMaterialView: NSView {
 
   override func layout() {
     super.layout()
+    if let effect, effect.frame != bounds { effect.frame = bounds }
     corners?.layout(self, maskOnly: true)
     guard capsule else { return }
     let r = min(bounds.width, bounds.height) * 0.5
@@ -194,21 +196,47 @@ extension SessionView {
   }
 }
 
-@MainActor private func releaseGlassContent(_ box: SceneBoxView, _ backdrop: NSView) {
-  guard #available(macOS 26.0, *), let content = box.childContainer else { return }
-  if let glass = (backdrop as? MacMaterialView)?.effect as? NSGlassEffectView,
-    glass.contentView === content
-  {
-    // A cached effect must never carry the previous box's children.
+@available(macOS 26.0, *)
+@MainActor private func mountGlassContent(
+  _ box: SceneBoxView, _ glass: NSGlassEffectView, grouped: Bool
+) {
+  if grouped && glass.contentView == nil {
+    box.syncContent { glass.contentView = $0 }
+  } else if !grouped && glass.contentView != nil {
     glass.contentView = nil
-  } else if !(backdrop is NSGlassEffectContainerView) {
-    return
+    box.syncContent()
   }
-  if box.paintSurface !== box {
-    box.paintSurface.addSubview(content)
-  } else {
-    box.childContainer = nil
+}
+
+// A group can change without any of its members receiving a scene row.
+// Stop at nested groups, whose members still have the same group.
+@available(macOS 26.0, *)
+@MainActor private func updateGlassMembers(_ views: [NSView], grouped: Bool) {
+  var stack = views
+  while let view = stack.popLast() {
+    if let box = view as? SceneBoxView {
+      let backdrop = box.paintSurface.subviews.first
+      if backdrop is NSGlassEffectContainerView { continue }
+      if let glass = (backdrop as? MacMaterialView)?.effect as? NSGlassEffectView {
+        mountGlassContent(box, glass, grouped: grouped)
+      }
+      let parent: NSView = box.childContainer ?? box
+      stack += parent.subviews
+    } else if !isAppBackdropSubview(view) {
+      stack += view.subviews
+    }
   }
+}
+
+@available(macOS 26.0, *)
+@MainActor private func groupedParent(_ parent: NSView) -> Bool {
+  sequence(first: parent, next: \.superview).contains { $0 is NSGlassEffectContainerView }
+}
+
+@MainActor func moveMacGlass(_ view: NSView, from old: NSView, to new: NSView) {
+  guard #available(macOS 26.0, *) else { return }
+  let grouped = groupedParent(new)
+  if grouped != groupedParent(old) { updateGlassMembers([view], grouped: grouped) }
 }
 
 private func inGlassGroup(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
@@ -226,7 +254,15 @@ private func inGlassGroup(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   guard let backdrop = box.paintSurface.subviews.first, isAppBackdropSubview(backdrop) else {
     return
   }
-  releaseGlassContent(box, backdrop)
+  if #available(macOS 26.0, *) {
+    if let group = backdrop as? NSGlassEffectContainerView {
+      group.contentView = nil
+      let parent = box.syncContent()
+      if !groupedParent(box) { updateGlassMembers(parent.subviews, grouped: false) }
+    } else if let glass = (backdrop as? MacMaterialView)?.effect as? NSGlassEffectView {
+      mountGlassContent(box, glass, grouped: false)
+    }
+  }
   backdrop.removeFromSuperview()
   guard #available(macOS 26.0, *), let host, let background = backdrop as? MacMaterialView,
     let glass = background.effect as? NSGlassEffectView
@@ -265,10 +301,9 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       removeAppMaterialFromBox(box)
       group = NSGlassEffectContainerView(frame: box.bounds)
       group.autoresizingMask = [.width, .height]
-      let content = box.makeContent()
-      content.translatesAutoresizingMaskIntoConstraints = true
-      group.contentView = content
       surface.addSubview(group, positioned: .below, relativeTo: surface.subviews.first)
+      let content = box.syncContent { group.contentView = $0 }
+      updateGlassMembers(content.subviews, grouped: true)
     }
     let spacing = CGFloat(row.group_spacing)
     if group.spacing != spacing { group.spacing = spacing }
@@ -309,7 +344,9 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   } else {
     grouped = false
   }
-  if !grouped { releaseGlassContent(box, background) }
+  if #available(macOS 26.0, *), !grouped, let glass = background.effect as? NSGlassEffectView {
+    mountGlassContent(box, glass, grouped: false)
+  }
   let active = box.isPressable && !box.isDisabled
   let paintRadius = background.shape(box.paint)
   if let row {
@@ -329,13 +366,8 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       capsule: background.corners == nil && !fixed
         && (face.corner_style == 5 || face.corner_style == 7), active: active)
   }
-  // AppKit composites merged glass above siblings of the effect.
-  if #available(macOS 26.0, *), grouped, let glass = background.effect as? NSGlassEffectView,
-    glass.contentView == nil
-  {
-    let content = box.makeContent()
-    content.translatesAutoresizingMaskIntoConstraints = true
-    glass.contentView = content
+  if #available(macOS 26.0, *), grouped, let glass = background.effect as? NSGlassEffectView {
+    mountGlassContent(box, glass, grouped: true)
   }
 }
 

@@ -964,20 +964,23 @@ fn grouped_glass_keeps_children_above_the_effect() {
     .unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r##"component App:
   state plain = false
   action toggle:
     plain = !plain
   view:
     column padding=24:
-      column glassGroup=8 gap=8:
-        column testId="first" background-color="-exact-fill" backgroundMaterial=(plain ? "none" : "glass") border-radius=16 padding=16:
+      column testId="group" glassGroup=8 gap=8 accent-color=(plain ? "#ff0000" : "#0000ff"):
+        button testId="save" press=toggle appearance="auto" buttonStyle="prominent-glass" width=160 height=44:
+          image "symbol:sf/star.fill"
+          text "Save"
+        column testId="first" border-style="solid" border-width=2 border-color="red" overflow="hidden" background-color="-exact-fill" backgroundMaterial=(plain ? "none" : "glass") border-radius=16 padding=16:
           text "Inside the first box" testId="label"
         column:
           column testId="second" backgroundMaterial=(plain ? "sidebar" : "glass") border-radius=16 padding=16:
             button testId="action" press=toggle:
               text "Inside the second box"
-"#,
+"##,
     )
     .unwrap();
     exercise_window(

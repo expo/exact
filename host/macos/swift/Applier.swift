@@ -629,7 +629,10 @@ extension SessionView {
       var attachedOrMoved = false
       var placedBeforeAttachment = false
       if view.superview !== targetParent {
-        if let oldParent = view.superview { markDirtyParent(oldParent) }
+        if let oldParent = view.superview {
+          markDirtyParent(oldParent)
+          if macosHasMaterial { moveMacGlass(view, from: oldParent, to: targetParent) }
+        }
         placedBeforeAttachment = placeNewMacNativeView(view, snapped, id, snapshot)
         if !placedBeforeAttachment && view.superview == nil && !isMacScrollView(view) {
           _ = placeMacView(view, snapped, id, snapshot)
@@ -1464,3 +1467,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+
+@inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}
