@@ -340,7 +340,7 @@ fn a_run_paints_the_box_that_it_reports_from_the_corner_of_the_page() {
             .find_map(|c| c.downcast::<gtk4::EventControllerMotion>().ok());
         motion.unwrap().emit_by_name::<()>(signal, &[&x, &y]);
         shown.heard.try_iter().find_map(|action| match action {
-            Action::Hover(_, at) => at,
+            Action::Hover(_, at, _) => at,
             _ => None,
         })
     };

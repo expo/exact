@@ -1,4 +1,5 @@
-# run: cargo test --locked -p exact-layout --lib rollback_charges_each_ancestor_whose_refusal_flag_changes
+# test: exact-layout lib style::admission::tests::rollback_charges_each_ancestor_whose_refusal_flag_changes
+# expect: one rollback charge spends 127 on refusal flags
 --- a/layout/api/src/style/admission.rs
 +++ b/layout/api/src/style/admission.rs
 @@ -233,7 +233,12 @@

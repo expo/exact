@@ -1,12 +1,12 @@
 # test: exact-core-layout turns out_of_order::a_begin_behind_the_drivers_own_records
-# expect: nothing refused the call
+# expect: assertion failed: self.undo.is_empty()
 --- a/engine/core-layout/src/lib.rs
 +++ b/engine/core-layout/src/lib.rs
-@@ -806,7 +806,6 @@
+@@ -578,7 +578,6 @@
      fn begin(&mut self) {
          unmounted!(self, "begin");
          // The job's own turn can have ended while the driver still holds its records.
 -        debug_assert!(!self.txn_active, "`begin` before the turn is finished");
-         self.job.begin_txn();
-         self.txn_active = true;
-         self.releafed.clear();
+         exact_core::layout_diagnostics! { self.inset_changes.changes.clear(); }
+         self.refused_style = None;
+         self.observations_before = self.observations.clone();

@@ -250,6 +250,7 @@ fn seeded_device_signing_is_explicit_and_private() {
         "linux --provisioning-profile private-path",
         "android --device private-phone",
         "macos --release --provisioning-profile private-path",
+        "macos --release --sign-identity me --provisioning-profile private-a --provisioning-profile private-b",
     ] {
         let args = format!("build {args} --json");
         let args: Vec<_> = args.split_whitespace().map(String::from).collect();

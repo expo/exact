@@ -26,7 +26,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         ibex_carrier,
         dedicated,
         mut session_archive,
-        archive_root,
     } = inputs;
     let embedded = own.embedded;
     let compile_only = matches!(action, BuildAction::Compile);
@@ -46,9 +45,23 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         origin,
         haptics,
         app_bytecode,
-        share_code,
+        share_handler,
         app_canvas,
     } = admitted;
+    let share_code = share_handler
+        .map(|handler| {
+            let ((_, map), ..) = compiled.as_ref().expect("checked share target");
+            share_target::compile(*handler, map, development).map_err(Failure::check)
+        })
+        .transpose()?;
+    let unpublished = embedded || compile_only || reference;
+    let archive_root = if unpublished || dedicated || session_archive.is_some() {
+        root().join("target/skelios")
+    } else if let BuildAction::PrepareAndLink(prebuild) = action {
+        prebuild(simulator)?
+    } else {
+        catalogue::read(simulator)?
+    };
     let app_code = own.config.app_code;
     let app_http = own.config.app_http;
     let app_upload = own.config.app_upload;
@@ -176,10 +189,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let default_world = app_worlds
-        .keys()
-        .find(|s| !s.starts_with(exact_shader_build::SHADER))
-        .map_or("world", String::as_str);
+    let default_world = default_world(&app_worlds).unwrap_or("world");
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
@@ -412,7 +422,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.share_results
-                || own.config.uikit.url_results
+                || own.config.url_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -585,7 +595,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                         || own.config.reveal_results
                         || own.config.text_ranges
                         || own.config.share_results
-                        || own.config.uikit.url_results,
+                        || own.config.url_results,
                 ),
             )
             .or(elapsed_only.then_some(CapturedInputs {

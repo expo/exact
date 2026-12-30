@@ -1,0 +1,21 @@
+component App:
+  state mode = "flex" persist
+  state tone = "red" persist
+  state count = 0
+  action hide:
+    mode = "none"
+    tone = "blue"
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Hide" testId="hide" press=hide
+      button "Add" testId="add" press=add
+      column testId="plain" display=mode background-color=tone:
+        text `Plain ${count}` color=tone
+      for name in ["only"] key=name:
+        Card(mode=mode, tone=tone, count=count)
+component Card(mode: string, tone: string, count: number):
+  view:
+    column testId="keyed" display=mode background-color=tone:
+      text `Keyed ${count}` color=tone
