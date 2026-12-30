@@ -15,6 +15,7 @@
 | `1123/edge` | D4 lets a descendant take an adjacent edge without displacing its siblings. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::descendants_take_only_adjacent_edges_without_displacing_siblings` | holds |
 | `1123/keyboard` | D7 accounts for host placement once while preserving the reported keyboard height. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::host_placement_clears_the_keyboard_once_without_changing_its_reported_height` | holds |
 | `1123/stationary-reader` | D9 keeps map badges clear while the hero reads the window. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::landmarks_badges_clear_the_controller_while_the_hero_reads_the_window` | holds |
+| `1123/placed-reader` | D9 places an absolute box from the overlap of its containing block. | `cargo test -p exact-core-engine --test all layout_env_1245::floating::an_absolute_box_clears_the_bars_from_its_containing_block` | holds |
 | `1123/feedback` | D6 refuses a self-moving inset reader without publishing intermediate positions. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::self_moving_local_inset_refuses_without_publishing_intermediate_positions` | holds |
 | `1123/header` | D12 moves fixed rows without measuring text when only top clearance changes. | `cargo test -p exact-core-engine --test all layout_env_1245::scroll_resize::safe_area_padding_translates_fixed_rows_without_measuring_text` | holds |
 | `1123/panes` | D16 holds the hinge fixed when the keyboard covers either segment. | `cargo test -p exact-core-engine --test all layout_env_1245::local_regions::duo_panes_keep_the_hinge_fixed_as_the_keyboard_covers_each_segment` | holds |
@@ -225,7 +226,11 @@ result above and below. An edge may need no additional clearance.
 `var(--exact-safe-area-inset-top, 0px)` reads local overlap. For a bar
 106 points deep, a stationary overlay reaching the top reads 106 and
 a child already below it reads zero. Put padding on that overlay and
-leave the map under it. Use `env(safe-area-inset-top)` for a photo
+leave the map under it. The insets and margins of an absolute box read
+the overlap of its containing block, because its own overlap changes as
+they move it. So `bottom="calc(12px + var(--exact-safe-area-inset-bottom, 0px))"`
+keeps a floating button 12 points above the home indicator.
+Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
 target takes the fallback. A measured zero wins over the fallback.

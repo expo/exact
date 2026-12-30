@@ -680,6 +680,8 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
+        sized_switch: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Switch),
+        sized_checkbox: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Checkbox),
         sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
         sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
         sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),

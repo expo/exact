@@ -211,3 +211,35 @@ fn a_page_fill_reaches_its_own_margins(
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "reads the pixels of a sheet behind its bar and the home indicator"]
+fn a_sheet_page_fills_the_sheet_when_the_window_is_covered() -> Result<()> {
+    prepare_native()?;
+    let source = fixture("sheet-ground", include_str!("sheet_ground.contract"));
+    let mut device = Simulator::create()?;
+    for development in [true, false] {
+        let options = Options {
+            simulator: true,
+            development,
+            reference: false,
+        };
+        let product = build::build_app_from(options, "sheet-ground", &source)?;
+        for (style, wanted) in [("light", [22, 138, 205]), ("dark", [16, 16, 24])] {
+            appearance(&device, style)?;
+            let steps = [json!({"press":"Show note"})];
+            let record = walk(&mut device, &product, "/", &steps, "")?;
+            assert_eq!(last(&record)["refusal"], "");
+            let frame = &last(&record)["stack"]["navigationFrame"];
+            let [width, height] = [2, 3].map(|at| frame[at].as_f64().unwrap());
+            let points = [[40., 110.], [width / 2., 400.], [40., height - 14.]];
+            for (point, color) in points.iter().zip(samples(&record, &points)) {
+                assert!(
+                    near(color, wanted),
+                    "development={development} {style}: {point:?} had {color:?}"
+                );
+            }
+        }
+    }
+    device.delete()
+}

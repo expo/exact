@@ -17,7 +17,11 @@ use std::{
 };
 
 pub(super) mod providers;
+#[cfg(any(windows, test))]
+mod receipt;
 mod resources;
+#[cfg(windows)]
+pub(super) mod tests_host;
 use stage::Surfaces;
 
 #[derive(Default)]
@@ -156,6 +160,7 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
 }
 
 pub(super) struct Package {
+    testing: bool,
     pub(super) app: api::App,
     pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
@@ -194,7 +199,12 @@ impl Package {
         let surface = providers::link(
             root,
             (stage, plan, self.surfaces.as_ref()),
-            (&self.app, self.runner, portable.then_some(&self.bytes)),
+            (
+                &self.app,
+                self.runner,
+                self.testing,
+                portable.then_some(&self.bytes),
+            ),
             release,
             &tool,
             &output,
@@ -208,6 +218,10 @@ impl Package {
 }
 
 pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
+    compile_for(root, dev, false)
+}
+
+fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -220,6 +234,9 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    if testing && !root.join("app.json").exists() {
+        app.id = "local.exact.test".into();
+    }
     app.streams = streams(root, &plan, dev)?;
     let resources = match map.admitted_manifest().filter(|_| !dev) {
         Some((manifest, _)) => resources::read(root, manifest).map_err(|all| all.join("\n"))?,
@@ -240,11 +257,12 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     }
     app.surfaces
         .retain(|name| plan.surfaces.iter().any(|s| plan.str(s.name) == name));
-    let modules = providers::collect(root, &plan, &mut app)?;
+    let modules = providers::stage(root, &plan, &mut app, testing)?;
     let art = api::Art::collect(root, &plan).map_err(listed)?;
     let bytes = api::encode(&app, &plan, &art)?;
     let keeps = api::keeps(&app, &plan);
     Ok(Package {
+        testing,
         app,
         runner,
         keeps,

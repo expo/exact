@@ -4,11 +4,51 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView,
       let windows = windowRegistryStorage as? MacWindowRegistry
     else { fatalError("missing window") }
+    if CommandLine.arguments.contains("--exact-exit-after-probe") {
+      if CommandLine.arguments.contains("--save-width") {
+        MacSplitSetting(key: host.splitKey(1)! + ".width").value = 368
+      }
+      // Let the queued first frame publish the report or refuse it.
+      expect(false, "probe did not exit")
+    }
     let main = PaneChecks(window: window, host: host)
     let view = PaneMenu(window)
 
     view.front(main)
     let relaunch = CommandLine.arguments.contains("--relaunch")
+    func drag(_ pane: PaneChecks, to width: CGFloat) {
+      var stops = [NSView]()
+      pane.host.routeDividers.appendStops(to: &stops, in: pane.window)
+      let divider = stops[0]
+      func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: pane.host.convert(NSPoint(x: x, y: 200), to: nil),
+          modifierFlags: [], timestamp: 0, windowNumber: pane.window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1)!
+      }
+      divider.mouseDown(with: mouse(.leftMouseDown, 320))
+      divider.mouseDragged(with: mouse(.leftMouseDragged, width))
+      divider.mouseUp(with: mouse(.leftMouseUp, width))
+      expect(pane.span("library") == [0, width], "drag")
+    }
+
+    if CommandLine.arguments.contains("--exact-settings-dir") {
+      if relaunch {
+        expect(view.command() == "Show Sidebar" && main.span("library") == nil, "probe hidden")
+        view.choose()
+        expect(main.span("library") == [0, 368], "probe width")
+      } else {
+        expect(
+          main.span("library") == [0, 320],
+          "fresh probe got \(String(describing: main.span("library")))")
+        main.press("open")
+        main.shows(library: true, "fresh probe")
+        drag(main, to: 368)
+        view.choose()
+        main.shows(library: false, "hide in probe")
+      }
+      exit(0)
+    }
     if relaunch {
       expect(view.command() == "Show Sidebar" && main.span("library") == nil, "main hidden")
       view.choose()
@@ -113,21 +153,6 @@ extension ExactMacAppDelegate {
     view.front(second)
     view.choose()
     second.shows(library: true, "show before resizing")
-    func drag(_ pane: PaneChecks, to width: CGFloat) {
-      var stops = [NSView]()
-      pane.host.routeDividers.appendStops(to: &stops, in: pane.window)
-      let divider = stops[0]
-      func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
-        NSEvent.mouseEvent(
-          with: type, location: pane.host.convert(NSPoint(x: x, y: 200), to: nil),
-          modifierFlags: [], timestamp: 0, windowNumber: pane.window.windowNumber, context: nil,
-          eventNumber: 1, clickCount: 1, pressure: 1)!
-      }
-      divider.mouseDown(with: mouse(.leftMouseDown, 320))
-      divider.mouseDragged(with: mouse(.leftMouseDragged, width))
-      divider.mouseUp(with: mouse(.leftMouseUp, width))
-      expect(pane.span("library") == [0, width], "drag")
-    }
     drag(second, to: 352)
     view.choose()
     second.shows(library: false, "hide before quitting")

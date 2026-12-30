@@ -1158,8 +1158,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                         && !self.state.deferred.edits.alternate()
                         && work.stack.is_empty()
                         && self.tree.parent(q.node).is_some();
-                    !(edited || self.state.patched_live.contains_key(&q.node))
-                        || !self.leaves_gaps(q.node)
+                    !(edited && self.state.txn.over_gap == Some(q.node))
+                        && (!(edited || self.state.patched_live.contains_key(&q.node))
+                            || !self.leaves_gaps(q.node))
                 }
                 _ => false,
             };
