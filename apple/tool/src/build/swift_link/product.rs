@@ -266,7 +266,7 @@ pub(super) fn link_and_finalize(
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.checkbox, "a checkbox", "Checkbox.swift" => ["SceneCheckbox"];
-        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
+        hooks.switch_control, "a switch", "Switch.swift, SwitchSurround.swift and SwitchWidth.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder", "SwitchWidthWarning"];
         hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.file_folders, "folder inputs", "FileFolders.swift" => ["FolderOverflow"];

@@ -217,6 +217,7 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
             "extension SessionView {",
         ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../../../apple/selection/WaitingFormats.swift"),
         include_str!("../../../apple/selection/EditorText.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
@@ -676,6 +677,9 @@ private let macSendSplitWidth = ";
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
+    if selected.form_controls && selected.native_hints {
+        compile.arg(ws.join("apple/controls/SwitchWidth.swift"));
+    }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
     }
@@ -760,7 +764,7 @@ private let macSendSplitWidth = ";
     }
     if matches!(
         name,
-        "Library" | "Forms" | "Meter" | "Goal" | "Slots" | "TrayBooks"
+        "Library" | "Forms" | "Meter" | "Goal" | "Reading" | "Slots" | "TrayBooks"
     ) {
         if name == "Slots" {
             compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
@@ -780,6 +784,7 @@ private let macSendSplitWidth = ";
                 "TrayBooks" => &["-lLocalImportBar"],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Reading" => &["-lLocalReadingText"],
                 "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],
             })
