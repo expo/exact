@@ -382,7 +382,7 @@ fn a_prop_named_for_the_visit_takes_what_the_visit_passes() {
 
 #[test]
 fn route_fragments_respect_reserved_urls_at_each_mount() {
-    let dir = super::diagnostics::App::new("fragment-reservations");
+    let dir = super::diagnostics::App::new();
     dir.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.edits","name":"Edits"}}"#,
@@ -424,7 +424,7 @@ component Editor:
 
 #[test]
 fn a_named_path_is_compared_with_the_decoded_literal() {
-    let dir = super::diagnostics::App::new("escaped-reservation");
+    let dir = super::diagnostics::App::new();
     let source = r#"routes nav:
   home "/" Home
   draft "/notes/a%20b" Home
@@ -469,7 +469,7 @@ fn a_query_parameter_cannot_take_a_name_of_the_router() {
 /// A path is a URL once it is built, so its value must not name a page that another route lists.
 #[test]
 fn a_named_path_cannot_open_a_listed_page_of_another_route() {
-    let app = TempApp::new("listed-owner");
+    let app = TempApp::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.shop","name":"Shop"}}"#,

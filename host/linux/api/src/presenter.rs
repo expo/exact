@@ -6,8 +6,6 @@ use super::{interactions, opens_browser, App, Interactions, Payload, Plan, Provi
 use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
-pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
-
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
 pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
@@ -94,7 +92,7 @@ pub fn clock(app: &App, plan: &Plan) -> bool {
         && super::origin::needs_clock(plan)
 }
 
-pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
+pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
     let names = missing
         .keys()
         .map(String::as_str)
@@ -107,14 +105,12 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
+        super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
         advice.push_str(hint.trim_end_matches('.'));
-    }
-    if exact_core_link::plan_uses_video(plan) {
-        return format!("{VIDEO_REFUSAL} {advice}.");
     }
     format!("{advice}.")
 }

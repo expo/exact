@@ -10,8 +10,11 @@ use gtk4::{
 use std::cell::LazyCell;
 use std::fmt::Write;
 
+mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
+use css::{push_fill, push_insets};
+pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
 fn turn(widget: &Widget, direction: gtk4::TextDirection) {
@@ -198,108 +201,9 @@ pub(super) fn wheel_step(
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
 }
 
-#[derive(Default)]
-pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
-
-impl Background {
-    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    /// Style the widget over what `apply` gives it.
-    pub fn cover(&mut self, w: &Widget, properties: String) {
-        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    }
-
-    // Keep the provider local to the widget and its session.
-    fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
-        let sheet = if properties.is_empty() {
-            properties
-        } else {
-            format!("* {{{properties}}}")
-        };
-        self.load(w, sheet, priority);
-    }
-
-    /// Replace what `apply` gave the widget with a whole style sheet.
-    fn style(&mut self, w: &impl IsA<Widget>, sheet: String) {
-        self.load(w, sheet, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
-    #[allow(deprecated)]
-    fn load(&mut self, w: &impl IsA<Widget>, sheet: String, priority: u32) {
-        if sheet.is_empty() && self.0.is_none() {
-            return;
-        }
-        let (css, old) = self.0.get_or_insert_with(|| {
-            let css = gtk4::CssProvider::new();
-            w.style_context().add_provider(&css, priority);
-            (css, String::new())
-        });
-        if sheet != *old {
-            css.load_from_string(&sheet);
-            // Clearing the last declaration can leave a cached background
-            // in the next child snapshot, even after the style is empty.
-            if sheet.is_empty() {
-                w.queue_draw();
-            }
-            *old = sheet;
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/native.rs"]
 mod tests;
-
-fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
-    write!(css, "background: #{rgba:08x};").unwrap();
-    if kind == Kind::Pressable {
-        // The scene owns the fill, including any intermediate colors.
-        css.push_str(" transition: none;");
-    }
-}
-
-// A percentage of a box that is not square, and a corner that follows the box around it, can have
-// another radius down than across.
-pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
-    write!(
-        css,
-        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
-        p.top_left_x,
-        p.top_right_x,
-        p.bottom_right_x,
-        p.bottom_left_x,
-        p.top_left_y,
-        p.top_right_y,
-        p.bottom_right_y,
-        p.bottom_left_y
-    )
-    .unwrap();
-}
-
-// Insets keep GTK from adding border widths to the engine's allocation.
-fn push_insets(css: &mut String, p: &exact_scene::Paint) {
-    let start = css.len();
-    for (x, y, colour) in [
-        (0., p.top, p.top_light),
-        (-p.right, 0., p.right_light),
-        (0., -p.bottom, p.bottom_light),
-        (p.left, 0., p.left_light),
-    ] {
-        if (x != 0. || y != 0.) && colour & 255 != 0 {
-            let prefix = if css.len() == start {
-                "box-shadow: "
-            } else {
-                ", "
-            };
-            write!(css, "{prefix}inset {x}px {y}px 0 #{colour:08x}").unwrap();
-        }
-    }
-    if css.len() != start {
-        css.push(';');
-    }
-}
 
 pub(super) struct Native {
     #[cfg(feature = "providers")]
@@ -785,6 +689,8 @@ impl Native {
                 content = Some(view.clone().upcast());
                 view.upcast()
             }
+            #[cfg(feature = "videos")]
+            Kind::Video => video::View::new(tx.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();
@@ -1222,6 +1128,7 @@ impl Native {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
+                || c.kind == Kind::Video
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
@@ -1255,6 +1162,10 @@ impl Native {
         }
         #[cfg(feature = "surfaces")]
         if let Some(view) = w.downcast_ref::<surface::View>() {
+            view.apply(c);
+        }
+        #[cfg(feature = "videos")]
+        if let Some(view) = w.downcast_ref::<video::View>() {
             view.apply(c);
         }
         #[cfg(feature = "uniform")]
