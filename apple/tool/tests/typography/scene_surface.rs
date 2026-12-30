@@ -19,12 +19,12 @@ component App:
 "#;
 
 /// Build the session with the engine that an app links.
-fn session_archive() -> String {
+fn session_archive(target: &str) -> String {
     let output = Command::new("cargo")
         .current_dir(repo_root())
         .args(["rustc", "--locked", "-p", "exact-apple-session", "--lib"])
         .args(["--release", "--crate-type", "staticlib"])
-        .args(["--target", "aarch64-apple-ios-sim"])
+        .args(["--target", target])
         .arg("--message-format=json")
         .output()
         .unwrap();
@@ -35,11 +35,7 @@ fn session_archive() -> String {
     archives.next().expect("the session archive").to_owned()
 }
 
-#[test]
-#[ignore = "builds the session archive and measures a scene in SwiftUI on an iOS simulator"]
-fn scene_surface_measures_before_placement() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
+fn fixture(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let apple = repo_root().join("apple");
     let plan = dir.join("scene.plan");
     fs::write(&plan, contract::compile(SCENE).unwrap().encode()).unwrap();
@@ -61,7 +57,46 @@ fn scene_surface_measures_before_placement() {
         format!("let scenePlan = {plan:?}\nlet emptyPlan = {empty:?}\nlet fontFile = {font:?}\n"),
     )
     .unwrap();
-    let archive = session_archive();
+    (bridge, inputs)
+}
+
+#[test]
+#[ignore = "links the session archive and places a SwiftUI view in an AppKit window"]
+fn mac_scene_surface_measures_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (bridge, inputs) = fixture(tmp.path());
+    let bin = tmp.path().join("MacScene");
+    let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let output = Command::new("xcrun")
+        .current_dir(repo_root().join("apple"))
+        .args(["swiftc", "-import-objc-header"])
+        .arg(bridge)
+        .arg(inputs)
+        .args([
+            "embedding/SceneSurface.swift",
+            "tool/tests/typography/MacSceneProbe.swift",
+        ])
+        .arg(session_archive(&target))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(Command::new(bin).status().unwrap().success());
+}
+
+#[test]
+#[ignore = "builds the session archive and measures a scene in SwiftUI on an iOS simulator"]
+fn scene_surface_measures_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let apple = repo_root().join("apple");
+    let (bridge, inputs) = fixture(dir);
+    let archive = session_archive("aarch64-apple-ios-sim");
     let compile = |surface: &std::path::Path, name: &str| {
         let bin = dir.join(name);
         let probe = apple.join("tool/tests/typography/SceneSurfaceProbe.swift");
@@ -78,7 +113,7 @@ fn scene_surface_measures_before_placement() {
     fs::write(&seed, silent).unwrap();
     let seeded = compile(&seed, "Silent");
     let sim =
-        Simulator::fresh_named(&format!("f3-embed-measure-scene-{}", std::process::id())).unwrap();
+        Simulator::fresh_named(&format!("f3-embed-measure-mac-{}", std::process::id())).unwrap();
     let output = sim.run_probe(&bin).unwrap();
     println!("{}", String::from_utf8_lossy(&output.stdout));
     assert!(output.status.success(), "{output:?}");

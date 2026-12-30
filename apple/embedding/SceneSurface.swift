@@ -3,14 +3,20 @@ import SwiftUI
 /// The size of a session's whole content, for a parent that lays the session out.
 /// A question changes neither the session's size nor its state.
 @MainActor public final class ExactSceneSurface: ObservableObject {
-  fileprivate let view: UIView
+  #if os(macOS)
+    public typealias SessionView = NSView
+  #else
+    public typealias SessionView = UIView
+  #endif
+
+  fileprivate let view: SessionView
   private let session: () -> UnsafeMutableRawPointer?
   private var answers: [(width: CGFloat, size: CGSize)] = []
   private var pending: CGFloat?
   @Published fileprivate var revision = 0
 
   /// `session` returns the pointer that `view` shows, or nil once it is freed.
-  public init(view: UIView, session: @escaping () -> UnsafeMutableRawPointer?) {
+  public init(view: SessionView, session: @escaping () -> UnsafeMutableRawPointer?) {
     self.view = view
     self.session = session
   }
@@ -58,7 +64,11 @@ import SwiftUI
 
   private func fit(_ proposal: CGFloat, _ session: UnsafeMutableRawPointer?) -> CGSize? {
     guard let session else { return nil }
-    let scale = max(1, view.traitCollection.displayScale)
+    #if os(macOS)
+      let scale = view.window?.backingScaleFactor ?? 1
+    #else
+      let scale = max(1, view.traitCollection.displayScale)
+    #endif
     func ask(_ width: CGFloat) -> CGFloat? {
       let answer = CGFloat(exact_session_measure(session, Float(width)))
       return answer.isFinite ? ceil(answer * scale) / scale : nil
@@ -73,8 +83,8 @@ import SwiftUI
   }
 }
 
-/// SwiftUI places the session's view through its normal UIView layout pass.
-@available(iOS 16, *)
+/// SwiftUI places the session's view through its normal layout pass.
+@available(iOS 16, macOS 13, *)
 public struct ExactSceneView: View {
   private let surface: ExactSceneSurface
 
@@ -87,15 +97,30 @@ public struct ExactSceneView: View {
   }
 }
 
-@available(iOS 16, *)
-private struct ScenePlacement: UIViewRepresentable {
-  @ObservedObject var surface: ExactSceneSurface
+#if os(macOS)
+  @available(macOS 13, *)
+  private struct ScenePlacement: NSViewRepresentable {
+    @ObservedObject var surface: ExactSceneSurface
 
-  func makeUIView(context: Context) -> UIView { surface.view }
+    func makeNSView(context: Context) -> NSView { surface.view }
 
-  func updateUIView(_ uiView: UIView, context: Context) { _ = surface.revision }
+    func updateNSView(_ nsView: NSView, context: Context) { _ = surface.revision }
 
-  func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
-    surface.measure(width: proposal.width)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+      surface.measure(width: proposal.width)
+    }
   }
-}
+#else
+  @available(iOS 16, *)
+  private struct ScenePlacement: UIViewRepresentable {
+    @ObservedObject var surface: ExactSceneSurface
+
+    func makeUIView(context: Context) -> UIView { surface.view }
+
+    func updateUIView(_ uiView: UIView, context: Context) { _ = surface.revision }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+      surface.measure(width: proposal.width)
+    }
+  }
+#endif
