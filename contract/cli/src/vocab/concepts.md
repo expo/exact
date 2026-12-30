@@ -2117,11 +2117,13 @@ audio and video. The limit on iOS and Windows is 16 MiB.
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
-`text=` for a message or `url=` for a link. On iOS, macOS and Android, each
+`text=` for a message or `url=` for a link. A browser can lack a share sheet, and
+then nothing opens. Share where `page.canShare` is true and call `copyText`
+elsewhere, where `page` is an `exactPage()` resource. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
 screen. iOS and macOS can also draw a column that only arranges its
 children. The web rejects a picture outside
-`if page.canSharePictures`, where `page` is an `exactPage()` resource.
+`if page.canSharePictures`.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
 `app.ts`, which returns a `File` for each path. Its `name` is what the
@@ -2198,9 +2200,22 @@ learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
 The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
 Omit `preview=` when using `send`. Android, Linux and Windows refuse this form.
 
-A browser can lack a share sheet. Show the button where the `canShare` field
-of `exactPage()` is true, and a `copyText` button elsewhere. When a host
-refuses a share, nothing opens and its log says why. Closing the sheet is
+To share or copy with one button, add `"clipboard.write"` to `grants` in `app.json`:
+
+```contract
+type Page = { canShare: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canShare:
+      share(text="12 reviewed")
+    else:
+      copyText("12 reviewed")
+  view:
+    button (page.canShare ? "Share" : "Copy") press=send
+```
+
+When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
 In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named

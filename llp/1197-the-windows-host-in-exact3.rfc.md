@@ -577,9 +577,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - Select `list-seek` for the seven-argument keyed form of
     `scrollIntoView`. Keep the request in action order on both button
     presses and key events. Resolve its key after applying the revision
-    that changes the rows. Use the vertical start, center, end, nearest
-    or explicit offset. The preview moves immediately and ignores
-    inline alignment. A seek inside the measured quiet interval finishes
+    that changes the rows. Use the start, center, end, nearest or
+    explicit offset on the axis of the list: `block` for a vertical
+    list and `inline` for a strip. The list moves immediately. A seek inside the measured quiet interval finishes
     in place, including a following focus request. Only a seek that posts
     a scroll report resolves the key again after measurement. Correct
     the offset only for the same list node and generation. A later scroll on that
@@ -7316,7 +7316,7 @@ loss and signed update qualification remain open.
    - Qualify durable storage on Windows (atomic renames under antivirus/indexer locks, crash recovery) before enabling an update store.
    - An absent `deploy.store.windows` means no update store and zero updater bytes. Requesting a store level the Windows host cannot satisfy fails at **bake time** naming `app.json` (fixing the runtime-only refusal at `exact2` audit pin `9c0431fd5`, `host/windows/src/window.rs:197`).
 2. **Per-user installer, desktop identity, and scoped self-updater (`LLP 1172.014` E4, E7; `LLP 1185.003` D5):**
-   - **Installer and desktop identity:** Signed per-user `%LOCALAPPDATA%` installer (no elevation; registers the app's `AppUserModelID` and Start-menu shortcut for taskbar grouping and toast notifications, with optional sparse MSIX identity on Windows 10 2004+ for share target / WNS; full MSIX is not mandatory) coordinating graceful app shutdown via Restart Manager (`D1`).
+   - **Installer and desktop identity:** Signed per-user `%LOCALAPPDATA%` installer (no elevation; registers the app's `AppUserModelID` and Start-menu shortcut for taskbar grouping and for toast clicks after the app has ended; without an installer, the first toast registers its sender, LLP 1271.008 D14, with optional sparse MSIX identity on Windows 10 2004+ for share target / WNS; full MSIX is not mandatory) coordinating graceful app shutdown via Restart Manager (`D1`).
    - **Scoped self-updater (`direct` profile only):** Updating the host binary or runtime uses versioned side-by-side install directories, atomic activation/relaunch, and rollback bound to `LLP 1172.014` E4's persisted-state compatibility rule. Binary self-update is permitted **only under the `direct` distribution profile** (`LLP 1172.014` E7, `LLP 1185.003` D5—never for Store/MSIX or enterprise-managed distributions) and links as an **opt-in P9 unit** (zero self-updater bytes when outside `direct` or not reached by the generated reachability set). Restart Manager coordinates installer shutdown and does not replace a running binary.
    - Sign both executables and installers; qualify downloaded installation under default Windows security (SmartScreen / Smart App Control), noting that code signing is required but does not by itself establish reputation.
 3. **Unified CRT policy from the complete native artifact closure:**

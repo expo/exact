@@ -44,7 +44,32 @@ preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
 
 The outline marks a 320 × 400 point viewport. Change `width` to `600` and save. If the example is wider than the screen, Exact lays it out at 600 points and scales it down to fit. Edit `scheme` or `text-scale` to see the same row change in place. A scale of 1.5 sets the root font to 24 points. Omit an option to follow the Simulator. The settings apply only to the preview window.
 
-Use `reduced-motion=true` to test a reduced motion media query. To check a countdown with a fixed `now`, run `contract previews app.contract --verify --json`. The Simulator uses its live clock.
+Use `reduced-motion=true` to test a reduced motion media query.
+
+To compare a row one millisecond before its deadline and at the deadline, run `exact dev ios --preview "Before"` and then `exact dev ios --preview "Due"` with this app.
+
+```contract
+type Clock = { epochAtZero: number }
+
+component ReviewRow:
+  resource clock = exactTime() as shape Clock
+  view:
+    text (clock.epochAtZero + performanceNow() >= 1800000000000 ? "Due" : "Later")
+
+component App:
+  view:
+    ReviewRow()
+
+preview "Before"(now=1799999999999):
+  ReviewRow()
+
+preview "Due"(now=1800000000000):
+  ReviewRow()
+```
+
+The first preview stays on “Later” and the second stays on “Due” across layout edits. `now` fixes the date in Unix milliseconds. Timers, animations and `performanceNow()` keep running. Changing `now` reopens the sample. Omit it to use the live clock.
+
+Read `clock.epochAtZero + performanceNow()` together for the date. In a fixed preview, `epochAtZero` moves backward as elapsed time increases. Using it alone near midnight can show the previous day.
 
 The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 
@@ -98,6 +123,14 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
+
+To balance a short heading, build the app with `exact build ios --sdk simulator`. Leave out `color` to use the system label colour in light and dark mode.
+
+```contract
+component App:
+  view:
+    text "Choose a time for your next visit" text-wrap-style="balance" width="12rem"
+```
 
 ### Seed a Swift preview
 

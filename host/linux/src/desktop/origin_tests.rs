@@ -11,6 +11,8 @@ mod intersect;
 mod menus;
 #[path = "origin_tests/motions.rs"]
 mod motions;
+#[path = "origin_tests/opening.rs"]
+mod opening;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
 #[path = "origin_tests/pointers.rs"]
@@ -951,8 +953,12 @@ fn seeded_stale_reminder_keeps_the_collection_open() {
         |input, pages| {
             let list = page(pages);
             input.send(Action::Presented(list.receipt.id)).unwrap();
-            input.send(Action::Reminder("/removed/42".into())).unwrap();
-            input.send(Action::Reminder("/notes/42".into())).unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/removed/42".into())))
+                .unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/notes/42".into())))
+                .unwrap();
             let note = wait_for(input, pages, |f| f.url == "/notes/42");
             assert!(target(&note, "Note 42").is_some());
         },
