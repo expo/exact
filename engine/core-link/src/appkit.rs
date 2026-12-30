@@ -86,7 +86,24 @@ pub(crate) fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
+pub fn uikit_vertical_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
+    [(StyleId::UserSelect, "user-select"), (StyleId::TextDecorationLine, "text-decoration")]
+        .into_iter().filter_map(|(style, name)| {
+            let sites = vertical_conflicts(plan, style, false);
+            (!sites.is_empty()).then(|| PresenterRefusal {
+                key: format!("style.{}", style.name()),
+                message: format!("iOS cannot apply `{name}` to vertical text"),
+                repair: format!("Remove `{name}` from the paragraph, runs and ancestors or omit `writing-mode` for horizontal text."),
+                sites,
+            })
+        })
+}
+
+fn vertical_conflicts(
+    plan: &Plan,
+    style: StyleId,
+    paragraph_selection: bool,
+) -> BTreeSet<AdmissionSite> {
     use exact_plan::NodesId;
 
     let mut sites = BTreeSet::new();
@@ -115,7 +132,7 @@ fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(i as u32);
         if let Some(key) = mode(id) {
-            if (style != StyleId::UserSelect && applies(id))
+            if ((!paragraph_selection || style != StyleId::UserSelect) && applies(id))
                 || mounts.ancestors(&node).into_iter().any(applies)
             {
                 sites.insert(AdmissionSite::Binding(key));
@@ -166,13 +183,13 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "Set user-select to text on a passive paragraph.",
     );
     report(
-        vertical_conflicts(plan, StyleId::UserSelect),
+        vertical_conflicts(plan, StyleId::UserSelect, true),
         &format!("style.{}", StyleId::UserSelect.name()),
         "macOS requires `user-select` on the vertical paragraph itself",
         "Move `user-select` from the ancestor or run to the `text` with `writing-mode`.",
     );
     report(
-        vertical_conflicts(plan, StyleId::TextDecorationLine),
+        vertical_conflicts(plan, StyleId::TextDecorationLine, true),
         &format!("style.{}", StyleId::TextDecorationLine.name()),
         "macOS cannot apply `text-decoration` to vertical text",
         "Remove `text-decoration` or omit `writing-mode` for horizontal text.",
