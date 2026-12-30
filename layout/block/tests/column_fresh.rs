@@ -5,7 +5,7 @@
 //! the session's layout is compared byte for byte (canonical fragment tree)
 //! with a fresh session's layout of the same tree, a refusal with a
 //! refusal. The readers' counter-examples run by name.
-mod common;
+use crate::common;
 
 use common::{block, px, space};
 use exact_layout::*;

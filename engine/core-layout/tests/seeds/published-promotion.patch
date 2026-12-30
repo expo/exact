@@ -1,4 +1,4 @@
-# test: exact-core-layout fresh everything_published_is_a_fresh_layout_after_every_generated_turn
+# test: exact-core-layout all fresh::everything_published_is_a_fresh_layout_after_every_generated_turn
 # expect: published parent or rectangle
 --- a/engine/core/src/scene_delta.rs
 +++ b/engine/core/src/scene_delta.rs

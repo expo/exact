@@ -9,15 +9,18 @@ private final class Registration {
   private var timeout: Task<Void, Never>?
   private var cancelled = false
 
-  func begin() async throws -> PushSubscription {
-    let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [
-      .alert, .sound, .badge,
-    ])
+  func begin(ask: Bool) async throws -> PushSubscription {
+    if ask {
+      guard
+        try await UNUserNotificationCenter.current().requestAuthorization(options: [
+          .alert, .sound, .badge,
+        ])
+      else {
+        throw ModuleCallError.permissionDenied(detail: "Notifications are off.")
+      }
+    }
     try Task.checkCancellation()
     guard !cancelled else { throw CancellationError() }
-    guard granted else {
-      throw ModuleCallError.permissionDenied(detail: "Notifications are off.")
-    }
     return try await withCheckedThrowingContinuation { continuation in
       pending = continuation
       timeout = Task { [weak self] in
@@ -63,12 +66,24 @@ extension ExactNotificationsModule {
   func subscribePush(
     context call: CallContext, args: ExactNotifications_SubscribePushArgs
   ) async throws -> PushSubscription {
+    try await token(ask: true)
+  }
+
+  func pushSubscription(
+    context call: CallContext, args: ExactNotifications_PushSubscriptionArgs
+  ) async throws -> PushSubscription? {
+    // APNs supplies the current token only through the registration callback.
+    guard UIApplication.shared.isRegisteredForRemoteNotifications else { return nil }
+    return try await token(ask: false)
+  }
+
+  private func token(ask: Bool) async throws -> PushSubscription {
     guard pushReply == nil else { throw ModuleCallError.busy(resource: "push-registration") }
     let registration = Registration()
     pushReply = registration.answer
     defer { pushReply = nil }
     return try await withTaskCancellationHandler {
-      try await registration.begin()
+      try await registration.begin(ask: ask)
     } onCancel: {
       Task { @MainActor in registration.cancel() }
     }

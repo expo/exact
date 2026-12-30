@@ -552,7 +552,7 @@ fn poll_out(job: &mut LayoutJob, units: u32) -> (u64, std::time::Duration, Layou
 /// polls, and the clamped pass's slowest poll is no slower than laying the
 /// same paragraph out again unclamped once its shaping is cached (the
 /// paragraph's own preparation takes one poll in both). Run with `cargo test
-/// -p exact-layout-block --test features million -- --ignored --nocapture`.
+/// -p exact-layout-block --test all features::line_clamp::a_million_clamped_lines_are_searched_within_each_poll -- --ignored --nocapture`.
 #[test]
 #[ignore = "lays out a million lines"]
 fn a_million_clamped_lines_are_searched_within_each_poll() {

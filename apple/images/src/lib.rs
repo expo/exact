@@ -35,6 +35,10 @@ mod scroll_clip {
 mod hover_look {
     include!(concat!(env!("OUT_DIR"), "/hover_look.rs"));
 }
+#[cfg(exact_focus_look)]
+mod focus_look {
+    include!(concat!(env!("OUT_DIR"), "/focus_look.rs"));
+}
 #[cfg(any(test, exact_scroll_zoom))]
 mod scroll_zoom {
     include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));

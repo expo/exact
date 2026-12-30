@@ -56,6 +56,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.engine.read_engine().navigation_epoch()
     }
 
+    fn account_epoch(&self) -> u64 {
+        self.account_epoch
+    }
+
     fn now_ms(&self) -> f64 {
         self.engine.read_engine().now_ms()
     }
@@ -184,6 +188,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     let source = &self.books.held[&ticket].1.url;
                     let plan = self.engine.read_engine().plan();
                     let change = super::account_change(plan, source, &reply);
+                    if change.is_some() {
+                        self.account_epoch += 1;
+                    }
                     self.account_change = change.or(self.account_change);
                 }
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));

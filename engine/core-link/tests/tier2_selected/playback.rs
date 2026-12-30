@@ -1,6 +1,11 @@
 #[test]
 fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
     let cases = [
+        (
+            "component App\n  view\n    video \"https://example.com/master.m3u8\" -exact-video-start=\"best\" width=960 height=540\n",
+            true,
+            false,
+        ),
         ("component App\n  view\n    text \"hello\"\n", false, false),
         (
             "component App\n  view\n    video \"demo.mp4\" width=160 height=90\n",
@@ -51,13 +56,24 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
         let path = dir.join(format!("case-{idx}.plan"));
         std::fs::write(&path, plan.encode()).unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
-            .args(["--has-video", "--has-video-controls", "--has-audio"])
+            .args([
+                "--has-video",
+                "--has-video-controls",
+                "--has-audio",
+                "--has-video-start",
+            ])
             .arg(&path)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let sound = src.contains(" audio ");
-        let expected = [*want_video, *want_controls, sound].map(|on| if on { "1" } else { "0" });
+        let expected = [
+            *want_video,
+            *want_controls,
+            sound,
+            src.contains("-exact-video-start"),
+        ]
+        .map(|on| if on { "1" } else { "0" });
         let expected = expected.join(" ") + "\n";
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{src}");
     }
