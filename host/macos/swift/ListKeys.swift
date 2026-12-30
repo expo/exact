@@ -49,6 +49,16 @@ import AppKit
   return authored?.state ?? 0
 }
 
+extension SceneScrollView {
+  /// AppKit focuses a document that is pressed. The space below the last row, and all of an empty
+  /// list, belongs to the clip view, which leaves the focus where it is.
+  override func mouseDown(with event: NSEvent) {
+    let below = !flippedDoc.bounds.contains(flippedDoc.convert(event.locationInWindow, from: nil))
+    if below, flippedDoc.bound || flippedDoc.hearsPaste { window?.makeFirstResponder(flippedDoc) }
+    super.mouseDown(with: event)
+  }
+}
+
 extension FlippedDocumentView {
   fileprivate var selects: Bool { sidebar != nil || bound }
 
@@ -58,7 +68,7 @@ extension FlippedDocumentView {
   }
 
   // Without a selection in the state its rows do not offer one, and the list has no keys.
-  private var bound: Bool {
+  fileprivate var bound: Bool {
     guard let scroll = scrollOwner, let scene = scroll.host?.snapshot,
       selectionState(scene, scroll.nodeId) & macBoundListMask != 0
     else { return false }

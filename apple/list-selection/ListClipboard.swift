@@ -3,18 +3,26 @@ import UIKit
 @MainActor private func privatePaste<T>(_: T, _: Snapshot) -> (generation: UInt64, wire: String)? {
   nil
 }
-@MainActor private func listCopyButton<T>(_: T, _: UInt32) -> ExactSceneNode? { nil }
+@MainActor private func listCopyButton<T>(_: T, _: UInt32, enabled: Bool = true)
+  -> ExactSceneNode?
+{ nil }
 
 @MainActor private func receivesPaste(_ scene: Snapshot, _ id: UInt32) -> Bool {
   let hints: ExactSceneFieldHints? = scene.row(id, .fieldhints)
   return (hints?.editor_events ?? 0) & 4 != 0
 }
 
+@MainActor private func hasMenu(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  let menu: ExactSceneContextMenu? = scene.row(id, .contextmenu)
+  return menu != nil
+}
+
+/// A change in the menu does not touch its list, so a list with a menu always has the responder.
 @MainActor func syncListCommands(_ scroll: UIScrollView, _ scene: Snapshot, _ id: UInt32) {
   let current = scroll.subviews.first { $0 is ListCommands } as? ListCommands
   guard let node = scene.node(id), node.kind == SceneKind.scroll.rawValue, scene.role(id) == .list,
     node.flags & SceneFlag.disabled == 0, !scene.inert(id),
-    receivesPaste(scene, id) || listCopyButton(scene, id) != nil
+    receivesPaste(scene, id) || hasMenu(scene, id)
   else {
     current?.detach()
     return
@@ -62,7 +70,17 @@ private final class ListCommands: UIView, UIGestureRecognizerDelegate {
   }
 
   @objc private func focusList() { becomeFirstResponder() }
-  override var canBecomeFirstResponder: Bool { window != nil }
+
+  /// A list without a command leaves the keyboard to the field that has it. A disabled Copy button
+  /// counts, because it can become enabled while the list has the focus.
+  override var canBecomeFirstResponder: Bool {
+    guard window != nil,
+      let scene = ((superview as? UIScrollView)?.delegate as? SessionView)?.snapshot
+    else {
+      return false
+    }
+    return receivesPaste(scene, list) || listCopyButton(scene, list, enabled: false) != nil
+  }
 
   private var focusedList: (SessionView, Snapshot)? {
     guard isFirstResponder, let scroll = superview as? UIScrollView,

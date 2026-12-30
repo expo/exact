@@ -40,20 +40,39 @@ extension ExactMacAppDelegate {
     }
     until("rows") { find("editOne") != nil }
     window.becomeKey()
-    func focus(_ name: String) -> NSView {
+    // AppKit dispatches a click only in a window that is on the screen list.
+    window.orderFront(nil)
+    // The space below the rows of a list, or all of an empty one.
+    func click(_ name: String) -> NSView {
       let list = macListKeyView(host.views[find(name)!]!)!
-      guard window.makeFirstResponder(list) else { fatalError("Cannot focus \(name)") }
+      let area = list.enclosingScrollView!
+      let point = area.convert(
+        NSPoint(x: area.bounds.midX, y: area.isFlipped ? area.bounds.maxY - 8 : 8), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+      }
+      guard window.firstResponder === list else {
+        fatalError("A click in \(name) left the focus on \(window.firstResponder!)")
+      }
       return list
     }
-    let source = focus("source")
+    let source = click("source")
+    let copy = #selector(NSText.copy(_:))
+    guard !source.responds(to: copy) else { fatalError("Copy while its button is disabled") }
+    guard host.views[find("unlock")!]!.accessibilityPerformPress() else { fatalError("Unlock") }
+    until("unlocked") { source.responds(to: copy) }
     let paste = #selector(NSText.paste(_:))
     let item = NSApp.mainMenu!.items.compactMap(\.submenu).flatMap(\.items).first {
       $0.action == paste
     }!
-    guard !source.responds(to: paste), source.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+    guard !source.responds(to: paste), source.tryToPerform(copy, with: nil)
     else { fatalError("Source commands") }
     until("public copy") { board.string(forType: .string) == "One = 1\nTwo = 2" }
-    let list = focus("target")
+    let list = click("target")
     item.target = list
     item.menu!.update()
     guard item.isEnabled, NSApp.sendAction(paste, to: list, from: item) else {
@@ -73,7 +92,7 @@ extension ExactMacAppDelegate {
     }
     let title = macFocusTargetView(host.views[find("editOne")!]!)
     guard window.makeFirstResponder(title), let editor = window.firstResponder as? NSTextView,
-      !list.responds(to: paste), !source.responds(to: #selector(NSText.copy(_:)))
+      !list.responds(to: paste), !source.responds(to: copy)
     else { fatalError("Field commands") }
     editor.selectAll(nil)
     editor.copy(nil)

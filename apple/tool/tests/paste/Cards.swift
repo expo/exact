@@ -24,7 +24,9 @@ import XCTest
     }
 
     try wait("cards") { log.exists }
+    // The list has the focus when its Copy button becomes enabled.
     focus("source")
+    app.buttons["unlock"].tap()
     app.typeKey(.rightArrow, modifierFlags: [])
     app.typeKey("c", modifierFlags: .command)
     focus("target")

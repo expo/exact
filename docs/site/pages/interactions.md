@@ -1653,7 +1653,7 @@ component App:
 
 On macOS and iPad, put `aria-keyshortcuts="Meta+C"` on an enabled menu button that takes a `ListActionEvent`. Leave off `-exact-menu`. With the list focused, Command-C gives the button the selected keys in list order. On macOS, **Edit > Copy** does the same. Use `Meta+X` on macOS for Cut and remove the cards only after the write succeeds.
 
-To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Focus the first list below its two selected rows and press Command-C. Focus the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
+To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap the first list below its two selected rows and press Command-C. Click or tap the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
 
 ```contract
 use writeItems, ClipboardItem from "@exact/clipboard"
