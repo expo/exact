@@ -308,20 +308,30 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
 });
 
 #[cfg(exact_wall_clock)]
-entry!(exact_account_view_refresh_wall_clock(v) -> bool {
-    let refreshed = v.verdict(
-        "refresh the open account's clock and regional settings",
-        |engine| engine.measured(|core| match core.refresh_wall_clock() {
-            Ok(()) => Verdict::Accepted,
-            Err(_) => Verdict::CommitRefused,
-        }),
-        &[Verdict::Accepted],
-    );
-    v.prune();
-    if refreshed {
-        v.post_released();
+entry!(exact_account_view_refresh_wall_clock(v) -> i32 {
+    let changed = v.call(|engine| {
+        let before = engine.next_turn_index();
+        let mut sample = Ok(false);
+        engine.measured(|core| {
+            sample = core.refresh_wall_clock_changed();
+            match sample {
+                Ok(true) => Verdict::Accepted,
+                Ok(false) => Verdict::Idle,
+                Err(_) => Verdict::CommitRefused,
+            }
+        });
+        // measured also drains input already posted by the view.
+        Ok(sample? || engine.next_turn_index() != before)
+    });
+    match changed {
+        Some(true) => {
+            v.prune();
+            v.post_released();
+            1
+        }
+        Some(false) => 0,
+        None => -1,
     }
-    refreshed
 });
 
 #[cfg(exact_page)]

@@ -6,7 +6,9 @@
     exact_page
 ))]
 mod support;
-use exact_apple_account_origin::Startup;
+use exact_apple_account_origin::{
+    exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin, Startup,
+};
 use exact_plan::Value;
 use support::*;
 
@@ -82,13 +84,13 @@ fn the_clock_and_bundle_reach_every_mount() {
 }
 
 fn activate(host: &mut Host) {
-    use exact_apple_account_origin::{
-        exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin,
-    };
     // The view borrows this mount until freed, before the host pumps again.
     unsafe {
         let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
-        assert!(exact_account_view_refresh_wall_clock(view));
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 1);
+        let wakes = host.signal.count();
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(host.signal.count(), wakes);
         exact_account_view_free(view);
     }
     host.settle();
@@ -167,6 +169,8 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
                 "(ja, de-AT)",
                 "-AppleLocale",
                 "en_US",
+                "-AppleFirstWeekday",
+                "{gregorian = 1;}",
             ])
             .status()
             .unwrap();
@@ -174,11 +178,16 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
         return;
     }
     let mut world = World::local();
-    let text = source(world.port, true).replacen(
-        "    column gap=8:",
-        "    column gap=8:\n      text t(\"greeting\")",
-        1,
-    );
+    let text = source(world.port, true)
+        .replace(
+            "  epochAtZero: number,",
+            "  formatLocale: string,\n  resolvedLocale: string,\n  epochAtZero: number,",
+        )
+        .replacen(
+            "    column gap=8:",
+            "    column gap=8:\n      text t(\"greeting\") + wall.formatLocale + wall.resolvedLocale",
+            1,
+        );
     world.app = compile_with_strings(
         world.port,
         text,
@@ -188,13 +197,45 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
         ],
     );
     let mut host = world.launch(Startup::Active);
-    host.sign_in("acct-a");
-    assert_eq!(host.first.len(), 2);
-    for view in host.first {
+    let german = "Halloen-USde";
+    let expect = |view: &First, expected: &str| {
         assert!(
-            view.frame.iter().any(|text| text == "Hallo"),
+            view.frame.iter().any(|text| text == expected),
             "{:?}",
             view.frame
         );
+    };
+    expect(&host.first[0], german);
+    host.engine().set_wall_clock(|facts| {
+        facts.preferred_languages = vec!["en-US".into()];
+        facts.format_locale = "en-GB".into();
+        Ok((1700000000000., 0.))
+    });
+    host.first.clear();
+    activate(&mut host);
+    expect(&host.first[0], "Helloen-GBen");
+
+    host.engine().set_wall_clock(|_| Err("clock unavailable"));
+    let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
+    let wakes = host.signal.count();
+    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, -1);
+    assert_eq!(host.signal.count(), wakes);
+
+    // Read the device again on the signed-out mount, then retire that view at sign-in.
+    host.engine()
+        .set_wall_clock(exact_apple_session::wall_clock);
+    host.first.clear();
+    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, 1);
+    host.settle();
+    host.sign_in("acct-a");
+    let wakes = host.signal.count();
+    unsafe {
+        assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+        exact_account_view_free(view);
+    }
+    assert_eq!(host.signal.count(), wakes);
+    assert_eq!(host.first.len(), 2);
+    for view in host.first {
+        expect(&view, german);
     }
 }

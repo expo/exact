@@ -274,21 +274,18 @@ pub(super) fn link_wall_clock(
     if !archive.wall_clock {
         return;
     }
-    *header += "bool exact_account_view_refresh_wall_clock(void *);\n";
-    *swift += r#"
-extension AccountOriginStartup {
-  func sceneDidBecomeActive(_ scene: UIScene) {
-    guard let view = mounted, let session = view.session else { return }
-    NSTimeZone.resetSystemTimeZone()
-    tzset()
-    guard exact_account_view_refresh_wall_clock(session) else {
-      view.refuse(view.sessionError())
-      return
-    }
-    view.take()
-  }
+    *header += "int32_t exact_account_view_refresh_wall_clock(void *);\n";
+    *swift += include_str!("../../../account-origin/swift/WallClock.swift");
 }
-"#;
+
+#[cfg(test)]
+pub(super) fn assert_wall_clock_links(archive: crate::selection::OriginArchive, expected: bool) {
+    let (mut header, mut swift) = Default::default();
+    link_wall_clock(archive, &mut header, &mut swift);
+    let entry = "exact_account_view_refresh_wall_clock";
+    assert_eq!(header.contains(entry), expected);
+    assert_eq!(swift.contains(entry), expected);
+    assert_eq!(swift.contains("sceneDidBecomeActive"), expected);
 }
 
 /// The account product's scene, its view entries and its Swift host, in place of the origin
