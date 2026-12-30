@@ -110,6 +110,11 @@ impl Sprites {
         payloads: Vec<[u8; 48]>,
         options: ParticleOptions,
     ) -> Self {
+        #[cfg(debug_assertions)]
+        assert!(
+            !self.extras.as_ref().is_some_and(|e| e.outermost()),
+            "particles were added after meshes: call `particles` before `meshes`"
+        );
         self.extras = Some(Box::new(Particles::<HISTORY, REGIONS, REPORT, FILES> {
             other: self
                 .extras
@@ -125,12 +130,6 @@ impl Sprites {
             pending_frames: Vec::new(),
         }));
         self.particle_layers()
-    }
-    pub(crate) fn particle_batch(&self, batch: Batch, blend: Blend) -> Batch {
-        match &self.extras {
-            Some(e) => e.batch(batch, blend),
-            None => batch,
-        }
     }
 }
 fn checked<T>(value: Result<T, exact_game_fx::Refusal>) -> T {

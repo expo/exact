@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 /// `data`, its arguments reach buffers or textures only (asserted in the sweep where named);
 /// `asset`, its text follows a game's catalogue, captured from each game;
 /// `product`, its text is WGSL that a product supplies, and no game here supplies any;
+/// `unrecorded`, its text is in no ledger until the sweep registers it and both the
+/// Vulkan and the Metal ledgers are refreshed;
 /// a game case names the capture that registers the method's shader;
 /// `query`, it reads state and registers nothing;
 /// `development`, a seed, counter or fault no game build selects.
@@ -28,6 +30,10 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("particles_with", "data"),
             ("particle_layers", "data"),
             ("particles_reported_with", "data"),
+            // The selections family registers both choices and `2d/tests/meshes.rs`
+            // validates the text beside every kind. No game here registers it.
+            ("meshes", "unrecorded"),
+            ("meshes_with", "data"),
             ("layers", "swept"),
             ("pictures", "swept"),
             // `WAIT` asks only a sync when the shelf is ready (`pending_pictures`):

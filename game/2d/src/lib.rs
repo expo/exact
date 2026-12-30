@@ -1,5 +1,6 @@
 //! 2D sprites, signed-distance shapes, text and numeric counters (LLP 1183 D7;
-//! LLP 1183.000 C1). A game adds `Sprites::new(atlas)` and the capabilities it uses.
+//! LLP 1183.000 C1), and triangle meshes that deform while the game runs. A game adds
+//! `Sprites::new(atlas)` and the capabilities it uses.
 //!
 //! Draw order is blend class, layer, mode, then world y or key; the core breaks ties.
 //!
@@ -54,6 +55,7 @@ mod hud;
 mod kinds;
 mod late;
 mod layers;
+mod meshes;
 mod numbers;
 mod particles;
 mod pictures;
@@ -71,6 +73,7 @@ pub use exact_game_asset::Picture;
 pub use font::{builtin_glyph, builtin_glyph_bitmap, glyph_bitmap, FONT_ATLAS_SIZE, GLYPH_SIZE};
 pub use hud::{list as hud_list, HudAnchor, HudNumber, HudRect, HudSprite, HudText, ScreenHud};
 pub use layers::{arrive, write, write_rows, MAX_LAYERS};
+pub use meshes::{list as mesh_list, Mesh2d, MeshBlend, MeshOptions, MeshPart};
 pub use numbers::Number;
 pub use particles::ParticleOptions;
 pub use pictures::Shown;
@@ -255,6 +258,14 @@ trait Extras: 'static {
     }
     fn batch(&self, batch: Batch, _: Blend) -> Batch {
         batch
+    }
+    fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
+        pass.draw(self.batch(batch, blend));
+    }
+    /// Whether it draws every counted record, so that none may wrap it.
+    #[cfg(debug_assertions)]
+    fn outermost(&self) -> bool {
+        false
     }
     fn until(&self, _: exact_game_core::ViewId) -> Option<exact_game_core::Tick> {
         None
@@ -714,10 +725,13 @@ impl Producer for Sprites {
             return;
         }
         pass.draw(Batch::new(opaque, quad).keys(sort::OPAQUE_KEYS));
-        pass.draw(
-            self.particle_batch(Batch::new(alpha, quad).keys(sort::ALPHA_KEYS), Blend::Alpha),
-        );
-        pass.draw(self.particle_batch(Batch::new(add, quad).keys(sort::ADD_KEYS), Blend::Add));
+        let blended = |pass: &mut Pass<'_>, batch, blend| match &self.extras {
+            Some(extras) => extras.draw(pass, batch, blend),
+            None => pass.draw(batch),
+        };
+        let batch = Batch::new(alpha, quad).keys(sort::ALPHA_KEYS);
+        blended(pass, batch, Blend::Alpha);
+        blended(pass, Batch::new(add, quad).keys(sort::ADD_KEYS), Blend::Add);
     }
 
     fn layer(&mut self, binding: u32, layer: u32) -> &mut [u8] {
