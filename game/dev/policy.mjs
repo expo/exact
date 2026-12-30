@@ -2,9 +2,9 @@
 // Refuses direct `libloading`/`dlopen`/`dlopen2` Cargo dependencies, `crate-type = ["dylib"]`
 // app/game reload crates, and non-allowlisted `dlopen` / native hot-patching hooks in non-test
 // sources under `host/`, `data/`, `cli/`, and `game/`.
-// Three files may load a library: two take one that the build made for the installed app, with its
-// provider or its surfaces, and the third takes a library of the system. One more file unpacks the
-// libraries that a single-file program holds.
+// Five files may load a library: three take one that the build made for the installed app, with its
+// provider, its surfaces or its compiled code, and two take a library of the system. One more file
+// unpacks the libraries that a single-file program holds.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
@@ -60,6 +60,35 @@ const SURFACE_LIBRARY_RULES = [
       /pub fn open\(file: &Path, [^)]*\)[^{]*\{\s*let library = Library::open\(file\)/.test(code)],
 ];
 
+/** Loads an app's compiled code (LLP 1279), which is no reload while the file holds `APP_CODE_LIBRARY_RULES`. */
+export const APP_CODE_LIBRARY = 'host/linux/src/app_code.rs';
+const APP_CODE_LIBRARY_RULES = [
+  ['second-library-load', 'loads a library in more than one place', code =>
+    // One declaration and one call per platform, in the one function that opens a file.
+    (code.match(LOADERS) ?? []).length === 4 && /\bfn dlopen\(/.test(code) &&
+      /\bfn LoadLibraryExW\(/.test(code) && !code.match(FORBIDDEN_CRATES_ANYWHERE) &&
+      (code.match(/\bload_entry\(/g) ?? []).length === 2],
+  PROVIDER_LIBRARY_RULES[1],
+  ['library-path', 'takes another file than the one that it has checked against the digest', code =>
+    /let mut file = options\s*\.open\(path\)[\s\S]*?if hash\.finalize\(\)\[\.\.\] != expected \{\s*return Err\(/.test(code) &&
+      /pub fn open_file\(\s*path: &Path,\s*expected: Option<\[u8; 32\]>,[^{]*\{\s*let file = expected\.map\(\|sha\| verify_file\(path, sha\)\)\.transpose\(\)\?;\s*let app = load_entry\(path\)\?;/.test(code) &&
+      code.includes('let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();') &&
+      code.includes('LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)') &&
+      /let c_path =\s*CString::new\(path\.as_os_str\(\)[^;]*;[\s\S]*\bdlopen\(c_path\.as_ptr\(\), RTLD_NOW\)/.test(code)],
+];
+
+/** Opens the system's libsoup for the requests of an app's compiled code, while the file holds `HTTP_LIBRARY_RULES`. */
+export const HTTP_LIBRARY = 'host/linux/src/library_http/soup.rs';
+const HTTP_LIBRARY_RULES = [
+  ['second-library-load', 'loads a library in more than one place', code =>
+    (code.match(LOADERS) ?? []).length === 2 && /\bfn dlopen\(/.test(code) &&
+      /\bfn open_so\(name: &CStr\)[^{]*\{\s*let handle = unsafe \{ dlopen\(name\.as_ptr\(\), RTLD_NOW\) \};/.test(code) &&
+      !code.match(FORBIDDEN_CRATES_ANYWHERE)],
+  PROVIDER_LIBRARY_RULES[1],
+  ['library-path', 'takes a name that the program does not hold as a constant', code =>
+    (code.match(/\bopen_so\(/g) ?? []).length === 1 + (code.match(/\bopen_so\(c"lib(?:glib|gobject|gio)-2\.0\.so\.0"\)|\bopen_so\(c"libsoup-3\.0\.so\.0"\)/g) ?? []).length],
+];
+
 /** Unpacks the libraries that a single-file program holds, while it keeps `UNPACKED_LIBRARY_RULES`. */
 export const UNPACKED_LIBRARY = 'host/windows/app/src/modules.rs';
 const UNPACKED_LIBRARY_RULES = [
@@ -72,6 +101,8 @@ const LOADED_LIBRARIES = new Map([
   [PROVIDER_LIBRARY, PROVIDER_LIBRARY_RULES],
   [SYSTEM_LIBRARY, SYSTEM_LIBRARY_RULES],
   [SURFACE_LIBRARY, SURFACE_LIBRARY_RULES],
+  [APP_CODE_LIBRARY, APP_CODE_LIBRARY_RULES],
+  [HTTP_LIBRARY, HTTP_LIBRARY_RULES],
   [UNPACKED_LIBRARY, UNPACKED_LIBRARY_RULES],
 ]);
 

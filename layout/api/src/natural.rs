@@ -10,8 +10,9 @@ pub fn row_basis_independent(deps: &SubtreeDeps) -> bool {
 }
 
 /// Whether the rows of a grid give what is in them the same height before and after that of the
-/// grid is definite. Flexible rows never do for a caller that is not `flexible`. For others they do
-/// unless they take less than a whole share, but see [`shares_minimum`].
+/// grid is definite, while its width stays. Flexible rows never do for a caller that is not
+/// `flexible`. For others they do unless they take less than a whole share, but see
+/// [`shares_minimum`].
 pub(crate) fn keeps_rows(s: &BoxStyle, flexible: bool, calc: &CalcTable) -> bool {
     s.grid_container.auto_repeat[1].is_none()
         && !s.gap[1].reads_basis(calc)
@@ -841,8 +842,13 @@ pub fn stretches_a_ratio(
         return false;
     }
     // Rows can give a ratio or a percentage in them another height, or fill the height in fewer
-    // columns.
-    let widens_columns = || shares_minimum(s) && holds_wrapping_column(tree, arena, node);
+    // columns. While its content width is found, a grid can be lower than in its layout, and only a
+    // height that is given stretches its automatic rows, so that percentages in a wrapping column
+    // are of another height there.
+    let widens_columns = || {
+        holds_wrapping_column(tree, arena, node)
+            && (shares_minimum(s) || holds_percentage_height(tree, node))
+    };
     if !flex && !block && (!keeps_rows(s, true, tree.calc_table()) || widens_columns()) {
         return true;
     }

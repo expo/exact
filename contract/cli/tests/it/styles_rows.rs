@@ -1208,7 +1208,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             Some(host),
         )
     };
-    for host in ["web", "ios", "macos", "linux", "android"] {
+    for host in ["web", "ios", "macos", "linux", "android", "windows"] {
         assert!(check(source, host).ok, "{host}");
     }
     for (from, to, remedy) in [
@@ -1235,7 +1235,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             "{host}: {source}"
         );
     };
-    refuses(source, "windows", "anchor-name");
+    refuses(source, "tvos", "anchor-name");
     let popover = "popover=\"auto\"";
     for (more, why) in [
         ("position-area=(up ? \"top\" : \"bottom\")", "one literal"),

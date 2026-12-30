@@ -6,22 +6,40 @@
     exact_page
 ))]
 mod support;
-use exact_apple_account_origin::Startup;
+use exact_apple_account_origin::{
+    exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin, Startup,
+};
+use exact_engine_api::{Answered, Engine as _, Event, Question, Verdict};
 use exact_plan::Value;
 use support::*;
 
-#[test]
-fn the_clock_and_bundle_reach_every_mount() {
-    let world = World::local().with(true, &[
+fn clock_world() -> World {
+    World::local().with(true, &[
         ("  epochAtZero: number,", "  timeZone: string,\n  locale: string,\n  firstDayOfWeek: number,\n"),
         ("type Clock =", "type Build = { version: string, buildNumber: string }\n"),
         ("  resource wall =", "  resource binary = exactDelivery() as shape Build\n"),
         ("      if !signedIn && !pending", "      text binary.version + binary.buildNumber + wall.timeZone + wall.locale + wall.firstDayOfWeek.toString()\n"),
-    ]);
-    {
-        let mut device = world.launch(Startup::Active);
-        assert!(device.engine().wall_time().epoch_at_zero > 0.);
+    ])
+}
+
+#[test]
+fn activation_ignores_elapsed_time_between_device_samples() {
+    let world = clock_world();
+    let mut device = world.launch(Startup::Active);
+    assert!(device.engine().wall_time().epoch_at_zero > 0.);
+    let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut device.origin)) };
+    let wakes = device.signal.count();
+    unsafe {
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        exact_account_view_free(view);
     }
+    assert_eq!(device.signal.count(), wakes);
+}
+
+#[test]
+fn the_clock_and_bundle_reach_every_mount() {
+    let world = clock_world();
     let mut launch = world.launching();
     launch.product.prepare = |engine| {
         engine.set_wall_clock(|facts| {
@@ -31,6 +49,7 @@ fn the_clock_and_bundle_reach_every_mount() {
             Ok((1700000000000., 540.))
         })
     };
+    let monday = launch.product.prepare;
     launch.product.delivery.version = "2.7.1".into();
     launch.product.delivery.build_number = "427".into();
     let mut host = world.launch_with(Startup::Active, launch);
@@ -43,19 +62,74 @@ fn the_clock_and_bundle_reach_every_mount() {
             host.engine().resource("binary"),
             Some(&Value::record(vec![Value::str("2.7.1"), Value::str("427")]))
         );
-        assert_eq!(
-            host.engine().resource("wall"),
-            Some(&Value::record(vec![
+        let clock = |locale: &str, day| {
+            Value::record(vec![
                 Value::str("Asia/Tokyo"),
-                Value::str("en-US"),
-                Value::Number(1.),
-                Value::Number(1700000000000.)
-            ]))
-        );
-        if account.is_some() {
+                Value::str(locale),
+                Value::Number(day),
+                Value::Number(1700000000000.),
+            ])
+        };
+        assert_eq!(host.engine().resource("wall"), Some(&clock("en-US", 1.)));
+        if let Some(id) = account {
+            host.type_draft("2027-01-03");
+            host.engine().set_wall_clock(|facts| {
+                facts.locale = "en-US".into();
+                facts.format_locale = "en-US".into();
+                Ok((1700000000000., 540.))
+            });
+            activate(&mut host);
+            assert_eq!(host.engine().resource("wall"), Some(&clock("en-US", 7.)));
+            let locale = if id == "acct-a" {
+                host.engine().set_wall_clock(|facts| {
+                    facts.locale = "de-DE".into();
+                    facts.format_locale = "de-DE".into();
+                    Ok((1700000000000., 540.))
+                });
+                "de-DE"
+            } else {
+                monday(host.engine());
+                "en-US"
+            };
+            activate(&mut host);
+            assert_eq!(host.engine().resource("wall"), Some(&clock(locale, 1.)));
+            assert_eq!(host.draft(), "2027-01-03");
+            host.engine().set_wall_clock(|_| Err("clock unavailable"));
+            let Ok(Answered::Node(Some(node))) = host.engine().sync(Question::Find {
+                test_id: "draft".into(),
+            }) else {
+                panic!("the draft field is missing");
+            };
+            let edit = Event::Text {
+                node,
+                text: "2027-01-04".into(),
+            };
+            assert_eq!(host.engine().post(edit), Verdict::Queued);
+            let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
+            let wakes = host.signal.count();
+            unsafe {
+                assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+                exact_account_view_free(view);
+            }
+            assert!(host.signal.count() > wakes);
+            host.settle();
+            assert_eq!(host.draft(), "2027-01-04");
             host.press("sign-out");
         }
     }
+}
+
+fn activate(host: &mut Host) {
+    // The view borrows this mount until freed, before the host pumps again.
+    unsafe {
+        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 1);
+        let wakes = host.signal.count();
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(host.signal.count(), wakes);
+        exact_account_view_free(view);
+    }
+    host.settle();
 }
 
 #[test]
@@ -131,6 +205,8 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
                 "(ja, de-AT)",
                 "-AppleLocale",
                 "en_US",
+                "-AppleFirstWeekday",
+                "{gregorian = 1;}",
             ])
             .status()
             .unwrap();
@@ -138,11 +214,16 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
         return;
     }
     let mut world = World::local();
-    let text = source(world.port, true).replacen(
-        "    column gap=8:",
-        "    column gap=8:\n      text t(\"greeting\")",
-        1,
-    );
+    let text = source(world.port, true)
+        .replace(
+            "  epochAtZero: number,",
+            "  formatLocale: string,\n  resolvedLocale: string,\n  epochAtZero: number,",
+        )
+        .replacen(
+            "    column gap=8:",
+            "    column gap=8:\n      text t(\"greeting\") + wall.formatLocale + wall.resolvedLocale",
+            1,
+        );
     world.app = compile_with_strings(
         world.port,
         text,
@@ -152,13 +233,45 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
         ],
     );
     let mut host = world.launch(Startup::Active);
-    host.sign_in("acct-a");
-    assert_eq!(host.first.len(), 2);
-    for view in host.first {
+    let german = "Halloen-USde";
+    let expect = |view: &First, expected: &str| {
         assert!(
-            view.frame.iter().any(|text| text == "Hallo"),
+            view.frame.iter().any(|text| text == expected),
             "{:?}",
             view.frame
         );
+    };
+    expect(&host.first[0], german);
+    host.engine().set_wall_clock(|facts| {
+        facts.preferred_languages = vec!["en-US".into()];
+        facts.format_locale = "en-GB".into();
+        Ok((1700000000000., 0.))
+    });
+    host.first.clear();
+    activate(&mut host);
+    expect(&host.first[0], "Helloen-GBen");
+
+    host.engine().set_wall_clock(|_| Err("clock unavailable"));
+    let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
+    let wakes = host.signal.count();
+    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, -1);
+    assert_eq!(host.signal.count(), wakes);
+
+    // Read the device again on the signed-out mount, then retire that view at sign-in.
+    host.engine()
+        .set_wall_clock(exact_apple_session::wall_clock);
+    host.first.clear();
+    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, 1);
+    host.settle();
+    host.sign_in("acct-a");
+    let wakes = host.signal.count();
+    unsafe {
+        assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+        exact_account_view_free(view);
+    }
+    assert_eq!(host.signal.count(), wakes);
+    assert_eq!(host.first.len(), 2);
+    for view in host.first {
+        expect(&view, german);
     }
 }
