@@ -411,6 +411,7 @@ pub(super) fn ios_dynamic_recipe(
             "exact_vector_gradients",
         ),
         (true, IOS_DEVELOPMENT),
+        (true, "exact_preview_clock"),
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_results"),
@@ -1140,6 +1141,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
             || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
+        (plan.development, "exact_preview_clock"),
         (!mac && plan.development, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),

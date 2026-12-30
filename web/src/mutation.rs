@@ -792,7 +792,9 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if (f.binding_graph.get() || f.replies.atoms) && (!delivery || plan.resource_pages.is_empty()) {
+    if (f.binding_graph.get() || f.replies.atoms || delivery && transport.keyed)
+        && (!delivery || plan.resource_pages.is_empty())
+    {
         if flat && f.binding_graph.get() {
             // Surface replies decode fresh arrays. Share each comparison across
             // retained rows without keeping either immutable input alive.
