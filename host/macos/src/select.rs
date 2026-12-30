@@ -1301,6 +1301,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()
         && !s.tab_presentation
