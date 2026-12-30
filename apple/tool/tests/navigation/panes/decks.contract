@@ -1,0 +1,60 @@
+routes nav:
+  library "/" split Library width=320 minPane=240 maxPane=440 minWidth=1000 default=all:
+    all "/all" Decks
+    deck "/deck" Deck
+    settings "/settings" modal Settings
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  view:
+    column:
+      header:
+        h2 "Library"
+      link "Open deck" href="/deck" height=48
+
+component Decks:
+  state count = 0
+  state query = ""
+  action settings:
+    nav = push(nav, "/settings")
+  action add:
+    count = count + 1
+  action search(value: string):
+    query = value
+  view:
+    column height="100%":
+      header:
+        button "Settings" press=settings
+        h2 "All Decks"
+        button "Add" press=add
+        input type="search" aria-label="Find decks" value=query input=search
+      text `Added ${count}` height=44
+      scroll flex=1 min-height=0:
+        for row in range(80) key=row:
+          text `Deck ${row}` height=48
+
+component Deck:
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      header:
+        button "Back" press=leave
+        h2 "Deck"
+      text "First card"
+
+component Settings:
+  action close:
+    nav = back(nav)
+  view:
+    column:
+      header:
+        h2 "Settings"
+        button "Done" press=close
+      text "Deck settings"

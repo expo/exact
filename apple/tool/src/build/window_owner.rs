@@ -111,7 +111,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let arrangement = hatch("arranged-panes");
     let inspector = selection::attached_inspectors(plan);
     let split_sidebar = !plan.route_splits.is_empty()
-        && exact_apple_stamp::classify::unlinked_sidebar(plan).is_some();
+        && (exact_apple_stamp::classify::unlinked_sidebar(plan).is_some()
+            || selection::split_detail_bar(plan));
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed

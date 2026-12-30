@@ -130,6 +130,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         IOS_DEVELOPMENT,
         "exact_typography",
         "exact_pointer_samples",
+        "exact_split_detail_bar",
         "exact_update_refusals",
         "exact_layout_pan",
     ] {
@@ -853,6 +854,29 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
     let archive =
         crate::build::session_archive::SessionArchive::for_plan(&plan, false, None).unwrap();
     assert!(archive.key_routes);
+}
+
+#[test]
+fn only_a_split_with_a_detail_header_links_its_bar_and_sidebar_button() {
+    let decks = include_str!("../../tests/navigation/panes/decks.contract")
+        .replace(" minPane=240 maxPane=440", "");
+    for (detail, linked) in [("", false), (" empty=Blank", false), (" default=all", true)] {
+        let mut source = decks.replace(" default=all", detail);
+        source.push_str("\ncomponent Blank:\n  view:\n    text \"Pick a deck\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let args = native_archive_args(&plan, false);
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_split_detail_bar")),
+            linked,
+            "{detail}"
+        );
+        assert_eq!(
+            swift_hooks::owner_policy(&plan).split_sidebar,
+            linked,
+            "{detail}"
+        );
+    }
 }
 
 #[test]

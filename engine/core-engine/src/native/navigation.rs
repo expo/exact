@@ -5,6 +5,12 @@ mod items;
 #[cfg(exact_route_flights)]
 mod shared;
 
+const SPLIT_DETAIL_BAR: bool = cfg!(any(
+    exact_host_appkit,
+    exact_split_detail_bar,
+    all(target_os = "ios", not(exact_core_product))
+));
+
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
@@ -219,7 +225,7 @@ impl Navigation {
         let name = owned(StringProperty::Id)?;
         let key = owned(StringProperty::NavigationKey)?;
         let scroll_selector = owned(StringProperty::NavigationScroll)?;
-        let detail = cfg!(exact_host_appkit) && crate::publication::is_split_placeholder(row);
+        let detail = SPLIT_DETAIL_BAR && crate::publication::is_split_placeholder(row);
         let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() || detail {
             let mode = bar.as_deref().unwrap_or("auto");
             let mode = Properties::navigation_mode(mode).map_err(|_| {
@@ -485,15 +491,14 @@ impl Navigation {
                 });
             // The outlet wraps its default page in the box that receives the column bounds.
             // Keep the box as the toolbar owner, but read the page's own header.
-            let shape =
-                if cfg!(exact_host_appkit) && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
-                    match self.nodes[&r.node].children.as_slice() {
-                        [child] => header_bar(&tree, *child, false),
-                        _ => None,
-                    }
-                } else {
-                    page.then(|| header_bar(&tree, r.node, pushed)).flatten()
-                };
+            let shape = if SPLIT_DETAIL_BAR && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
+                match self.nodes[&r.node].children.as_slice() {
+                    [child] => header_bar(&tree, *child, false),
+                    _ => None,
+                }
+            } else {
+                page.then(|| header_bar(&tree, r.node, pushed)).flatten()
+            };
             let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
