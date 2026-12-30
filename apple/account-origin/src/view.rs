@@ -318,13 +318,13 @@ entry!(exact_account_view_refresh_wall_clock(v, clock_changed: bool) -> i32 {
     let mut ran = false;
     let changed = v.call(|engine| {
         let before = engine.next_turn_index();
-        // Activation alone must not move the session's time origin.
-        let elapsed = clock_changed.then(|| engine.sample_elapsed());
         let mut sample = Ok(false);
         engine.measured(|core| {
-            sample = match elapsed {
-                Some(now) => core.sample_wall_clock(now),
-                None => core.refresh_place(),
+            // Pair both clock readings after measured has drained pending input.
+            sample = if clock_changed {
+                core.refresh_wall_clock()
+            } else {
+                core.refresh_place()
             };
             match sample {
                 Ok(true) => Verdict::Accepted,

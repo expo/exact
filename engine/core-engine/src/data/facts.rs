@@ -19,21 +19,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline.
+    /// the session clock or spending its armed deadline. Return whether the view changed.
     #[cfg(any(exact_wall_clock, feature = "development"))]
-    pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
+    pub fn refresh_wall_clock(&mut self) -> Result<bool, &'static str> {
         let Some(session) = &self.session else {
-            return Ok(());
+            return Ok(false);
         };
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
-        self.sample_wall_clock(now).map(drop)
+        self.sample_wall_clock(now)
     }
 
-    /// Sample at the host's elapsed reading and report whether the view needs a turn.
     #[cfg(any(exact_wall_clock, feature = "development"))]
-    pub fn sample_wall_clock(&mut self, elapsed: f64) -> Result<bool, &'static str> {
+    pub(crate) fn sample_wall_clock(&mut self, elapsed: f64) -> Result<bool, &'static str> {
         let Some(sample) = self.timing.wall_clock else {
             return Ok(false);
         };

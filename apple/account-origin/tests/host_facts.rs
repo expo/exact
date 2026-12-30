@@ -37,27 +37,54 @@ fn activation_ignores_elapsed_time_between_device_samples() {
     assert_eq!(device.signal.count(), wakes);
 }
 
+fn queue_draft(host: &mut Host, text: &str) {
+    let Ok(Answered::Node(Some(node))) = host.engine().sync(Question::Find {
+        test_id: "draft".into(),
+    }) else {
+        panic!("the draft field is missing");
+    };
+    let edit = Event::Text {
+        node,
+        text: text.into(),
+    };
+    assert_eq!(host.engine().post(edit), Verdict::Queued);
+}
+
 #[test]
-fn a_clock_notification_moves_the_open_resource_a_day_in_the_same_zone() {
+fn a_clock_notification_samples_elapsed_time_after_pending_input() {
+    const START: f64 = 1_700_000_000_000.;
+    const NEXT_DAY: f64 = START + 86_400_000.;
+    const ELAPSED: f64 = 3_600_080.;
     let world = World::local();
     let mut launch = world.launching();
-    launch.product.prepare = |engine| engine.set_wall_clock(|_| Ok((1700000000000., 0.)));
+    launch.product.prepare = |engine| engine.set_wall_clock(|_| Ok((START, 0.)));
     let mut host = world.launch_with(Startup::Active, launch);
     host.sign_in("acct-a");
-    host.type_draft("2027-01-03");
     let clock = |epoch| Value::record(vec![Value::Number(epoch)]);
-    assert_eq!(host.engine().resource("wall"), Some(&clock(1700000000000.)));
-    host.engine().set_wall_clock(|_| Ok((1700086400000., 0.)));
-    unsafe {
+    assert_eq!(host.engine().resource("wall"), Some(&clock(START)));
+
+    // The edit starts an hour after launch and takes 80 ms before the wall reading.
+    queue_draft(&mut host, "2027-01-03");
+    let mut now = 3_600_000.;
+    let elapsed = move || std::mem::replace(&mut now, ELAPSED);
+    assert_eq!(
+        host.engine().live_clock(Box::new(elapsed)),
+        Verdict::Accepted
+    );
+    host.engine()
+        .set_wall_clock(|_| Ok((NEXT_DAY + ELAPSED, 0.)));
+    let notify = |host: &mut Host| unsafe {
         let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
-        assert_eq!(exact_account_view_refresh_wall_clock(view, true), 1);
-        let wakes = host.signal.count();
-        assert_eq!(exact_account_view_refresh_wall_clock(view, true), 0);
-        assert_eq!(host.signal.count(), wakes);
+        let changed = exact_account_view_refresh_wall_clock(view, true);
         exact_account_view_free(view);
-    }
+        changed
+    };
+    assert_eq!(notify(&mut host), 1);
+    assert_eq!(host.engine().resource("wall"), Some(&clock(NEXT_DAY)));
+    let wakes = host.signal.count();
+    assert_eq!(notify(&mut host), 0);
+    assert_eq!(host.signal.count(), wakes);
     host.settle();
-    assert_eq!(host.engine().resource("wall"), Some(&clock(1700086400000.)));
     assert_eq!(host.draft(), "2027-01-03");
 }
 
@@ -119,16 +146,7 @@ fn the_clock_and_bundle_reach_every_mount() {
             assert_eq!(host.engine().resource("wall"), Some(&clock(locale, 1.)));
             assert_eq!(host.draft(), "2027-01-03");
             host.engine().set_wall_clock(|_| Err("clock unavailable"));
-            let Ok(Answered::Node(Some(node))) = host.engine().sync(Question::Find {
-                test_id: "draft".into(),
-            }) else {
-                panic!("the draft field is missing");
-            };
-            let edit = Event::Text {
-                node,
-                text: "2027-01-04".into(),
-            };
-            assert_eq!(host.engine().post(edit), Verdict::Queued);
+            queue_draft(&mut host, "2027-01-04");
             let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
             let wakes = host.signal.count();
             unsafe {
