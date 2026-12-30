@@ -22,7 +22,15 @@ function hostTexts(row,out=[]){
 }
 // A named text read uses current page inputs, including deferred covered bindings.
 // Reading prepares no DOM and advances no revision; normal turns keep covered rows.
-if(typeof kept==='function'){const hostKept=kept;kept=(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/)=>hostReading?compute(/*shaped{*/site,key,inputs/*}else{*//*}shaped*/):hostKept(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/);}
+if(typeof kept==='function'){
+  const hostKept=kept;
+  kept=(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/)=>{
+    if(!hostReading)return hostKept(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/);
+    // As on a cache miss, a route can pass its enclosing rows as the last input.
+    /*frame{*/site??=inputs.at(-1);/*}else{*//*}frame*/
+    return compute(/*shaped{*/site,key,inputs/*}else{*//*}shaped*/);
+  };
+}
 function hostReadRows(){hostReading=true;try{return view();}finally{hostReading=false;}}
 function hostProperty(property){
   const schema=hostStyleSchema[property];if(!schema)throw Error('No schema style property '+property+'; use a schema style property');

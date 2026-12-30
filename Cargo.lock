@@ -1724,6 +1724,7 @@ dependencies = [
  "exact-auth-test-idp",
  "exact-core-engine",
  "exact-engine-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
