@@ -121,6 +121,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_rotors)");
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
@@ -168,6 +169,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    println!("cargo:rustc-check-cfg=cfg(exact_phone_saves)");
     product::selected("../../plan");
     product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
@@ -252,6 +254,10 @@ fn main() {
             println!("cargo:rustc-cfg=exact_slider_limits");
             println!("cargo:rustc-cfg=exact_keyboard_context");
             println!("cargo:rustc-cfg=exact_list_rotors");
+            // The plan reader leaves this out of the shared Android engine too.
+            if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+                println!("cargo:rustc-cfg=exact_window_rotors");
+            }
             println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");

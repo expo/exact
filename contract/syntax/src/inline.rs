@@ -171,6 +171,8 @@ pub struct Expanded {
     pub bodies: BTreeSet<u32>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
+    /// An excluded arm can call a component directly or through a slot.
+    pub excluded_calls: bool,
     /// A constant condition stands here whose taken arm [`expand_pruned`] can put in its place.
     pub folded_arms: bool,
     /// Every condition is kept and owns what its arms declare.
@@ -683,6 +685,7 @@ fn expand_once<'a>(
         capture_callers,
         mode,
         decided_arms: false,
+        excluded_calls: false,
         folded_arms: false,
         compiled,
         compiled_sites,
@@ -778,6 +781,7 @@ fn expand_once<'a>(
         unexpanded: BTreeSet::new(),
         bodies: ctx.bodies,
         decided_arms: ctx.decided_arms,
+        excluded_calls: ctx.excluded_calls,
         folded_arms: ctx.folded_arms,
         owning_arms: mode.owning(),
         too_large: false,
@@ -875,6 +879,7 @@ struct Ctx<'a> {
     capture_callers: bool,
     mode: Expansion,
     decided_arms: bool,
+    excluded_calls: bool,
     folded_arms: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,

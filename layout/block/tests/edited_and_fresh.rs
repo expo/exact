@@ -60,6 +60,8 @@ mod least_sizes;
 mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/measured_anew.rs"]
+mod measured_anew;
 #[path = "edited_and_fresh/natural_heights.rs"]
 mod natural_heights;
 #[path = "edited_and_fresh/new_heights.rs"]
@@ -82,6 +84,8 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
+#[path = "edited_and_fresh/sticky.rs"]
+mod sticky;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]

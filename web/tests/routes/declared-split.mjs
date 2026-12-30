@@ -151,6 +151,16 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.ok(await page.getByTestId('sheet').evaluate(node => node === document.activeElement));
   }, engines);
 
+  regressionTest('split-focus', 900, 'keeps a focus choice made during arrival', async (page, url) => {
+    const field = await fillFilter(page, url, 'reply');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('x');
+    await frames(page);
+    assert.equal(await page.getByLabel('Reply').inputValue(), 'x');
+    assert.equal(await field.inputValue(), 'reply');
+    assert.equal(await page.getByTestId('saved').textContent(), '1');
+  }, engines);
+
   regressionTest('split-focus', 900, 'respects changes before restoring the filter', async (page, url) => {
     for (const [change, target] of [
       ['focus', 'button'],
@@ -375,7 +385,9 @@ export function declaredSplitTests({ test, afterAll }) {
       await press(page, button);
       await resizeAndPaint(page, 900);
       assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
-      assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
+      // A sheet leaves the primary on screen.
+      const shown = button === 'Open';
+      assert.equal(await reading.textContent(), String(!shown), 'a covered primary keeps its last text');
       await (button === 'Open' ? page.goBack() : press(page, button === 'Two' ? 'One' : 'Back'));
       await frames(page);
       assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');
@@ -754,6 +766,8 @@ export function declaredSplitTests({ test, afterAll }) {
     ['across the first and next detail', 'split-composition'],
     ['when the list opens a sibling detail', 'split-composition-switch'],
     ['in a list with viewport groups', 'split-composition-range'],
+    ['in a row of a virtualized list', 'split-composition-window'],
+    ['in a virtualized list that builds every row', 'split-composition-window-built'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
     ['a sheet replacing a detail', 'split-composition-switch', '/first', 'sheet-link', 'sheet'],
     ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
@@ -761,6 +775,7 @@ export function declaredSplitTests({ test, afterAll }) {
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
     ['a disabled filter', 'filter-disabled', '/', 'first-link', 'pane-first'],
+    ['a read-only filter in a virtualized list', 'filter-windowed-readonly', '/', 'first-link', 'pane-first'],
     ['a read-only filter', 'filter-readonly', '/', 'first-link', 'pane-first'],
     ['a hidden filter', 'filter-hidden', '/', 'first-link', 'pane-first'],
     ['an inert ancestor', 'filter-inert', '/', 'first-link', 'pane-first'],
@@ -810,6 +825,26 @@ export function declaredSplitTests({ test, afterAll }) {
       if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
+
+  for (const profile of profiles) test(`declared split keeps no value of a row that ending marked text removes/${profile}`, async () => {
+    const variant = 'filter-windowed-readonly';
+    await fixtures(variant);
+    const { url } = serve('built-row-' + profile, join(root, variant, profile), source =>
+      once(source, 'function routeSplitKeepsField(', `
+        window.unowned = () => [...bindingCache.keys()].filter(key => !cacheRefs.has('b|' + key));
+        function routeSplitKeepsField(`));
+    await withPage('chromium', 900, async page => {
+      await page.goto(url.href);
+      await page.getByRole('textbox', { name: 'Filter' }).focus();
+      const input = await page.context().newCDPSession(page);
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      await page.getByTestId('first-link').evaluate(node => node.click());
+      await page.getByTestId('pane-first').waitFor();
+      await frames(page);
+      assert.equal(await page.getByRole('textbox', { name: 'Filter' }).count(), 0, 'the blur removed the row');
+      assert.deepEqual(await page.evaluate(() => window.unowned()), []);
+    });
+  }, 45_000);
 
   regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
     await page.goto(url.href);

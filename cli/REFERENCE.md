@@ -1191,27 +1191,30 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
 
-w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
-Linux and Windows restart on valid edits with separate data.
-For show, inspect, requests, press and type, name ios or macos if both
-are shared. Press a to toggle input for the last Apple app opened.
-iOS also supports scroll, back, style, lookup and wait.
+w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
+Linux and Windows relaunch on save.
+If both are shared, name ios or macos.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
-  --data-dir <string>  optional. Existing folder for Mac Swift providers.
-  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
-  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
+  --port <integer>  optional. Web port, 0 for any.
+  --data-dir <string>  optional. Mac provider folder.
+  --preview <string>  optional. Mac or Simulator preview.
+  --sim <string>  optional. Simulator UDID or name.
+  --device <string>  optional. iPhone UDID.
+  --sign-identity <string>  optional. Certificate fingerprint.
+  --provisioning-profile <string>  optional. App profile.
+  --bundle-id <string>  optional. iOS app ID.
 Flags:
-  --pick            Pick an iOS Simulator.
-  --no-interactive  Disable keys and pickers.
-  --once            Build without launching (default web).
-  --agent-input     Allow input on ios or macos.
-  --lan             Share web on a trusted IPv4 LAN.
+  --pick            Pick Simulator.
+  --phone           Save to iPhone over LAN.
+  --no-interactive  No keys or picker.
+  --once            Build only.
+  --agent-input     Allow Apple input.
+  --lan             Share web on trusted LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -4941,7 +4944,7 @@ Usage: exact test [host] [file]... [--target <string>]...
 
 iOS needs a Mac with Xcode.
 
-Hosts: web, ios; optional (with none, runs hostless).
+Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
   --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
@@ -5311,7 +5314,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
 Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
@@ -5336,7 +5339,7 @@ Arguments:
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
   --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. iOS development or Mac release.
+  --provisioning-profile <string>  optional. One per iOS bundle or one for a Mac release.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.

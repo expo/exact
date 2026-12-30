@@ -497,7 +497,7 @@ fn split_tx(
             )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
-            outcome.file_mask |= rows.file_mask;
+            outcome.file_mask = outcome.file_mask.max(rows.file_mask);
             if rows.has_artwork() {
                 artwork.insert(name.clone());
             }
@@ -511,12 +511,7 @@ fn split_tx(
                 false,
                 false,
             )?);
-            let derives: String = facts
-                .derive_functions
-                .borrow()
-                .values()
-                .map(String::as_str)
-                .collect();
+            let derives = crate::derive::emit_definitions(&selected_plan);
             let view_code =
                 shapes.runtime(&selected_plan, reached_len, true) + &local.view_functions.take();
             let fns = crate::expr::fns::definitions(

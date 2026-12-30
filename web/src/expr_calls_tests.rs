@@ -180,6 +180,7 @@ component App
   state count = 0
   state seen = 0
   state marked = false
+  state tags: string[] = []
   action step
     let next = count + 1
     count = next
@@ -197,6 +198,8 @@ component App
     if was == 0
       marked = true
       count = 2
+      tags = ["a", "b"]
+      tags = ["was", `${was}`]
     seen = was
     nav = push(nav, path("item", `${next}`))
   action short
@@ -238,11 +241,15 @@ component App
             && !short.contains("$stores.push(2,true)"),
         "a short branch keeps its closures: {short}"
     );
+    assert!(
+        !branch.contains("=2;") && !branch.contains(r#"=["a","b"];"#),
+        "{branch}"
+    );
     let probe = format!(
         r#"
 let s0 = 0, s1 = 0, nav = null;
 const log = [];
-const finite = v => v;
+const finite = v => v, $checkedList = v => v;
 const write = (slot, v) => {{ log.push(['w', slot, v]); if (slot === 0) s0 = v; if (slot === 1) s1 = v; }};
 const routeMove = (op, _live, url) => (log.push(['nav', op, url]), url);
 {straight}
@@ -261,9 +268,12 @@ if (JSON.stringify(log) !== JSON.stringify(expectedSame))
 s0 = 0; s1 = 0; nav = null; log.length = 0;
 const choose = () => {{ {branch} }};
 choose();
-const chosen = [['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 2, true], ['w', 0, 2], ['w', 1, 0]];
-if (nav !== '/items/1' || JSON.stringify(log) !== JSON.stringify(chosen))
-  throw Error('wrong branching order: ' + JSON.stringify({{ nav, log }}));
+const chosen = [
+  ['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 2, true], ['w', 0, 2],
+  ['w', 3, ['a','b']], ['w', 3, ['was','0']], ['w', 1, 0]
+];
+if (s0 !== 2 || nav !== '/items/1' || JSON.stringify(log) !== JSON.stringify(chosen))
+  throw Error('wrong branching order: ' + JSON.stringify({{ s0, nav, log }}));
 log.length = 0;
 choose();
 const skipped = [['nav', 'push', '/items/3'], ['w', 0, 3], ['w', 1, 2]];
@@ -588,10 +598,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // "Open" button and root container) while the repeated detail row does reference `items`.
     let routes_src = include_str!("../tests/workloads/routes.contract");
     let routes_page = crate::expr_tests::build(routes_src).unwrap();
-    // The button's function holds its literal caption and takes no environment.
+    // The literal caption does not require an environment lookup.
     let button = |caption: &str| {
         format!(
-            "(_,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
+            "(items,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
              'data-testid':\"open\",class:'e0'}},children:[{{tag:'div',key:'n4'+k,attrs:{{}},\
              text:\"{caption}\"}}],press:"
         )
@@ -609,8 +619,8 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that never references `indices` should omit it"
     );
     assert!(
-        routes_page.contains("const items=env.at("),
-        "joined view function that references `items` must still bind it"
+        routes_page.contains("(items,k){return ") && !routes_page.contains("const items=env.at("),
+        "joined view functions should receive the row on a miss"
     );
     assert!(
         routes_page.contains(&button("Open")),
@@ -812,9 +822,15 @@ component Counter:
     let next = n + 1
     n = next
     seen = next + 1
+  action reset:
+    let saved = 999
+    n = 42
+    seen = saved
   view:
-    button press=step:
-      text `${n}:${seen}`
+    column:
+      button press=step:
+        text `${n}:${seen}`
+      button "Reset" press=reset
 "#,
     )
     .unwrap();
@@ -823,11 +839,13 @@ component Counter:
     scope.turns = true;
     scope.instances = true;
     let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let reset = crate::expr::lower(&plan, plan.actions[1].body, &scope).unwrap();
     crate::tests::run_js(&format!(
         r#"const k = "row", routeLocal = () => ({{value: 4}}), finite = n => n;
 const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,value]);
 {body}
-if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6]]') throw Error(writes);"#
+{reset}
+if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6],[0,"row",42],[1,"row",999]]') throw Error(writes);"#
     ));
 }
 

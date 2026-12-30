@@ -92,8 +92,13 @@ pub(super) fn lower_ops(
     };
     let store_input = |stack: &mut Slots, out: &mut String| -> Checked<Entry> {
         let mut value = pop(stack)?;
-        // An ordered temporary already holds the value until the writes run.
-        if defer_writes && !queued && (!ordered || temporary_id(&value.js).is_none()) {
+        // A literal has no reads or checks to preserve before the writes.
+        // A known value can still wrap a check.
+        if defer_writes
+            && !queued
+            && (!ordered || temporary_id(&value.js).is_none())
+            && serde_json::from_str::<serde::de::IgnoredAny>(&value.js).is_err()
+        {
             save(&mut value, out);
         }
         Ok(value)
@@ -755,25 +760,27 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Eq | Opcode::Ne => {
                     let (b, a) = (pop(&mut stack)?, pop(&mut stack)?);
-                    let scalar = a.scalar || b.scalar;
-                    if !scalar {
-                        Helper::Equal.require(plan);
-                    }
-                    if scope.timer_gate && i.op == Opcode::Eq {
-                        if let (Some(a), Some(b)) = (a.literal_text(), b.literal_text()) {
-                            return Ok(known(Value::Bool(a == b)));
+                    if let (true, true, Some(va), Some(vb)) =
+                        (a.pure_known(), b.pure_known(), &a.value, &b.value)
+                    {
+                        let eq = va == vb;
+                        known(Value::Bool(if i.op == Opcode::Eq { eq } else { !eq }))
+                    } else {
+                        let scalar = a.scalar || b.scalar;
+                        if !scalar {
+                            Helper::Equal.require(plan);
                         }
+                        let args = [a, b];
+                        Some(Entry {
+                            scalar_text: true,
+                            bool_val: true,
+                            condition_key: scope.string_choices.then(|| {
+                                let condition_args = args.each_ref().map(Entry::condition_identity);
+                                primitive(i.op, &condition_args, scalar)
+                            }),
+                            ..entry(primitive(i.op, &args, scalar), true)
+                        })
                     }
-                    let args = [a, b];
-                    Some(Entry {
-                        scalar_text: true,
-                        bool_val: true,
-                        condition_key: scope.string_choices.then(|| {
-                            let condition_args = args.each_ref().map(Entry::condition_identity);
-                            primitive(i.op, &condition_args, scalar)
-                        }),
-                        ..entry(primitive(i.op, &args, scalar), true)
-                    })
                 }
                 Opcode::CountScalars => {
                     let arg = pop(&mut stack)?;
@@ -788,8 +795,8 @@ pub(super) fn lower_ops(
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
-                    if scope.timer_gate && op == Opcode::Not {
-                        if let Some(value) = args[0].literal_bool() {
+                    if op == Opcode::Not && args[0].pure_known() {
+                        if let Some(Value::Bool(value)) = args[0].value {
                             return Ok(known(Value::Bool(!value)));
                         }
                     }
@@ -1145,11 +1152,14 @@ pub(super) fn lower_ops(
                     effects::command(plan, (ops, at), scope, &mut stack, &mut statements)?;
                     None
                 }
-                Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(
-                    scope
-                        .authored_data
-                        .lower_group(plan, stack.arguments(2 * id as usize), id)?,
-                ),
+                Opcode::NativeProps if scope.authored_data.group(ops, at) => {
+                    Some(scope.authored_data.lower_group(
+                        plan,
+                        stack.arguments(2 * id as usize),
+                        id,
+                        &ops[..at],
+                    )?)
+                }
                 Opcode::NativeProps if errors.is_some() => {
                     stack.truncate(
                         stack
@@ -1268,16 +1278,18 @@ pub(super) fn lower_ops(
             statements.insert_str(0, &declarations);
         }
         match (statements.is_empty(), stack.len()) {
+            // Every input can be a literal, leaving only the deferred writes.
+            (_, 0) if straight_stores => {
+                statements.push_str(&deferred_stores);
+                Ok(entry(statements, false))
+            }
             // Writes and effects emit statements. Ordered lowering also emits
             // each required check before a local can discard its value.
             (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
-            (false, 0) if straight_stores => {
-                statements.push_str(&deferred_stores);
-                Ok(entry(statements, false))
-            }
             (false, 0) if defer_writes && !queued => Ok(entry(
-                format!("const $stores=[];{statements}for(const $store of $stores)$store();"),false,
+                format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
+                false,
             )),
             (false, 0) if queued => Ok(entry(
                 format!(

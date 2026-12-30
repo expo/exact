@@ -209,6 +209,35 @@ fn empty_grid_items_synthesize_baselines_across_contribution_layout_and_placemen
     assert_eq!(items[1].0, point(50, 5));
 }
 
+/// An empty item over two rows, the second of which has an automatic minimum, shares a baseline 120px
+/// down. Its shim counts in its minimum contribution as a margin would (CSS Grid 2 §12.5). Firefox
+/// gives 240px too; Chromium leaves the shim out and gives 120px.
+#[test]
+fn a_baseline_shim_counts_in_a_minimum_over_flexible_rows() {
+    let first = GridTrackSize::MinMax(Box::new((length(0.), GridTrackSize::Fr(1.))));
+    let rows = vec![first, GridTrackSize::Fr(1.)];
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            align_items: AlignItems::Baseline,
+            ..source(vec![length(60.); 2], rows)
+        },
+    );
+    let mut low = source(vec![length(60.)], vec![GridTrackSize::Auto]);
+    low.size[1] = LengthValue::Px(60.);
+    let low = tree.insert(Some(root), low);
+    let mut tall = BoxStyle::default();
+    tall.size[1] = LengthValue::Px(120.);
+    tree.insert(Some(low), tall);
+    let mut spanning = BoxStyle::default();
+    spanning.grid_item.placement[1] = [GridLine::Auto, GridLine::Span(2)];
+    tree.insert(Some(root), spanning);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, empty_aware_registry());
+    let (id, _, _) = run(&mut job, root, 16);
+    assert_eq!(job.arena().get(id).size.height, px(240));
+}
+
 /// W1 seed refusing omitted synthesis: an empty item (`baselines.first == None`,
 /// height `40px`, margin-top `5px`) paired with a text item (`baseline = 8px`,
 /// height `20px`) must push the text item down to align its `8px` baseline with

@@ -506,7 +506,7 @@ pub(super) fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
-                    page.file_symbol |= art.mask.is_some();
+                    art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
@@ -548,6 +548,7 @@ pub(super) fn open(
                             &split::cold_collapsed(plan, runner, &node),
                             split::cold_empty(runner, &node),
                             modal,
+                            list.is_some() && covered && split::cold_over(plan, &node, runner),
                             attrs,
                         );
                     split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);

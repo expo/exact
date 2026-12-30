@@ -505,7 +505,7 @@ pub(crate) struct LiveRows {
     pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
-    pub file_mask: bool,
+    pub file_mask: Option<super::props::artwork::Retry>,
     pub kept: bool,
     pub lines: bool,
 }
@@ -537,7 +537,7 @@ impl LiveRows {
             exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
-            file_mask: self.file_mask && other.file_mask,
+            file_mask: self.file_mask.min(other.file_mask),
             kept: false,
             lines: self.lines && other.lines,
         }

@@ -376,7 +376,7 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
     links_dispatch(reader::Documents::default());
 }
 
-#[cfg(feature = "reader")]
+#[cfg(feature = "web-links")]
 #[test]
 fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
     let plan = contract::compile(
@@ -387,7 +387,6 @@ fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
   view:
     column:
       button "Help" press=help testId="help"
-      iframe "data:text/html,Mail" sandbox="" height=60
 "#,
     )
     .unwrap();
@@ -1169,11 +1168,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     root.set_child(Some(&fixed));
     WindowState {
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(uniform::Stage::new(
-            "test",
-            &window,
-            &gtk4::ScrolledWindow::new(),
-        )),
+        stages: uniform::Stages::new(uniform::Stage::new("test", &gtk4::ScrolledWindow::new())),
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected: canvas::Display::new(unbounded().0, false),
         #[cfg(feature = "transfers")]
