@@ -23,7 +23,8 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
         include_str!("AccountTest.kt")
     )
     .replace("internal class Account(", "private class Account(val provider: ExactModuleContext,")
-    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now");
+    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now")
+    .replace(r#"Uri.parse(authorization).getQueryParameter("resource")"#, "resource");
     let seeds = [
         ("real", "", ""),
         ("substitution", "key to bearer", "key to value"),
@@ -46,6 +47,13 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "require(!record.has(key) || record.get(key) == sub)",
             "Unit",
         ),
+        (
+            "renew expired bearer",
+            "exchange(tokenForm(form), initial)",
+            "throw IOException()",
+        ),
+        ("retry GET", "reply.status == 401", "false"),
+        ("retry POST", "priority == HTTP_PRIORITY_NORMAL", "true"),
         ("expired token", "now >= expires", "now > expires"),
         (
             "signed out",
