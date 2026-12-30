@@ -209,7 +209,7 @@ impl<'a> Entry<'a> {
     }
 }
 
-fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool {
+pub(super) fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool {
     if !fixed_lifetime(row) {
         return false;
     }

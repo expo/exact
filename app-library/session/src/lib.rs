@@ -11,6 +11,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(feature = "host-load")]
+pub mod bake;
 #[cfg(feature = "http")]
 pub mod network;
 mod tables;

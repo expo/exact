@@ -1,0 +1,178 @@
+use super::*;
+use exact_app::__private::{exports, library, Answering, App, RawTable, Value as AppValue};
+use exact_app::{http, Error};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn test_library<A: App + 'static>(names: &'static [&'static str]) -> Library {
+    let raw = Box::leak(Box::new(library::<A>(exports(names), &[])));
+    unsafe { Library::new(raw) }.unwrap()
+}
+
+#[test]
+fn pure_sources_pass_and_http_even_when_caught_is_refused() {
+    #[derive(Default)]
+    struct TestApp;
+    impl App for TestApp {
+        fn call(
+            self: Rc<Self>,
+            source: &str,
+            args: Vec<AppValue>,
+            _tables: Vec<RawTable>,
+        ) -> Answering {
+            let source = source.to_owned();
+            Box::pin(async move {
+                match source.as_str() {
+                    "pure" => {
+                        let s = args
+                            .first()
+                            .and_then(|v| match v {
+                                AppValue::Text(t) => Some(t.as_str()),
+                                _ => None,
+                            })
+                            .unwrap_or("");
+                        Ok(AppValue::Text(format!("hello {s}")))
+                    }
+                    "fetches" => {
+                        let reply = http::get("https://example.test/api").send().await?;
+                        Ok(AppValue::Number(f64::from(reply.status)))
+                    }
+                    "caughtFetch" => {
+                        // Even catching the HTTP error must not silently fix a fallback value.
+                        let _ = http::get("https://example.test/hidden").send().await;
+                        Ok(AppValue::Text("silent fallback".into()))
+                    }
+                    _ => Err(Error::code("E_UNKNOWN", "unknown")),
+                }
+            })
+        }
+    }
+
+    let plan = Plan::default();
+    let lib = test_library::<TestApp>(&["pure", "fetches", "caughtFetch"]);
+
+    let mut eval = Evaluator::from_library(lib.clone(), &plan);
+    let val = eval.evaluate("pure", &[Value::str("world")]).unwrap();
+    assert_eq!(val, Value::str("hello world"));
+    eval.finish().unwrap();
+
+    let mut eval = Evaluator::from_library(lib.clone(), &plan);
+    let err = eval.evaluate("fetches", &[]).unwrap_err();
+    assert!(
+        matches!(err, BakeError::SendRequest { ref source, ref request }
+            if source == "fetches" && request.contains("https://example.test/api")),
+        "{err:?}"
+    );
+
+    let mut eval = Evaluator::from_library(lib, &plan);
+    let err = eval.evaluate("caughtFetch", &[]).unwrap_err();
+    assert!(
+        matches!(err, BakeError::SendRequest { ref source, ref request }
+            if source == "caughtFetch" && request.contains("https://example.test/hidden")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn single_call_and_cross_call_state_are_refused() {
+    #[derive(Default)]
+    struct StatefulApp {
+        hits: Cell<u32>,
+        touched: Cell<bool>,
+    }
+    impl App for StatefulApp {
+        fn call(
+            self: Rc<Self>,
+            source: &str,
+            _args: Vec<AppValue>,
+            _tables: Vec<RawTable>,
+        ) -> Answering {
+            let source = source.to_owned();
+            Box::pin(async move {
+                match source.as_str() {
+                    "counter" => {
+                        let next = self.hits.get() + 1;
+                        self.hits.set(next);
+                        Ok(AppValue::Number(f64::from(next)))
+                    }
+                    "reader" => Ok(AppValue::Bool(self.touched.get())),
+                    "mutator" => {
+                        self.touched.set(true);
+                        Ok(AppValue::Bool(true))
+                    }
+                    _ => Err(Error::code("E_UNKNOWN", "unknown")),
+                }
+            })
+        }
+    }
+
+    let plan = Plan::default();
+    let lib = test_library::<StatefulApp>(&["counter", "reader", "mutator"]);
+
+    // Single-call stateful source is caught by `finish()` replay.
+    let mut eval = Evaluator::from_library(lib.clone(), &plan);
+    let first = eval.evaluate("counter", &[]).unwrap();
+    assert_eq!(first, Value::Number(1.0));
+    let err = eval.finish().unwrap_err();
+    assert_eq!(
+        err,
+        BakeError::Stateful {
+            source: "counter".into()
+        }
+    );
+
+    // Cross-call mutation (`mutator` alters `reader` on a retained opening) is caught on replay.
+    let mut eval = Evaluator::from_library(lib, &plan);
+    assert_eq!(eval.evaluate("reader", &[]).unwrap(), Value::Bool(false));
+    let err = eval.evaluate("mutator", &[]).unwrap_err();
+    assert_eq!(
+        err,
+        BakeError::Stateful {
+            source: "reader".into()
+        }
+    );
+}
+
+#[test]
+fn clock_scanner_catches_real_clock_reads_and_ignores_comments_and_strings() {
+    let clean_rust = r##"
+        // SystemTime::now() and Instant::now() in a comment are ignored.
+        /* nested /* std::time::SystemTime */ comment */
+        fn label() -> &'static str { "SystemTime::now() Instant::now()" }
+        fn raw() -> &'static str { r#"std::time::Instant::now()"# }
+        struct Clock { time: f64 }
+    "##;
+    assert_eq!(find_clock_symbol("rust", clean_rust), None);
+
+    assert_eq!(
+        find_clock_symbol("rust", "fn t() { let _ = SystemTime::now(); }"),
+        Some("SystemTime::now")
+    );
+    assert_eq!(
+        find_clock_symbol(
+            "rust",
+            "use std::time::SystemTime as C; fn t() { C::now(); }"
+        ),
+        Some("std::time::SystemTime")
+    );
+    assert_eq!(
+        find_clock_symbol("rust", "use std::time::{Duration, Instant}; fn t() {}"),
+        Some("std::time::Instant")
+    );
+    assert_eq!(
+        find_clock_symbol("c", "/* time(NULL) */ const char *s = \"gettimeofday(\";"),
+        None
+    );
+    assert_eq!(
+        find_clock_symbol("c", "long t() { return (long)time(0); }"),
+        Some("time")
+    );
+    assert_eq!(
+        find_clock_symbol("swift", "// Date()\nlet s = \"ContinuousClock\""),
+        None
+    );
+    assert_eq!(
+        find_clock_symbol("swift", "func f() -> Date { Date() }"),
+        Some("Date")
+    );
+}

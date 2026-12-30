@@ -325,7 +325,7 @@ fn route_rust_resource<'a>(
         .find_map(|name| rust.get(name.as_str()).copied())
 }
 
-fn exact_root() -> PathBuf {
+pub(super) fn exact_root() -> PathBuf {
     let sdk = contract::root::sdk_root();
     if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         return sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf());

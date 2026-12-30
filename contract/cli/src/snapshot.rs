@@ -10,6 +10,8 @@ mod paragraphs;
 mod refresh;
 mod timeline;
 pub(crate) mod values;
+#[cfg(feature = "app-code-bake")]
+pub use crate::bake_app_code::bake_app_code_with_entries as bake_app_code;
 pub use refresh::{bake_app, bake_app_with_warnings, check_refreshes, entries, source_plan};
 pub(crate) use refresh::{merge_app_sources, names_value};
 

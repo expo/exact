@@ -394,6 +394,12 @@ fn described(
             Some(folded),
         ));
     }
+    if let Some(folded) = rust_snapshot::fold_app_code(root, plan)? {
+        return Ok((
+            api::delivery::product(root, &folded, dev, release)?,
+            Some(folded),
+        ));
+    }
     if !root.join("app.ts").is_file() {
         return Ok((api::delivery::product(root, plan, dev, release)?, None));
     }

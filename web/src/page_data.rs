@@ -21,18 +21,24 @@ struct Reads {
     sources: BTreeSet<String>,
 }
 
+/// The resource indices reached by a page under `arms` (or the whole plan when `None`).
+pub(crate) fn reached_resource_ids(
+    plan: &Plan,
+    arms: Option<BTreeMap<u32, usize>>,
+) -> BTreeSet<u32> {
+    let mut view = plan.selection();
+    if let Some(arms) = arms {
+        view.facts.route_arms = Some(arms).into();
+    }
+    Reads::of(&view).resources
+}
+
 /// The resource source names reached by a page under `arms` (or the whole plan when `None`).
 pub(crate) fn reached_resource_sources(
     plan: &Plan,
     arms: Option<BTreeMap<u32, usize>>,
 ) -> BTreeSet<String> {
-    let mut view = plan.selection();
-    if let Some(arms) = arms {
-        view.facts.route_arms = Some(arms).into();
-    }
-    let reads = Reads::of(&view);
-    reads
-        .resources
+    reached_resource_ids(plan, arms)
         .into_iter()
         .map(|id| plan.str(plan.resources[id as usize].source).to_owned())
         .collect()
