@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Resources {
     drawers: BTreeMap<String, BTreeSet<String>>,
     resources: BTreeMap<String, Resource>,
+    next_ticket: Ticket,
     issued: u64,
     tickets: BTreeMap<Ticket, String>,
     pub(super) ready: BTreeSet<String>,
@@ -22,6 +23,7 @@ pub(super) struct Resources {
 
 #[derive(Default)]
 struct Resource {
+    index: usize,
     pending: usize,
     stamp: u64,
 }
@@ -43,25 +45,66 @@ impl Resources {
                 .and_modify(|kept| kept.retain(|resource| reads.contains(resource)))
                 .or_insert(reads);
         }
-        out.resources.extend(
-            out.drawers
-                .values()
-                .flatten()
-                .map(|name| (name.clone(), Resource::default())),
-        );
+        let names: BTreeSet<_> = out.drawers.values().flatten().map(String::as_str).collect();
+        for (index, row) in plan.resources.iter().enumerate() {
+            let name = plan.str(row.name);
+            if names.contains(name) {
+                out.resources.insert(
+                    name.into(),
+                    Resource {
+                        index,
+                        ..Resource::default()
+                    },
+                );
+            }
+        }
         out
+    }
+
+    // A host can pump the drawing worker before it takes the calls of this turn.
+    pub(super) fn observe<const DATA: bool, const SELECT: u32>(
+        &mut self,
+        session: &exact_core_plan::Session<DATA, SELECT>,
+    ) {
+        let next = session.next_ticket();
+        if next == self.next_ticket {
+            return;
+        }
+        self.next_ticket = next;
+        for (name, resource) in &mut self.resources {
+            if let Some(ticket) = session.resource_ticket(resource.index) {
+                Self::track(&mut self.tickets, &mut self.issued, resource, ticket, name);
+            }
+        }
     }
 
     #[allow(dead_code)]
     pub(super) fn issued(&mut self, ticket: Ticket, target: &str) {
         if let Some(resource) = self.resources.get_mut(target) {
-            self.issued = self
-                .issued
+            Self::track(
+                &mut self.tickets,
+                &mut self.issued,
+                resource,
+                ticket,
+                target,
+            );
+        }
+    }
+
+    fn track(
+        tickets: &mut BTreeMap<Ticket, String>,
+        issued: &mut u64,
+        resource: &mut Resource,
+        ticket: Ticket,
+        target: &str,
+    ) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = tickets.entry(ticket) {
+            *issued = issued
                 .checked_add(1)
                 .expect("Canvas resource stamps exhausted");
             resource.pending += 1;
-            resource.stamp = self.issued;
-            self.tickets.insert(ticket, target.to_owned());
+            resource.stamp = *issued;
+            entry.insert(target.to_owned());
         }
     }
 

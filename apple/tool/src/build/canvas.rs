@@ -120,7 +120,8 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = exact_core_plan::hover_looks(plan) || crate::selection::listens(plan, Hover);
+        let hover_look = resident || exact_core_plan::hover_looks(plan);
+        let hover = hover_look || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
         let access_focus = crate::selection::accessibility_focus(plan);
@@ -152,7 +153,7 @@ impl Configuration {
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
-            hover_look: resident || exact_core_plan::hover_looks(plan),
+            hover_look,
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),

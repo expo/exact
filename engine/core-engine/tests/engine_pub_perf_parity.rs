@@ -457,13 +457,13 @@ component App:
 type Reading = {
   value: number,
 }
-component App
+component App:
   state k = 1
   resource r = readData(k) as shape Reading else empty()
-  action bump
+  action bump:
     k = k + 1
-  view
-    column width=200 height=200
+  view:
+    column width=200 height=200:
       button \"Bump\" press=bump testId=\"bump\"
       canvas surface=chart(r.value) width=120 height=80
 ";
@@ -486,6 +486,10 @@ component App
         let mut engine = CoreDrawing::new(core, session.advance(), &["chart"], 1.0).unwrap();
         engine.open("/").unwrap();
         let pub1 = present(&mut engine);
+        assert!(
+            engine.take_draws().unwrap().is_empty(),
+            "the host may request a drawing before it takes the resource call"
+        );
         let calls1 = engine.take_calls();
         assert_eq!(calls1.len(), 1);
         assert!(
