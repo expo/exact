@@ -1082,9 +1082,11 @@ fn path_guidance_keeps_missing_table_literal_name_and_segment_errors_distinct() 
     for expr in ["path()", "path(routeName)", "path(1)"] {
         let error = contract::compile(&base.replace("EXPR", expr)).unwrap_err();
         assert_eq!(error.id, "route-unknown");
-        assert_eq!(
-            error.message,
-            "`path()` needs a string-literal route name as its first argument"
+        assert!(
+            error
+                .message
+                .starts_with("`path()` needs a string-literal route name as its first argument. To choose between routes, write each call: `match "),
+            "{error}"
         );
     }
     let missing =

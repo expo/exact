@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On the web, Linux, iOS and macOS, [set `accept` from state or use `webkitdirectory=true` to choose a folder](contract-grammar.md#records-and-lists).
+On the web, Linux, iOS, macOS and Android, you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
