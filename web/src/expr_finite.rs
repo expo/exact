@@ -434,13 +434,16 @@ fn numeric_css(
         // The row refuses the numbers that it refuses as literals.
         let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
         let whole = bare && takes(1.0) && !takes(0.5);
+        let below_zero = whole && takes(-1.0);
         // The compiler refuses a literal zero for a count.
         let positive = matches!(id, Orphans | Widows);
         let checked = |js: &str, signed| {
             let domain = match (whole, signed) {
                 (true, true) => "||v!==(v|0)",
-                (true, false) if positive => "||!v||v!==v>>>0",
-                (true, false) => "||v!==v>>>0",
+                // A minus sign precedes this number: `-2147483648` fits, and `2147483648` does not.
+                (true, false) if below_zero => "||v<0||-v!==(-v|0)",
+                (true, false) if positive => "||!v||v!==(v&65535)",
+                (true, false) => "||v!==(v&65535)",
                 (false, true) => "",
                 (false, false) => "||v<0",
             };

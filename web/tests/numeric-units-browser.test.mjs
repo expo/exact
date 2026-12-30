@@ -98,6 +98,7 @@ const styles = [
   ['letter-spacing', '`#px`'],
   ['z-index', '#', 'position="relative"'],
   ['line-height', '`#ch`'],
+  ['line-height', '`#%`'],
   ['padding-top', '`calc(#rem + 1px)`'],
   ['padding-top', '`calc(#vw + 1px)`'],
   ['padding-top', '`calc(#ch + 1px)`'],

@@ -939,9 +939,17 @@ fn a_shared_body_prints_each_number_as_its_literal() {
             &[-3.0],
         ),
         ("opacity scale fill-opacity", &[-3.0, 0.0, 0.5, 12.0], &[]),
-        ("z-index order", &[-3.0, 0.0, 12.0], &[2.5]),
-        ("font-weight", &[0.0, 400.0], &[-3.0, 2.5]),
-        ("orphans widows", &[1.0, 12.0], &[-3.0, 0.0, 2.5]),
+        (
+            "z-index order",
+            &[-3.0, 0.0, 12.0],
+            &[2.5, -2147483649.0, 2147483648.0],
+        ),
+        ("font-weight", &[0.0, 400.0, 65535.0], &[-3.0, 2.5, 65536.0]),
+        (
+            "orphans widows",
+            &[1.0, 12.0, 65535.0],
+            &[-3.0, 0.0, 2.5, 65536.0],
+        ),
     ];
     let mut calls = String::new();
     let mut bodies = String::new();
@@ -995,4 +1003,42 @@ fn a_shared_body_prints_each_number_as_its_literal() {
     ));
     let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
     assert_eq!(actual, expected);
+}
+
+/// `-2147483648` is the lowest `z-index`, and no number after a minus sign goes below it.
+#[test]
+fn a_negated_z_index_stays_within_the_range_of_its_literal() {
+    for (n, fits) in [("2147483648", true), ("2147483649", false)] {
+        let literal = format!("component App:\n  view:\n    text \"A\" z-index=\"-{n}\"\n");
+        assert_eq!(contract::compile(&literal).is_ok(), fits, "{n}");
+    }
+    let js = extract_scripts(
+        &crate::expr_tests::build(
+            "component App:
+  state points = 1
+  action enlarge:
+    points = 12
+  view:
+    column:
+      button \"Enlarge\" press=enlarge
+      Sample(points=points)
+      Sample(points=1)
+
+component Sample(points: number):
+  view:
+    text \"Sample\" z-index=`-${points}`
+",
+        )
+        .unwrap(),
+    );
+    let before = js.split_once(r#"},text:"Sample""#).unwrap().0;
+    let value = before.rsplit_once("attrs:{style:").unwrap().1;
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([2147483648, 2147483649, -1, 0.5].map(n => {{
+           try {{ return (($p)=>{value})([n]) }} catch (e) {{ return e.message }}
+         }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    let invalid = "Invalid z-index";
+    assert_eq!(actual, ["z-index:-2147483648;", invalid, invalid, invalid]);
 }

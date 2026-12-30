@@ -211,6 +211,47 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
     .unwrap();
 }
 
+/// An animation that a call gives to a shared body is checked as one that the body writes.
+#[test]
+fn an_animation_that_a_call_gives_is_checked_in_a_shared_body() {
+    let compile = |attr: &str, middle: &str, value: &str| {
+        contract::compile(&format!(
+            "keyframes breathe
+  from opacity=0
+fn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"
+fn timed(name: string) -> string = `${{name}} 1s`
+fn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"
+component App
+  state on = true
+  view
+    column
+      {middle}(v={value}) key=\"a\"
+      {middle}(v=\"none\") key=\"b\"
+component Outer(v: string)
+  view
+    column
+      Card(v=v) key=\"in\"
+component Card(v: string)
+  view
+    text \"a\" {attr}=v
+"
+        ))
+    };
+    for component in ["Card", "Outer"] {
+        for (attr, value, id) in [
+            ("animation", "\"pulse 1s\"", "lower-animation-name"),
+            ("animation", "pick(on)", "lower-animation-name"),
+            ("animation", "timed(\"pulse\")", "lower-animation-name"),
+            ("-exact-exit-animation", "end(on)", "lower-exit-endless"),
+        ] {
+            let error = compile(attr, component, value).expect_err(value);
+            assert_eq!(error.id, id, "{component} {value}: {error}");
+        }
+        compile("animation", component, "timed(\"breathe\")").unwrap();
+        compile("animation", component, "end(on)").unwrap();
+    }
+}
+
 #[test]
 fn keyframes_format_and_keep_their_percentages_whole() {
     let source = "keyframes k\n  0%,   100% opacity=0.4    scale=0.9\n  50% opacity=1\ncomponent App\n  view\n    text \"a\" animation=\"k 1s\"\n";
