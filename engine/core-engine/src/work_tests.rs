@@ -1081,6 +1081,43 @@ fn ranking_reads_the_parent_only_for_order_or_an_unpositioned_z_index() {
     }
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn changing_a_surface_runs_only_its_readers() {
+    let plan = contract::compile(
+        r#"type Item = { label: string }
+component App
+  resource shelf = exactSurface("shelf") as shape Item
+  resource item = exactSurface("item") as shape Item
+  view
+    text `${shelf.label}/${item.label}`
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    assert!(engine.host.facts.is_none());
+    let runs = |engine: &CoreEngine| engine.table_work().unwrap().bindings_run;
+    for record in [Some(r#"{"label":"A"}"#), Some(r#"{"label":"B"}"#), None] {
+        let before = runs(&engine);
+        assert_eq!(engine.set_surface_record("item", record), Verdict::Accepted);
+        // The item resource and the text binding. The shelf stays asleep.
+        assert_eq!(runs(&engine) - before, 2, "{record:?}");
+        present_revision(&mut engine, 7);
+        let before = runs(&engine);
+        assert!(!engine
+            .session
+            .as_mut()
+            .unwrap()
+            .set_surface_record("item", record)
+            .unwrap());
+        assert_eq!(engine.set_surface_record("item", record), Verdict::Accepted);
+        assert_eq!(runs(&engine), before);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}
+
 /// The page of the scrolls below: a list in the first entry's panel of each of two declared
 /// tabs, or of none, with `rows` nodes beside the panels.
 #[cfg(not(exact_native))]

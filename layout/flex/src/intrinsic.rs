@@ -62,6 +62,15 @@ impl Intrinsic {
             .map(|v| v + item.metrics.edges[item.axis]);
         let reads_offer =
             [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
+        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2). Only its
+        // least contribution is that small: a keyword still means the width of its content.
+        let calc = ctx.tree.calc_table();
+        let shrinks = replaced
+            && !orthogonal
+            && (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc));
+        if shrinks {
+            sizes.min_content = sizes.max_content;
+        }
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
             if !replaced && item.metrics.has_ratio() && !item.has_definite_height() {
@@ -89,18 +98,12 @@ impl Intrinsic {
         let floor = item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis];
         let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
         let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
-        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2).
-        let calc = ctx.tree.calc_table();
-        let shrinks = replaced
-            && !orthogonal
-            && (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc));
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
         {
             let value = match pref_kw {
-                Some(IntrinsicSizeKeyword::MinContent) if !shrinks => sizes.min_content,
-                Some(IntrinsicSizeKeyword::MinContent) => sizes.max_content,
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),

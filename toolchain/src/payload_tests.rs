@@ -967,6 +967,17 @@ fn seeded_ios_module_kit_checks_inventory_and_target_without_replacing_the_host(
         });
         fs::write(&manifest, listed.to_string()).unwrap();
         verify().expect("complete SDK kit and host");
+        let preview = "ExactPreviewHost.o";
+        replace(preview, &good);
+        if part == Component::IosSimHost {
+            verify().expect("the Simulator kit can include a preview host");
+            replace(preview, &object(other, false));
+            refuse("a device preview object in the Simulator kit");
+        } else {
+            refuse("a preview object in the device kit");
+        }
+        fs::remove_file(kit.join(preview)).unwrap();
+        fs::write(&index, record.to_string()).unwrap();
         // Device Rust archives can target iOS 10.0 with LC_VERSION_MIN_IPHONEOS.
         let mut legacy = good[..48].to_vec();
         for (offset, value) in [(20, 16u32), (32, 0x25), (36, 16), (40, 10 << 16)] {

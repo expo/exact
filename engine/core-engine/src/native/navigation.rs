@@ -121,6 +121,7 @@ pub(super) struct BarRows<'a> {
     pub(super) numbers: &'a NodeNumbers,
     pub(super) positions: &'a PublishedRows,
     pub(super) items: &'a [exact_scene::Item],
+    pub(super) missing: &'a core::cell::Cell<Option<u32>>,
 }
 
 impl<'a> BarRows<'a> {
@@ -133,12 +134,20 @@ impl<'a> BarRows<'a> {
     }
 
     fn children(&self, node: u32) -> &[u32] {
-        let slot = self.numbers.id(node).expect("published node number");
-        let at = self
-            .positions
-            .index(slot)
-            .expect("published navigation node");
-        &self.items[at].children
+        let item = self
+            .numbers
+            .id(node)
+            .and_then(|id| self.positions.index(id))
+            .and_then(|at| self.items.get(at))
+            .filter(|item| item.node.node == node);
+        match item {
+            Some(item) => &item.children,
+            None => {
+                // The header walker is infallible. Refuse this projection before publication.
+                self.missing.set(Some(node));
+                &[]
+            }
+        }
     }
 }
 
@@ -188,6 +197,7 @@ impl crate::publication::Projection {
         links: Option<NativeTables>,
     ) -> Result<(), String> {
         let reader = core.reader();
+        let missing = core::cell::Cell::new(None);
         let backs = if let Some(nav) = with_bar::<SELECT, _>(self.nav.as_mut()) {
             nav.publish(
                 core,
@@ -195,6 +205,7 @@ impl crate::publication::Projection {
                     reader: &reader,
                     numbers,
                     positions: &self.rows,
+                    missing: &missing,
                     items: &self.tables.items,
                 },
                 &mut self.tables.sides,
@@ -214,6 +225,7 @@ impl crate::publication::Projection {
                 reader: &reader,
                 numbers,
                 positions: &self.rows,
+                missing: &missing,
                 items: &self.tables.items,
             };
             for (route, name) in backs {
@@ -223,6 +235,11 @@ impl crate::publication::Projection {
             }
             #[cfg(any(not(exact_core_product), exact_back_display))]
             rows.tree(nav, None).publish_back_titles(sides, pushed);
+        }
+        if let Some(node) = missing.get() {
+            return Err(format!(
+                "navigation node {node} has no matching published row"
+            ));
         }
         Ok(())
     }

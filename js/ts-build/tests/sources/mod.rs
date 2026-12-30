@@ -532,6 +532,36 @@ fn web_uploads_follow_runtime_http_imports() {
 }
 
 #[test]
+fn a_page_without_a_session_actor_refuses_the_convex_package() {
+    let Some(tools) = resolve_tools_or_skip("convex_page") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(app.path().join("node_modules/convex")).unwrap();
+    let code = "import { convex } from '@exact/convex'\nexport const { connection } = convex('https://a.example.test')";
+    std::fs::write(app.path().join("app.ts"), code).unwrap();
+    for factory in [None, Some(exact_js_ts_build::Factory::Login)] {
+        let error = exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app.path(),
+            "org.exact.test",
+            &Default::default(),
+            &Default::default(),
+            "",
+            &[],
+            &[],
+            false,
+            factory,
+            None,
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("`dataActor`"), "{error}");
+    }
+}
+
+#[test]
 fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
     let Some(tools) = resolve_tools_or_skip("rust_module") else {
         return;

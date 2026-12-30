@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.DisplayMetrics
+import android.util.Log
 import android.util.SizeF
 import android.widget.RemoteViews
 import java.io.File
@@ -59,6 +60,7 @@ private class Home(vararg sizes: SizeF) {
     val laid = ArrayList<Pair<String?, SizeF>>()
     var chosen: String? = null
     var items = listOf<List<String>>()
+    var lays = true
     private val manager = AppWidgetManager(Bundle(ArrayList(sizes.toList())))
 
     fun show(id: Int = 1): Map<SizeF, RemoteViews> {
@@ -71,6 +73,7 @@ private class Home(vararg sizes: SizeF) {
         return WidgetViews(context, kind, slug, provider, { _, props, choices, size, _, _ ->
             laid.add(props to size)
             chosen = choices
+            check(lays) { "the saved props have another shape" }
             items.flatten().toTypedArray()
         })
     }
@@ -167,6 +170,42 @@ private fun unreadable() {
     val saved = widgetFile(home.context, "a.values")
     check(saved.delete() && saved.mkdir())
     check(name() == listOf("Trains") && home.laid.isEmpty())
+}
+
+/** A job of a module gives a widget its values without a session. The app opens with values of its own. */
+private fun fromModules() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    fun save(kind: String, entries: String) = saveWidgetValues(home.context, kind, entries) { plan, json ->
+        check(plan.size == 1)
+        require(json != "wrong") { "field `props` is missing" }
+        "0 [$json]\n"
+    }
+    check(save("a", "7") && home.context.sent == listOf("exact.android.ExactWidget_61"))
+    home.show()
+    check(home.laid.single().first == "[7]")
+    check(runCatching { save("a", "wrong") }.isFailure && runCatching { save("b", "8") }.isFailure)
+    home.show()
+    check(home.laid.single().first == "[7]" && home.context.sent.size == 1)
+    home.write("0 [\"app\"]\n")
+    home.show()
+    check(home.laid.single().first == "[\"app\"]")
+}
+
+/** What another program wrote is named once, without its text. */
+private fun foreign() {
+    val home = Home(SMALL, WIDE)
+    home.items = listOf(box(), text("Oslo"))
+    fun logged(text: String): List<String> {
+        widgetFile(home.context, "a.values").also { it.parentFile!!.mkdirs() }.writeText(text)
+        val before = Log.lines.size
+        home.show()
+        return Log.lines.drop(before)
+    }
+    check(logged("").isEmpty() && logged("0 [1]\n").isEmpty())
+    check(logged("[{\"secret\": 1}]") == listOf("widget a: a.values holds text that Exact did not write"))
+    home.lays = false
+    check(logged("0 [\"secret\"]\n") == listOf("widget a: the saved props have another shape"))
 }
 
 private class Provider : ExactWidget("a", "61")
@@ -475,6 +514,8 @@ fun main() {
     fades()
     paintings()
     unreadable()
+    fromModules()
+    foreign()
     removed()
     taps()
     times()
