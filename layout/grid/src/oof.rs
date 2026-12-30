@@ -270,10 +270,12 @@ impl GridFrame {
     #[inline(never)]
     pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
         let geometry = self.geometry.as_ref().unwrap();
-        let fit = &self.axes[1].as_ref().unwrap().fit;
+        let rows = self.axes[1].as_ref().unwrap();
+        let fit = &rows.fit;
         let (inner, lanes) = (fit.inner, self.lanes.as_ref());
         let fill = lanes.is_none() && fit.fills();
-        let stands = lanes.is_none_or(|lanes| lanes.stand_in_height(geometry.basis[1], inner));
+        let stands = lanes.is_none_or(|lanes| lanes.stand_in_height(geometry.basis[1], inner))
+            && !rows.round_again();
         let proof = geometry.height_proof(inner, fill, self.measured_block && stands);
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
