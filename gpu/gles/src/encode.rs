@@ -55,6 +55,8 @@ pub(crate) struct Encoder<'a> {
     pub cx: &'a Rc<Context>,
     pub objects: &'a Objects,
     pub framebuffers: &'a mut Framebuffers,
+    #[cfg(target_os = "android")]
+    pub window: Option<&'a ffi::Window>,
     pub frame: &'a Frame,
 }
 
@@ -225,7 +227,16 @@ impl Encoder<'_> {
                     cx.draw_indexed(mode, count, kind, offset, drawn, base);
                 }
             }
-            // The texture is the picture, and its first row is the top one.
+            #[cfg(target_os = "android")]
+            Present {
+                target: PresentTarget::Surface { texture, .. },
+            } => {
+                let source = self.texture(texture.index).clone();
+                self.framebuffer(&[&source], None)?;
+                self.window
+                    .expect("validated surface")
+                    .present(source.desc.size)?;
+            }
             Present { .. } | Destroy(..) => {}
             made => debug_assert!(create_key(made).is_some(), "preflight refuses {made:?}"),
         }

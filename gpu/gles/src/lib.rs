@@ -64,6 +64,8 @@ pub struct GlesDevice {
     table: ResourceTable,
     shaders: BTreeMap<ShaderKey, Rc<BakedPlatformShader>>,
     replies: Vec<Reply>,
+    #[cfg(target_os = "android")]
+    window: Option<ffi::Window>,
     lost: bool,
 }
 
@@ -85,6 +87,8 @@ impl GlesDevice {
             table: ResourceTable::new(1, Capabilities::BASE_INSTANCE).with_adapter(adapter),
             shaders: BTreeMap::new(),
             replies: vec![],
+            #[cfg(target_os = "android")]
+            window: None,
             lost: false,
         })
     }
@@ -207,6 +211,8 @@ impl GlesDevice {
         self.table.commit(changes);
         let mut encoder = Encoder {
             cx: &self.cx,
+            #[cfg(target_os = "android")]
+            window: self.window.as_ref(),
             objects: &self.objects,
             framebuffers: &mut self.framebuffers,
             frame,

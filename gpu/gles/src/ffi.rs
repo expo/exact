@@ -306,6 +306,8 @@ unsafe fn string(text: *const c_char) -> String {
 /// An EGL context and the driver's functions. A 1 by 1 buffer stands in for a surface.
 pub(crate) struct Context {
     egl: Egl,
+    #[cfg(target_os = "android")]
+    config: Ptr,
     display: Ptr,
     context: Ptr,
     surface: Ptr,
@@ -326,7 +328,12 @@ impl Context {
                 return Err(egl.failed("the display"));
             }
             let (mut config, mut found) = (null(), 0);
-            // EGL_RENDERABLE_TYPE: EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE: EGL_PBUFFER_BIT.
+            // Android also needs EGL_WINDOW_BIT and an RGBA8 back buffer.
+            #[cfg(target_os = "android")]
+            let wanted = [
+                0x3040, 0x40, 0x3033, 5, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3038,
+            ];
+            #[cfg(not(target_os = "android"))]
             let wanted = [0x3040, 0x40, 0x3033, 1, 0x3038];
             (egl.eglChooseConfig)(display, wanted.as_ptr(), &mut config, 1, &mut found);
             if found != 1 {
@@ -372,6 +379,8 @@ impl Context {
                     .map(|found| std::mem::transmute::<Ptr, BaseVertexDraw>(found)),
                 name: string((calls.glGetString)(0x1F01)),
                 egl,
+                #[cfg(target_os = "android")]
+                config,
                 display,
                 context,
                 surface,
@@ -736,6 +745,163 @@ impl Drop for Fence {
         if self.cx.enter().is_ok() {
             // SAFETY: nothing waits for the fence after this.
             unsafe { (self.cx.calls.glDeleteSync)(self.raw) }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) use android::Window;
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use crate::GlesDevice;
+    use exact_gpu_device::{Size, SurfaceId};
+
+    #[link(name = "EGL")]
+    unsafe extern "C" {
+        fn eglCreateWindowSurface(
+            display: Ptr,
+            config: Ptr,
+            window: Ptr,
+            attributes: *const i32,
+        ) -> Ptr;
+        fn eglGetCurrentSurface(which: i32) -> Ptr;
+        fn eglQuerySurface(display: Ptr, surface: Ptr, attribute: i32, value: *mut i32) -> u32;
+        fn eglSwapBuffers(display: Ptr, surface: Ptr) -> u32;
+    }
+    #[link(name = "GLESv3")]
+    unsafe extern "C" {
+        fn glBlitFramebuffer(
+            x0: i32,
+            y0: i32,
+            x1: i32,
+            y1: i32,
+            u0: i32,
+            v0: i32,
+            u1: i32,
+            v1: i32,
+            mask: u32,
+            filter: u32,
+        );
+    }
+
+    pub(crate) struct Window {
+        cx: Rc<Context>,
+        id: SurfaceId,
+        surface: Ptr,
+    }
+
+    impl GlesDevice {
+        /// Presents to one Android window until detached. The context keeps its textures across windows.
+        ///
+        /// # Safety
+        /// `window` must point to a live ANativeWindow available to EGL until detach or device drop.
+        pub unsafe fn attach_android_surface(
+            &mut self,
+            id: SurfaceId,
+            window: *mut c_void,
+        ) -> Result<(), String> {
+            if self.window.is_some() {
+                return Err(
+                    "OpenGL ES already has a window. Detach it before attaching another.".into(),
+                );
+            }
+            let cx = &self.cx;
+            // SAFETY: the caller supplies the window and the open context owns the config.
+            let surface = unsafe { eglCreateWindowSurface(cx.display, cx.config, window, null()) };
+            if surface.is_null() {
+                return Err(cx.egl.failed("eglCreateWindowSurface"));
+            }
+            let attached = Window {
+                cx: cx.clone(),
+                surface,
+                id,
+            };
+            attached.bind(surface)?;
+            self.window = Some(attached);
+            self.table.attach(id);
+            Ok(())
+        }
+
+        /// Releases the window before the host returns it to Android.
+        pub fn detach_android_surface(&mut self, id: SurfaceId) -> Result<(), String> {
+            let window = self.window.as_ref().filter(|w| w.id == id).ok_or_else(|| {
+                format!(
+                    "OpenGL ES surface {} is not attached. Detach the active surface.",
+                    id.0
+                )
+            })?;
+            window.bind(self.cx.surface)?;
+            self.table.detach(id);
+            self.window = None;
+            Ok(())
+        }
+    }
+
+    impl Window {
+        fn bind(&self, surface: Ptr) -> Result<(), String> {
+            let cx = &self.cx;
+            // SAFETY: both surfaces have the context's config and live on this thread.
+            if unsafe { (cx.egl.eglMakeCurrent)(cx.display, surface, surface, cx.context) } == 0 {
+                return Err(cx.egl.failed("eglMakeCurrent"));
+            }
+            Ok(())
+        }
+
+        pub fn present(&self, size: Size) -> Result<(), String> {
+            let cx = &self.cx;
+            // A second device may have taken the thread since the last swap.
+            // SAFETY: EGL_DRAW asks for the current thread's draw surface.
+            if unsafe { eglGetCurrentSurface(0x3059) } != self.surface {
+                self.bind(self.surface)?;
+            }
+            let dimension = |attribute| {
+                let mut value = 0;
+                // SAFETY: the window is attached and the output is a local integer.
+                if unsafe { eglQuerySurface(cx.display, self.surface, attribute, &mut value) } == 0
+                {
+                    return Err(cx.egl.failed("eglQuerySurface"));
+                }
+                Ok(value)
+            };
+            let (width, height) = (dimension(0x3057)?, dimension(0x3056)?);
+            // Keep the texture bound for reading. Its first row goes at the top of the window.
+            cx.glBindFramebuffer(0x8CA9, 0);
+            cx.glDisable(gl::SCISSOR_TEST);
+            // SAFETY: both framebuffers are current and the call takes only numbers.
+            unsafe {
+                glBlitFramebuffer(
+                    0,
+                    0,
+                    size.width as i32,
+                    size.height as i32,
+                    0,
+                    height,
+                    width,
+                    0,
+                    0x4000,
+                    gl::LINEAR,
+                );
+            }
+            cx.glEnable(gl::SCISSOR_TEST);
+            if let Some(error) = cx.error() {
+                return Err(format!("OpenGL ES window blit: {error}"));
+            }
+            // SAFETY: this thread owns the current surface.
+            if unsafe { eglSwapBuffers(cx.display, self.surface) } == 0 {
+                return Err(cx.egl.failed("eglSwapBuffers"));
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            // SAFETY: this is the sole owner. EGL defers destruction while current.
+            unsafe {
+                (self.cx.egl.eglDestroySurface)(self.cx.display, self.surface);
+            }
         }
     }
 }
