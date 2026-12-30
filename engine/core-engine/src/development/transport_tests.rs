@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "midi_tests.rs"]
+mod midi;
+
 const WAV: &[u8] = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
 
 /// A sequence of one hit a beat, counted in for a beat. `more` extends the component and

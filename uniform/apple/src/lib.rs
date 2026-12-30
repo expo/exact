@@ -58,6 +58,11 @@ unsafe fn given(layer: *mut c_void) -> Option<Retained<CALayer>> {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn exact_uniform_prepare() {
+    View::prepare();
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_open(layer: *mut c_void) -> *mut c_void {
     match View::open(unsafe { given(layer) }.expect("a layer to draw in")) {
         Ok(view) => Box::into_raw(Box::new(view)).cast(),
