@@ -617,7 +617,8 @@ impl CoreEngine {
         if silent || test && !plan.sounds.is_empty() {
             let manifest = app.map.compiled_app_root().join("app.json");
             let manifest = exact_core_link::app_manifest(&manifest)?;
-            dev.transport = Some(Box::new(transport::Recorder::new(&manifest)));
+            let midi = silent && test && app.map.declares_device("midi");
+            dev.transport = Some(Box::new(transport::Recorder::new(&manifest, midi)));
         }
         dev.unlaid = unlaid;
         if test {

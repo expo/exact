@@ -14,7 +14,7 @@ pub(crate) fn substitutes(text: &str) -> Result<bool, Refused> {
     Ok(parse::substitutes(text)? || node.is_some())
 }
 
-const CONTAINER: &str = "`var(--exact-container-margins-inset-*)` needs a fallback in px, such as 16px: only iOS reports these margins";
+const CONTAINER: &str = "`var(--exact-container-margins-inset-*)` needs a fallback in px, such as 16px, for hosts without a margin guide";
 
 pub(super) fn expression(text: &str, bind_keyboard: bool) -> Option<Node> {
     if !text.contains(env::KEYBOARD_BOTTOM)

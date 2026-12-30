@@ -168,6 +168,24 @@ fn a_dropped_sound_does_not_fail_the_step_that_plays_it() {
     assert_eq!(out.text, "1 tests, 0 failed", "{:#?}", out.findings);
 }
 
+/// Only an app with a sequence is refused `share`.
+#[test]
+fn an_app_that_plays_a_sound_can_share_in_a_test() {
+    let app = r#"sound "assets/kick.wav"
+component App:
+  action both:
+    playSound("assets/kick.wav")
+    share(text="beat")
+  view:
+    button "Both" press=both testId="both"
+"#;
+    let out = run_app(
+        app,
+        "test \"both\":\n  tap \"both\"\n  expect sound has \"assets/kick.wav\" at 0\n",
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:#?}", out.findings);
+}
+
 /// The record reads a voice after the turn, when later commands have changed it too.
 #[test]
 fn a_change_and_an_end_in_one_turn_keep_the_reason_of_the_end() {
