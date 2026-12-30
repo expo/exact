@@ -1125,6 +1125,7 @@ fn verify_folder(
                 | NATIVE_VIEW_EVENTS_CLASS
                 | "exact.android.ExactModuleEntry"
                 | "exact.android.ExactModuleContext"
+                | "exact.android.ExactMicrophone"
                 | "exact.android.ExactTicket"
                 | "exact.android.ExactFrameTick"
                 | "exact.android.ExactCallFailure"
