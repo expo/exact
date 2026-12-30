@@ -1192,3 +1192,40 @@ fn bottom_item_crosses_only_its_own_toolbar_cover() {
         assert_eq!(snap.accepts_target(&Target { revision: 1, node: 3, generation: 1 }), enabled);
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_split_toolbar_must_share_the_page_of_the_projected_header() {
+    let column = node_item(1, 1, 0., 0, vec![2, 6]);
+    let page = node_item(2, 1, 0., 0, vec![3, 4]);
+    let title = node_item(3, 1, 0., 0, vec![]);
+    let tools = node_item(4, 1, 0., 0, vec![5]);
+    let mut action = node_item(5, 1, 0., flag::PRESSABLE, vec![]);
+    action.node.kind = Kind::Button as u32;
+    let other = node_item(6, 1, 0., 0, vec![]);
+    for (header, enabled) in [(0, false), (6, false), (3, true)] {
+        let mut sides = Sides::default();
+        sides.chrome.insert(1, (Chrome { node: 1, header, ..Chrome::default() }, String::new()));
+        sides.roles.insert(
+            4,
+            (
+                Authored { node: 4, role: Role::Toolbar as u32, ..Authored::default() },
+                String::new(),
+            ),
+        );
+        sides.covered.insert(4, (Covered::new(4, 1), String::new()));
+        sides.chrome_items.insert(5, (ChromeItem::new(5, 1, 4, 0, 1 << 6, 0), String::new()));
+        let h = Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision: 1,
+            whole: 1,
+            ..Header::default()
+        };
+        let nodes = [&column, &page, &title, &tools, &action, &other];
+        let mut snap = Snapshot::default();
+        snap.apply(&encode(h, &[1], &nodes, &sides, vec![]).unwrap()).unwrap();
+        assert_eq!(snap.accepts_target(&Target { revision: 1, node: 5, generation: 1 }), enabled);
+    }
+}

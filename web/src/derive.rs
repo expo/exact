@@ -805,7 +805,12 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let list_steps = crate::expr::Helper::ListSteps.needed(plan);
         let nested = mapped_groups(plan, d);
         let cap = callee_cap.borrow();
-        if !cap.ambiguous {
+        // A lone derive shares neither a template nor its development counter.
+        let single_counter = plan.facts.development && plan.derives.len() == 1;
+        if !cap.ambiguous && !single_counter {
+            if plan.facts.development {
+                crate::expr::Helper::DeriveWork.require(plan);
+            }
             let check_fn = finite_writes::derive_check_fn(plan, id);
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
