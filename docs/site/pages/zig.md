@@ -75,12 +75,17 @@ pub const App = struct {
     }
 
     pub fn trips(self: *App, call: *exact.Call) void {
-        const arena = call.turnAllocator();
-        var list: std.ArrayList(types.Trip) = .empty;
-        list.append(arena, .{ .name = "Harbor", .km = 4.0, .minutes = 14.0 }) catch return;
-        list.append(arena, .{ .name = "Forest", .km = 18.0, .minutes = 52.0 }) catch return;
-        for (self.added.items) |t| list.append(arena, t) catch return;
-        call.answer(list.items);
+        var b = exact.TableBuilder(types.Trip).init(call.turnAllocator());
+        defer b.deinit();
+        b.push(.{ .name = "Harbor", .km = 4.0, .minutes = 14.0 }) catch return;
+        b.push(.{ .name = "Forest", .km = 18.0, .minutes = 52.0 }) catch return;
+        for (self.added.items) |t| b.push(t) catch return;
+        var tbl = b.finish() catch {
+            call.fail("E_TABLE", "failed to build trips");
+            return;
+        };
+        defer tbl.release();
+        call.answer(tbl);
     }
 
     pub fn summarize(_: *App, call: *exact.Call, table: exact.Table(types.Trip), least: f64) void {
@@ -161,10 +166,10 @@ test "Adds a trip and refuses an empty name":
 | `type Trip = { .. }` | `pub const Trip = struct { .. }`, with Contract field names and defaults |
 | `enum Size = Small \| Large` | `pub const Size = enum(u32) { small, large }` |
 | `enum Draft = Clean \| Editing(text: string)` | `pub const Draft = union(enum) { Clean: void, Editing: struct { .. } }` |
-| `T[]` as a result | `[]const T` |
-| `T[]` as a parameter | `exact.Table(T)` for flat records, otherwise `[]const T` |
+| `T[]` (flat record) | `exact.Table(T)` as both parameter and result (zero-copy IBSL v1) |
+| `T[]` (other element) | `[]const T` |
 
-An `exact.Table(T)` lends zero-copy rows through `try table.open()` (returning `exact.Rows(T)`) or copies them with `try table.toSlice(alloc)`. To hold rows across turns, call `table.keep(call, ctx, onKept, onDrop)` and release `kept.release()` when done. To build an IBSL v1 table directly, use `exact.TableBuilder(T)`.
+`exact.Table(T)` is reference-counted and thread-safe. Table parameters passed into a source or direct function are borrowed for that call; call `const kept = table.retain()` to keep a table past the call or pass it to `std.Thread`, and pair every `retain()` or `TableBuilder(T).finish()` with `defer tbl.release()` (except a direct function's return value, which transfers ownership to Exact). `try table.open()` opens zero-copy `exact.Rows(T)` in place, `call.answer(table)` borrows and returns without a copy on native hosts (passing a received table straight through without copying), and closing the runtime waits for background threads to release any retained tables. Build a table of any size on native hosts (up to 16 MiB on the web) with `exact.TableBuilder(T)`.
 
 ## Keep values between calls
 
@@ -181,7 +186,20 @@ fn onNotes(call: *exact.Call, reply: exact.HttpReply, _: ?*anyopaque) void {
         return;
     }
     switch (reply.jsonDecode([]const types.Note, call.turnAllocator())) {
-        .ok => |notes| call.answer(notes),
+        .ok => |items| {
+            var b = exact.TableBuilder(types.Note).init(call.turnAllocator());
+            defer b.deinit();
+            for (items) |n| b.push(n) catch {
+                call.fail("E_TABLE", "failed to push note");
+                return;
+            };
+            var tbl = b.finish() catch {
+                call.fail("E_TABLE", "failed to finish notes");
+                return;
+            };
+            defer tbl.release();
+            call.answer(tbl);
+        },
         .err => |e| call.fail(e.code, e.message),
     }
 }
@@ -220,7 +238,7 @@ Host keys (`macos`, `ios`, `android`, `web`) append to the top-level lists for t
 
 ## Call Zig from TypeScript
 
-Export synchronous direct functions with `pub const exact_direct = .{"total"};`. They accept `f64`, `bool`, `[]const u8`, and `exact.Rows(types.Record)`, and return `f64`, `bool`, a flat record, or an error union `!T`:
+Export synchronous direct functions with `pub const exact_direct = .{"total"};`. They accept `f64`, `bool`, `[]const u8`, `exact.Rows(types.Record)`, and `exact.Table(types.Record)`, and return `f64`, `bool`, `exact.Table(types.Record)`, a flat record, or an error union `!T`. Returning `exact.Table(types.Record)` hands the table to Exact without copying on native hosts (`drop_view`):
 
 ```zig app.zig
 const exact = @import("exact_app");

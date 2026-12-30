@@ -141,13 +141,12 @@ int main(void) {{
     Order r0 = {{ 12.5, true, exact_str_lit("hi") }};
     Order r1 = {{ 4.0, false, exact_str_lit("ok") }};
     if (!OrderBuilder_push(&b, &r0) || !OrderBuilder_push(&b, &r1)) return 1;
-    exact_buf built;
-    exact_buf_init(&built);
-    if (!OrderBuilder_finish(&b, &built)) return 2;
-    OrderBuilder_free(&b);
+    OrderTable tbl = OrderBuilder_finish(&b);
+    if (!OrderTable_is_valid(tbl)) return 2;
+    exact_bytes built = OrderTable_bytes(tbl);
 
-    if (built.len != sizeof(GOLDEN)) {{
-        fprintf(stderr, "len mismatch: got %zu expected %zu\n", built.len, sizeof(GOLDEN));
+    if (built.length != sizeof(GOLDEN)) {{
+        fprintf(stderr, "len mismatch: got %zu expected %zu\n", built.length, sizeof(GOLDEN));
         return 3;
     }}
     if (memcmp(built.data, GOLDEN, sizeof(GOLDEN)) != 0) {{
@@ -166,25 +165,24 @@ int main(void) {{
     if (OrderBuilder_push(&bad_b, &nan_row)) return 5;
     OrderBuilder_free(&bad_b);
 
-    /* 3. Zero-copy read back from built bytes + UTF-8 round-trip. */
+    /* 3. Zero-copy read back from built table + UTF-8 round-trip. */
     OrderRows rows;
-    if (!OrderRows_open(built.data, built.len, &rows)) return 6;
+    if (!OrderTable_open(tbl, &rows)) return 6;
     if (OrderRows_len(rows) != 2u) return 7;
     if (OrderRow_price(OrderRows_get(rows, 0)) != 12.5) return 8;
     if (!exact_str_eq_cstr(OrderRow_name(OrderRows_get(rows, 1)), "ok")) return 9;
-    exact_buf_free(&built);
+    OrderTable_release(&tbl);
 
     OrderBuilder u8b;
     OrderBuilder_init(&u8b, 1u);
     Order u8r = {{ 18.0, true, exact_str_lit("caf\xc3\xa9") }};
     if (!OrderBuilder_push(&u8b, &u8r)) return 20;
-    exact_buf u8out; exact_buf_init(&u8out);
-    if (!OrderBuilder_finish(&u8b, &u8out)) return 21;
-    OrderBuilder_free(&u8b);
+    OrderTable u8tbl = OrderBuilder_finish(&u8b);
+    if (!OrderTable_is_valid(u8tbl)) return 21;
     OrderRows u8rows;
-    if (!OrderRows_open(u8out.data, u8out.len, &u8rows)) return 22;
+    if (!OrderTable_open(u8tbl, &u8rows)) return 22;
     if (!exact_str_eq_cstr(OrderRow_name(OrderRows_get(u8rows, 0)), "caf\xc3\xa9")) return 23;
-    exact_buf_free(&u8out);
+    OrderTable_release(&u8tbl);
 
     /* 4. Strict RFC 8259 JSON round-trip + RFC 6901 error paths + surrogate pair + duplicate keys. */
     const char *good = "{{\"title\":\"a\\uD83D\\uDE00b\",\"count\":2,\"count\":7,\"extra\":[1,2,3],\"sort\":\"price-asc\",\"draft\":{{\"$\":\"Editing\",\"text\":\"hi\"}}}}";

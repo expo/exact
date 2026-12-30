@@ -24,7 +24,15 @@
 #define EXACT_SLAB_FLAG_ASCII_ONLY 1u
 #define EXACT_SLAB_FLAG_STR_OFFS_UTF16 2u
 #define EXACT_SLAB_FLAG_HAS_NULL_MASK 4u
-#define EXACT_SLAB_MAX_BYTES (16u << 20)
+#ifdef __wasm__
+#define EXACT_SLAB_MAX_BYTES ((size_t)EXACT_WASM_BYTES)
+#else
+#if SIZE_MAX > 0xffffffffu
+#define EXACT_SLAB_MAX_BYTES ((size_t)0xfffffff8u)
+#else
+#define EXACT_SLAB_MAX_BYTES (SIZE_MAX & ~(size_t)7u)
+#endif
+#endif
 
 /* --- String and primitive wrapper types --- */
 typedef struct {
@@ -372,9 +380,14 @@ static inline void exact_slab_builder_free(exact_slab_builder *b) {
 }
 
 static inline uint8_t *exact_slab_builder_begin_row(exact_slab_builder *b) {
+    if (b->row_count >= (size_t)UINT32_MAX) return NULL;
     size_t next_count = b->row_count + 1u;
-    size_t dir_end = EXACT_SLAB_HEADER_BYTES + next_count * EXACT_SLAB_DIR_ENTRY_BYTES;
-    size_t rows_end = dir_end + next_count * b->stride;
+    size_t per_row = EXACT_SLAB_DIR_ENTRY_BYTES + b->stride;
+    if (per_row > 0 && next_count > (EXACT_SLAB_MAX_BYTES - EXACT_SLAB_HEADER_BYTES) / per_row) {
+        return NULL;
+    }
+    size_t rows_end = EXACT_SLAB_HEADER_BYTES + next_count * per_row;
+    if (b->pool.len > EXACT_SLAB_MAX_BYTES - rows_end) return NULL;
     if (exact_align8_(rows_end + b->pool.len) > EXACT_SLAB_MAX_BYTES) return NULL;
     if (!exact_buf_reserve(&b->rows, b->stride)) return NULL;
     uint8_t *row = b->rows.data + b->rows.len;
@@ -391,6 +404,7 @@ static inline void exact_slab_builder_null(uint8_t *row, size_t field_index) {
 
 static inline bool exact_slab_builder_f64(uint8_t *row, size_t offset, double value) {
     if (!exact_is_finite_(value)) return false;
+    if (value == 0.0) value = 0.0;
     memcpy(row + offset, &value, 8u);
     return true;
 }
@@ -409,7 +423,9 @@ static inline bool exact_slab_builder_str(
     size_t start = b->pool.len;
     size_t rows_end = EXACT_SLAB_HEADER_BYTES
         + b->row_count * EXACT_SLAB_DIR_ENTRY_BYTES + b->rows.len;
-    if (s.len > EXACT_SLAB_MAX_BYTES
+    if (s.len > (size_t)UINT32_MAX || start > (size_t)UINT32_MAX - s.len) return false;
+    if (rows_end > EXACT_SLAB_MAX_BYTES || start > EXACT_SLAB_MAX_BYTES - rows_end
+        || s.len > EXACT_SLAB_MAX_BYTES - rows_end - start
         || exact_align8_(rows_end + start + s.len) > EXACT_SLAB_MAX_BYTES) {
         return false;
     }
@@ -424,42 +440,301 @@ static inline bool exact_slab_builder_str(
     return true;
 }
 
-static inline bool exact_slab_builder_finish(exact_slab_builder *b, exact_buf *out) {
+static inline bool exact_slab_builder_measure_(
+    const exact_slab_builder *b, size_t *rows_off_out, size_t *pool_off_out, size_t *total_out
+) {
+    if (b->row_count > (size_t)UINT32_MAX || b->pool.len > (size_t)UINT32_MAX) return false;
     size_t rows_off = EXACT_SLAB_HEADER_BYTES + b->row_count * EXACT_SLAB_DIR_ENTRY_BYTES;
     size_t pool_off = rows_off + b->rows.len;
-    size_t pool_len = b->pool.len;
-    size_t total = exact_align8_(pool_off + pool_len);
+    if (rows_off > (size_t)UINT32_MAX || pool_off > (size_t)UINT32_MAX) return false;
+    if (b->pool.len > EXACT_SLAB_MAX_BYTES - pool_off) return false;
+    size_t total = exact_align8_(pool_off + b->pool.len);
     if (total > EXACT_SLAB_MAX_BYTES) return false;
-    out->len = 0;
-    if (!exact_buf_reserve(out, total)) return false;
-    memset(out->data, 0, total);
-    out->len = total;
+    *rows_off_out = rows_off;
+    *pool_off_out = pool_off;
+    *total_out = total;
+    return true;
+}
+
+static inline void exact_slab_builder_write_into_(
+    const exact_slab_builder *b, uint8_t *dst, size_t rows_off, size_t pool_off, size_t total
+) {
+    memset(dst, 0, total);
     uint32_t magic = EXACT_SLAB_MAGIC, ver = EXACT_SLAB_VERSION;
     uint64_t slab_id = 1u, total64 = (uint64_t)total;
     uint32_t count = (uint32_t)b->row_count, stride = (uint32_t)b->stride;
     uint32_t flags = (b->ascii_only ? EXACT_SLAB_FLAG_ASCII_ONLY : 0u)
         | (b->has_null_mask ? EXACT_SLAB_FLAG_HAS_NULL_MASK : 0u);
     uint32_t hdr = EXACT_SLAB_HEADER_BYTES;
-    uint32_t u_rows = (uint32_t)rows_off, u_pool = (uint32_t)pool_off, u_plen = (uint32_t)pool_len;
-    memcpy(out->data + 0, &magic, 4u);
-    memcpy(out->data + 4, &ver, 4u);
-    memcpy(out->data + 8, &b->schema_id, 8u);
-    memcpy(out->data + 16, &slab_id, 8u);
-    memcpy(out->data + 24, &count, 4u);
-    memcpy(out->data + 28, &stride, 4u);
-    memcpy(out->data + 32, &flags, 4u);
-    memcpy(out->data + 36, &hdr, 4u);
-    memcpy(out->data + 40, &u_rows, 4u);
-    memcpy(out->data + 44, &u_pool, 4u);
-    memcpy(out->data + 48, &u_plen, 4u);
-    memcpy(out->data + 56, &total64, 8u);
+    uint32_t u_rows = (uint32_t)rows_off, u_pool = (uint32_t)pool_off;
+    uint32_t u_plen = (uint32_t)b->pool.len;
+    memcpy(dst + 0, &magic, 4u);
+    memcpy(dst + 4, &ver, 4u);
+    memcpy(dst + 8, &b->schema_id, 8u);
+    memcpy(dst + 16, &slab_id, 8u);
+    memcpy(dst + 24, &count, 4u);
+    memcpy(dst + 28, &stride, 4u);
+    memcpy(dst + 32, &flags, 4u);
+    memcpy(dst + 36, &hdr, 4u);
+    memcpy(dst + 40, &u_rows, 4u);
+    memcpy(dst + 44, &u_pool, 4u);
+    memcpy(dst + 48, &u_plen, 4u);
+    memcpy(dst + 56, &total64, 8u);
     uint64_t rev = 1u;
     for (size_t r = 0; r < b->row_count; r++) {
-        memcpy(out->data + EXACT_SLAB_HEADER_BYTES + r * EXACT_SLAB_DIR_ENTRY_BYTES + 8u, &rev, 8u);
+        memcpy(dst + EXACT_SLAB_HEADER_BYTES + r * EXACT_SLAB_DIR_ENTRY_BYTES + 8u, &rev, 8u);
     }
-    if (b->rows.len) memcpy(out->data + rows_off, b->rows.data, b->rows.len);
-    if (pool_len) memcpy(out->data + pool_off, b->pool.data, pool_len);
+    if (b->rows.len) memcpy(dst + rows_off, b->rows.data, b->rows.len);
+    if (b->pool.len) memcpy(dst + pool_off, b->pool.data, b->pool.len);
+}
+
+static inline bool exact_slab_builder_finish(exact_slab_builder *b, exact_buf *out) {
+    size_t rows_off = 0, pool_off = 0, total = 0;
+    if (!exact_slab_builder_measure_(b, &rows_off, &pool_off, &total)) return false;
+    out->len = 0;
+    if (!exact_buf_reserve(out, total)) return false;
+    out->len = total;
+    exact_slab_builder_write_into_(b, out->data, rows_off, pool_off, total);
     return true;
+}
+
+/* --- Atomic reference-counted owned IBSL v1 slab buffer for zero-copy handoff (`drop_view`) --- */
+static inline int64_t exact_ref_inc_(volatile int64_t *p) {
+#if defined(__wasm__)
+    return ++(*p);
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return InterlockedIncrement64(p);
+#else
+    return __atomic_add_fetch(p, 1, __ATOMIC_RELAXED);
+#endif
+}
+
+static inline int64_t exact_ref_dec_(volatile int64_t *p) {
+#if defined(__wasm__)
+    return --(*p);
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return InterlockedDecrement64(p);
+#else
+    return __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL);
+#endif
+}
+
+typedef struct exact_slab_buf_ {
+    volatile int64_t refs;
+    size_t length;
+    exact_slab_header header;
+    uint8_t *bytes;
+} exact_slab_buf_;
+
+static inline exact_slab_buf_ *exact_slab_buf_alloc_(size_t total) {
+    size_t hdr_size = exact_align8_(sizeof(exact_slab_buf_));
+    if (total > SIZE_MAX - hdr_size) return NULL;
+    exact_slab_buf_ *buf = (exact_slab_buf_ *)malloc(hdr_size + total);
+    if (!buf) return NULL;
+    buf->refs = 1;
+    buf->length = total;
+    memset(&buf->header, 0, sizeof(buf->header));
+    buf->bytes = ((uint8_t *)buf) + hdr_size;
+    return buf;
+}
+
+static inline exact_slab_buf_ *exact_slab_buf_retain_(exact_slab_buf_ *b) {
+    if (b) exact_ref_inc_(&b->refs);
+    return b;
+}
+
+static inline void exact_slab_buf_release_(exact_slab_buf_ *b) {
+    if (!b) return;
+    if (exact_ref_dec_(&b->refs) == 0) free(b);
+}
+
+static inline exact_slab_buf_ *exact_slab_buf_finish_(exact_slab_builder *b) {
+    size_t rows_off = 0, pool_off = 0, total = 0;
+    if (!exact_slab_builder_measure_(b, &rows_off, &pool_off, &total)) {
+        exact_slab_builder_free(b);
+        return NULL;
+    }
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(total);
+    if (!buf) {
+        exact_slab_builder_free(b);
+        return NULL;
+    }
+    exact_slab_builder_write_into_(b, buf->bytes, rows_off, pool_off, total);
+    buf->header.row_count = b->row_count;
+    buf->header.rows_offset = rows_off;
+    buf->header.pool_offset = pool_off;
+    buf->header.pool_end = pool_off + b->pool.len;
+    buf->header.flags = (b->ascii_only ? EXACT_SLAB_FLAG_ASCII_ONLY : 0u)
+        | (b->has_null_mask ? EXACT_SLAB_FLAG_HAS_NULL_MASK : 0u);
+    exact_slab_builder_free(b);
+    return buf;
+}
+
+static inline exact_slab_buf_ *exact_slab_buf_from_bytes_(
+    const uint8_t *bytes, size_t len, uint64_t schema_id, size_t stride, bool has_null_mask
+) {
+    exact_slab_header h;
+    if (!exact_slab_header_open(bytes, len, len, schema_id, stride, has_null_mask, &h)) return NULL;
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(len);
+    if (!buf) return NULL;
+    memcpy(buf->bytes, bytes, len);
+    buf->header = h;
+    return buf;
+}
+
+static inline exact_slab_buf_ *exact_slab_buf_from_direct_(
+    const exact_view *v, uint64_t schema_id, size_t stride, bool has_null_mask
+) {
+    if (!v || !v->bytes.data || v->bytes.length < EXACT_SLAB_HEADER_BYTES) return NULL;
+    exact_slab_header h;
+    if (!exact_slab_header_open(
+            v->bytes.data, v->bytes.length, v->bytes.length, schema_id, stride, has_null_mask, &h)) {
+        return NULL;
+    }
+    if (v->handle != 0) {
+        exact_slab_buf_ *b = (exact_slab_buf_ *)(uintptr_t)v->handle;
+        if (b->length != v->bytes.length || b->bytes != v->bytes.data) return NULL;
+        return exact_slab_buf_retain_(b);
+    }
+    return exact_slab_buf_from_bytes_(v->bytes.data, v->bytes.length, schema_id, stride, has_null_mask);
+}
+
+static inline exact_view exact_slab_buf_into_direct_view_(exact_slab_buf_ *b) {
+    exact_view v;
+    v.handle = (uint64_t)(uintptr_t)b;
+    v.bytes.data = b ? b->bytes : NULL;
+    v.bytes.length = b ? b->length : 0u;
+    return v;
+}
+
+static inline void exact_drop_view_impl_(uint64_t handle) {
+    if (handle != 0) exact_slab_buf_release_((exact_slab_buf_ *)(uintptr_t)handle);
+}
+
+/* --- HTTP request value & builder helpers (shared by C, C++, Laser S, Blood) --- */
+typedef struct {
+    exact_str name;
+    exact_str value;
+} exact_header;
+
+typedef struct {
+    exact_str method;
+    exact_str url;
+    exact_header *headers;
+    size_t header_count;
+    size_t header_cap;
+    const uint8_t *body;
+    size_t body_len;
+    bool body_owned;
+    bool has_timeout;
+    uint64_t timeout_ms; /* 0 with has_timeout == true means no timeout */
+} exact_http_req;
+
+static inline exact_http_req exact_http_request(const char *method, const char *url) {
+    exact_http_req r;
+    memset(&r, 0, sizeof(r));
+    r.method = exact_str_from_cstr(method);
+    r.url = exact_str_from_cstr(url);
+    return r;
+}
+static inline exact_http_req exact_http_get(const char *url) { return exact_http_request("GET", url); }
+static inline exact_http_req exact_http_post(const char *url) { return exact_http_request("POST", url); }
+static inline exact_http_req exact_http_put(const char *url) { return exact_http_request("PUT", url); }
+static inline exact_http_req exact_http_patch(const char *url) { return exact_http_request("PATCH", url); }
+static inline exact_http_req exact_http_delete(const char *url) { return exact_http_request("DELETE", url); }
+
+static inline void exact_http_header_str(exact_http_req *req, exact_str name, exact_str value) {
+    if (req->header_count == req->header_cap) {
+        size_t cap = req->header_cap ? req->header_cap * 2u : 4u;
+        req->headers = (exact_header *)realloc(req->headers, cap * sizeof(exact_header));
+        if (!req->headers) abort();
+        req->header_cap = cap;
+    }
+    req->headers[req->header_count].name = name;
+    req->headers[req->header_count].value = value;
+    req->header_count++;
+}
+static inline void exact_http_header(exact_http_req *req, const char *name, const char *value) {
+    exact_http_header_str(req, exact_str_from_cstr(name), exact_str_from_cstr(value));
+}
+static inline void exact_http_body(exact_http_req *req, const uint8_t *data, size_t len) {
+    if (req->body_owned) free((void *)req->body);
+    req->body = data;
+    req->body_len = len;
+    req->body_owned = false;
+}
+static inline void exact_http_body_take(exact_http_req *req, exact_buf *buf) {
+    if (req->body_owned) free((void *)req->body);
+    req->body = buf->data ? buf->data : (const uint8_t *)"";
+    req->body_len = buf->len;
+    req->body_owned = buf->data != NULL;
+    buf->data = NULL;
+    buf->len = 0;
+    buf->cap = 0;
+}
+static inline void exact_http_ensure_json_ct_(exact_http_req *req) {
+    for (size_t i = 0; i < req->header_count; i++) {
+        if (req->headers[i].name.len == 12u) {
+            const char *k = req->headers[i].name.data;
+            const char *ct = "content-type";
+            bool eq = true;
+            for (size_t j = 0; j < 12u; j++) {
+                char a = (k[j] >= 'A' && k[j] <= 'Z') ? (char)(k[j] - 'A' + 'a') : k[j];
+                if (a != ct[j]) { eq = false; break; }
+            }
+            if (eq) return;
+        }
+    }
+    exact_http_header(req, "Content-Type", "application/json");
+}
+static inline void exact_http_json_take(exact_http_req *req, exact_buf *buf) {
+    exact_http_body_take(req, buf);
+    exact_http_ensure_json_ct_(req);
+}
+static inline void exact_http_json_bytes(exact_http_req *req, const uint8_t *data, size_t len) {
+    exact_http_body(req, data, len);
+    exact_http_ensure_json_ct_(req);
+}
+static inline void exact_http_timeout_ms(exact_http_req *req, uint64_t ms) {
+    req->has_timeout = true;
+    req->timeout_ms = ms ? ms : 1u;
+}
+static inline void exact_http_no_timeout(exact_http_req *req) {
+    req->has_timeout = true;
+    req->timeout_ms = 0;
+}
+static inline void exact_http_req_free(exact_http_req *req) {
+    free(req->headers);
+    if (req->body_owned) free((void *)req->body);
+    memset(req, 0, sizeof(*req));
+}
+
+/* --- Export encoder (sources + direct functions with SHA-256 type digests) --- */
+static inline void exact_app_encode_exports_all_(
+    exact_library *lib,
+    const char *const *sources, uint32_t source_count,
+    const char *const *fn_names, const char *const *fn_digests,
+    const exact_direct_fn *fn_ptrs, uint32_t fn_count
+) {
+    exact_buf b;
+    exact_buf_init(&b);
+    exact_val_w_list(&b, source_count + fn_count);
+    for (uint32_t i = 0; i < source_count; i++) {
+        exact_val_w_list(&b, 3u);
+        exact_val_w_f64(&b, (double)EXACT_EXPORT_SOURCE);
+        exact_val_w_cstr(&b, sources[i]);
+        exact_val_w_cstr(&b, "");
+    }
+    for (uint32_t i = 0; i < fn_count; i++) {
+        exact_val_w_list(&b, 3u);
+        exact_val_w_f64(&b, (double)EXACT_EXPORT_FUNCTION);
+        exact_val_w_cstr(&b, fn_names[i]);
+        exact_val_w_cstr(&b, fn_digests[i]);
+    }
+    lib->exports.data = b.data;
+    lib->exports.length = b.len;
+    lib->functions = (const void *const *)fn_ptrs;
+    lib->function_count = fn_count;
 }
 
 #endif

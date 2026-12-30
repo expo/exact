@@ -193,33 +193,25 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Blood (`app.blood`) | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
-- `app.cpp` on exact test (2026-12-30): Zero-copy table handover for app.cpp is in progress.
 - `app.cpp` on watchOS (2026-12-30): watchOS build for app.cpp is in progress.
-- `app.cpp` on Web (2026-12-30): Zero-copy table handover for app.cpp is in progress.
 - `app.cpp` on Linux (2026-12-30): Linux host carrier for app.cpp is in progress on the desktop lane.
 - `app.cpp` on Windows (2026-12-30): Windows host carrier for app.cpp is in progress on the desktop lane.
-- `app.zig` on exact test (2026-12-30): Zero-copy table handover for app.zig is in progress.
 - `app.zig` on watchOS (2026-12-30): watchOS build for app.zig is in progress.
-- `app.zig` on Web (2026-12-30): Zero-copy table handover for app.zig is in progress.
 - `app.zig` on Linux (2026-12-30): Linux host carrier for app.zig is in progress on the desktop lane.
 - `app.zig` on Windows (2026-12-30): Windows host carrier for app.zig is in progress on the desktop lane.
-- `app.lsr` on exact test (2026-12-30): Zero-copy table handover for app.lsr is in progress.
 - `app.lsr` on watchOS (2026-12-30): watchOS build for app.lsr is in progress.
-- `app.lsr` on Web (2026-12-30): Zero-copy table handover for app.lsr is in progress.
 - `app.lsr` on Linux (2026-12-30): Linux host carrier for app.lsr is in progress on the desktop lane.
 - `app.lsr` on Windows (2026-12-30): Windows host carrier for app.lsr is in progress on the desktop lane.
-- `app.blood` on exact test (2026-12-30): Zero-copy table handover for app.blood is in progress.
 - `app.blood` on watchOS (2026-12-30): watchOS build for app.blood is in progress.
-- `app.blood` on Web (2026-12-30): Zero-copy table handover for app.blood is in progress.
 - `app.blood` on Linux (2026-12-30): Linux host carrier for app.blood is in progress on the desktop lane.
 - `app.blood` on Windows (2026-12-30): Windows host carrier for app.blood is in progress on the desktop lane.
 
@@ -230,10 +222,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -247,35 +239,27 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
-- `app.cpp` on exact test (2026-12-30): Kept table suite program for app.cpp is in progress.
 - `app.cpp` on macOS (2026-12-30): Kept table support for app.cpp is in progress.
 - `app.cpp` on iOS (2026-12-30): Kept table support for app.cpp is in progress.
 - `app.cpp` on watchOS (2026-12-30): Kept table support for app.cpp is in progress.
 - `app.cpp` on Android (2026-12-30): Kept table support for app.cpp is in progress.
-- `app.cpp` on Web (2026-12-30): Kept table support for app.cpp is in progress.
 - `app.cpp` on Linux (2026-12-30): Kept table support for app.cpp is in progress.
 - `app.cpp` on Windows (2026-12-30): Kept table support for app.cpp is in progress.
-- `app.zig` on exact test (2026-12-30): Kept table suite program for app.zig is in progress.
 - `app.zig` on macOS (2026-12-30): Kept table support for app.zig is in progress.
 - `app.zig` on iOS (2026-12-30): Kept table support for app.zig is in progress.
 - `app.zig` on watchOS (2026-12-30): Kept table support for app.zig is in progress.
 - `app.zig` on Android (2026-12-30): Kept table support for app.zig is in progress.
-- `app.zig` on Web (2026-12-30): Kept table support for app.zig is in progress.
 - `app.zig` on Linux (2026-12-30): Kept table support for app.zig is in progress.
 - `app.zig` on Windows (2026-12-30): Kept table support for app.zig is in progress.
-- `app.lsr` on exact test (2026-12-30): Kept table suite program for app.lsr is in progress.
 - `app.lsr` on macOS (2026-12-30): Kept table support for app.lsr is in progress.
 - `app.lsr` on iOS (2026-12-30): Kept table support for app.lsr is in progress.
 - `app.lsr` on watchOS (2026-12-30): Kept table support for app.lsr is in progress.
 - `app.lsr` on Android (2026-12-30): Kept table support for app.lsr is in progress.
-- `app.lsr` on Web (2026-12-30): Kept table support for app.lsr is in progress.
 - `app.lsr` on Linux (2026-12-30): Kept table support for app.lsr is in progress.
 - `app.lsr` on Windows (2026-12-30): Kept table support for app.lsr is in progress.
-- `app.blood` on exact test (2026-12-30): Kept table suite program for app.blood is in progress.
 - `app.blood` on macOS (2026-12-30): Kept table support for app.blood is in progress.
 - `app.blood` on iOS (2026-12-30): Kept table support for app.blood is in progress.
 - `app.blood` on watchOS (2026-12-30): Kept table support for app.blood is in progress.
-- `app.blood` on Web (2026-12-30): Kept table support for app.blood is in progress.
 - `app.blood` on Linux (2026-12-30): Kept table support for app.blood is in progress.
 - `app.blood` on Windows (2026-12-30): Kept table support for app.blood is in progress.
 
@@ -286,37 +270,33 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Zig (`app.zig`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Laser S (`app.lsr`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Blood (`app.blood`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
-- `app.cpp` on exact test (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on macOS (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on iOS (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on watchOS (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on Android (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on Linux (2026-12-30): Large table support for app.cpp is in progress.
 - `app.cpp` on Windows (2026-12-30): Large table support for app.cpp is in progress.
-- `app.zig` on exact test (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on macOS (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on iOS (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on watchOS (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on Android (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on Linux (2026-12-30): Large table support for app.zig is in progress.
 - `app.zig` on Windows (2026-12-30): Large table support for app.zig is in progress.
-- `app.lsr` on exact test (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on macOS (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on iOS (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on watchOS (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on Android (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on Linux (2026-12-30): Large table support for app.lsr is in progress.
 - `app.lsr` on Windows (2026-12-30): Large table support for app.lsr is in progress.
-- `app.blood` on exact test (2026-12-30): Large table support for app.blood is in progress.
 - `app.blood` on macOS (2026-12-30): Large table support for app.blood is in progress.
 - `app.blood` on iOS (2026-12-30): Large table support for app.blood is in progress.
 - `app.blood` on watchOS (2026-12-30): Large table support for app.blood is in progress.

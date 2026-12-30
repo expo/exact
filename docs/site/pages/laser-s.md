@@ -70,12 +70,22 @@ record App:
 	added: Trip[+]
 
 fn trips(edit app: App, call: u64):
-	var list: Trip[+]
-	list.add(Trip(name: str("Harbor"), km: 4.0, minutes: 14.0))
-	list.add(Trip(name: str("Forest"), km: 18.0, minutes: 52.0))
+	var b = TripBuilder_new()
+	TripBuilder_push(edit b, Trip(name: str("Harbor"), km: 4.0, minutes: 14.0)) else:
+		exact_fail(call, "E_TABLE", "push failed")
+		return
+	TripBuilder_push(edit b, Trip(name: str("Forest"), km: 18.0, minutes: 52.0)) else:
+		exact_fail(call, "E_TABLE", "push failed")
+		return
 	for t in app.added:
-		list.add(copy(t))
-	answer_trips(call, list)
+		TripBuilder_push(edit b, t) else:
+			exact_fail(call, "E_TABLE", "push failed")
+			return
+	let tbl = TripBuilder_finish(b) else:
+		exact_fail(call, "E_TABLE", "finish failed")
+		return
+	answer_trips(call, tbl)
+	TripTable_release(tbl)
 
 fn summarize(edit app: App, call: u64, table: TripTable, least: f64):
 	let rows = TripTable_open(table) else:
@@ -142,10 +152,17 @@ test "Adds a trip and refuses an empty name":
 | `type Trip = { .. }` | `record Trip` |
 | `enum Size = Small \| Large` | `sum Size: Small, Large` |
 | `enum Draft = Clean \| Editing(text: string)` | `sum Draft` with payload arms |
-| `T[]` as a result | `T[+]` (or `T[]` slice) |
-| `T[]` as a parameter | `<Record>Table` for flat records, otherwise `T[+]` |
+| `T[]` (flat record) | `<Record>Table` as both parameter and result (zero-copy IBSL v1) |
+| `T[]` (other element) | `T[+]` (or `T[]` slice) |
 
-A `<Record>Table` opens a zero-copy `<Record>Rows` view with `<Record>Table_open(table)` and can be held across turns with `<Record>Table_keep(table, call, tag, ctx)`. To build IBSL v1 tables directly in Laser S, use `<Record>Builder_new()`, `<Record>Builder_push(edit b, row)`, and `<Record>Builder_finish(b)`.
+### Tables and release semantics
+
+Laser S runs single-threaded turns without user threads or custom destructors on table handles.
+
+- `<Record>Table` parameters passed into a source or direct function are borrowed for that call and released automatically when the call returns.
+- Call `<Record>Table_retain(table)` to keep a table past a call (for example, in a field of `record App:`), and call `<Record>Table_release(table)` when you replace or no longer need it.
+- `<Record>Builder_new()`, `<Record>Builder_push(edit b, row)`, and `<Record>Builder_finish(b)` build a `<Record>Table` of any size on native hosts (up to 16 MiB on the web) with zero copy on native handoff. After `answer_<source>(call, tbl)`, call `<Record>Table_release(tbl)` (in a direct function, simply return `tbl` to hand ownership to Exact). Passing a received table directly to `answer_<source>(call, table)` hands the handle back without a copy.
+- Every live table and unfinished builder is tracked by generational handle inside the active runtime or direct-call scope. Releasing a handle twice is a safe no-op, reading a stale handle returns `ExactErr.Table`, and dropping a call, tripping a runtime trap, or closing the library automatically releases every remaining table and builder with no leaks or double-frees.
 
 ## Keep values between calls
 
@@ -153,7 +170,7 @@ Keep all per-session state inside `record App:`. Exact initializes `App` to zero
 
 ## Send a request
 
-List each server under `grants` in `app.json`. Laser S uses explicit state in `App` and tagged callbacks (`on_http` and optional `on_drop` / `on_kept`):
+List each server under `grants` in `app.json`. Laser S uses explicit state in `App` and tagged callbacks (`on_http` and optional `on_drop`):
 
 ```laser
 const TAG_NOTES: u64 = 1
@@ -169,7 +186,11 @@ fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
 		let items = Note_list_from_json(reply_body(reply)) else:
 			exact_fail(call, "E_JSON", exact_last_error())
 			return
-		answer_notes(call, items)
+		let tbl = NoteTable_from_list(items) else:
+			exact_fail(call, "E_TABLE", "failed to build notes table")
+			return
+		answer_notes(call, tbl)
+		NoteTable_release(tbl)
 ```
 
 - `http_get`, `http_post`, `http_put`, `http_patch`, `http_del`, and `http_request(method, url)` chain `.header(k, v)`, `.bearer(token)`, `.body(bytes)`, `.json_bytes(bytes)`, `.timeout_ms(ms)`, and `.no_timeout()`.
@@ -186,7 +207,7 @@ Put sibling `.lsr` files beside `app.lsr` and import them with `use helper`. Con
 
 ## Call Laser S from TypeScript
 
-Export synchronous direct functions with `const EXACT_DIRECT = "total"`. They accept `f64`, `bool`, `u8[]`, and `<Record>Rows`, and return `f64`, `bool`, a flat record, or `<T> or ExactErr`:
+Export synchronous direct functions with `const EXACT_DIRECT = "total"`. They accept `f64`, `bool`, `u8[]`, `<Record>Rows`, and `<Record>Table`, and return `f64`, `bool`, `<Record>Table`, a flat record, or `<T> or ExactErr`. Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`):
 
 ```laser app.lsr
 use exact_app

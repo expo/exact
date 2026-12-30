@@ -1,5 +1,5 @@
 //! Parses `const EXACT_SOURCES = "..."` / `const EXACT_DIRECT = "..."`, optional callback hooks
-//! (`on_http`, `on_drop`, `on_kept`), and Laser S direct function signatures in `app.lsr`
+//! (`on_http`, `on_drop`, `app_init`), and Laser S direct function signatures in `app.lsr`
 //! (LLP 1279 D1, D4, D6).
 
 use crate::direct::{
@@ -15,7 +15,6 @@ const HELP: &str = "app.lsr names its sources in a line starting with `const EXA
 pub(crate) struct LaserHooks {
     pub has_on_http: bool,
     pub has_on_drop: bool,
-    pub has_on_kept: bool,
     pub has_app_init: bool,
 }
 
@@ -29,8 +28,6 @@ pub(crate) fn scan_laser_hooks(text: &str) -> LaserHooks {
             h.has_on_http = true;
         } else if l.starts_with("fn on_drop(") {
             h.has_on_drop = true;
-        } else if l.starts_with("fn on_kept(") {
-            h.has_on_kept = true;
         } else if l.starts_with("fn app_init(") {
             h.has_app_init = true;
         }
@@ -184,6 +181,7 @@ pub(crate) fn inspect_laser_direct(
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
     let mut owners = Vec::with_capacity(export.direct.len());
+    let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
         let (params_raw, ret_raw) = find_laser_fn_signature(app_lsr, fn_name).ok_or_else(|| {
@@ -191,7 +189,7 @@ pub(crate) fn inspect_laser_direct(
                 "app.lsr names direct function `{fn_name}` in EXACT_DIRECT, but defines no top-level `fn {fn_name}(...) -> ...:`."
             )
         })?;
-        let params = parse_laser_params(fn_name, &params_raw, shapes)?;
+        let (params, owned_flags) = parse_laser_params(fn_name, &params_raw, shapes)?;
         if params.len() > MAX_DIRECT_PARAMS {
             return Err(sig_err(
                 fn_name,
@@ -209,6 +207,7 @@ pub(crate) fn inspect_laser_direct(
         });
         fallible.push(is_fallible);
         owners.push(crate::Language::Laser);
+        owned_table_params.push(owned_flags);
     }
 
     Ok(AppDirectSurface {
@@ -216,7 +215,7 @@ pub(crate) fn inspect_laser_direct(
         functions,
         fallible,
         owners,
-        owned_table_params: Vec::new(),
+        owned_table_params,
     })
 }
 
@@ -242,22 +241,24 @@ fn parse_laser_params(
     fn_name: &str,
     raw: &str,
     shapes: &ContractShapes,
-) -> Result<Vec<DirectParam>, String> {
+) -> Result<(Vec<DirectParam>, Vec<bool>), String> {
     if raw.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     // Support Laser S grouped parameters `a, b: f64` as well as `a: f64, b: bool`.
     let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
     let mut pending = 0usize;
     let mut out = Vec::new();
+    let mut owned_flags = Vec::new();
     for part in parts {
         if part.is_empty() {
             continue;
         }
         if let Some((_, ty_part)) = part.split_once(':') {
-            let p = parse_laser_param_type(fn_name, ty_part.trim(), shapes)?;
+            let (p, owned) = parse_laser_param_type(fn_name, ty_part.trim(), shapes)?;
             for _ in 0..=pending {
                 out.push(p.clone());
+                owned_flags.push(owned);
             }
             pending = 0;
         } else {
@@ -270,33 +271,44 @@ fn parse_laser_params(
             "has a parameter without a type annotation",
         ));
     }
-    Ok(out)
+    Ok((out, owned_flags))
 }
 
 fn parse_laser_param_type(
     fn_name: &str,
     ty: &str,
     shapes: &ContractShapes,
-) -> Result<DirectParam, String> {
+) -> Result<(DirectParam, bool), String> {
     let compact: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
     if compact == "f64" {
-        return Ok(DirectParam::Number);
+        return Ok((DirectParam::Number, false));
     }
     if compact == "bool" {
-        return Ok(DirectParam::Bool);
+        return Ok((DirectParam::Bool, false));
     }
     if compact == "u8[]" {
-        return Ok(DirectParam::String);
+        return Ok((DirectParam::String, false));
     }
     if let Some(rec_name) = compact.strip_suffix("Rows") {
         if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
-            return Ok(DirectParam::Table(schema.clone()));
+            return Ok((DirectParam::Table(schema.clone()), false));
+        }
+    }
+    if let Some(rec_name) = compact.strip_suffix("Table") {
+        if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
+            return Err(sig_err(
+                fn_name,
+                &format!("uses table `{rec_name}` whose field `{unit_field}` has unit type"),
+            ));
+        }
+        if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
+            return Ok((DirectParam::Table(schema.clone()), true));
         }
     }
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported parameter type `{ty}` (expected `f64`, `bool`, `u8[]`, or `<Record>Rows`)"
+            "unsupported parameter type `{ty}` (expected `f64`, `bool`, `u8[]`, `<Record>Rows`, or `<Record>Table`)"
         ),
     ))
 }
@@ -326,6 +338,17 @@ fn parse_laser_return(
     if inner == "bool" {
         return Ok((DirectReturn::Bool, fallible));
     }
+    if let Some(rec_name) = inner.strip_suffix("Table") {
+        if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
+            return Err(sig_err(
+                fn_name,
+                &format!("uses table `{rec_name}` whose field `{unit_field}` has unit type"),
+            ));
+        }
+        if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
+            return Ok((DirectReturn::Table(schema.clone()), fallible));
+        }
+    }
     if let Some(schema) = shapes.tables.iter().find(|t| t.name == inner) {
         if let Some(fields) = return_record_of(schema) {
             return Ok((
@@ -346,7 +369,7 @@ fn parse_laser_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
+            "unsupported return type `{raw}` (expected `f64`, `bool`, `<Record>Table`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
         ),
     ))
 }

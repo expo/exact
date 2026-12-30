@@ -1,15 +1,7 @@
 // Blood 0.0.28 SDK for compiled app code beside `app.contract` (LLP 1279 D1, D4, D6).
 // Uses explicit state in `App` (stored via `std.hot` without globals or threads),
-// typed effects (`needs { exact.Host }`), and tagged callbacks (`on_http`, `on_drop`, `on_kept`).
+// typed effects (`needs { exact.Host }`), and tagged callbacks (`on_http`, `on_drop`).
 namespace exact
-
-pub const SLAB_MAGIC: u32 = 0x4c534249
-pub const SLAB_VERSION: u32 = 1
-pub const SLAB_HEADER_BYTES: u64 = 64
-pub const SLAB_DIR_ENTRY_BYTES: u64 = 24
-pub const SLAB_MAX_BYTES: u64 = 16777216
-pub const SLAB_FLAG_ASCII_ONLY: u32 = 1
-pub const SLAB_FLAG_HAS_NULL_MASK: u32 = 4
 
 pub const PV_NUM: u8 = 0
 pub const PV_BOOL: u8 = 1
@@ -32,6 +24,7 @@ pub fn error(code: str, message: str) -> Error {
 pub extern service Host {
     fn library_entry(platform: u64) -> u64 = "exact_bld_library_entry"
     fn answer_raw(call: u64, pv: [u8]) = "exact_bld_answer_raw"
+    fn answer_table(call: u64, table_h: u64) = "exact_bld_answer_table"
     fn fail_raw(call: u64, code: [u8], msg: [u8]) = "exact_bld_fail_raw"
     fn after_failure(call: u64) -> bool = "exact_bld_after_failure"
     fn reopen(call: u64) = "exact_bld_reopen"
@@ -54,18 +47,27 @@ pub extern service Host {
     fn reply_error_len(rep: u64) -> u32 = "exact_bld_reply_error_len"
     fn reply_error_copy(rep: u64, mut dst: [u8]) = "exact_bld_reply_error_copy"
 
-    fn slab_open(view_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32 = "exact_bld_slab_open"
-    fn slab_open_bytes(data: [u8], schema_id: u64, stride: u32, need_null_mask: bool) -> u64 = "exact_bld_slab_open_bytes"
-    fn slab_close_bytes(view_h: u64) = "exact_bld_slab_close_bytes"
-    fn slab_count(view_h: u64) -> u32 = "exact_bld_slab_count"
+    fn table_open(table_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32 = "exact_bld_table_open"
+    fn table_retain(table_h: u64) -> u64 = "exact_bld_table_retain"
+    fn table_release(table_h: u64) = "exact_bld_table_release"
+    fn table_from_bytes(data: [u8], schema_id: u64, stride: u32, need_null_mask: bool) -> u64 = "exact_bld_table_from_bytes"
+    fn table_bytes_len(table_h: u64) -> u32 = "exact_bld_table_bytes_len"
+    fn table_bytes_copy(table_h: u64, mut dst: [u8]) = "exact_bld_table_bytes_copy"
     fn slab_f64(view_h: u64, row: u32, stride: u32, offset: u32) -> f64 = "exact_bld_slab_f64"
     fn slab_bool(view_h: u64, row: u32, stride: u32, offset: u32) -> bool = "exact_bld_slab_bool"
     fn slab_is_null(view_h: u64, row: u32, stride: u32, field_idx: u32) -> bool = "exact_bld_slab_is_null"
     fn slab_str_len(view_h: u64, row: u32, stride: u32, offset: u32) -> u32 = "exact_bld_slab_str_len"
     fn slab_str_copy(view_h: u64, row: u32, stride: u32, offset: u32, mut dst: [u8]) = "exact_bld_slab_str_copy"
-    fn slab_keep(call: u64, view_h: u64, tag: u64, ctx: u64) = "exact_bld_slab_keep"
-    fn kept_view(kept_h: u64) -> u64 = "exact_bld_kept_view"
-    fn kept_release(kept_h: u64) = "exact_bld_kept_release"
+
+    fn builder_new(schema_id: u64, stride: u32, has_null_mask: bool) -> u64 = "exact_bld_builder_new"
+    fn builder_begin_row(bh: u64) -> bool = "exact_bld_builder_begin_row"
+    fn builder_set_null(bh: u64, field_idx: u32) = "exact_bld_builder_set_null"
+    fn builder_put_f64(bh: u64, offset: u32, v: f64) -> bool = "exact_bld_builder_put_f64"
+    fn builder_put_bool(bh: u64, offset: u32, v: bool) = "exact_bld_builder_put_bool"
+    fn builder_put_str(bh: u64, offset: u32, data: [u8]) -> bool = "exact_bld_builder_put_str"
+    fn builder_commit_row(bh: u64) = "exact_bld_builder_commit_row"
+    fn builder_finish(bh: u64) -> u64 = "exact_bld_builder_finish"
+    fn builder_free(bh: u64) = "exact_bld_builder_free"
 
     fn json_decode(type_id: u32, data: [u8]) -> u64 = "exact_bld_json_decode"
     fn json_encode(type_id: u32, pv: [u8]) -> u64 = "exact_bld_json_encode"
@@ -219,8 +221,17 @@ pub fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> str needs { 
     b.into_str_lossy()
 }
 
-pub fn kept_release(kept_h: u64) needs { Host } {
-    Host.kept_release(kept_h)
+pub fn table_bytes(table_h: u64) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.table_bytes_len(table_h).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.table_bytes_copy(table_h, mut b.slice_mut(0, n))
+    b
+}
+
+pub fn builder_put_str(bh: u64, offset: u32, s: str) -> bool needs { Host } {
+    let sb = str_bytes(s)
+    Host.builder_put_str(bh, offset, sb.view_of())
 }
 
 // --- Pure Blood Plan Value writer & reader ---
@@ -385,115 +396,6 @@ pub fn pv_r_skip(data: [u8], mut p: PvPos, depth: u32) fails { Error } {
     } else {
         fail error("E_VALUE", "unknown tag")
     }
-}
-
-// --- Pure Blood IBSL v1 table builder (bit-exact with exact_slab::GOLDEN_ORDER_BYTES) ---
-pub struct SlabBuilder {
-    pub rows: std.bytes.Bytes
-    pub pool: std.bytes.Bytes
-    pub count: u32
-    pub ascii_only: bool
-}
-
-pub fn slab_builder_new() -> SlabBuilder {
-    SlabBuilder {
-        rows: std.bytes.Bytes.new(),
-        pool: std.bytes.Bytes.new(),
-        count: 0,
-        ascii_only: true,
-    }
-}
-
-pub fn slab_align8(n: u64) -> u64 {
-    (n + 7) & 0xfffffffffffffff8
-}
-
-pub fn slab_begin_row(mut b: SlabBuilder, stride: u64) -> u64 fails { Error } {
-    let next_count: u64 = b.count.to_u64() + 1
-    let total_min = SLAB_HEADER_BYTES + next_count * SLAB_DIR_ENTRY_BYTES + next_count * stride + b.pool.len()
-    if slab_align8(total_min) > SLAB_MAX_BYTES {
-        fail error("E_TABLE", "table exceeds 16 MiB")
-    }
-    let start = b.rows.len()
-    b.rows.resize(start + stride, 0)
-    start
-}
-
-pub fn slab_set_null(mut b: SlabBuilder, row_start: u64, field_idx: u32) {
-    let cur = get_u64_le(b.rows.view_of(), row_start)
-    let bit: u64 = 1 << field_idx.to_u64()
-    b.rows.put_u64_le(row_start, cur | bit)
-}
-
-pub fn slab_put_f64(mut b: SlabBuilder, row_start: u64, offset: u64, v: f64) fails { Error } {
-    if !std.f64.is_finite(v) {
-        fail error("E_TABLE", "non-finite number")
-    }
-    let clean = if v == 0.0 { 0.0 } else { v }
-    b.rows.put_u64_le(row_start + offset, std.f64.to_bits(clean))
-}
-
-pub fn slab_put_bool(mut b: SlabBuilder, row_start: u64, offset: u64, v: bool) {
-    b.rows.put_u32_le(row_start + offset, if v { 1 } else { 0 })
-}
-
-pub fn slab_put_str(mut b: SlabBuilder, row_start: u64, offset: u64, s: str) fails { Error } {
-    let slen = s.len()
-    let need = SLAB_HEADER_BYTES + (b.count.to_u64() + 1) * SLAB_DIR_ENTRY_BYTES + b.rows.len() + b.pool.len() + slen
-    if slab_align8(need) > SLAB_MAX_BYTES {
-        fail error("E_TABLE", "table exceeds 16 MiB")
-    }
-    let i: u64 = 0
-    while i < slen {
-        if s.byte(i) >= 128 {
-            b.ascii_only = false
-            break
-        }
-        i = i + 1
-    }
-    let p_start = b.pool.len().to_u32()
-    b.pool.push_str(s)
-    b.rows.put_u32_le(row_start + offset, p_start)
-    b.rows.put_u32_le(row_start + offset + 4, slen.to_u32())
-}
-
-pub fn slab_finish(b: SlabBuilder, schema_id: u64, stride: u32, has_null_mask: bool) -> std.bytes.Bytes fails { Error } {
-    let count64: u64 = b.count.to_u64()
-    let rows_off: u64 = SLAB_HEADER_BYTES + count64 * SLAB_DIR_ENTRY_BYTES
-    let pool_off: u64 = rows_off + b.rows.len()
-    let pool_len: u64 = b.pool.len()
-    let total: u64 = slab_align8(pool_off + pool_len)
-    if total > SLAB_MAX_BYTES {
-        fail error("E_TABLE", "table exceeds 16 MiB")
-    }
-    let out = std.bytes.Bytes.zeroed(total)
-    let flags: u32 = (if b.ascii_only { SLAB_FLAG_ASCII_ONLY } else { 0 }) |
-        (if has_null_mask { SLAB_FLAG_HAS_NULL_MASK } else { 0 })
-    out.put_u32_le(0, SLAB_MAGIC)
-    out.put_u32_le(4, SLAB_VERSION)
-    out.put_u64_le(8, schema_id)
-    out.put_u64_le(16, 1)
-    out.put_u32_le(24, b.count)
-    out.put_u32_le(28, stride)
-    out.put_u32_le(32, flags)
-    out.put_u32_le(36, SLAB_HEADER_BYTES.to_u32())
-    out.put_u32_le(40, rows_off.to_u32())
-    out.put_u32_le(44, pool_off.to_u32())
-    out.put_u32_le(48, pool_len.to_u32())
-    out.put_u64_le(56, total)
-    let r: u64 = 0
-    while r < count64 {
-        let dir_off = SLAB_HEADER_BYTES + r * SLAB_DIR_ENTRY_BYTES + 8
-        out.put_u64_le(dir_off, 1)
-        r = r + 1
-    }
-    if b.rows.len() > 0 {
-        out.copy_from_slice(rows_off, b.rows.view_of(), 0, b.rows.len())
-    }
-    if pool_len > 0 {
-        out.copy_from_slice(pool_off, b.pool.view_of(), 0, pool_len)
-    }
-    out
 }
 
 // --- Schema-driven strict RFC 8259 JSON helpers with RFC 6901 error paths ---

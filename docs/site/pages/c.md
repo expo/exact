@@ -74,13 +74,16 @@ static void app_close(App *app) {
 }
 
 static void trips(App *app, exact_call *call) {
-    size_t total = 2u + app->count;
-    Trip *items = (Trip *)malloc(total * sizeof(Trip));
-    items[0] = (Trip){ .name = exact_str_lit("Harbor"), .km = 4.0, .minutes = 14.0 };
-    items[1] = (Trip){ .name = exact_str_lit("Forest"), .km = 18.0, .minutes = 52.0 };
-    for (size_t i = 0; i < app->count; i++) items[2u + i] = app->added[i];
-    exact_answer_trips(call, (TripList){ items, total });
-    free(items);
+    TripBuilder b;
+    TripBuilder_init(&b, 2u + app->count);
+    Trip t0 = { .name = exact_str_lit("Harbor"), .km = 4.0, .minutes = 14.0 };
+    Trip t1 = { .name = exact_str_lit("Forest"), .km = 18.0, .minutes = 52.0 };
+    TripBuilder_push(&b, &t0);
+    TripBuilder_push(&b, &t1);
+    for (size_t i = 0; i < app->count; i++) TripBuilder_push(&b, &app->added[i]);
+    TripTable tbl = TripBuilder_finish(&b);
+    exact_answer_trips(call, tbl);
+    TripTable_release(&tbl);
 }
 
 static void summarize(App *app, exact_call *call, TripTable trips, double least) {
@@ -157,11 +160,12 @@ test "Adds a trip and refuses an empty name":
 | `type Trip = { .. }` | `typedef struct Trip { .. } Trip;` |
 | `enum Sort = *"a" \| "b"` | `typedef enum { Sort_A, Sort_B } Sort;` |
 | `enum Draft = Clean \| Editing(text: string)` | `DraftTag` + `struct Draft { DraftTag tag; union { .. } as; }` |
-| `T[]` as a result | `<Name>List` (`{ T *items; size_t len; }`) |
-| `T[]` as a parameter | `<Name>Table` for flat records, otherwise `<Name>List` |
+| `T[]` (flat record) | `<Name>Table` as both parameter and result (zero-copy IBSL v1) |
+| `T[]` (other element) | `<Name>List` (`{ T *items; size_t len; }`) |
 
-- `<Name>Table_open(table, &rows)` opens a flat-record table in place with zero copies. Call `<Name>Table_keep(call, table, on_kept, on_drop, ctx)` to keep a table across HTTP replies, and `exact_kept_release(kept)` when done.
-- `<Name>Builder_init(&b, cap)`, `<Name>Builder_push(&b, &row)` and `<Name>Builder_finish(&b, &buf)` build an IBSL v1 table buffer from C.
+- `<Name>Table` is reference-counted and thread-safe. Table parameters passed into a source or direct function are borrowed for that call; call `<Name>Table_retain(table)` to keep one past the call or pass it to another thread, and pair every `retain` or `<Name>Builder_finish` with `<Name>Table_release(&table)` (except a direct function's return value, which hands ownership to Exact).
+- `<Name>Table_open(table, &rows)` opens rows in place with zero copies. `exact_answer_<source>(call, table)` borrows the table and returns it without copying on native hosts (handing a received table straight back passes the handle through with no copy). Closing the runtime waits for background threads to release any retained tables.
+- `<Name>Builder_init(&b, cap)`, `<Name>Builder_push(&b, &row)`, and `<Name>Builder_finish(&b)` build a `<Name>Table` of any size on native hosts (up to 16 MiB on the web).
 
 ## Send requests and parse JSON
 
@@ -180,8 +184,14 @@ static void on_notes(exact_call *call, const exact_http_reply *reply, void *ud) 
         exact_fail(call, "E_JSON", err.message);
         return;
     }
-    exact_answer_notes(call, notes);
+    NoteTable table = NoteTable_from_slice(notes.items, notes.len);
     NoteList_free(&notes);
+    if (!NoteTable_is_valid(table)) {
+        exact_fail(call, "E_TABLE", "failed to build notes table");
+        return;
+    }
+    exact_answer_notes(call, table);
+    NoteTable_release(&table);
 }
 
 static void notes(App *app, exact_call *call) {
@@ -197,7 +207,7 @@ static void notes(App *app, exact_call *call) {
 
 ## Call C from TypeScript
 
-Export synchronous functions with `EXACT_EXPORT_DIRECT(...)`. They accept `<Record>Rows`, `double`, `bool`, and `exact_str`, and return `double`, `bool`, or a flat record of numbers and booleans (or `int32_t` with a trailing `T *out` parameter to report failure):
+Export synchronous functions with `EXACT_EXPORT_DIRECT(...)`. They accept `<Record>Rows`, `<Record>Table`, `double`, `bool`, and `exact_str`, and return `double`, `bool`, `<Record>Table`, or a flat record of numbers and booleans (or `int32_t` with a trailing `T *out` parameter to report failure). Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`):
 
 ```c app.c
 #include "exact_types.h"

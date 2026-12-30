@@ -109,12 +109,17 @@ pub const App = struct {
     }
 
     pub fn trips(self: *App, call: *exact.Call) void {
-        const arena = call.turnAllocator();
-        var list: std.ArrayList(types.Trip) = .empty;
-        list.append(arena, .{ .name = "Harbor", .km = 4.0, .minutes = 14.0 }) catch return;
-        list.append(arena, .{ .name = "Forest", .km = 18.0, .minutes = 52.0 }) catch return;
-        for (self.added.items) |t| list.append(arena, t) catch return;
-        call.answer(list.items);
+        var b = exact.TableBuilder(types.Trip).init(call.turnAllocator());
+        defer b.deinit();
+        b.push(.{ .name = "Harbor", .km = 4.0, .minutes = 14.0 }) catch return;
+        b.push(.{ .name = "Forest", .km = 18.0, .minutes = 52.0 }) catch return;
+        for (self.added.items) |t| b.push(t) catch return;
+        var tbl = b.finish() catch {
+            call.fail("E_TABLE", "failed to build trips");
+            return;
+        };
+        defer tbl.release();
+        call.answer(tbl);
     }
 
     pub fn summarize(_: *App, call: *exact.Call, table: exact.Table(types.Trip), least: f64) void {
@@ -285,12 +290,22 @@ fn laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web() {
          const EXACT_SOURCES = \"trips, summarize, addTrip\"\n\n\
          record App:\n\tadded: Trip[+]\n\n\
          fn trips(edit app: App, call: u64):\n\
-         \tvar list: Trip[+]\n\
-         \tlist.add(Trip(name: str(\"Harbor\"), km: 4.0, minutes: 14.0))\n\
-         \tlist.add(Trip(name: str(\"Forest\"), km: 18.0, minutes: 52.0))\n\
+         \tvar b = TripBuilder_new()\n\
+         \tTripBuilder_push(edit b, Trip(name: str(\"Harbor\"), km: 4.0, minutes: 14.0)) else:\n\
+         \t\texact_fail(call, \"E_TABLE\", \"push failed\")\n\
+         \t\treturn\n\
+         \tTripBuilder_push(edit b, Trip(name: str(\"Forest\"), km: 18.0, minutes: 52.0)) else:\n\
+         \t\texact_fail(call, \"E_TABLE\", \"push failed\")\n\
+         \t\treturn\n\
          \tfor t in app.added:\n\
-         \t\tlist.add(copy(t))\n\
-         \tanswer_trips(call, list)\n\n\
+         \t\tTripBuilder_push(edit b, t) else:\n\
+         \t\t\texact_fail(call, \"E_TABLE\", \"push failed\")\n\
+         \t\t\treturn\n\
+         \tlet tbl = TripBuilder_finish(b) else:\n\
+         \t\texact_fail(call, \"E_TABLE\", \"finish failed\")\n\
+         \t\treturn\n\
+         \tanswer_trips(call, tbl)\n\
+         \tTripTable_release(tbl)\n\n\
          fn summarize(edit app: App, call: u64, table: TripTable, least: f64):\n\
          \tlet rows = TripTable_open(table) else:\n\
          \t\texact_fail(call, \"E_TABLE\", \"invalid table\")\n\
@@ -445,17 +460,24 @@ pub fn app_init() -> App {
 }
 
 pub fn trips(mut app: App, call: exact.Call) needs { exact.Host } {
-    let list: Vec<exact_types.Trip> = [
-        exact_types.Trip { name: "Harbor", km: 4.0, minutes: 14.0 },
-        exact_types.Trip { name: "Forest", km: 18.0, minutes: 52.0 },
-    ]
-    let i: u64 = 0
-    while i < app.added.len() {
-        let t = app.added[i]
-        list.push(exact_types.Trip { name: t.name.clone(), km: t.km, minutes: t.minutes })
-        i = i + 1
+    let b = exact_types.TripBuilder_new()
+    try {
+        exact_types.TripBuilder_push(mut b, exact_types.Trip { name: "Harbor", km: 4.0, minutes: 14.0 })?
+        exact_types.TripBuilder_push(mut b, exact_types.Trip { name: "Forest", km: 18.0, minutes: 52.0 })?
+        let i: u64 = 0
+        while i < app.added.len() {
+            let t = app.added[i]
+            exact_types.TripBuilder_push(mut b, exact_types.Trip { name: t.name.clone(), km: t.km, minutes: t.minutes })?
+            i = i + 1
+        }
+    } catch {
+        e => { exact.fail(call, e.code, e.message); return }
     }
-    exact_types.answer_trips(call, list)
+    let tbl = try { exact_types.TripBuilder_finish(b)? } catch {
+        e => { exact.fail(call, e.code, e.message); return }
+    }
+    exact_types.answer_trips(call, tbl)
+    exact_types.TripTable_release(tbl)
 }
 
 pub fn summarize(mut app: App, call: exact.Call, table: exact_types.TripTable, least: f64) needs { exact.Host } {

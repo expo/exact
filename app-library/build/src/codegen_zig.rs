@@ -154,6 +154,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
          \x20   .turn = libTurn,\n\
          \x20   .release = libRelease,\n\
          \x20   .close = libClose,\n\
+         \x20   .drop_view = exact.slab.dropView,\n\
          }};\n\
          var lib_inited: u32 = 0;\n\
          fn ensureInit() void {{\n\
@@ -175,6 +176,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
          \x20       @export(&wasmReserve, .{ .name = \"exact_reserve\" });\n\
          \x20       @export(&wasmAlloc, .{ .name = \"exact_alloc\" });\n\
          \x20       @export(&wasmFree, .{ .name = \"exact_free\" });\n\
+         \x20       @export(&exact.slab.dropView, .{ .name = \"exact_drop_view\" });\n\
          \x20       @export(&wasmOpen, .{ .name = \"exact_open\" });\n\
          \x20       @export(&wasmTurn, .{ .name = \"exact_turn\" });\n\
          \x20       @export(&wasmRelease, .{ .name = \"exact_release\" });\n\
@@ -702,7 +704,8 @@ fn emit_source_dispatch(out: &mut String, s: &SourceIr) {
                 let rty = zig_ident(record);
                 let _ = writeln!(
                     out,
-                    "        const a{idx} = exact.Table(types.{rty}){{ .rt = rt, .turn_seq = rt.turn_seq, .view = views[{table_i}] }};"
+                    "        var a{idx} = exact.Table(types.{rty}).fromView(rt, views[{table_i}]);\n\
+                     \x20       defer a{idx}.release();"
                 );
                 table_i += 1;
                 call_args.push(format!("a{idx}"));
@@ -749,12 +752,20 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 );
                 call_args.push(format!("a{i}"));
             }
-            DirectParamIr::Table { record, .. } => {
+            DirectParamIr::Table { record, owned, .. } => {
                 let rty = zig_ident(record);
-                let _ = writeln!(
-                    out,
-                    "    const a{i} = exact.Rows(types.{rty}).open(args[{i}].view.bytes.slice()) catch return exact.slab.ERR_TABLE;"
-                );
+                if *owned {
+                    let _ = writeln!(
+                        out,
+                        "    var a{i} = exact.Table(types.{rty}).fromDirect(args[{i}].view) catch return exact.slab.ERR_TABLE;\n\
+                         \x20   defer a{i}.release();"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "    const a{i} = exact.Rows(types.{rty}).open(args[{i}].view.bytes.slice()) catch return exact.slab.ERR_TABLE;"
+                    );
+                }
                 call_args.push(format!("a{i}"));
             }
         }
@@ -767,7 +778,12 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     } else {
         format!("app.{zfn}({})", call_args.join(", "))
     };
-    let _ = writeln!(out, "    const res = {call_expr};");
+    let res_binding = if matches!(f.ret, DirectReturnIr::Table { .. }) {
+        "var"
+    } else {
+        "const"
+    };
+    let _ = writeln!(out, "    {res_binding} res = {call_expr};");
     match &f.ret {
         DirectReturnIr::Number => {
             out.push_str(
@@ -806,8 +822,8 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
         }
         DirectReturnIr::Table { .. } => {
             out.push_str(
-                "    const dst: *exact.abi.View = @ptrCast(@alignCast(out_raw));\n\
-                 \x20   dst.* = res.intoDirectView();\n",
+                "    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n\
+                 \x20   dst.* = res.intoDirectView() catch return exact.slab.ERR_TABLE;\n",
             );
         }
     }

@@ -65,13 +65,12 @@ component App:
 struct App {
     std::vector<Trip> added;
 
-    exact::Task<std::vector<Trip>> trips() {
-        std::vector<Trip> list = {
-            Trip{ "Harbor", 4.0, 14.0 },
-            Trip{ "Forest", 18.0, 52.0 },
-        };
-        for (const auto &t : added) list.push_back(t);
-        co_return list;
+    exact::Task<exact::Table<Trip>> trips() {
+        exact::TableBuilder<Trip> b(2u + added.size());
+        b.push(Trip{ "Harbor", 4.0, 14.0 });
+        b.push(Trip{ "Forest", 18.0, 52.0 });
+        for (const auto &t : added) b.push(t);
+        co_return co_await b.finish();
     }
 
     exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {
@@ -142,10 +141,10 @@ test "Adds a trip and refuses an empty name":
 | `type Trip = { .. }` | `struct Trip`, with Contract field names and defaults |
 | `enum Size = Small \| Large` | `enum class Size : uint32_t { Small, Large }` |
 | `enum Draft = Clean \| Editing(text: string)` | `struct Draft` wrapping `std::variant<Draft::Clean, Draft::Editing>` |
-| `T[]` as a result | `std::vector<T>` |
-| `T[]` as a parameter | `exact::Table<T>` for flat records, otherwise `std::vector<T>` |
+| `T[]` (flat record) | `exact::Table<T>` as both parameter and result (zero-copy IBSL v1) |
+| `T[]` (other element) | `std::vector<T>` |
 
-An `exact::Table<T>` lends zero-copy rows through `trips.rows([](exact::Rows<T> rows) { .. })` or copies them with `trips.to_vec()`. To hold rows across a `co_await`, call `auto kept = co_await trips.keep();`. `exact::Kept<T>` is RAII and releases Exact's handle automatically when destroyed. To build an IBSL v1 table directly, use `exact::TableBuilder<T>`.
+`exact::Table<T>` is copyable, movable, RAII, and thread-safe. It opens zero-copy rows through `trips.rows([](exact::Rows<T> rows) { .. })` or copies them with `trips.to_vec()`. Keeping a table across `co_await`, storing it on `App`, or moving a copy onto a `std::thread` needs no extra call: Exact keeps the table automatically while any copy is alive and releases it when the last copy is destroyed (closing the runtime waits for background threads to release copies). Returning an `exact::Table<T>` from a source or direct function transfers it without a copy on native hosts, and returning a received table passes the handle through unchanged. Build a table of any size on native hosts (up to 16 MiB on the web) with `exact::TableBuilder<T>`.
 
 ## Keep values between calls
 
@@ -156,9 +155,14 @@ Your `App` struct is constructed when the library opens and destroyed when the s
 List each server under `grants` in `app.json`. Use `co_await exact::http::get(..).send()`:
 
 ```cpp
-exact::Task<std::vector<Note>> notes() {
+exact::Task<exact::Table<Note>> notes() {
     auto reply = co_await exact::http::get(NOTES).send();
-    co_return co_await reply.json<std::vector<Note>>();
+    auto list = co_await reply.json<std::vector<Note>>();
+    exact::TableBuilder<Note> b(list.size());
+    for (const auto &n : list) b.push(n);
+    auto tbl = b.finish();
+    if (!tbl) co_return tbl.error();
+    co_return std::move(*tbl);
 }
 
 exact::Task<Note> addNote(std::string title) {
@@ -212,7 +216,7 @@ Host keys (`macos`, `ios`, `android`, `web`) append to the top-level lists for t
 
 ## Call C++ from TypeScript
 
-Export synchronous direct functions with `EXACT_EXPORT_DIRECT(total);`. They accept `double`, `bool`, `std::string_view`, and `exact::Rows<Record>`, and return `double`, `bool`, a flat record, or `exact::Result<T>`:
+Export synchronous direct functions with `EXACT_EXPORT_DIRECT(total);`. They accept `double`, `bool`, `std::string_view`, `exact::Rows<Record>`, and `exact::Table<Record>`, and return `double`, `bool`, `exact::Table<Record>`, a flat record, or `exact::Result<T>`. Returning `exact::Table<Record>` hands the table to Exact without copying on native hosts (`drop_view`):
 
 ```cpp app.cpp
 #include "exact_types.hpp"

@@ -1,5 +1,5 @@
 //! Parses `pub const EXACT_SOURCES: str = "..."` / `pub const EXACT_DIRECT: str = "..."`,
-//! optional callback hooks (`on_http`, `on_drop`, `on_kept`, `app_init`), and Blood 0.0.28 direct
+//! optional callback hooks (`on_http`, `on_drop`), and Blood 0.0.28 direct
 //! function signatures in `app.blood` (LLP 1279 D1, D4, D6).
 
 use crate::direct::{
@@ -15,7 +15,6 @@ const HELP: &str = "app.blood names its sources in a line starting with `pub con
 pub(crate) struct BloodHooks {
     pub has_on_http: bool,
     pub has_on_drop: bool,
-    pub has_on_kept: bool,
 }
 
 /// Scans `app.blood` for optional callback hooks at column 0.
@@ -28,8 +27,6 @@ pub(crate) fn scan_blood_hooks(text: &str) -> BloodHooks {
             h.has_on_http = true;
         } else if l.starts_with("pub fn on_drop(") {
             h.has_on_drop = true;
-        } else if l.starts_with("pub fn on_kept(") {
-            h.has_on_kept = true;
         }
     }
     h
@@ -181,6 +178,7 @@ pub(crate) fn inspect_blood_direct(
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
     let mut owners = Vec::with_capacity(export.direct.len());
+    let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
         let (params_raw, ret_raw, is_fallible) =
@@ -190,12 +188,15 @@ pub(crate) fn inspect_blood_direct(
                 )
             })?;
         let mut params = Vec::new();
+        let mut owned_flags = Vec::new();
         for raw_p in params_raw.split(',') {
             let p = raw_p.trim();
             if p.is_empty() {
                 continue;
             }
-            params.push(parse_blood_param(fn_name, p, shapes)?);
+            let (param, owned) = parse_blood_param(fn_name, p, shapes)?;
+            params.push(param);
+            owned_flags.push(owned);
         }
         if params.len() > MAX_DIRECT_PARAMS {
             return Err(sig_err(
@@ -214,6 +215,7 @@ pub(crate) fn inspect_blood_direct(
         });
         fallible.push(is_fallible);
         owners.push(crate::Language::Blood);
+        owned_table_params.push(owned_flags);
     }
 
     Ok(AppDirectSurface {
@@ -221,7 +223,7 @@ pub(crate) fn inspect_blood_direct(
         functions,
         fallible,
         owners,
-        owned_table_params: Vec::new(),
+        owned_table_params,
     })
 }
 
@@ -238,16 +240,32 @@ fn find_blood_fn_signature(src: &str, fn_name: &str) -> Option<(String, String, 
             let after = &rest[close + 1..];
             let arrow = after.find("->")?;
             let after_arrow = after[arrow + 2..].trim_start();
-            // Return type ends before `needs`, `fails`, or `{`.
-            let brace = after_arrow.find('{')?;
-            let sig_tail = after_arrow[..brace].trim();
-            let is_fallible = sig_tail.contains("fails");
-            let ret_end = [sig_tail.find("needs"), sig_tail.find("fails")]
-                .into_iter()
-                .flatten()
-                .min()
-                .unwrap_or(sig_tail.len());
-            let ret = sig_tail[..ret_end].trim().to_owned();
+            // Return type ends before `needs`, `fails`, or `{`; skip effect/failure braces.
+            let ret_end = [
+                after_arrow.find("needs"),
+                after_arrow.find("fails"),
+                after_arrow.find('{'),
+            ]
+            .into_iter()
+            .flatten()
+            .min()?;
+            let ret = after_arrow[..ret_end].trim().to_owned();
+            let mut cursor = after_arrow[ret_end..].trim_start();
+            let mut is_fallible = false;
+            loop {
+                if let Some(rest) = cursor.strip_prefix("needs") {
+                    let open = rest.find('{')?;
+                    let close = rest[open + 1..].find('}')?;
+                    cursor = rest[open + 1 + close + 1..].trim_start();
+                } else if let Some(rest) = cursor.strip_prefix("fails") {
+                    is_fallible = true;
+                    let open = rest.find('{')?;
+                    let close = rest[open + 1..].find('}')?;
+                    cursor = rest[open + 1 + close + 1..].trim_start();
+                } else {
+                    break;
+                }
+            }
             return Some((params, ret, is_fallible));
         }
         offset += raw.len();
@@ -259,7 +277,7 @@ fn parse_blood_param(
     fn_name: &str,
     raw: &str,
     shapes: &ContractShapes,
-) -> Result<DirectParam, String> {
+) -> Result<(DirectParam, bool), String> {
     let Some((_, ty_part)) = raw.split_once(':') else {
         return Err(sig_err(
             fn_name,
@@ -268,24 +286,35 @@ fn parse_blood_param(
     };
     let compact: String = ty_part.chars().filter(|c| !c.is_whitespace()).collect();
     if compact == "f64" {
-        return Ok(DirectParam::Number);
+        return Ok((DirectParam::Number, false));
     }
     if compact == "bool" {
-        return Ok(DirectParam::Bool);
+        return Ok((DirectParam::Bool, false));
     }
     if compact == "str" {
-        return Ok(DirectParam::String);
+        return Ok((DirectParam::String, false));
     }
     let stripped = compact.strip_prefix("exact_types.").unwrap_or(&compact);
     if let Some(rec_name) = stripped.strip_suffix("Rows") {
         if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
-            return Ok(DirectParam::Table(schema.clone()));
+            return Ok((DirectParam::Table(schema.clone()), false));
+        }
+    }
+    if let Some(rec_name) = stripped.strip_suffix("Table") {
+        if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
+            return Err(sig_err(
+                fn_name,
+                &format!("uses table `{rec_name}` whose field `{unit_field}` has unit type"),
+            ));
+        }
+        if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
+            return Ok((DirectParam::Table(schema.clone()), true));
         }
     }
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported parameter type `{ty_part}` (expected `f64`, `bool`, `str`, or `exact_types.<Record>Rows`)"
+            "unsupported parameter type `{ty_part}` (expected `f64`, `bool`, `str`, `exact_types.<Record>Rows`, or `exact_types.<Record>Table`)"
         ),
     ))
 }
@@ -303,6 +332,17 @@ fn parse_blood_return(
         return Ok(DirectReturn::Bool);
     }
     let stripped = compact.strip_prefix("exact_types.").unwrap_or(&compact);
+    if let Some(rec_name) = stripped.strip_suffix("Table") {
+        if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
+            return Err(sig_err(
+                fn_name,
+                &format!("uses table `{rec_name}` whose field `{unit_field}` has unit type"),
+            ));
+        }
+        if let Some(schema) = shapes.tables.iter().find(|t| t.name == rec_name) {
+            return Ok(DirectReturn::Table(schema.clone()));
+        }
+    }
     if let Some(schema) = shapes.tables.iter().find(|t| t.name == stripped) {
         if let Some(fields) = return_record_of(schema) {
             return Ok(DirectReturn::Record {
@@ -320,7 +360,7 @@ fn parse_blood_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, or a flat numeric/bool Contract record)"
+            "unsupported return type `{raw}` (expected `f64`, `bool`, `exact_types.<Record>Table`, or a flat numeric/bool Contract record)"
         ),
     ))
 }

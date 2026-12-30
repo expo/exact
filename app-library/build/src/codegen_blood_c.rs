@@ -51,42 +51,60 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              \x20   uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
              \x20   uint64_t rep_h, uint32_t status, bool ok\n\
              );\n\
-             extern void exact_blood_entry_drop(uint64_t box_h, uint64_t tag, uint64_t ctx);\n\
-             extern void exact_blood_entry_kept(\n\
-             \x20   uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t kept_h\n\
-             );\n\n\
+             extern void exact_blood_entry_drop(uint64_t box_h, uint64_t tag, uint64_t ctx);\n\n\
+             static void exact_bld_release_inputs_from_(exact_bld_app_box_ *box, size_t from) {\n\
+             \x20   if (!box) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   for (size_t i = from; i < box->turn_inputs_len; i++) {\n\
+             \x20       exact_bld_table_release(box->turn_inputs[i]);\n\
+             \x20   }\n\
+             \x20   box->turn_inputs_len = from;\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\n\
              static void exact_bld_dispatch_http_(\n\
              \x20   exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
              \x20   uint64_t rep_h, uint32_t status, bool ok\n\
              ) {\n\
              \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
              \x20   exact_blood_entry_http(box->box_handle, call_h, tag, ctx, rep_h, status, ok);\n\
              \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              }\n\
              static void exact_bld_dispatch_drop_(exact_bld_app_box_ *box, uint64_t tag, uint64_t ctx) {\n\
              \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
              \x20   exact_blood_entry_drop(box->box_handle, tag, ctx);\n\
              \x20   exact_bld_check_trap_(box);\n\
-             }\n\
-             static void exact_bld_dispatch_kept_(\n\
-             \x20   exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t kept_h\n\
-             ) {\n\
-             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
-             \x20   exact_blood_entry_kept(box->box_handle, call_h, tag, ctx, kept_h);\n\
-             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              }\n\n\
              static void exact_bld_app_open_(void *app, exact_runtime *rt) {\n\
              \x20   (void)rt;\n\
              \x20   exact_bld_app_box_ *box = (exact_bld_app_box_ *)app;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
              \x20   box->box_handle = exact_blood_entry_open();\n\
              \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              }\n\
              static void exact_bld_app_close_(void *app) {\n\
              \x20   exact_bld_app_box_ *box = (exact_bld_app_box_ *)app;\n\
-             \x20   if (box && box->box_handle != 0) {\n\
+             \x20   if (!box) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   if (box->box_handle != 0) {\n\
              \x20       exact_blood_entry_close(box->box_handle);\n\
              \x20       box->box_handle = 0;\n\
              \x20   }\n\
+             \x20   exact_bld_release_inputs_from_(box, 0u);\n\
+             \x20   free(box->turn_inputs);\n\
+             \x20   box->turn_inputs = NULL;\n\
+             \x20   box->turn_inputs_cap = 0u;\n\
+             \x20   exact_bld_scope_destroy_(&box->scope);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              }\n\
              static bool exact_bld_dispatch_(\n\
              \x20   void *app, exact_call *call, exact_str source,\n\
@@ -94,18 +112,26 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              ) {\n\
              \x20   exact_bld_app_box_ *box = (exact_bld_app_box_ *)app;\n\
              \x20   if (!box || box->box_handle == 0 || box->trapped) return false;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
              \x20   exact_runtime *rt = exact_call_runtime(call);\n\
+             \x20   size_t saved = box->turn_inputs_len;\n\
              \x20   uint64_t *vhandles = view_count\n\
              \x20       ? (uint64_t *)exact_arena_alloc(rt, view_count * sizeof(uint64_t))\n\
              \x20       : NULL;\n\
+             \x20   if (view_count > 0 && box->turn_inputs_len + view_count > box->turn_inputs_cap) {\n\
+             \x20       size_t next = box->turn_inputs_cap ? box->turn_inputs_cap * 2u : 4u;\n\
+             \x20       while (next < box->turn_inputs_len + view_count) next *= 2u;\n\
+             \x20       box->turn_inputs = (uint64_t *)realloc(box->turn_inputs, next * sizeof(uint64_t));\n\
+             \x20       if (!box->turn_inputs) abort();\n\
+             \x20       box->turn_inputs_cap = next;\n\
+             \x20   }\n\
+             \x20   exact_bytes none = { NULL, 0u };\n\
              \x20   for (size_t i = 0; i < view_count; i++) {\n\
-             \x20       exact_bld_view_slot_ *slot =\n\
-             \x20           (exact_bld_view_slot_ *)exact_arena_alloc(rt, sizeof(exact_bld_view_slot_));\n\
-             \x20       memset(slot, 0, sizeof(*slot));\n\
-             \x20       slot->rt = rt;\n\
-             \x20       slot->turn_seq = rt->turn_seq;\n\
-             \x20       slot->view = views[i];\n\
-             \x20       vhandles[i] = (uint64_t)(uintptr_t)slot;\n\
+             \x20       uint64_t h = exact_bld_scope_alloc_table_(\n\
+             \x20           &box->scope, exact_table_ref_from_view_(rt, views[i]), none);\n\
+             \x20       vhandles[i] = h;\n\
+             \x20       box->turn_inputs[box->turn_inputs_len++] = h;\n\
              \x20   }\n\
              \x20   bool ok = exact_blood_entry_dispatch(\n\
              \x20       box->box_handle,\n\
@@ -115,6 +141,8 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              \x20       vhandles, view_count\n\
              \x20   );\n\
              \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_release_inputs_from_(box, saved);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              \x20   return ok;\n\
              }\n\n",
         );
@@ -125,10 +153,7 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              ) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }\n\
              static void exact_bld_dispatch_drop_(exact_bld_app_box_ *a, uint64_t b, uint64_t c) {\n\
              \x20   (void)a; (void)b; (void)c;\n\
-             }\n\
-             static void exact_bld_dispatch_kept_(\n\
-             \x20   exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e\n\
-             ) { (void)a; (void)b; (void)c; (void)d; (void)e; }\n\n",
+             }\n\n",
         );
     }
 
@@ -143,7 +168,7 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
          \x20       if (__wasm_call_ctors) __wasm_call_ctors();\n\
          \x20   }\n\
          #else\n\
-         \x20   static _Thread_local bool entered = false;\n\
+         \x20   static EXACT_BLD_TLS_ bool entered = false;\n\
          \x20   if (!entered) {\n\
          \x20       entered = true;\n\
          \x20       (void)exact_blood_thread_enter();\n\
@@ -161,6 +186,24 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
     } else {
         "{ 0u, NULL, NULL, NULL }"
     };
+    let scope_bind = if has_sources {
+        "    exact_runtime *rt_ = (exact_runtime *)raw;\n\
+         \x20   exact_bld_app_box_ *box_ = (rt_ && rt_->app) ? (exact_bld_app_box_ *)rt_->app : NULL;\n\
+         \x20   exact_bld_scope_ *prev_sc_ = exact_bld_active_scope_;\n\
+         \x20   if (box_) exact_bld_active_scope_ = &box_->scope;\n"
+    } else {
+        "    exact_bld_scope_ *prev_sc_ = exact_bld_active_scope_;\n"
+    };
+    let trap_check = if has_sources {
+        "    box_ = (rt_ && rt_->app) ? (exact_bld_app_box_ *)rt_->app : NULL;\n\
+         \x20   exact_bld_release_inputs_from_(box_, 0u);\n\
+         \x20   exact_bld_active_scope_ = prev_sc_;\n\
+         \x20   if (rc != 0) return rc;\n\
+         \x20   if (box_ && box_->trapped) return 2;\n"
+    } else {
+        "    exact_bld_active_scope_ = prev_sc_;\n\
+         \x20   if (rc != 0) return rc;\n"
+    };
     let _ = writeln!(
         out,
         "static void *exact_bld_open_(const exact_host *host) {{\n\
@@ -170,16 +213,17 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
          }}\n\
          static int32_t exact_bld_turn_(void *raw, const exact_batch *ev, exact_batch *w) {{\n\
          \x20   exact_bld_ensure_thread_();\n\
-         \x20   exact_runtime *rt = (exact_runtime *)raw;\n\
+         {scope_bind}\
          \x20   int32_t rc = exact_rt_turn_(raw, ev, w);\n\
-         \x20   if (rc != 0) return rc;\n\
-         \x20   if (rt && rt->app && ((exact_bld_app_box_ *)rt->app)->trapped) return 2;\n\
+         {trap_check}\
          \x20   return 0;\n\
          }}\n\
          static void exact_bld_release_(void *raw) {{ exact_rt_release_(raw); }}\n\
          static void exact_bld_close_(void *raw) {{\n\
          \x20   exact_bld_ensure_thread_();\n\
+         {scope_bind}\
          \x20   exact_rt_close_(raw);\n\
+         \x20   exact_bld_active_scope_ = prev_sc_;\n\
          }}\n"
     );
 
@@ -256,11 +300,20 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
 
 fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
     let fname = bld_ident(&f.name);
+    let ret_table = match &f.ret {
+        DirectReturnIr::Table {
+            schema_id,
+            stride,
+            has_null_mask,
+            ..
+        } => Some((*schema_id, *stride, *has_null_mask)),
+        _ => None,
+    };
     let out_size: usize = match &f.ret {
         DirectReturnIr::Number => 8,
         DirectReturnIr::Bool => 1,
         DirectReturnIr::Record { layout, .. } => layout.size,
-        DirectReturnIr::Table { .. } => 24,
+        DirectReturnIr::Table { .. } => 8,
     };
 
     let mut extern_params = Vec::new();
@@ -272,9 +325,11 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
                 extern_params.push(format!("const uint8_t *p{i}"));
                 extern_params.push(format!("size_t n{i}"));
             }
-            DirectParamIr::Table { .. } => {
+            DirectParamIr::Table { owned, .. } => {
                 extern_params.push(format!("uint64_t p{i}_h"));
-                extern_params.push(format!("uint32_t p{i}_n"));
+                if !*owned {
+                    extern_params.push(format!("uint32_t p{i}_n"));
+                }
             }
         }
     }
@@ -301,6 +356,12 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
     } else {
         out.push_str("    if (!args) return EXACT_ERR_INVALID;\n");
     }
+    out.push_str(
+        "    exact_bld_scope_ direct_scope_;\n\
+         \x20   memset(&direct_scope_, 0, sizeof(direct_scope_));\n\
+         \x20   exact_bld_scope_ *prev_sc_ = exact_bld_active_scope_;\n\
+         \x20   exact_bld_active_scope_ = &direct_scope_;\n",
+    );
 
     let mut call_args = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
@@ -308,7 +369,8 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
             DirectParamIr::Number => {
                 let _ = writeln!(
                     out,
-                    "    double a{i} = args[{i}].number;\n    if (!exact_is_finite_(a{i})) return EXACT_ERR_INVALID;"
+                    "    double a{i} = args[{i}].number;\n\
+                     \x20   if (!exact_is_finite_(a{i})) {{ exact_bld_scope_destroy_(&direct_scope_); exact_bld_active_scope_ = prev_sc_; return EXACT_ERR_INVALID; }}"
                 );
                 call_args.push(format!("a{i}"));
             }
@@ -320,8 +382,9 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(
                     out,
                     "    exact_bytes b{i} = args[{i}].bytes;\n\
-                     \x20   if (b{i}.length > 0 && !b{i}.data) return EXACT_ERR_UTF8;\n\
-                     \x20   if (!exact_utf8_valid_(b{i}.data, b{i}.length)) return EXACT_ERR_UTF8;"
+                     \x20   if ((b{i}.length > 0 && !b{i}.data) || !exact_utf8_valid_(b{i}.data, b{i}.length)) {{\n\
+                     \x20       exact_bld_scope_destroy_(&direct_scope_); exact_bld_active_scope_ = prev_sc_; return EXACT_ERR_UTF8;\n\
+                     \x20   }}"
                 );
                 call_args.push(format!("b{i}.data"));
                 call_args.push(format!("b{i}.length"));
@@ -330,32 +393,64 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
                 schema_id,
                 stride,
                 has_null_mask,
+                owned,
                 ..
             } => {
                 let mask = if *has_null_mask { "true" } else { "false" };
-                let _ = writeln!(
-                    out,
-                    "    exact_bld_view_slot_ slot{i};\n\
-                     \x20   memset(&slot{i}, 0, sizeof(slot{i}));\n\
-                     \x20   slot{i}.view = args[{i}].view;\n\
-                     \x20   if (!exact_slab_header_open(slot{i}.view.bytes.data, slot{i}.view.bytes.length, slot{i}.view.bytes.length, {schema_id:#018x}ULL, {stride}u, {mask}, &slot{i}.hdr)) return EXACT_ERR_TABLE;\n\
-                     \x20   slot{i}.base = slot{i}.view.bytes.data;\n\
-                     \x20   slot{i}.opened = true;"
-                );
-                call_args.push(format!("(uint64_t)(uintptr_t)&slot{i}"));
-                call_args.push(format!("(uint32_t)slot{i}.hdr.row_count"));
+                if *owned {
+                    let _ = writeln!(
+                        out,
+                        "    exact_slab_buf_ *buf{i} = exact_slab_buf_from_direct_(&args[{i}].view, {schema_id:#018x}ULL, {stride}u, {mask});\n\
+                         \x20   if (!buf{i}) {{ exact_bld_scope_destroy_(&direct_scope_); exact_bld_active_scope_ = prev_sc_; return EXACT_ERR_TABLE; }}\n\
+                         \x20   exact_bytes none{i} = {{ NULL, 0u }};\n\
+                         \x20   uint64_t h{i} = exact_bld_scope_alloc_table_(&direct_scope_, exact_table_ref_from_owned_(buf{i}), none{i});"
+                    );
+                    call_args.push(format!("h{i}"));
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "    exact_table_ref_ empty_ref{i} = {{ NULL, NULL }};\n\
+                         \x20   uint64_t h{i} = exact_bld_scope_alloc_table_(&direct_scope_, empty_ref{i}, args[{i}].view.bytes);\n\
+                         \x20   uint32_t n{i} = exact_bld_table_open(h{i}, {schema_id:#018x}ULL, {stride}u, {mask});\n\
+                         \x20   if (n{i} == 0xffffffffu) {{ exact_bld_scope_destroy_(&direct_scope_); exact_bld_active_scope_ = prev_sc_; return EXACT_ERR_TABLE; }}"
+                    );
+                    call_args.push(format!("h{i}"));
+                    call_args.push(format!("n{i}"));
+                }
             }
         }
     }
-    call_args.push("(uint8_t *)out".into());
-    call_args.push(format!("{out_size}u"));
+    if ret_table.is_some() {
+        out.push_str("    uint8_t handle_buf_[8] = {0};\n");
+        call_args.push("handle_buf_".into());
+        call_args.push("8u".into());
+    } else {
+        call_args.push("(uint8_t *)out".into());
+        call_args.push(format!("{out_size}u"));
+    }
+
+    let post_ret = if let Some((sid, stride, mask)) = ret_table {
+        let mask_str = if mask { "true" } else { "false" };
+        format!(
+            "    if (rc == 0) {{\n\
+             \x20       uint64_t ret_h_ = 0u;\n\
+             \x20       memcpy(&ret_h_, handle_buf_, 8u);\n\
+             \x20       rc = exact_bld_table_take_direct_view_(&direct_scope_, ret_h_, {sid:#018x}ULL, {stride}u, {mask_str}, (exact_view *)out);\n\
+             \x20   }}\n"
+        )
+    } else {
+        String::new()
+    };
 
     let _ = writeln!(
         out,
         "    int32_t rc = exact_blood_entry_direct_{fname}({});\n\
          #ifndef __wasm__\n\
-         \x20   if (exact_blood_last_trap_code() != 0) return EXACT_ERR_PANIC;\n\
+         \x20   if (exact_blood_last_trap_code() != 0) rc = EXACT_ERR_PANIC;\n\
          #endif\n\
+         {post_ret}\
+         \x20   exact_bld_scope_destroy_(&direct_scope_);\n\
+         \x20   exact_bld_active_scope_ = prev_sc_;\n\
          \x20   return rc;\n\
          }}\n",
         call_args.join(", ")

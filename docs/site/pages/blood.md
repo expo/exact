@@ -73,17 +73,24 @@ pub fn app_init() -> App {
 }
 
 pub fn trips(mut app: App, call: exact.Call) needs { exact.Host } {
-    let list: Vec<exact_types.Trip> = [
-        exact_types.Trip { name: "Harbor", km: 4.0, minutes: 14.0 },
-        exact_types.Trip { name: "Forest", km: 18.0, minutes: 52.0 },
-    ]
-    let i: u64 = 0
-    while i < app.added.len() {
-        let t = app.added[i]
-        list.push(exact_types.Trip { name: t.name.clone(), km: t.km, minutes: t.minutes })
-        i = i + 1
+    let b = exact_types.TripBuilder_new()
+    try {
+        exact_types.TripBuilder_push(mut b, exact_types.Trip { name: "Harbor", km: 4.0, minutes: 14.0 })?
+        exact_types.TripBuilder_push(mut b, exact_types.Trip { name: "Forest", km: 18.0, minutes: 52.0 })?
+        let i: u64 = 0
+        while i < app.added.len() {
+            let t = app.added[i]
+            exact_types.TripBuilder_push(mut b, exact_types.Trip { name: t.name.clone(), km: t.km, minutes: t.minutes })?
+            i = i + 1
+        }
+    } catch {
+        e => { exact.fail(call, e.code, e.message); return }
     }
-    exact_types.answer_trips(call, list)
+    let tbl = try { exact_types.TripBuilder_finish(b)? } catch {
+        e => { exact.fail(call, e.code, e.message); return }
+    }
+    exact_types.answer_trips(call, tbl)
+    exact_types.TripTable_release(tbl)
 }
 
 pub fn summarize(mut app: App, call: exact.Call, table: exact_types.TripTable, least: f64) needs { exact.Host } {
@@ -143,7 +150,7 @@ test "Adds a trip and refuses an empty name":
   expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
 ```
 
-- The `exact` namespace provides `exact.Host`, `exact.Call`, HTTP helpers, and pure Blood IBSL v1 slab builders. The `exact_types` namespace holds the records, enums, table views/builders, strict JSON codecs, and `answer_<source>` functions generated from `app.contract`.
+- The `exact` namespace provides `exact.Host`, `exact.Call`, and HTTP helpers. The `exact_types` namespace holds the records, enums, zero-copy IBSL v1 tables and builders, strict JSON codecs, and `answer_<source>` functions generated from `app.contract`.
 - `pub const EXACT_SOURCES: str = "trips, summarize, addTrip"` starts in column 1 and names each source as Contract spells it.
 - `exact check` runs `blood check` against the generated `exact_types` and `exact_entry` modules.
 
@@ -159,10 +166,17 @@ test "Adds a trip and refuses an empty name":
 | `type Trip = { .. }` | `pub struct Trip` in `exact_types` |
 | `enum Size = Small \| Large` | `pub enum Size { Small, Large }` |
 | `enum Draft = Clean \| Editing(text: string)` | `pub enum Draft` with payload variants |
-| `T[]` as a result | `Vec<T>` |
-| `T[]` as a parameter | `exact_types.<Record>Table` for flat records, otherwise `Vec<T>` |
+| `T[]` (flat record) | `exact_types.<Record>Table` as both parameter and result (zero-copy IBSL v1) |
+| `T[]` (other element) | `Vec<T>` |
 
-An `exact_types.<Record>Table` opens a zero-copy `exact_types.<Record>Rows` view with `<Record>Table_open(table)` and can be held across turns with `<Record>Table_keep(table, call, tag, ctx)`. To build IBSL v1 tables directly in Blood, use `<Record>Builder_new()`, `<Record>Builder_push(mut b, row)`, and `<Record>Builder_finish(b)`.
+### Tables and release semantics
+
+Blood 0.0.28 runs single-threaded turns inside `App` without custom destructors on table handles.
+
+- `exact_types.<Record>Table` parameters passed into a source or direct function are borrowed for that call and released automatically when the call returns.
+- Call `exact_types.<Record>Table_retain(table)` to keep a table past a call (for example, in a field of `App`), and call `exact_types.<Record>Table_release(table)` when you replace or no longer need it.
+- `exact_types.<Record>Builder_new()`, `<Record>Builder_push(mut b, row)`, and `<Record>Builder_finish(b)` build a `<Record>Table` of any size on native hosts (up to 16 MiB on the web) with zero copy on native handoff. After `exact_types.answer_<source>(call, tbl)`, call `exact_types.<Record>Table_release(tbl)` (in a direct function, return `tbl` to hand ownership to Exact). Passing a received table directly to `answer_<source>(call, table)` hands the handle back without a copy.
+- Every live table and unfinished builder is tracked by generational handle inside the active runtime or direct-call scope. Releasing a handle twice is a safe no-op, reading a stale handle fails with `exact.Error`, and dropping a call, tripping a runtime trap, or closing the library automatically releases every remaining table and builder with no leaks or double-frees.
 
 ## Keep values between calls
 
@@ -170,7 +184,7 @@ Blood has no mutable globals. Keep all per-session state inside `pub struct App`
 
 ## Send a request
 
-List each server under `grants` in `app.json`. Blood uses explicit state in `App`, the `exact.Host` effect, and tagged callbacks (`pub fn on_http` and optional `pub fn on_drop` / `pub fn on_kept`):
+List each server under `grants` in `app.json`. Blood uses explicit state in `App`, the `exact.Host` effect, and tagged callbacks (`pub fn on_http` and optional `pub fn on_drop`):
 
 ```blood
 const TAG_NOTES: u64 = 1
@@ -188,9 +202,11 @@ pub fn on_http(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.
     if tag == TAG_NOTES {
         try {
             let items = exact_types.Note_list_from_json(exact.reply_body(reply))?
-            exact_types.answer_notes(call, items)
+            let tbl = exact_types.NoteTable_from_vec(items)?
+            exact_types.answer_notes(call, tbl)
+            exact_types.NoteTable_release(tbl)
         } catch {
-            e => exact.fail(call, "E_JSON", e.message),
+            e => exact.fail(call, e.code, e.message),
         }
     }
 }
@@ -210,7 +226,7 @@ Put sibling `.blood` files beside `app.blood` (in their own namespace, such as `
 
 ## Call Blood from TypeScript
 
-Export synchronous direct functions with `pub const EXACT_DIRECT: str = "total"`. They accept `f64`, `bool`, `str`, and `exact_types.<Record>Rows`, and return `f64`, `bool`, or a flat record (optionally with `fails { exact.Error }`):
+Export synchronous direct functions with `pub const EXACT_DIRECT: str = "total"`. They accept `f64`, `bool`, `str`, `exact_types.<Record>Rows`, and `exact_types.<Record>Table`, and return `f64`, `bool`, `exact_types.<Record>Table`, or a flat record (optionally with `fails { exact.Error }`). Returning `exact_types.<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`):
 
 ```blood app.blood
 namespace app

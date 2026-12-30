@@ -81,11 +81,18 @@ component App:
 const types = @import("exact_types");
 
 pub const exact_sources = .{"notes"};
-pub const exact_direct = .{ "sum_orders", "checked_double" };
+pub const exact_direct = .{ "sum_orders", "checked_double", "build_orders", "pass_orders" };
 
 pub const App = struct {
     pub fn notes(_: *App, call: *exact.Call) void {
-        call.answer(&[_]types.Note{});
+        var b = exact.TableBuilder(types.Note).init(call.turnAllocator());
+        defer b.deinit();
+        var t = b.finish() catch {
+            call.fail("E_TABLE", "failed");
+            return;
+        };
+        defer t.release();
+        call.answer(t);
     }
 };
 
@@ -104,6 +111,18 @@ pub fn sum_orders(rows: exact.Rows(types.Order), min_price: f64) types.Total {
 pub fn checked_double(x: f64) !f64 {
     if (x < 0.0) return error.Negative;
     return x * 2.0;
+}
+
+pub fn build_orders(second_price: f64) !exact.Table(types.Order) {
+    var b = exact.TableBuilder(types.Order).init(exact.allocator);
+    defer b.deinit();
+    try b.push(.{ .price = 12.5, .active = true, .name = "hi" });
+    try b.push(.{ .price = second_price, .active = false, .name = "ok" });
+    return try b.finish();
+}
+
+pub fn pass_orders(t: exact.Table(types.Order)) exact.Table(types.Order) {
+    return t.retain();
 }
 "#;
     fs::write(app.join("app.zig"), app_zig).unwrap();
@@ -155,8 +174,9 @@ pub fn main() !void {{
     defer b.deinit();
     try b.push(.{{ .price = 12.5, .active = true, .name = "hi" }});
     try b.push(.{{ .price = 4.0, .active = false, .name = "ok" }});
-    const bytes = try b.finish();
-    defer alloc.free(bytes);
+    var tbl = try b.finish();
+    defer tbl.release();
+    const bytes = tbl.bytes();
     if (!std.mem.eql(u8, bytes, &GOLDEN)) {{
         std.debug.print("golden mismatch len={{d}} want={{d}}\n", .{{ bytes.len, GOLDEN.len }});
         return error.GoldenMismatch;
@@ -170,7 +190,7 @@ pub fn main() !void {{
     }} else |_| {{}}
 
     // Zero-copy Rows(Order) read.
-    const rows = try exact.Rows(types.Order).open(bytes);
+    const rows = try tbl.open();
     if (rows.len() != 2) return error.RowLen;
     if (rows.get(0).price() != 12.5 or !rows.get(0).active() or !std.mem.eql(u8, rows.get(0).name(), "hi")) return error.Row0;
     if (rows.get(1).price() != 4.0 or rows.get(1).active() or !std.mem.eql(u8, rows.get(1).name(), "ok")) return error.Row1;
@@ -289,7 +309,7 @@ int main(void) {{
     if (!entry) {{ puts("dlsym failed"); return 2; }}
     exact_platform plat = {{ NULL, NULL }};
     const exact_library *lib = entry(&plat);
-    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 2u) return 3;
+    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 4u || !lib->drop_view) return 3;
 
     exact_direct_fn sum_fn = (exact_direct_fn)lib->functions[0];
     exact_direct_arg args[2];
@@ -310,6 +330,21 @@ int main(void) {{
     if (dbl_fn(&ok_arg, &res) != 0 || res != 6.0) return 6;
     exact_direct_arg bad_arg; bad_arg.number = -1.0;
     if (dbl_fn(&bad_arg, &res) == 0) return 7;
+
+    // Direct zero-copy Table return and O(1) pass-back with drop_view.
+    exact_direct_fn build_fn = (exact_direct_fn)lib->functions[2];
+    exact_direct_fn pass_fn = (exact_direct_fn)lib->functions[3];
+    exact_direct_arg p_arg; p_arg.number = 4.0;
+    exact_view built = {{0, {{NULL, 0}}}};
+    if (build_fn(&p_arg, &built) != 0) return 8;
+    if (built.handle == 0 || built.bytes.length != sizeof(GOLDEN) ||
+        memcmp(built.bytes.data, GOLDEN, sizeof(GOLDEN)) != 0) return 9;
+    exact_direct_arg pass_arg; pass_arg.view = built;
+    exact_view passed = {{0, {{NULL, 0}}}};
+    if (pass_fn(&pass_arg, &passed) != 0) return 10;
+    if (passed.handle != built.handle || passed.bytes.data != built.bytes.data) return 11;
+    lib->drop_view(passed.handle);
+    lib->drop_view(built.handle);
     return 0;
 }}
 "#

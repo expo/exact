@@ -55,6 +55,10 @@ public:
     explicit operator bool() const noexcept { return ok_; }
     T &value() { return *val_; }
     const T &value() const { return *val_; }
+    T &operator*() { return *val_; }
+    const T &operator*() const { return *val_; }
+    T *operator->() { return &(*val_); }
+    const T *operator->() const { return &(*val_); }
     T &&take_value() { return std::move(*val_); }
     const Error &error() const noexcept { return err_; }
     Error &&take_error() noexcept { return std::move(err_); }
@@ -348,8 +352,9 @@ template <class T> struct Codec<std::vector<T>> {
 
 } /* namespace plan */
 
-/* --- Zero-copy IBSL v1 RAII Tables, Rows, Kept, and TableBuilder --- */
+/* --- Zero-copy IBSL v1 RAII Tables, Rows, and TableBuilder --- */
 template <class T> struct RowTraits;
+template <class T> class Table;
 
 template <class T> class Rows {
     const uint8_t *rows_ = nullptr;
@@ -403,50 +408,6 @@ public:
     }
 };
 
-template <class T> class Kept {
-    exact_kept *raw_ = nullptr;
-public:
-    Kept() noexcept = default;
-    explicit Kept(exact_kept *k) noexcept : raw_(k) {}
-    Kept(const Kept &o) noexcept : raw_(o.raw_) {
-        if (raw_) {
-            exact_lock_acquire_(&raw_->shared->mu);
-            raw_->refs++;
-            exact_lock_release_(&raw_->shared->mu);
-        }
-    }
-    Kept(Kept &&o) noexcept : raw_(std::exchange(o.raw_, nullptr)) {}
-    ~Kept() noexcept { if (raw_) exact_kept_release(raw_); }
-    Kept &operator=(const Kept &o) noexcept {
-        if (this != &o) {
-            if (raw_) exact_kept_release(raw_);
-            raw_ = o.raw_;
-            if (raw_) {
-                exact_lock_acquire_(&raw_->shared->mu);
-                raw_->refs++;
-                exact_lock_release_(&raw_->shared->mu);
-            }
-        }
-        return *this;
-    }
-    Kept &operator=(Kept &&o) noexcept {
-        if (this != &o) {
-            if (raw_) exact_kept_release(raw_);
-            raw_ = std::exchange(o.raw_, nullptr);
-        }
-        return *this;
-    }
-    explicit operator bool() const noexcept { return raw_ != nullptr; }
-    Rows<T> rows() const noexcept {
-        Rows<T> out;
-        if (!raw_) return out;
-        exact_bytes b = exact_kept_bytes(raw_);
-        if (!Rows<T>::open(b.data, b.length, &out)) abort();
-        return out;
-    }
-    std::vector<T> to_vec() const { return rows().to_vec(); }
-};
-
 template <class T> class TableBuilder {
     exact_slab_builder b_{};
 public:
@@ -474,18 +435,135 @@ public:
         return true;
     }
     size_t size() const noexcept { return b_.row_count; }
-    Result<std::vector<uint8_t>> finish() {
-        exact_buf out;
-        exact_buf_init(&out);
-        if (!exact_slab_builder_finish(&b_, &out)) {
-            exact_buf_free(&out);
-            return Error::code("E_TABLE", "failed to encode IBSL v1 table");
+    Result<Table<T>> finish();
+};
+
+template <class T> class Table {
+    exact_table_ref_ ref_{ nullptr, nullptr };
+public:
+    using RowView = typename RowTraits<T>::RowView;
+    Table() noexcept = default;
+    explicit Table(exact_table_ref_ ref) noexcept : ref_(ref) {}
+    Table(const Table &o) noexcept : ref_(exact_table_ref_retain_(o.ref_)) {}
+    Table(Table &&o) noexcept : ref_(o.ref_) {
+        o.ref_.owned = nullptr;
+        o.ref_.held = nullptr;
+    }
+    ~Table() noexcept { exact_table_ref_release_(&ref_); }
+    Table &operator=(const Table &o) noexcept {
+        if (this != &o) {
+            exact_table_ref_ next = exact_table_ref_retain_(o.ref_);
+            exact_table_ref_release_(&ref_);
+            ref_ = next;
         }
-        std::vector<uint8_t> bytes(out.data, out.data + out.len);
-        exact_buf_free(&out);
-        return bytes;
+        return *this;
+    }
+    Table &operator=(Table &&o) noexcept {
+        if (this != &o) {
+            exact_table_ref_release_(&ref_);
+            ref_ = o.ref_;
+            o.ref_.owned = nullptr;
+            o.ref_.held = nullptr;
+        }
+        return *this;
+    }
+
+    explicit operator bool() const noexcept { return ref_.owned != nullptr || ref_.held != nullptr; }
+
+    static Result<Table<T>> try_from_vec(const std::vector<T> &items) {
+        TableBuilder<T> b(items.size());
+        for (const auto &item : items) {
+            if (!b.push(item)) return Error::code("E_TABLE", "failed to encode table row");
+        }
+        return b.finish();
+    }
+
+    static bool from_direct(const exact_view *v, Table<T> *out) noexcept {
+        exact_slab_buf_ *buf = exact_slab_buf_from_direct_(
+            v, RowTraits<T>::schema_id, RowTraits<T>::stride, RowTraits<T>::has_null_mask);
+        if (!buf) return false;
+        *out = Table<T>(exact_table_ref_from_owned_(buf));
+        return true;
+    }
+
+    bool into_direct_view(exact_view *out) noexcept {
+        return exact_table_ref_into_direct_view_(
+            &ref_, RowTraits<T>::schema_id, RowTraits<T>::stride, RowTraits<T>::has_null_mask, out);
+    }
+
+    exact_table_ref_ raw_ref() const noexcept { return ref_; }
+    exact_bytes raw_bytes() const noexcept { return exact_table_ref_bytes_(ref_); }
+    const uint8_t *data_ptr() const noexcept { return raw_bytes().data; }
+    size_t byte_len() const noexcept { return raw_bytes().length; }
+
+    Rows<T> rows() const noexcept {
+        Rows<T> out;
+        exact_bytes b = exact_table_ref_bytes_(ref_);
+        if (b.length == 0 || !b.data) return out;
+        if (!Rows<T>::open(b.data, b.length, &out)) abort();
+        return out;
+    }
+    template <class Fn> auto rows(Fn &&fn) const { return fn(rows()); }
+    size_t size() const noexcept { return rows().size(); }
+    bool empty() const noexcept { return rows().empty(); }
+    RowView operator[](size_t i) const noexcept { return rows()[i]; }
+    std::vector<T> to_vec() const { return rows().to_vec(); }
+};
+
+template <class T> inline Result<Table<T>> TableBuilder<T>::finish() {
+    exact_slab_buf_ *buf = exact_slab_buf_finish_(&b_);
+    if (!buf) {
+        return Error::code("E_TABLE", "failed to encode IBSL v1 table");
+    }
+    return Table<T>(exact_table_ref_from_owned_(buf));
+}
+
+namespace json {
+template <class T> struct Codec<Table<T>> {
+    static bool write(exact_buf *w, const Table<T> &t, exact_json_err *e) {
+        auto r = t.rows();
+        if (!exact_buf_push(w, '[')) return false;
+        for (size_t i = 0; i < r.size(); i++) {
+            if (i > 0 && !exact_buf_push(w, ',')) return false;
+            T item = RowTraits<T>::to_owned(r[i]);
+            if (!Codec<T>::write(w, item, e)) return false;
+        }
+        return exact_buf_push(w, ']');
+    }
+    static bool read(exact_json_r *r, Table<T> *out, exact_json_path *p, exact_json_err *e) {
+        TableBuilder<T> b;
+        if (!exact_json_r_open(r, '[', "array", p, e)) return false;
+        if (!exact_json_r_take(r, ']')) {
+            size_t idx = 0;
+            for (;;) {
+                exact_json_path_push_index(p, idx++);
+                T item{};
+                bool ok = Codec<T>::read(r, &item, p, e);
+                exact_json_path_pop(p);
+                if (!ok) { exact_json_r_close(r); return false; }
+                if (!b.push(item)) {
+                    exact_json_set_err(e, p, "failed to encode table row");
+                    exact_json_r_close(r);
+                    return false;
+                }
+                if (exact_json_r_take(r, ',')) continue;
+                if (exact_json_r_take(r, ']')) break;
+                exact_json_set_err(e, p, "expected ',' or ']'");
+                exact_json_r_close(r);
+                return false;
+            }
+        }
+        exact_json_r_close(r);
+        auto built = b.finish();
+        if (!built) {
+            exact_json_set_err(e, p, built.error().message().c_str());
+            return false;
+        }
+        *out = built.take_value();
+        return true;
     }
 };
+} /* namespace json */
 
 /* --- C++20 Task<T> coroutine runtime & awaitables --- */
 template <class T = void> class Task;
@@ -700,77 +778,6 @@ inline Task<void> Promise<void>::get_return_object() noexcept {
     return Task<void>(std::coroutine_handle<Promise<void>>::from_promise(*this));
 }
 } /* namespace detail */
-
-/* --- Keep awaitable for Table<T> --- */
-template <class T> class Table {
-    exact_table raw_{};
-public:
-    Table() noexcept = default;
-    explicit Table(exact_table t) noexcept : raw_(t) {}
-
-    template <class Fn> auto rows(Fn &&fn) const {
-        exact_bytes b = exact_table_bytes_(raw_);
-        Rows<T> view;
-        if (!Rows<T>::open(b.data, b.length, &view)) abort();
-        return fn(view);
-    }
-    std::vector<T> to_vec() const {
-        return rows([](Rows<T> r) { return r.to_vec(); });
-    }
-
-    struct KeepAwaitable {
-        exact_table raw;
-        bool unwrap_error = true;
-        detail::PromiseBase *parent = nullptr;
-        std::coroutine_handle<> caller{};
-        Kept<T> kept{};
-        bool ok = false;
-
-        bool await_ready() const noexcept { return false; }
-        std::coroutine_handle<> await_suspend(std::coroutine_handle<> h, detail::PromiseBase *p) {
-            parent = p;
-            caller = h;
-            exact_call *call = exact_call_find_(p->rt, p->call_id);
-            if (!call) {
-                ok = false;
-                if (unwrap_error) {
-                    p->error = Error::code("E_TABLE", "could not keep table");
-                    return p->complete_or_propagate();
-                }
-                return h;
-            }
-            exact_table_keep(call, raw, &KeepAwaitable::on_kept, nullptr, this);
-            return std::noop_coroutine();
-        }
-        static void on_kept(exact_call *, exact_kept *k, void *ud) {
-            auto *self = static_cast<KeepAwaitable *>(ud);
-            if (k) {
-                self->kept = Kept<T>(k);
-                self->ok = true;
-                self->caller.resume();
-                return;
-            }
-            if (self->unwrap_error) {
-                self->parent->error = Error::code("E_TABLE", "could not keep table");
-                auto next = self->parent->complete_or_propagate();
-                if (next && next != std::noop_coroutine()) next.resume();
-                return;
-            }
-            self->caller.resume();
-        }
-    };
-    struct KeepUnwrap : KeepAwaitable {
-        Kept<T> await_resume() { return std::move(this->kept); }
-    };
-    struct TryKeep : KeepAwaitable {
-        Result<Kept<T>> await_resume() {
-            if (!this->ok) return Error::code("E_TABLE", "could not keep table");
-            return std::move(this->kept);
-        }
-    };
-    KeepUnwrap keep() const noexcept { return KeepUnwrap{ { raw_, true } }; }
-    TryKeep try_keep() const noexcept { return TryKeep{ { raw_, false } }; }
-};
 
 /* --- HTTP client (`co_await exact::http::get(url).send()`) --- */
 namespace http {
@@ -1154,6 +1161,9 @@ inline void spawn(Task<void> task) {
 /* --- Internal call driver & C ABI barrier used by generated `exact_types.hpp` --- */
 namespace detail {
 
+template <class T> struct IsTable { static constexpr bool value = false; };
+template <class T> struct IsTable<Table<T>> { static constexpr bool value = true; };
+
 template <class R> struct CallDriver {
     exact_call *call;
     Task<R> task;
@@ -1169,6 +1179,8 @@ template <class R> struct CallDriver {
         d->finished = true;
         if (p.error) {
             exact_fail_str(d->call, to_exact_str(p.error->code_str()), to_exact_str(p.error->message()));
+        } else if constexpr (IsTable<R>::value) {
+            exact_answer_table_(d->call, p.value->raw_ref());
         } else {
             exact_buf b;
             exact_buf_init(&b);

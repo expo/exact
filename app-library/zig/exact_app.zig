@@ -10,13 +10,12 @@ pub const json = @import("exact_json.zig");
 pub const slab = @import("exact_slab.zig");
 
 pub const Rows = slab.Rows;
-pub const TableBuilder = slab.TableBuilder;
 
 // --- ABI constants (matching app-library/tables/capabilities.toml) ---
 pub const LIBRARY_VERSION: u32 = 1;
 pub const SESSION: u64 = 0;
-pub const LIMIT_RECORDS: usize = 4096;
-pub const LIMIT_BYTES: usize = 16 * 1024 * 1024;
+pub const WASM_LIMIT_RECORDS: usize = 4096;
+pub const WASM_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 
 pub const EXPORT_SOURCE: f64 = 1;
 pub const EXPORT_FUNCTION: f64 = 2;
@@ -35,6 +34,8 @@ pub const WORK_KEEP: f64 = 4;
 pub const WORK_RELEASE: f64 = 5;
 pub const WORK_AGAIN: f64 = 6;
 pub const WORK_REOPEN: f64 = 7;
+pub const WORK_ANSWER_VIEW: f64 = 8;
+pub const WORK_ANSWER_HANDLE: f64 = 9;
 
 // --- C ABI structs matching app-library/abi/include/exact_library.h ---
 pub const Bytes = extern struct {
@@ -184,7 +185,6 @@ pub const HttpReply = struct {
 pub const HttpCb = *const fn (*Call, HttpReply, ?*anyopaque) void;
 pub const SpawnHttpCb = *const fn (*Runtime, HttpReply, ?*anyopaque) void;
 pub const DropCb = *const fn (?*anyopaque) void;
-pub const KeptCb = *const fn (*Call, ?*KeptHandle, ?*anyopaque) void;
 
 pub const HttpRequest = struct {
     method: []const u8,
@@ -336,101 +336,244 @@ pub const http = struct {
     }
 };
 
-pub const KeptHandle = struct {
-    rt: *Runtime,
-    handle: u64,
-    bytes: []const u8,
-    wasm_owned: bool,
-    refs: usize,
+const Shared = struct {
+    host: Host,
+    turning: bool = false,
+    held_list: ?*HeldTable = null,
+    free_handles: std.ArrayList(u64) = .empty,
+    mu: if (!is_wasm) std.Thread.Mutex else void = if (!is_wasm) .{} else {},
+    cv: if (!is_wasm) std.Thread.Condition else void = if (!is_wasm) .{} else {},
 
-    pub fn retain(self: *KeptHandle) *KeptHandle {
-        self.refs += 1;
-        return self;
+    fn lock(self: *Shared) void {
+        if (!is_wasm) self.mu.lock();
     }
-
-    pub fn release(self: *KeptHandle) void {
-        if (self.refs <= 1) {
-            self.rt.release_handles.append(allocator, self.handle) catch @trap();
-            if (self.wasm_owned and self.bytes.len > 0) allocator.free(self.bytes);
-            if (!self.rt.turning) {
-                if (self.rt.host.wake) |w| w(self.rt.host.context, self.rt.host.opening);
-            }
-            allocator.destroy(self);
-        } else {
-            self.refs -= 1;
-        }
+    fn unlock(self: *Shared) void {
+        if (!is_wasm) self.mu.unlock();
+    }
+    fn broadcast(self: *Shared) void {
+        if (!is_wasm) self.cv.broadcast();
+    }
+    fn wait(self: *Shared) void {
+        if (!is_wasm) self.cv.wait(&self.mu);
     }
 };
 
-pub fn Kept(comptime T: type) type {
-    return struct {
-        const Self = @This();
-        raw: *KeptHandle,
+pub const HeldTable = struct {
+    shared: *Shared,
+    handle: u64,
+    bytes: Bytes,
+    wasm_copy: ?[]u8 = null,
+    refs: usize = 1,
+    pending_keep: bool = true,
+    kept_sent: bool = false,
+    next: ?*HeldTable = null,
 
-        pub fn rows(self: Self) !Rows(T) {
-            return Rows(T).open(self.raw.bytes);
+    fn acquire(rt: *Runtime, view: View) *HeldTable {
+        const sh = rt.shared;
+        sh.lock();
+        defer sh.unlock();
+        var cur = sh.held_list;
+        while (cur) |h| : (cur = h.next) {
+            if (h.handle == view.handle) {
+                h.refs += 1;
+                return h;
+            }
         }
-        pub fn retain(self: Self) Self {
-            return .{ .raw = self.raw.retain() };
+        const h = allocator.create(HeldTable) catch @trap();
+        h.* = .{
+            .shared = sh,
+            .handle = view.handle,
+            .bytes = view.bytes,
+            .next = sh.held_list,
+        };
+        sh.held_list = h;
+        return h;
+    }
+
+    pub fn retain(self: *HeldTable) *HeldTable {
+        self.shared.lock();
+        self.refs += 1;
+        self.shared.unlock();
+        return self;
+    }
+
+    pub fn release(self: *HeldTable) void {
+        const sh = self.shared;
+        sh.lock();
+        if (self.refs > 1) {
+            self.refs -= 1;
+            sh.unlock();
+            return;
         }
-        pub fn release(self: Self) void {
-            self.raw.release();
+        var prev: ?*HeldTable = null;
+        var cur = sh.held_list;
+        while (cur) |node| : (cur = node.next) {
+            if (node == self) {
+                if (prev) |p| p.next = node.next else sh.held_list = node.next;
+                break;
+            }
+            prev = node;
         }
-    };
-}
+        var wake_now = false;
+        if (self.kept_sent) {
+            sh.free_handles.append(allocator, self.handle) catch @trap();
+            wake_now = !sh.turning;
+        }
+        const host = sh.host;
+        if (sh.held_list == null) sh.broadcast();
+        sh.unlock();
+        if (self.wasm_copy) |copy| allocator.free(copy);
+        allocator.destroy(self);
+        if (wake_now) {
+            if (is_wasm) {
+                wasm_imports.wake(host.opening);
+            } else if (host.wake) |w| {
+                w(host.context, host.opening);
+            }
+        }
+    }
+
+    pub fn slice(self: *HeldTable) []const u8 {
+        if (self.bytes.length == 0) return &.{};
+        if (is_wasm) {
+            if (self.wasm_copy) |copy| return copy;
+            const copy = allocator.alloc(u8, self.bytes.length) catch @trap();
+            if (wasm_imports.read(self.handle, 0, self.bytes.length, copy.ptr) != 0) {
+                allocator.free(copy);
+                return &.{};
+            }
+            self.wasm_copy = copy;
+            return copy;
+        }
+        return self.bytes.slice();
+    }
+};
 
 pub fn Table(comptime T: type) type {
     return struct {
         const Self = @This();
-        rt: *Runtime,
-        turn_seq: u64,
-        view: View,
+        pub const exact_is_table = true;
+        pub const RowType = T;
+
+        owned: ?*slab.SlabBuf = null,
+        held: ?*HeldTable = null,
+
+        pub fn fromView(rt: *Runtime, view: View) Self {
+            return .{ .held = HeldTable.acquire(rt, view) };
+        }
+
+        pub fn fromOwned(buf: *slab.SlabBuf) Self {
+            return .{ .owned = buf };
+        }
+
+        pub fn fromSlice(alloc: std.mem.Allocator, items: []const T) !Self {
+            var b = TableBuilder(T).init(alloc);
+            errdefer b.deinit();
+            for (items) |item| try b.push(item);
+            return b.finish();
+        }
+
+        pub fn fromDirect(v: View) !Self {
+            const raw = v.bytes.slice();
+            if (raw.len < slab.SLAB_HEADER_BYTES) return error.InvalidTable;
+            _ = try slab.openHeader(raw, T.exact_table_meta);
+            if (v.handle != 0) {
+                const buf: *slab.SlabBuf = @ptrFromInt(@as(usize, @intCast(v.handle)));
+                if (buf.bytes.len != raw.len or buf.bytes.ptr != raw.ptr) return error.InvalidTable;
+                return .{ .owned = buf.retain() };
+            }
+            const buf = try slab.SlabBuf.fromBytes(allocator, raw, T.exact_table_meta);
+            return .{ .owned = buf };
+        }
+
+        pub fn intoDirectView(self: *Self) !View {
+            if (self.owned) |buf| {
+                self.owned = null;
+                return .{
+                    .handle = @intFromPtr(buf),
+                    .bytes = .{ .data = buf.bytes.ptr, .length = buf.bytes.len },
+                };
+            }
+            if (self.held) |h| {
+                const buf = try slab.SlabBuf.fromBytes(allocator, h.slice(), T.exact_table_meta);
+                h.release();
+                self.held = null;
+                return .{
+                    .handle = @intFromPtr(buf),
+                    .bytes = .{ .data = buf.bytes.ptr, .length = buf.bytes.len },
+                };
+            }
+            return error.InvalidTable;
+        }
+
+        pub fn isValid(self: Self) bool {
+            return self.owned != null or self.held != null;
+        }
+
+        pub fn retain(self: Self) Self {
+            return .{
+                .owned = if (self.owned) |b| b.retain() else null,
+                .held = if (self.held) |h| h.retain() else null,
+            };
+        }
+
+        pub fn release(self: *Self) void {
+            if (self.owned) |b| {
+                b.release();
+                self.owned = null;
+            }
+            if (self.held) |h| {
+                h.release();
+                self.held = null;
+            }
+        }
+
+        pub fn bytes(self: Self) []const u8 {
+            if (self.owned) |b| return b.bytes;
+            if (self.held) |h| return h.slice();
+            return &.{};
+        }
+
+        pub fn rows(self: Self) !Rows(T) {
+            return Rows(T).open(self.bytes());
+        }
 
         pub fn open(self: Self) !Rows(T) {
-            if (self.turn_seq != self.rt.turn_seq) return error.TableExpired;
-            const bytes = try readViewBytes(self.rt.turn_arena.allocator(), self.view);
-            return Rows(T).open(bytes);
+            return self.rows();
+        }
+
+        pub fn len(self: Self) usize {
+            const r = self.rows() catch return 0;
+            return r.len();
         }
 
         pub fn toSlice(self: Self, alloc: std.mem.Allocator) ![]T {
-            const r = try self.open();
+            const r = try self.rows();
             return r.toSlice(alloc);
         }
+    };
+}
 
-        pub fn keep(
-            self: Self,
-            call: *Call,
-            ctx: ?*anyopaque,
-            on_kept: *const fn (*Call, ?Kept(T), ?*anyopaque) void,
-            on_drop: ?DropCb,
-        ) void {
-            if (self.turn_seq != call.rt.turn_seq) {
-                on_kept(call, null, ctx);
-                return;
-            }
-            const Wrap = struct {
-                inner_ctx: ?*anyopaque,
-                cb: *const fn (*Call, ?Kept(T), ?*anyopaque) void,
-                drop_cb: ?DropCb,
+pub fn TableBuilder(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        inner: slab.SlabBuilder(T),
 
-                fn tramp(c: *Call, h: ?*KeptHandle, raw: ?*anyopaque) void {
-                    const w: *@This() = @ptrCast(@alignCast(raw.?));
-                    const cb = w.cb;
-                    const ic = w.inner_ctx;
-                    allocator.destroy(w);
-                    cb(c, if (h) |kh| Kept(T){ .raw = kh } else null, ic);
-                }
-                fn dropTramp(raw: ?*anyopaque) void {
-                    const w: *@This() = @ptrCast(@alignCast(raw.?));
-                    const dc = w.drop_cb;
-                    const ic = w.inner_ctx;
-                    allocator.destroy(w);
-                    if (dc) |f| f(ic);
-                }
-            };
-            const w = allocator.create(Wrap) catch @trap();
-            w.* = .{ .inner_ctx = ctx, .cb = on_kept, .drop_cb = on_drop };
-            call.rt.queueKeep(call.id, self.view, Wrap.tramp, Wrap.dropTramp, w);
+        pub fn init(alloc: std.mem.Allocator) Self {
+            return .{ .inner = slab.SlabBuilder(T).init(alloc) };
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.inner.deinit();
+        }
+
+        pub fn push(self: *Self, row: T) !void {
+            return self.inner.push(row);
+        }
+
+        pub fn finish(self: *Self) !Table(T) {
+            const buf = try self.inner.finishBuf(allocator);
+            return Table(T).fromOwned(buf);
         }
     };
 }
@@ -459,6 +602,11 @@ pub const Call = struct {
     }
 
     pub fn answer(self: *Call, val: anytype) void {
+        const T = @TypeOf(val);
+        if (comptime (@typeInfo(T) == .@"struct" and @hasDecl(T, "exact_is_table"))) {
+            self.answerTable(val);
+            return;
+        }
         if (self.answered) return;
         self.answered = true;
         var buf: std.ArrayList(u8) = .empty;
@@ -467,8 +615,44 @@ pub const Call = struct {
         w.f64Val(WORK_ANSWER) catch @trap();
         w.f64Val(@floatFromInt(self.id)) catch @trap();
         slab.writeValue(&w, val) catch @trap();
-        self.rt.pushWork(.{ .call_id = self.id, .record = buf });
+        self.rt.pushWork(.{ .call_id = self.id, .kind = .record, .record = buf });
         self.rt.unlinkCall(self.id, false);
+    }
+
+    pub fn answerTable(self: *Call, tbl: anytype) void {
+        if (self.answered) return;
+        if (tbl.owned) |owned| {
+            self.answered = true;
+            var buf: std.ArrayList(u8) = .empty;
+            var w = slab.ValWriter{ .buf = &buf, .alloc = allocator };
+            w.listHeader(3) catch @trap();
+            w.f64Val(WORK_ANSWER_VIEW) catch @trap();
+            w.f64Val(@floatFromInt(self.id)) catch @trap();
+            self.rt.pushWork(.{
+                .call_id = self.id,
+                .kind = .answer_view,
+                .record = buf,
+                .owned_table = owned.retain(),
+            });
+            self.rt.unlinkCall(self.id, false);
+        } else if (tbl.held) |held| {
+            self.answered = true;
+            var buf: std.ArrayList(u8) = .empty;
+            var w = slab.ValWriter{ .buf = &buf, .alloc = allocator };
+            w.listHeader(3) catch @trap();
+            w.f64Val(WORK_ANSWER_HANDLE) catch @trap();
+            w.f64Val(@floatFromInt(self.id)) catch @trap();
+            w.f64Val(@floatFromInt(held.handle)) catch @trap();
+            self.rt.pushWork(.{
+                .call_id = self.id,
+                .kind = .answer_handle,
+                .record = buf,
+                .held_table = held.retain(),
+            });
+            self.rt.unlinkCall(self.id, false);
+        } else {
+            self.fail("E_TABLE", "cannot answer with an empty table handle");
+        }
     }
 
     pub fn fail(self: *Call, code: []const u8, message: []const u8) void {
@@ -481,7 +665,7 @@ pub const Call = struct {
         w.f64Val(@floatFromInt(self.id)) catch @trap();
         w.textVal(code) catch @trap();
         w.textVal(message) catch @trap();
-        self.rt.pushWork(.{ .call_id = self.id, .record = buf });
+        self.rt.pushWork(.{ .call_id = self.id, .kind = .record, .record = buf });
         self.rt.unlinkCall(self.id, false);
     }
 };
@@ -495,21 +679,30 @@ const PendingReq = struct {
     ctx: ?*anyopaque,
 };
 
-const PendingKeep = struct {
-    call_id: u64,
-    view: View,
-    on_kept: KeptCb,
-    on_drop: ?DropCb,
-    ctx: ?*anyopaque,
+const WorkKind = enum {
+    record,
+    send,
+    answer_view,
+    answer_handle,
 };
 
 const WorkItem = struct {
     call_id: u64,
+    req_id: u64 = 0,
+    kind: WorkKind = .record,
     record: std.ArrayList(u8),
     body: ?[]u8 = null,
-    is_send: bool = false,
     has_timeout: bool = false,
     timeout_ms: u64 = 0,
+    owned_table: ?*slab.SlabBuf = null,
+    held_table: ?*HeldTable = null,
+
+    fn deinit(self: *WorkItem) void {
+        self.record.deinit(allocator);
+        if (self.body) |b| allocator.free(b);
+        if (self.owned_table) |t| t.release();
+        if (self.held_table) |h| h.release();
+    }
 };
 
 pub const DispatchFn = *const fn (*Runtime, *Call, []const u8, *slab.ValReader, []const View) bool;
@@ -523,25 +716,22 @@ pub const Hooks = struct {
 };
 
 pub const Runtime = struct {
-    host: Host,
+    shared: *Shared,
     hooks: Hooks,
     app_ptr: ?*anyopaque = null,
     after_failure: bool = false,
     reopen_flag: bool = false,
-    turning: bool = false,
     turn_seq: u64 = 0,
     next_req: u64 = 1,
     calls: std.ArrayList(*Call) = .empty,
     reqs: std.ArrayList(PendingReq) = .empty,
-    keeps: std.ArrayList(PendingKeep) = .empty,
-    keep_queue: std.ArrayList(u64) = .empty,
-    release_handles: std.ArrayList(u64) = .empty,
     work_queue: std.ArrayList(WorkItem) = .empty,
     turn_arena: std.heap.ArenaAllocator,
     // Output buffers alive until release().
     out_records: std.ArrayList(u8) = .empty,
     out_views: std.ArrayList(View) = .empty,
     out_bodies: std.ArrayList([]u8) = .empty,
+    out_slabs: std.ArrayList(*slab.SlabBuf) = .empty,
 
     pub fn afterFailure(self: *const Runtime) bool {
         return self.after_failure;
@@ -582,13 +772,11 @@ pub const Runtime = struct {
     }
 
     fn dropCall(self: *Runtime, call_id: u64) void {
-        // Remove queued unsent work for this call.
         var wi: usize = 0;
         while (wi < self.work_queue.items.len) {
             if (self.work_queue.items[wi].call_id == call_id) {
                 var w = self.work_queue.orderedRemove(wi);
-                w.record.deinit(allocator);
-                if (w.body) |b| allocator.free(b);
+                w.deinit();
             } else {
                 wi += 1;
             }
@@ -600,15 +788,6 @@ pub const Runtime = struct {
                 if (p.on_drop) |f| f(p.ctx);
             } else {
                 ri += 1;
-            }
-        }
-        var ki: usize = 0;
-        while (ki < self.keeps.items.len) {
-            if (self.keeps.items[ki].call_id == call_id) {
-                const k = self.keeps.orderedRemove(ki);
-                if (k.on_drop) |f| f(k.ctx);
-            } else {
-                ki += 1;
             }
         }
         self.unlinkCall(call_id, true);
@@ -660,37 +839,25 @@ pub const Runtime = struct {
         }
         self.pushWork(.{
             .call_id = call_id,
+            .req_id = req_id,
+            .kind = .send,
             .record = rec,
             .body = body_copy,
-            .is_send = true,
             .has_timeout = req.has_timeout,
             .timeout_ms = req.timeout_ms,
         });
     }
 
-    fn queueKeep(self: *Runtime, call_id: u64, view: View, on_kept: KeptCb, on_drop: ?DropCb, ctx: ?*anyopaque) void {
-        var already = false;
-        for (self.keep_queue.items) |h| {
-            if (h == view.handle) {
-                already = true;
-                break;
-            }
-        }
-        if (!already) self.keep_queue.append(allocator, view.handle) catch @trap();
-        self.keeps.append(allocator, .{
-            .call_id = call_id,
-            .view = view,
-            .on_kept = on_kept,
-            .on_drop = on_drop,
-            .ctx = ctx,
-        }) catch @trap();
-    }
-
     pub fn openImpl(host: ?*const Host, hooks: Hooks) ?*anyopaque {
         const h = host orelse return null;
-        const rt = allocator.create(Runtime) catch return null;
+        const sh = allocator.create(Shared) catch return null;
+        sh.* = .{ .host = h.* };
+        const rt = allocator.create(Runtime) catch {
+            allocator.destroy(sh);
+            return null;
+        };
         rt.* = .{
-            .host = h.*,
+            .shared = sh,
             .hooks = hooks,
             .turn_arena = std.heap.ArenaAllocator.init(allocator),
         };
@@ -706,6 +873,9 @@ pub const Runtime = struct {
         for (rt.out_bodies.items) |b| allocator.free(b);
         rt.out_bodies.deinit(allocator);
         rt.out_bodies = .empty;
+        for (rt.out_slabs.items) |s| s.release();
+        rt.out_slabs.deinit(allocator);
+        rt.out_slabs = .empty;
     }
 
     pub fn closeImpl(raw: ?*anyopaque) void {
@@ -714,24 +884,29 @@ pub const Runtime = struct {
             if (p.on_drop) |f| f(p.ctx);
         }
         rt.reqs.deinit(allocator);
-        for (rt.keeps.items) |k| {
-            if (k.on_drop) |f| f(k.ctx);
-        }
-        rt.keeps.deinit(allocator);
         while (rt.calls.items.len > 0) {
             rt.unlinkCall(rt.calls.items[0].id, true);
         }
         rt.calls.deinit(allocator);
-        for (rt.work_queue.items) |*w| {
-            w.record.deinit(allocator);
-            if (w.body) |b| allocator.free(b);
-        }
+        for (rt.work_queue.items) |*w| w.deinit();
         rt.work_queue.deinit(allocator);
-        rt.keep_queue.deinit(allocator);
-        rt.release_handles.deinit(allocator);
         if (rt.hooks.app_close) |close_fn| close_fn(rt.app_ptr, allocator);
         rt.turn_arena.deinit();
         releaseImpl(raw);
+        const sh = rt.shared;
+        if (!is_wasm) {
+            sh.lock();
+            while (sh.held_list != null) sh.wait();
+            sh.unlock();
+        } else {
+            while (sh.held_list) |h| {
+                sh.held_list = h.next;
+                if (h.wasm_copy) |copy| allocator.free(copy);
+                allocator.destroy(h);
+            }
+        }
+        sh.free_handles.deinit(allocator);
+        allocator.destroy(sh);
         allocator.destroy(rt);
     }
 
@@ -744,9 +919,10 @@ pub const Runtime = struct {
             .views = null,
             .view_count = 0,
         };
-        rt.turning = true;
+        rt.shared.lock();
+        rt.shared.turning = true;
+        rt.shared.unlock();
         defer {
-            rt.turning = false;
             rt.turn_seq += 1;
             _ = rt.turn_arena.reset(.retain_capacity);
         }
@@ -839,7 +1015,17 @@ pub const Runtime = struct {
                         if (fields != 3) return 2;
                         const handle: u64 = @intFromFloat(r.readF64() catch return 2);
                         const kept_ok = r.readBool() catch return 2;
-                        rt.deliverKept(handle, kept_ok);
+                        if (!kept_ok) {
+                            rt.shared.lock();
+                            var cur = rt.shared.held_list;
+                            while (cur) |h| : (cur = h.next) {
+                                if (h.handle == handle) {
+                                    h.kept_sent = false;
+                                    break;
+                                }
+                            }
+                            rt.shared.unlock();
+                        }
                     },
                     else => {
                         for (1..fields) |_| r.skip() catch return 2;
@@ -848,7 +1034,9 @@ pub const Runtime = struct {
             }
         }
 
-        // Flush work items into output batch, splitting across turns with WORK_AGAIN if needed.
+        // Flush work items into output batch. Native hosts impose no record-count or byte limit;
+        // WebAssembly splits across turns under WASM_LIMIT_RECORDS / WASM_LIMIT_BYTES while
+        // reserving room for pending auto-keeps.
         releaseImpl(raw);
         var w = slab.ValWriter{ .buf = &rt.out_records, .alloc = allocator };
         w.listHeader(0) catch return 2;
@@ -856,71 +1044,158 @@ pub const Runtime = struct {
         var batch_bytes: usize = 5;
         var more = false;
 
-        // 1. Emit pending KEEP requests from this turn.
-        while (rt.keep_queue.items.len > 0) {
-            if (emitted + 2 >= LIMIT_RECORDS) {
-                more = true;
-                break;
+        const room: usize = if (is_wasm) WASM_LIMIT_RECORDS - 1 else std.math.maxInt(u32) - 1;
+        const max_bytes: usize = if (is_wasm) WASM_LIMIT_BYTES else std.math.maxInt(usize);
+        var pending_keeps: usize = 0;
+        if (is_wasm) {
+            rt.shared.lock();
+            var cur = rt.shared.held_list;
+            while (cur) |h| : (cur = h.next) {
+                if (h.pending_keep) pending_keeps += 1;
             }
-            const handle = rt.keep_queue.orderedRemove(0);
-            const before = rt.out_records.items.len;
-            w.listHeader(2) catch return 2;
-            w.f64Val(WORK_KEEP) catch return 2;
-            w.f64Val(@floatFromInt(handle)) catch return 2;
-            batch_bytes += rt.out_records.items.len - before;
-            emitted += 1;
+            rt.shared.unlock();
         }
+        const work_room = room -| pending_keeps;
+        const keep_byte_reserve = pending_keeps * 24;
 
-        // 2. Emit pending RELEASE requests.
-        while (!more and rt.release_handles.items.len > 0) {
-            if (emitted + 2 >= LIMIT_RECORDS) {
-                more = true;
-                break;
-            }
-            const handle = rt.release_handles.orderedRemove(0);
-            const before = rt.out_records.items.len;
-            w.listHeader(2) catch return 2;
-            w.f64Val(WORK_RELEASE) catch return 2;
-            w.f64Val(@floatFromInt(handle)) catch return 2;
-            batch_bytes += rt.out_records.items.len - before;
-            emitted += 1;
-        }
-
-        // 3. Emit work_queue items (ANSWER, FAIL, SEND).
-        while (!more and rt.work_queue.items.len > 0) {
+        // 1. Emit work_queue items (ANSWER, ANSWER_VIEW, ANSWER_HANDLE, FAIL, SEND).
+        while (rt.work_queue.items.len > 0) {
             const item = &rt.work_queue.items[0];
-            const extra_bytes = item.record.items.len + (if (item.body) |b| b.len else 0) + 32;
-            if (emitted > 0 and (emitted + 2 >= LIMIT_RECORDS or batch_bytes + extra_bytes > LIMIT_BYTES)) {
+            const extra_body: usize = switch (item.kind) {
+                .send => if (item.body) |b| b.len else 0,
+                .answer_view => if (is_wasm) (if (item.owned_table) |t| t.bytes.len else 0) else 0,
+                else => 0,
+            };
+            const extra_bytes = item.record.items.len + extra_body + 32;
+            const projected = batch_bytes + extra_bytes + keep_byte_reserve + 64;
+            if (emitted >= work_room or projected > max_bytes) {
+                if (emitted == 0) {
+                    var dropped = rt.work_queue.orderedRemove(0);
+                    defer dropped.deinit();
+                    if (dropped.kind == .send) {
+                        rt.deliverReply(dropped.req_id, .{
+                            .ok = false,
+                            .status = 0,
+                            .headers = &.{},
+                            .body = &.{},
+                            .err_msg = "WebAssembly memory limit: payload exceeds 16 MiB batch limit",
+                        });
+                    } else {
+                        const before = rt.out_records.items.len;
+                        w.listHeader(4) catch return 2;
+                        w.f64Val(WORK_FAIL) catch return 2;
+                        w.f64Val(@floatFromInt(dropped.call_id)) catch return 2;
+                        w.textVal("E_TOO_LARGE") catch return 2;
+                        w.textVal("WebAssembly memory limit: payload exceeds 16 MiB batch limit") catch return 2;
+                        batch_bytes += rt.out_records.items.len - before;
+                        emitted += 1;
+                    }
+                    continue;
+                }
                 more = true;
                 break;
             }
             var taken = rt.work_queue.orderedRemove(0);
-            defer taken.record.deinit(allocator);
+            defer taken.deinit();
             const before = rt.out_records.items.len;
             rt.out_records.appendSlice(allocator, taken.record.items) catch return 2;
-            if (taken.is_send) {
-                if (taken.body) |b| {
+            switch (taken.kind) {
+                .send => {
+                    if (taken.body) |b| {
+                        const place = rt.out_views.items.len;
+                        rt.out_views.append(allocator, .{
+                            .handle = 0,
+                            .bytes = .{ .data = if (b.len > 0) b.ptr else null, .length = b.len },
+                        }) catch return 2;
+                        rt.out_bodies.append(allocator, b) catch return 2;
+                        taken.body = null;
+                        w.someVal() catch return 2;
+                        w.f64Val(@floatFromInt(place)) catch return 2;
+                        batch_bytes += b.len;
+                    } else {
+                        w.noneVal() catch return 2;
+                    }
+                    if (taken.has_timeout) {
+                        w.someVal() catch return 2;
+                        w.f64Val(@floatFromInt(taken.timeout_ms)) catch return 2;
+                    } else {
+                        w.noneVal() catch return 2;
+                    }
+                },
+                .answer_view => {
+                    const buf = taken.owned_table.?;
+                    taken.owned_table = null;
                     const place = rt.out_views.items.len;
-                    rt.out_views.append(allocator, .{
-                        .handle = 0,
-                        .bytes = .{ .data = if (b.len > 0) b.ptr else null, .length = b.len },
-                    }) catch return 2;
-                    rt.out_bodies.append(allocator, b) catch return 2;
-                    w.someVal() catch return 2;
+                    if (is_wasm) {
+                        rt.out_views.append(allocator, .{
+                            .handle = 0,
+                            .bytes = .{ .data = buf.bytes.ptr, .length = buf.bytes.len },
+                        }) catch return 2;
+                        rt.out_slabs.append(allocator, buf) catch return 2;
+                        batch_bytes += buf.bytes.len;
+                    } else {
+                        // Zero-copy transfer to Exact; Exact calls drop_view once.
+                        rt.out_views.append(allocator, .{
+                            .handle = @intFromPtr(buf),
+                            .bytes = .{ .data = buf.bytes.ptr, .length = buf.bytes.len },
+                        }) catch return 2;
+                    }
                     w.f64Val(@floatFromInt(place)) catch return 2;
-                    batch_bytes += b.len;
-                } else {
-                    w.noneVal() catch return 2;
-                }
-                if (taken.has_timeout) {
-                    w.someVal() catch return 2;
-                    w.f64Val(@floatFromInt(taken.timeout_ms)) catch return 2;
-                } else {
-                    w.noneVal() catch return 2;
-                }
+                },
+                .answer_handle => {
+                    // Release AFTER writing ANSWER_HANDLE: skips KEEP+RELEASE on same-turn
+                    // passthrough, or emits RELEASE right after ANSWER_HANDLE if kept earlier.
+                    if (taken.held_table) |h| {
+                        taken.held_table = null;
+                        h.release();
+                    }
+                },
+                .record => {},
             }
             batch_bytes += rt.out_records.items.len - before;
             emitted += 1;
+        }
+
+        // 2. Collect auto-keeps (incoming tables still held past this turn) & pending releases.
+        var auto_keeps: std.ArrayList(u64) = .empty;
+        defer auto_keeps.deinit(allocator);
+        var frees: std.ArrayList(u64) = .empty;
+        defer frees.deinit(allocator);
+        rt.shared.lock();
+        {
+            var cur = rt.shared.held_list;
+            while (cur) |h| : (cur = h.next) {
+                if (h.pending_keep) {
+                    h.pending_keep = false;
+                    h.kept_sent = true;
+                    auto_keeps.append(allocator, h.handle) catch @trap();
+                }
+            }
+            frees = rt.shared.free_handles;
+            rt.shared.free_handles = .empty;
+        }
+        rt.shared.unlock();
+
+        for (auto_keeps.items) |handle| {
+            if (emitted >= room) break;
+            w.listHeader(2) catch return 2;
+            w.f64Val(WORK_KEEP) catch return 2;
+            w.f64Val(@floatFromInt(handle)) catch return 2;
+            emitted += 1;
+        }
+
+        var free_idx: usize = 0;
+        while (free_idx < frees.items.len and emitted < room) : (free_idx += 1) {
+            w.listHeader(2) catch return 2;
+            w.f64Val(WORK_RELEASE) catch return 2;
+            w.f64Val(@floatFromInt(frees.items[free_idx])) catch return 2;
+            emitted += 1;
+        }
+        if (free_idx < frees.items.len) {
+            more = true;
+            rt.shared.lock();
+            rt.shared.free_handles.appendSlice(allocator, frees.items[free_idx..]) catch @trap();
+            rt.shared.unlock();
         }
 
         if (rt.reopen_flag) {
@@ -929,6 +1204,16 @@ pub const Runtime = struct {
             w.f64Val(WORK_REOPEN) catch return 2;
             emitted += 1;
         } else if (more) {
+            w.listHeader(1) catch return 2;
+            w.f64Val(WORK_AGAIN) catch return 2;
+            emitted += 1;
+        }
+
+        rt.shared.lock();
+        rt.shared.turning = false;
+        const late_free = rt.shared.free_handles.items.len > 0;
+        rt.shared.unlock();
+        if (late_free and !more and emitted < (if (is_wasm) WASM_LIMIT_RECORDS else std.math.maxInt(u32))) {
             w.listHeader(1) catch return 2;
             w.f64Val(WORK_AGAIN) catch return 2;
             emitted += 1;
@@ -965,38 +1250,6 @@ pub const Runtime = struct {
             if (hit.on_call_reply) |cb| cb(call, reply, hit.ctx);
         } else if (hit.on_drop) |f| {
             f(hit.ctx);
-        }
-    }
-
-    fn deliverKept(self: *Runtime, handle: u64, ok: bool) void {
-        var i: usize = 0;
-        while (i < self.keeps.items.len) {
-            if (self.keeps.items[i].view.handle == handle) {
-                const k = self.keeps.orderedRemove(i);
-                if (self.findCall(k.call_id)) |call| {
-                    if (ok) {
-                        const bytes = readViewBytes(allocator, k.view) catch {
-                            k.on_kept(call, null, k.ctx);
-                            continue;
-                        };
-                        const kh = allocator.create(KeptHandle) catch @trap();
-                        kh.* = .{
-                            .rt = self,
-                            .handle = handle,
-                            .bytes = bytes,
-                            .wasm_owned = is_wasm,
-                            .refs = 1,
-                        };
-                        k.on_kept(call, kh, k.ctx);
-                    } else {
-                        k.on_kept(call, null, k.ctx);
-                    }
-                } else if (k.on_drop) |f| {
-                    f(k.ctx);
-                }
-            } else {
-                i += 1;
-            }
         }
     }
 };

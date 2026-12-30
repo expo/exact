@@ -901,42 +901,42 @@ linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 
 [capability.cells.cpp]
-hostless = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.cpp is in progress." }
+hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS build for app.cpp is in progress." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
-web = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.cpp is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.cpp is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.cpp is in progress on the desktop lane." }
 
 [capability.cells.zig]
-hostless = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.zig is in progress." }
+hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_zig_links_and_bundles_on_macos_and_ios"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS build for app.zig is in progress." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries"] }
-web = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.zig is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
 
 [capability.cells.laser]
-hostless = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.lsr is in progress." }
+hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS build for app.lsr is in progress." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
-web = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.lsr is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
 
 [capability.cells.blood]
-hostless = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.blood is in progress." }
+hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_blood_links_and_bundles_on_macos_and_ios"] }
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS build for app.blood is in progress." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
-web = { status = "gap", date = "2026-12-30", reason = "Zero-copy table handover for app.blood is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.blood is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.blood is in progress on the desktop lane." }
 
@@ -1002,42 +1002,42 @@ linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
 
 [capability.cells.cpp]
-hostless = { status = "gap", date = "2026-12-30", reason = "Kept table suite program for app.cpp is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
 android = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
-web = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
 windows = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.cpp is in progress." }
 
 [capability.cells.zig]
-hostless = { status = "gap", date = "2026-12-30", reason = "Kept table suite program for app.zig is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
 android = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
-web = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
 windows = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.zig is in progress." }
 
 [capability.cells.laser]
-hostless = { status = "gap", date = "2026-12-30", reason = "Kept table suite program for app.lsr is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
 android = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
-web = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
 windows = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.lsr is in progress." }
 
 [capability.cells.blood]
-hostless = { status = "gap", date = "2026-12-30", reason = "Kept table suite program for app.blood is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
-web = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
+web = { status = "works" }
 linux = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
 windows = { status = "gap", date = "2026-12-30", reason = "Kept table support for app.blood is in progress." }
 
@@ -1107,7 +1107,7 @@ linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs:
 windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 
 [capability.cells.cpp]
-hostless = { status = "gap", date = "2026-12-30", reason = "Large table support for app.cpp is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.cpp is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Large table support for app.cpp is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.cpp is in progress." }
@@ -1117,7 +1117,7 @@ linux = { status = "gap", date = "2026-12-30", reason = "Large table support for
 windows = { status = "gap", date = "2026-12-30", reason = "Large table support for app.cpp is in progress." }
 
 [capability.cells.zig]
-hostless = { status = "gap", date = "2026-12-30", reason = "Large table support for app.zig is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.zig is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Large table support for app.zig is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.zig is in progress." }
@@ -1127,7 +1127,7 @@ linux = { status = "gap", date = "2026-12-30", reason = "Large table support for
 windows = { status = "gap", date = "2026-12-30", reason = "Large table support for app.zig is in progress." }
 
 [capability.cells.laser]
-hostless = { status = "gap", date = "2026-12-30", reason = "Large table support for app.lsr is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.lsr is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Large table support for app.lsr is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.lsr is in progress." }
@@ -1137,7 +1137,7 @@ linux = { status = "gap", date = "2026-12-30", reason = "Large table support for
 windows = { status = "gap", date = "2026-12-30", reason = "Large table support for app.lsr is in progress." }
 
 [capability.cells.blood]
-hostless = { status = "gap", date = "2026-12-30", reason = "Large table support for app.blood is in progress." }
+hostless = { status = "works" }
 macos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.blood is in progress." }
 ios = { status = "gap", date = "2026-12-30", reason = "Large table support for app.blood is in progress." }
 watchos = { status = "gap", date = "2026-12-30", reason = "Large table support for app.blood is in progress." }

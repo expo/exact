@@ -474,6 +474,17 @@ export function openDirect(module, imports = []) {
       return gen;
     },
 
+    readBytes(handle) {
+      if (closed || instance === null) return null;
+      const meta = handles.get(handle);
+      if (!meta || meta.g !== gen) return null;
+      return {
+        bytes: new Uint8Array(memory.buffer, meta.ptr, meta.len).slice(),
+        sLo: meta.sLo,
+        sHi: meta.sHi,
+      };
+    },
+
     attachBytes(handle, sLo, sHi, bytes) {
       if (closed) throw new Error('the library closed');
       const existing = handles.get(handle);
@@ -734,7 +745,18 @@ export function openDirectPool(entries) {
         for (let k = 0; k < tableIndices.length; k++) {
           const i = tableIndices[k];
           const v = jsArgs[i];
-          const meta = v && typeof v === 'object' ? poolHandles.get(v) : null;
+          if (!v || typeof v !== 'object') continue;
+          let meta = poolHandles.get(v);
+          if (!meta) {
+            for (let j = 0; j < directs.length; j++) {
+              if (j === modIndex) continue;
+              const info = directs[j].readBytes(v);
+              if (info) {
+                meta = info;
+                break;
+              }
+            }
+          }
           if (meta) target.attachBytes(v, meta.sLo, meta.sHi, meta.bytes);
         }
         return inner(...jsArgs);

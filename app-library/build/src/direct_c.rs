@@ -216,6 +216,7 @@ pub(crate) fn inspect_c_direct(
     let mut functions = Vec::with_capacity(decl.direct.len());
     let mut fallible = Vec::with_capacity(decl.direct.len());
     let mut owners = Vec::with_capacity(decl.direct.len());
+    let mut owned_table_params = Vec::with_capacity(decl.direct.len());
 
     for name in &decl.direct {
         if is_reserved_direct_fn_name(name) {
@@ -253,8 +254,11 @@ pub(crate) fn inspect_c_direct(
             ));
         }
         let mut params = Vec::with_capacity(param_specs.len());
+        let mut owned_flags = Vec::with_capacity(param_specs.len());
         for p in param_specs {
-            params.push(parse_c_param(name, p, &table_map, &shapes.unit_fields)?);
+            let (param, owned) = parse_c_param(name, p, &table_map, &shapes.unit_fields)?;
+            params.push(param);
+            owned_flags.push(owned);
         }
         functions.push(DirectFunction {
             name: name.clone(),
@@ -263,6 +267,7 @@ pub(crate) fn inspect_c_direct(
         });
         fallible.push(is_fallible);
         owners.push(crate::Language::C);
+        owned_table_params.push(owned_flags);
     }
 
     Ok(AppDirectSurface {
@@ -270,7 +275,7 @@ pub(crate) fn inspect_c_direct(
         functions,
         fallible,
         owners,
-        owned_table_params: Vec::new(),
+        owned_table_params,
     })
 }
 
@@ -424,7 +429,7 @@ fn parse_c_param(
     raw: &str,
     tables: &BTreeMap<&str, &TableSchema>,
     unit_fields: &BTreeMap<String, String>,
-) -> Result<DirectParam, String> {
+) -> Result<(DirectParam, bool), String> {
     let tokens: Vec<&str> = raw
         .split_whitespace()
         .filter(|t| !matches!(*t, "const" | "struct" | "restrict"))
@@ -432,20 +437,24 @@ fn parse_c_param(
     if tokens.is_empty() || raw.contains('*') {
         return Err(sig_err(
             fn_name,
-            "parameter type is not supported in app.c; use `<Record>Rows`, `double`, `bool`, or `exact_str`.",
+            "parameter type is not supported in app.c; use `<Record>Rows`, `<Record>Table`, `double`, `bool`, or `exact_str`.",
         ));
     }
     // Type name is the first token (optional trailing parameter identifier ignored).
     let ty = tokens[0];
     match ty {
-        "double" => Ok(DirectParam::Number),
-        "bool" | "_Bool" => Ok(DirectParam::Bool),
-        "exact_str" => Ok(DirectParam::String),
+        "double" => Ok((DirectParam::Number, false)),
+        "bool" | "_Bool" => Ok((DirectParam::Bool, false)),
+        "exact_str" => Ok((DirectParam::String, false)),
         other => {
-            let Some(rec_name) = other.strip_suffix("Rows") else {
+            let (rec_name, owned) = if let Some(r) = other.strip_suffix("Rows") {
+                (r, false)
+            } else if let Some(r) = other.strip_suffix("Table") {
+                (r, true)
+            } else {
                 return Err(sig_err(
                     fn_name,
-                    &format!("takes unsupported C parameter type `{other}`; use `<Record>Rows`, `double`, `bool`, or `exact_str`."),
+                    &format!("takes unsupported C parameter type `{other}`; use `<Record>Rows`, `<Record>Table`, `double`, `bool`, or `exact_str`."),
                 ));
             };
             if let Some(field) = unit_fields.get(rec_name) {
@@ -459,7 +468,7 @@ fn parse_c_param(
                     &format!("takes `{other}`, which is not a flat record type in app.contract."),
                 )
             })?;
-            Ok(DirectParam::Table((*schema).clone()))
+            Ok((DirectParam::Table((*schema).clone()), owned))
         }
     }
 }
@@ -490,6 +499,16 @@ fn parse_c_return_type(
         "double" => Ok(DirectReturn::Number),
         "bool" | "_Bool" => Ok(DirectReturn::Bool),
         other => {
+            if let Some(rec_name) = other.strip_suffix("Table") {
+                if let Some(field) = unit_fields.get(rec_name) {
+                    return Err(format!(
+                        "Record `{rec_name}` has `unit` field `{field}`, which flat tables do not support."
+                    ));
+                }
+                if let Some(schema) = tables.get(rec_name) {
+                    return Ok(DirectReturn::Table((*schema).clone()));
+                }
+            }
             if let Some(field) = unit_fields.get(other) {
                 return Err(format!(
                     "Record `{other}` has `unit` field `{field}`, which flat tables do not support."
@@ -498,14 +517,14 @@ fn parse_c_return_type(
             let schema = tables.get(other).ok_or_else(|| {
                 sig_err(
                     fn_name,
-                    &format!("returns `{other}`, which is not a flat record type in app.contract."),
+                    &format!("returns `{other}`, which is not a flat record type or `<Record>Table` in app.contract."),
                 )
             })?;
             let fields = return_record_of(schema).ok_or_else(|| {
                 sig_err(
                     fn_name,
                     &format!(
-                        "cannot return `{other}`; direct return records may hold only non-optional numbers and booleans."
+                        "cannot return `{other}`; direct return records may hold only non-optional numbers and booleans, or return `{other}Table` for a table."
                     ),
                 )
             })?;

@@ -296,21 +296,15 @@ static inline bool exact_view_read(const exact_view *view, size_t from, size_t l
 #endif
 }
 
-/* --- Runtime: turns, per-turn arena, concurrent HTTP, spawn, drop hooks, kept tables --- */
+/* --- Runtime: turns, per-turn arena, concurrent HTTP, spawn, drop hooks, unified tables --- */
 typedef struct exact_runtime exact_runtime;
 typedef struct exact_call exact_call;
-typedef struct exact_kept exact_kept;
+typedef struct exact_held_ exact_held_;
 
 typedef struct {
-    exact_runtime *rt;
-    uint64_t turn;
-    exact_view view;
-} exact_table;
-
-typedef struct {
-    exact_str name;
-    exact_str value;
-} exact_header;
+    exact_slab_buf_ *owned;
+    exact_held_ *held;
+} exact_table_ref_;
 
 typedef struct {
     bool ok;
@@ -322,21 +316,7 @@ typedef struct {
     exact_runtime *rt;
 } exact_http_reply;
 
-typedef struct {
-    exact_str method;
-    exact_str url;
-    exact_header *headers;
-    size_t header_count;
-    size_t header_cap;
-    const uint8_t *body;
-    size_t body_len;
-    bool body_owned;
-    bool has_timeout;
-    uint64_t timeout_ms; /* 0 with has_timeout == true means no timeout */
-} exact_http_req;
-
 typedef void (*exact_http_cb)(exact_call *call, const exact_http_reply *reply, void *userdata);
-typedef void (*exact_kept_cb)(exact_call *call, exact_kept *kept, void *userdata);
 typedef void (*exact_drop_cb)(void *userdata);
 
 typedef struct exact_arena_node_ {
@@ -367,16 +347,6 @@ typedef struct exact_pending_req_ {
     struct exact_pending_req_ *next;
 } exact_pending_req_;
 
-typedef struct exact_pending_keep_ {
-    uint64_t call_id;
-    uint64_t handle;
-    exact_bytes bytes;
-    exact_kept_cb on_kept;
-    exact_drop_cb on_drop;
-    void *userdata;
-    struct exact_pending_keep_ *next;
-} exact_pending_keep_;
-
 typedef struct exact_work_item_ {
     uint64_t call_id;
     uint64_t req_id;
@@ -387,6 +357,8 @@ typedef struct exact_work_item_ {
     bool has_body;
     bool has_timeout;
     uint64_t timeout_ms;
+    exact_slab_buf_ *owned_table;
+    exact_held_ *held_table;
     struct exact_work_item_ *next;
 } exact_work_item_;
 
@@ -398,18 +370,21 @@ typedef struct exact_u64_node_ {
 typedef struct {
     exact_host host;
     bool turning;
-    size_t held_count;
+    exact_held_ *held_list;
     exact_u64_node_ *free_handles;
     exact_lock_t_ mu;
     exact_cond_t_ cv;
 } exact_shared_;
 
-struct exact_kept {
+struct exact_held_ {
     exact_shared_ *shared;
     uint64_t handle;
     exact_bytes bytes;
     uint8_t *wasm_copy;
     size_t refs;
+    bool pending_keep;
+    bool kept_sent;
+    struct exact_held_ *next;
 };
 
 typedef bool (*exact_dispatch_fn_)(
@@ -434,8 +409,6 @@ struct exact_runtime {
     uint64_t next_req;
     exact_call *calls;
     exact_pending_req_ *reqs;
-    exact_pending_keep_ *keeps;
-    exact_u64_node_ *keep_queue;
     exact_work_item_ *work_head;
     exact_work_item_ *work_tail;
     exact_arena_node_ *arena;
@@ -443,6 +416,7 @@ struct exact_runtime {
     exact_buf out_records;
     exact_view *out_views;
     uint8_t **out_bodies;
+    exact_slab_buf_ **out_slabs;
     size_t out_view_count;
 };
 
@@ -486,96 +460,6 @@ static inline exact_str exact_http_reply_header(const exact_http_reply *reply, c
     }
     exact_str none = { NULL, 0 };
     return none;
-}
-
-static inline exact_http_req exact_http_request(const char *method, const char *url) {
-    exact_http_req r;
-    memset(&r, 0, sizeof(r));
-    r.method = exact_str_from_cstr(method);
-    r.url = exact_str_from_cstr(url);
-    return r;
-}
-static inline exact_http_req exact_http_get(const char *url) { return exact_http_request("GET", url); }
-static inline exact_http_req exact_http_post(const char *url) { return exact_http_request("POST", url); }
-static inline exact_http_req exact_http_put(const char *url) { return exact_http_request("PUT", url); }
-static inline exact_http_req exact_http_patch(const char *url) { return exact_http_request("PATCH", url); }
-static inline exact_http_req exact_http_delete(const char *url) { return exact_http_request("DELETE", url); }
-
-static inline void exact_http_header_str(exact_http_req *req, exact_str name, exact_str value) {
-    if (req->header_count == req->header_cap) {
-        size_t cap = req->header_cap ? req->header_cap * 2u : 4u;
-        req->headers = (exact_header *)realloc(req->headers, cap * sizeof(exact_header));
-        if (!req->headers) abort();
-        req->header_cap = cap;
-    }
-    req->headers[req->header_count].name = name;
-    req->headers[req->header_count].value = value;
-    req->header_count++;
-}
-static inline void exact_http_header(exact_http_req *req, const char *name, const char *value) {
-    exact_http_header_str(req, exact_str_from_cstr(name), exact_str_from_cstr(value));
-}
-static inline void exact_http_body(exact_http_req *req, const uint8_t *data, size_t len) {
-    if (req->body_owned) free((void *)req->body);
-    req->body = data;
-    req->body_len = len;
-    req->body_owned = false;
-}
-static inline void exact_http_body_take(exact_http_req *req, exact_buf *buf) {
-    if (req->body_owned) free((void *)req->body);
-    req->body = buf->data ? buf->data : (const uint8_t *)"";
-    req->body_len = buf->len;
-    req->body_owned = buf->data != NULL;
-    buf->data = NULL;
-    buf->len = 0;
-    buf->cap = 0;
-}
-static inline void exact_http_json_take(exact_http_req *req, exact_buf *buf) {
-    exact_http_body_take(req, buf);
-    bool has_ct = false;
-    for (size_t i = 0; i < req->header_count; i++) {
-        if (req->headers[i].name.len == 12u) {
-            const char *k = req->headers[i].name.data;
-            const char *ct = "content-type";
-            bool eq = true;
-            for (size_t j = 0; j < 12u; j++) {
-                char a = (k[j] >= 'A' && k[j] <= 'Z') ? (char)(k[j] - 'A' + 'a') : k[j];
-                if (a != ct[j]) { eq = false; break; }
-            }
-            if (eq) { has_ct = true; break; }
-        }
-    }
-    if (!has_ct) exact_http_header(req, "Content-Type", "application/json");
-}
-static inline void exact_http_json_bytes(exact_http_req *req, const uint8_t *data, size_t len) {
-    exact_http_body(req, data, len);
-    bool has_ct = false;
-    for (size_t i = 0; i < req->header_count; i++) {
-        if (req->headers[i].name.len == 12u) {
-            const char *k = req->headers[i].name.data;
-            const char *ct = "content-type";
-            bool eq = true;
-            for (size_t j = 0; j < 12u; j++) {
-                char a = (k[j] >= 'A' && k[j] <= 'Z') ? (char)(k[j] - 'A' + 'a') : k[j];
-                if (a != ct[j]) { eq = false; break; }
-            }
-            if (eq) { has_ct = true; break; }
-        }
-    }
-    if (!has_ct) exact_http_header(req, "Content-Type", "application/json");
-}
-static inline void exact_http_timeout_ms(exact_http_req *req, uint64_t ms) {
-    req->has_timeout = true;
-    req->timeout_ms = ms ? ms : 1u;
-}
-static inline void exact_http_no_timeout(exact_http_req *req) {
-    req->has_timeout = true;
-    req->timeout_ms = 0;
-}
-static inline void exact_http_req_free(exact_http_req *req) {
-    free(req->headers);
-    if (req->body_owned) free((void *)req->body);
-    memset(req, 0, sizeof(*req));
 }
 
 static inline void exact_work_push_(exact_runtime *rt, exact_work_item_ *item) {
@@ -722,101 +606,176 @@ static inline void exact_http_spawn(
     exact_http_req_free(req);
 }
 
-static inline void exact_table_keep(
-    exact_call *call, exact_table t,
-    exact_kept_cb on_kept, exact_drop_cb on_drop, void *userdata
-) {
-    exact_runtime *rt = call->rt;
-    if (t.rt != rt || t.turn != rt->turn_seq) {
-        if (on_kept) on_kept(call, NULL, userdata);
+static inline exact_held_ *exact_held_acquire_(exact_runtime *rt, exact_view view) {
+    exact_shared_ *sh = rt->shared;
+    exact_lock_acquire_(&sh->mu);
+    for (exact_held_ *h = sh->held_list; h; h = h->next) {
+        if (h->handle == view.handle) {
+            h->refs++;
+            exact_lock_release_(&sh->mu);
+            return h;
+        }
+    }
+    exact_held_ *h = (exact_held_ *)calloc(1, sizeof(exact_held_));
+    if (!h) abort();
+    h->shared = sh;
+    h->handle = view.handle;
+    h->bytes = view.bytes;
+    h->refs = 1u;
+    h->pending_keep = true;
+    h->kept_sent = false;
+    h->next = sh->held_list;
+    sh->held_list = h;
+    exact_lock_release_(&sh->mu);
+    return h;
+}
+
+static inline exact_held_ *exact_held_retain_(exact_held_ *h) {
+    if (!h) return NULL;
+    exact_lock_acquire_(&h->shared->mu);
+    h->refs++;
+    exact_lock_release_(&h->shared->mu);
+    return h;
+}
+
+static inline void exact_held_release_(exact_held_ *h) {
+    if (!h) return;
+    exact_shared_ *sh = h->shared;
+    exact_lock_acquire_(&sh->mu);
+    if (--h->refs > 0) {
+        exact_lock_release_(&sh->mu);
         return;
     }
-    bool already = false;
-    for (exact_u64_node_ *q = rt->keep_queue; q; q = q->next) {
-        if (q->value == t.view.handle) { already = true; break; }
+    for (exact_held_ **p = &sh->held_list; *p; p = &(*p)->next) {
+        if (*p == h) { *p = h->next; break; }
     }
-    if (!already) {
-        exact_u64_node_ *q = (exact_u64_node_ *)malloc(sizeof(exact_u64_node_));
-        if (!q) abort();
-        q->value = t.view.handle;
-        q->next = rt->keep_queue;
-        rt->keep_queue = q;
+    bool wake_now = false;
+    if (h->kept_sent) {
+        exact_u64_node_ *node = (exact_u64_node_ *)malloc(sizeof(exact_u64_node_));
+        if (!node) abort();
+        node->value = h->handle;
+        node->next = sh->free_handles;
+        sh->free_handles = node;
+        wake_now = !sh->turning;
     }
-    exact_pending_keep_ *k = (exact_pending_keep_ *)calloc(1, sizeof(exact_pending_keep_));
-    if (!k) abort();
-    k->call_id = call->id;
-    k->handle = t.view.handle;
-    k->bytes = t.view.bytes;
-    k->on_kept = on_kept;
-    k->on_drop = on_drop;
-    k->userdata = userdata;
-    k->next = rt->keeps;
-    rt->keeps = k;
-}
-
-static inline exact_bytes exact_table_bytes_(exact_table t) {
-    if (t.view.bytes.length == 0) {
-        exact_bytes empty = { NULL, 0 };
-        return empty;
-    }
-#ifdef __wasm__
-    uint8_t *buf = (uint8_t *)exact_arena_alloc(t.rt, t.view.bytes.length);
-    if (!exact_view_read(&t.view, 0, t.view.bytes.length, buf)) {
-        exact_bytes empty = { NULL, 0 };
-        return empty;
-    }
-    exact_bytes out = { buf, t.view.bytes.length };
-    return out;
+    exact_host host = sh->host;
+    if (!sh->held_list) exact_cond_broadcast_(&sh->cv);
+    exact_lock_release_(&sh->mu);
+    free(h->wasm_copy);
+    free(h);
+    if (wake_now) {
+#ifndef __wasm__
+        if (host.wake) host.wake(host.context, host.opening);
 #else
-    return t.view.bytes;
+        exact_wasm_wake(host.opening);
 #endif
+    }
 }
 
-static inline exact_bytes exact_kept_bytes(exact_kept *k) {
-    if (!k) { exact_bytes e = { NULL, 0 }; return e; }
+static inline exact_bytes exact_held_bytes_(exact_held_ *h) {
+    if (!h) { exact_bytes e = { NULL, 0 }; return e; }
 #ifdef __wasm__
-    if (!k->wasm_copy && k->bytes.length > 0) {
-        k->wasm_copy = (uint8_t *)malloc(k->bytes.length);
-        if (!k->wasm_copy) abort();
-        if (exact_wasm_read(k->handle, 0, k->bytes.length, k->wasm_copy) != 0) {
-            free(k->wasm_copy);
-            k->wasm_copy = NULL;
+    if (!h->wasm_copy && h->bytes.length > 0) {
+        h->wasm_copy = (uint8_t *)malloc(h->bytes.length);
+        if (!h->wasm_copy) abort();
+        if (exact_wasm_read(h->handle, 0, h->bytes.length, h->wasm_copy) != 0) {
+            free(h->wasm_copy);
+            h->wasm_copy = NULL;
             exact_bytes e = { NULL, 0 };
             return e;
         }
     }
-    exact_bytes out = { k->wasm_copy, k->bytes.length };
+    exact_bytes out = { h->wasm_copy, h->bytes.length };
     return out;
 #else
-    return k->bytes;
+    return h->bytes;
 #endif
 }
 
-static inline void exact_kept_release(exact_kept *k) {
-    if (!k) return;
-    exact_shared_ *sh = k->shared;
-    exact_lock_acquire_(&sh->mu);
-    size_t rem = --k->refs;
-    if (rem == 0) {
-        exact_u64_node_ *node = (exact_u64_node_ *)malloc(sizeof(exact_u64_node_));
-        if (!node) abort();
-        node->value = k->handle;
-        node->next = sh->free_handles;
-        sh->free_handles = node;
-        if (sh->held_count > 0) sh->held_count--;
-        bool turning = sh->turning;
-        exact_cond_broadcast_(&sh->cv);
-        exact_lock_release_(&sh->mu);
-#ifndef __wasm__
-        if (!turning && sh->host.wake) sh->host.wake(sh->host.context, sh->host.opening);
-#else
-        if (!turning) exact_wasm_wake(sh->host.opening);
-#endif
-        free(k->wasm_copy);
-        free(k);
+static inline exact_table_ref_ exact_table_ref_from_view_(exact_runtime *rt, exact_view view) {
+    exact_table_ref_ r = { NULL, exact_held_acquire_(rt, view) };
+    return r;
+}
+
+static inline exact_table_ref_ exact_table_ref_from_owned_(exact_slab_buf_ *buf) {
+    exact_table_ref_ r = { buf, NULL };
+    return r;
+}
+
+static inline exact_table_ref_ exact_table_ref_retain_(exact_table_ref_ r) {
+    exact_table_ref_ out = {
+        r.owned ? exact_slab_buf_retain_(r.owned) : NULL,
+        r.held ? exact_held_retain_(r.held) : NULL,
+    };
+    return out;
+}
+
+static inline void exact_table_ref_release_(exact_table_ref_ *r) {
+    if (!r) return;
+    if (r->owned) { exact_slab_buf_release_(r->owned); r->owned = NULL; }
+    if (r->held) { exact_held_release_(r->held); r->held = NULL; }
+}
+
+static inline exact_bytes exact_table_ref_bytes_(exact_table_ref_ r) {
+    if (r.owned) {
+        exact_bytes b = { r.owned->bytes, r.owned->length };
+        return b;
+    }
+    if (r.held) return exact_held_bytes_(r.held);
+    exact_bytes e = { NULL, 0 };
+    return e;
+}
+
+static inline bool exact_table_ref_into_direct_view_(
+    exact_table_ref_ *r, uint64_t schema_id, size_t stride, bool has_null_mask, exact_view *out
+) {
+    if (!r || !out) return false;
+    if (r->owned) {
+        exact_slab_buf_ *buf = r->owned;
+        r->owned = NULL;
+        *out = exact_slab_buf_into_direct_view_(buf);
+        return true;
+    }
+    if (r->held) {
+        exact_bytes b = exact_held_bytes_(r->held);
+        exact_slab_buf_ *buf = exact_slab_buf_from_bytes_(
+            b.data, b.length, schema_id, stride, has_null_mask);
+        exact_held_release_(r->held);
+        r->held = NULL;
+        if (!buf) return false;
+        *out = exact_slab_buf_into_direct_view_(buf);
+        return true;
+    }
+    return false;
+}
+
+static inline void exact_answer_table_(exact_call *call, exact_table_ref_ ref) {
+    if (!call || call->answered) return;
+    if (!ref.owned && !ref.held) {
+        exact_fail(call, "E_TABLE", "cannot answer with an empty table handle");
         return;
     }
-    exact_lock_release_(&sh->mu);
+    call->answered = true;
+    exact_runtime *rt = call->rt;
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    if (ref.owned) {
+        item->kind = EXACT_ANSWER_VIEW;
+        item->owned_table = exact_slab_buf_retain_(ref.owned);
+        exact_val_w_list(&item->record, 3u);
+        exact_val_w_f64(&item->record, (double)EXACT_ANSWER_VIEW);
+        exact_val_w_f64(&item->record, (double)call->id);
+    } else {
+        item->kind = EXACT_ANSWER_HANDLE;
+        item->held_table = exact_held_retain_(ref.held);
+        exact_val_w_list(&item->record, 3u);
+        exact_val_w_f64(&item->record, (double)EXACT_ANSWER_HANDLE);
+        exact_val_w_f64(&item->record, (double)call->id);
+        exact_val_w_f64(&item->record, (double)ref.held->handle);
+    }
+    exact_work_push_(rt, item);
+    exact_call_unlink_(rt, call, false);
 }
 
 /* --- Core open / turn / release / close implementation --- */
@@ -837,12 +796,25 @@ static inline void exact_rt_release_(void *raw) {
     exact_runtime *rt = (exact_runtime *)raw;
     if (!rt) return;
     exact_buf_free(&rt->out_records);
-    for (size_t i = 0; i < rt->out_view_count; i++) free(rt->out_bodies[i]);
+    for (size_t i = 0; i < rt->out_view_count; i++) {
+        free(rt->out_bodies[i]);
+        exact_slab_buf_release_(rt->out_slabs[i]);
+    }
     free(rt->out_bodies);
+    free(rt->out_slabs);
     free(rt->out_views);
     rt->out_bodies = NULL;
+    rt->out_slabs = NULL;
     rt->out_views = NULL;
     rt->out_view_count = 0;
+}
+
+static inline void exact_work_free_(exact_work_item_ *d) {
+    exact_buf_free(&d->record);
+    free(d->body);
+    exact_slab_buf_release_(d->owned_table);
+    exact_held_release_(d->held_table);
+    free(d);
 }
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
@@ -850,9 +822,7 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
         if ((*p)->call_id == call_id) {
             exact_work_item_ *d = *p;
             *p = d->next;
-            exact_buf_free(&d->record);
-            free(d->body);
-            free(d);
+            exact_work_free_(d);
         } else {
             p = &(*p)->next;
         }
@@ -863,16 +833,6 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     for (exact_pending_req_ **p = &rt->reqs; *p; ) {
         if ((*p)->call_id == call_id) {
             exact_pending_req_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
-        }
-    }
-    for (exact_pending_keep_ **p = &rt->keeps; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_pending_keep_ *d = *p;
             *p = d->next;
             if (d->on_drop) d->on_drop(d->userdata);
             free(d);
@@ -1050,43 +1010,14 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 exact_arena_clear_(rt);
                 return 2;
             }
-            uint64_t handle = (uint64_t)h_f;
-            exact_pending_keep_ *matched = NULL;
-            size_t mcount = 0;
-            for (exact_pending_keep_ **p = &rt->keeps; *p; ) {
-                if ((*p)->handle == handle) {
-                    exact_pending_keep_ *k = *p;
-                    *p = k->next;
-                    k->next = matched;
-                    matched = k;
-                    mcount++;
-                } else {
-                    p = &(*p)->next;
-                }
-            }
-            exact_kept *kept = NULL;
-            if (ok && mcount > 0) {
-                kept = (exact_kept *)calloc(1, sizeof(exact_kept));
-                if (!kept) abort();
-                kept->shared = rt->shared;
-                kept->handle = handle;
-                kept->bytes = matched->bytes;
-                kept->refs = mcount;
+            if (!ok) {
+                /* WebAssembly rejected an auto-keep (256 MiB cap): do not emit RELEASE later. */
+                uint64_t handle = (uint64_t)h_f;
                 exact_lock_acquire_(&rt->shared->mu);
-                rt->shared->held_count++;
-                exact_lock_release_(&rt->shared->mu);
-            }
-            while (matched) {
-                exact_pending_keep_ *k = matched;
-                matched = k->next;
-                exact_call *call = exact_call_find_(rt, k->call_id);
-                if (call && k->on_kept) {
-                    k->on_kept(call, kept, k->userdata);
-                } else {
-                    if (kept) exact_kept_release(kept);
-                    if (k->on_drop) k->on_drop(k->userdata);
+                for (exact_held_ *h = rt->shared->held_list; h; h = h->next) {
+                    if (h->handle == handle) { h->kept_sent = false; break; }
                 }
-                free(k);
+                exact_lock_release_(&rt->shared->mu);
             }
         } else {
             for (uint32_t f = 1u; f < fields; f++) {
@@ -1095,8 +1026,8 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         }
     }
 
-    /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES;
-     * native hosts impose no batch record or byte limit. */
+    /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES
+     * while reserving room for pending auto-keeps; native hosts impose no batch limit. */
     exact_buf_init(&rt->out_records);
     exact_val_w_list(&rt->out_records, 0u);
     uint32_t emitted = 0;
@@ -1105,28 +1036,175 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     size_t room = EXACT_WASM_RECORDS - 1u;
     size_t max_bytes = EXACT_WASM_BYTES;
     size_t max_records = EXACT_WASM_RECORDS;
+    size_t pending_keeps = 0;
+    exact_lock_acquire_(&rt->shared->mu);
+    for (exact_held_ *h = rt->shared->held_list; h; h = h->next) {
+        if (h->pending_keep) pending_keeps++;
+    }
+    exact_lock_release_(&rt->shared->mu);
+    size_t work_room = (room > pending_keeps) ? (room - pending_keeps) : 0u;
+    size_t keep_byte_reserve = pending_keeps * 24u;
 #else
     size_t room = (size_t)UINT32_MAX - 1u;
     size_t max_bytes = SIZE_MAX;
     size_t max_records = (size_t)UINT32_MAX;
+    size_t work_room = room;
+    size_t keep_byte_reserve = 0u;
 #endif
     bool more = false;
+    size_t view_cap = 0;
 
-    while (rt->keep_queue && emitted < room) {
-        exact_u64_node_ *q = rt->keep_queue;
-        rt->keep_queue = q->next;
-        exact_val_w_list(&rt->out_records, 2u);
-        exact_val_w_f64(&rt->out_records, (double)EXACT_KEEP);
-        exact_val_w_f64(&rt->out_records, (double)q->value);
+    while (rt->work_head) {
+        exact_work_item_ *item = rt->work_head;
+        size_t extra_rec = item->record.len
+            + (item->kind == EXACT_SEND ? 20u : (item->kind == EXACT_ANSWER_VIEW ? 9u : 0u));
+        size_t extra_body = item->has_body ? item->body_len : 0u;
+#ifdef __wasm__
+        if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
+            extra_body = item->owned_table->length;
+        }
+#endif
+        size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body
+            + keep_byte_reserve + 64u;
+        if (emitted >= work_room || projected > max_bytes) {
+            if (emitted == 0) {
+                rt->work_head = item->next;
+                if (!rt->work_head) rt->work_tail = NULL;
+                if (item->kind == EXACT_SEND) {
+                    exact_pending_req_ *hit = NULL;
+                    for (exact_pending_req_ **p = &rt->reqs; *p; p = &(*p)->next) {
+                        if ((*p)->req_id == item->req_id) { hit = *p; *p = hit->next; break; }
+                    }
+                    if (hit) {
+                        exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
+                        exact_http_reply rep;
+                        memset(&rep, 0, sizeof(rep));
+                        rep.ok = false;
+                        rep.error = exact_str_lit("WebAssembly memory limit: payload exceeds 16 MiB batch limit");
+                        rep.rt = rt;
+                        if (hit->on_reply && (hit->call_id == EXACT_SESSION || c)) {
+                            hit->on_reply(c, &rep, hit->userdata);
+                        } else if (hit->on_drop) {
+                            hit->on_drop(hit->userdata);
+                        }
+                        free(hit);
+                    }
+                } else {
+                    exact_val_w_list(&rt->out_records, 4u);
+                    exact_val_w_f64(&rt->out_records, (double)EXACT_FAIL);
+                    exact_val_w_f64(&rt->out_records, (double)item->call_id);
+                    exact_val_w_cstr(&rt->out_records, "E_TOO_LARGE");
+                    exact_val_w_cstr(&rt->out_records, "WebAssembly memory limit: payload exceeds 16 MiB batch limit");
+                    emitted++;
+                }
+                exact_work_free_(item);
+                continue;
+            }
+            more = true;
+            break;
+        }
+        rt->work_head = item->next;
+        if (!rt->work_head) rt->work_tail = NULL;
+
+        exact_buf_append(&rt->out_records, item->record.data, item->record.len);
+        if (item->kind == EXACT_SEND) {
+            if (item->has_body) {
+                if (rt->out_view_count == view_cap) {
+                    view_cap = view_cap ? view_cap * 2u : 8u;
+                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
+                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
+                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
+                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+                }
+                size_t place = rt->out_view_count++;
+                rt->out_views[place].handle = 0;
+                rt->out_views[place].bytes.data = item->body;
+                rt->out_views[place].bytes.length = item->body_len;
+                rt->out_bodies[place] = item->body;
+                rt->out_slabs[place] = NULL;
+                item->body = NULL;
+                body_bytes += item->body_len;
+                exact_val_w_some(&rt->out_records);
+                exact_val_w_f64(&rt->out_records, (double)place);
+            } else {
+                exact_val_w_none(&rt->out_records);
+            }
+            if (item->has_timeout) {
+                exact_val_w_some(&rt->out_records);
+                exact_val_w_f64(&rt->out_records, (double)item->timeout_ms);
+            } else {
+                exact_val_w_none(&rt->out_records);
+            }
+        } else if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
+            if (rt->out_view_count == view_cap) {
+                view_cap = view_cap ? view_cap * 2u : 8u;
+                rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
+                rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
+                rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
+                if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+            }
+            size_t place = rt->out_view_count++;
+            exact_slab_buf_ *buf = item->owned_table;
+            item->owned_table = NULL;
+            rt->out_bodies[place] = NULL;
+#ifdef __wasm__
+            rt->out_views[place].handle = 0;
+            rt->out_views[place].bytes.data = buf->bytes;
+            rt->out_views[place].bytes.length = buf->length;
+            rt->out_slabs[place] = buf;
+            body_bytes += buf->length;
+#else
+            /* Transfer ref directly to Exact: zero copy; Exact calls drop_view once. */
+            rt->out_views[place].handle = (uint64_t)(uintptr_t)buf;
+            rt->out_views[place].bytes.data = buf->bytes;
+            rt->out_views[place].bytes.length = buf->length;
+            rt->out_slabs[place] = NULL;
+#endif
+            exact_val_w_f64(&rt->out_records, (double)place);
+        } else if (item->kind == EXACT_ANSWER_HANDLE && item->held_table) {
+            /* Drop the hold AFTER writing ANSWER_HANDLE: skips KEEP+RELEASE if same-turn,
+             * or queues RELEASE right after ANSWER_HANDLE in this batch if kept earlier. */
+            exact_held_release_(item->held_table);
+            item->held_table = NULL;
+        }
         emitted++;
-        free(q);
+        exact_work_free_(item);
     }
 
+    /* Emit EXACT_KEEP for any incoming table still held past this turn, then EXACT_RELEASE for
+     * previously kept tables whose last reference dropped. */
+    exact_u64_node_ *auto_keeps = NULL;
     exact_u64_node_ *frees = NULL;
     exact_lock_acquire_(&rt->shared->mu);
+    for (exact_held_ *h = rt->shared->held_list; h; h = h->next) {
+        if (h->pending_keep) {
+            h->pending_keep = false;
+            h->kept_sent = true;
+            exact_u64_node_ *n = (exact_u64_node_ *)malloc(sizeof(exact_u64_node_));
+            if (!n) abort();
+            n->value = h->handle;
+            n->next = auto_keeps;
+            auto_keeps = n;
+        }
+    }
     frees = rt->shared->free_handles;
     rt->shared->free_handles = NULL;
     exact_lock_release_(&rt->shared->mu);
+
+    while (auto_keeps && emitted < room) {
+        exact_u64_node_ *n = auto_keeps;
+        auto_keeps = n->next;
+        exact_val_w_list(&rt->out_records, 2u);
+        exact_val_w_f64(&rt->out_records, (double)EXACT_KEEP);
+        exact_val_w_f64(&rt->out_records, (double)n->value);
+        emitted++;
+        free(n);
+    }
+    while (auto_keeps) {
+        exact_u64_node_ *n = auto_keeps;
+        auto_keeps = n->next;
+        free(n);
+    }
     while (frees && emitted < room) {
         exact_u64_node_ *n = frees;
         frees = n->next;
@@ -1144,89 +1222,6 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         tail->next = rt->shared->free_handles;
         rt->shared->free_handles = frees;
         exact_lock_release_(&rt->shared->mu);
-    }
-
-    size_t view_cap = 0;
-    while (rt->work_head) {
-        exact_work_item_ *item = rt->work_head;
-        size_t extra_rec = item->record.len + (item->kind == EXACT_SEND ? 20u : 0u);
-        size_t extra_body = item->has_body ? item->body_len : 0u;
-        size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body + 64u;
-        if (emitted >= room || projected > max_bytes) {
-            if (emitted == 0) {
-                /* Single item too large by itself: fail it cleanly. */
-                rt->work_head = item->next;
-                if (!rt->work_head) rt->work_tail = NULL;
-                if (item->kind == EXACT_SEND) {
-                    exact_pending_req_ *hit = NULL;
-                    for (exact_pending_req_ **p = &rt->reqs; *p; p = &(*p)->next) {
-                        if ((*p)->req_id == item->req_id) { hit = *p; *p = hit->next; break; }
-                    }
-                    if (hit) {
-                        exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
-                        exact_http_reply rep;
-                        memset(&rep, 0, sizeof(rep));
-                        rep.ok = false;
-                        rep.error = exact_str_lit("it is larger than Exact takes from a library at once");
-                        rep.rt = rt;
-                        if (hit->on_reply && (hit->call_id == EXACT_SESSION || c)) {
-                            hit->on_reply(c, &rep, hit->userdata);
-                        } else if (hit->on_drop) {
-                            hit->on_drop(hit->userdata);
-                        }
-                        free(hit);
-                    }
-                } else {
-                    exact_val_w_list(&rt->out_records, 4u);
-                    exact_val_w_f64(&rt->out_records, (double)EXACT_FAIL);
-                    exact_val_w_f64(&rt->out_records, (double)item->call_id);
-                    exact_val_w_cstr(&rt->out_records, "E_TOO_LARGE");
-                    exact_val_w_cstr(&rt->out_records, "it is larger than Exact takes from a library at once");
-                    emitted++;
-                }
-                exact_buf_free(&item->record);
-                free(item->body);
-                free(item);
-                continue;
-            }
-            more = true;
-            break;
-        }
-        rt->work_head = item->next;
-        if (!rt->work_head) rt->work_tail = NULL;
-
-        exact_buf_append(&rt->out_records, item->record.data, item->record.len);
-        if (item->kind == EXACT_SEND) {
-            if (item->has_body) {
-                if (rt->out_view_count == view_cap) {
-                    view_cap = view_cap ? view_cap * 2u : 8u;
-                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                    if (!rt->out_views || !rt->out_bodies) abort();
-                }
-                size_t place = rt->out_view_count++;
-                rt->out_views[place].handle = 0;
-                rt->out_views[place].bytes.data = item->body;
-                rt->out_views[place].bytes.length = item->body_len;
-                rt->out_bodies[place] = item->body;
-                item->body = NULL;
-                body_bytes += item->body_len;
-                exact_val_w_some(&rt->out_records);
-                exact_val_w_f64(&rt->out_records, (double)place);
-            } else {
-                exact_val_w_none(&rt->out_records);
-            }
-            if (item->has_timeout) {
-                exact_val_w_some(&rt->out_records);
-                exact_val_w_f64(&rt->out_records, (double)item->timeout_ms);
-            } else {
-                exact_val_w_none(&rt->out_records);
-            }
-        }
-        emitted++;
-        exact_buf_free(&item->record);
-        free(item->body);
-        free(item);
     }
 
     if (rt->reopen) {
@@ -1274,24 +1269,11 @@ static inline void exact_rt_close_(void *raw) {
         if (p->on_drop) p->on_drop(p->userdata);
         free(p);
     }
-    while (rt->keeps) {
-        exact_pending_keep_ *k = rt->keeps;
-        rt->keeps = k->next;
-        if (k->on_drop) k->on_drop(k->userdata);
-        free(k);
-    }
     while (rt->calls) exact_call_unlink_(rt, rt->calls, true);
     while (rt->work_head) {
         exact_work_item_ *w = rt->work_head;
         rt->work_head = w->next;
-        exact_buf_free(&w->record);
-        free(w->body);
-        free(w);
-    }
-    while (rt->keep_queue) {
-        exact_u64_node_ *q = rt->keep_queue;
-        rt->keep_queue = q->next;
-        free(q);
+        exact_work_free_(w);
     }
     if (rt->hooks.app_close && rt->app) rt->hooks.app_close(rt->app);
     free(rt->app);
@@ -1300,10 +1282,17 @@ static inline void exact_rt_close_(void *raw) {
     exact_shared_ *sh = rt->shared;
 #ifndef __wasm__
     exact_lock_acquire_(&sh->mu);
-    while (sh->held_count > 0) exact_cond_wait_(&sh->cv, &sh->mu);
+    while (sh->held_list != NULL) exact_cond_wait_(&sh->cv, &sh->mu);
     exact_lock_release_(&sh->mu);
     exact_cond_destroy_(&sh->cv);
     exact_lock_destroy_(&sh->mu);
+#else
+    while (sh->held_list) {
+        exact_held_ *h = sh->held_list;
+        sh->held_list = h->next;
+        free(h->wasm_copy);
+        free(h);
+    }
 #endif
     while (sh->free_handles) {
         exact_u64_node_ *f = sh->free_handles;
@@ -1314,44 +1303,13 @@ static inline void exact_rt_close_(void *raw) {
     free(rt);
 }
 
-/* --- Export encoder (sources + direct functions with SHA-256 type digests) --- */
-static inline void exact_app_encode_exports_all_(
-    exact_library *lib,
-    const char *const *sources, uint32_t source_count,
-    const char *const *fn_names, const char *const *fn_digests,
-    const exact_direct_fn *fn_ptrs, uint32_t fn_count
-) {
-    exact_buf b;
-    exact_buf_init(&b);
-    exact_val_w_list(&b, source_count + fn_count);
-    for (uint32_t i = 0; i < source_count; i++) {
-        exact_val_w_list(&b, 3u);
-        exact_val_w_f64(&b, (double)EXACT_EXPORT_SOURCE);
-        exact_val_w_cstr(&b, sources[i]);
-        exact_val_w_cstr(&b, "");
-    }
-    for (uint32_t i = 0; i < fn_count; i++) {
-        exact_val_w_list(&b, 3u);
-        exact_val_w_f64(&b, (double)EXACT_EXPORT_FUNCTION);
-        exact_val_w_cstr(&b, fn_names[i]);
-        exact_val_w_cstr(&b, fn_digests[i]);
-    }
-    lib->exports.data = b.data;
-    lib->exports.length = b.len;
-    lib->functions = (const void *const *)fn_ptrs;
-    lib->function_count = fn_count;
-}
-
-#ifndef EXACT_DROP_VIEW
-#define EXACT_DROP_VIEW NULL
-#endif
-
 /* --- Internal entry emission macro used by generated `exact_types.h` --- */
 #ifdef __wasm__
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+    static void exact_app_drop_view_(uint64_t h) { exact_drop_view_impl_(h); }                    \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
-        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), exact_app_drop_view_};                    \
     static uint8_t *exact_app_reserve_buf_;                                                       \
     static size_t exact_app_reserve_cap_;                                                         \
     EXACT_EXTERN_C_ __attribute__((export_name("exact_library")))                                 \
@@ -1382,6 +1340,10 @@ static inline void exact_app_encode_exports_all_(
         (void)length;                                                                             \
         free(ptr);                                                                                \
     }                                                                                             \
+    EXACT_EXTERN_C_ __attribute__((export_name("exact_drop_view")))                               \
+    void exact_wasm_drop_view(uint64_t handle) {                                                  \
+        exact_drop_view_impl_(handle);                                                            \
+    }                                                                                             \
     EXACT_EXTERN_C_ __attribute__((export_name("exact_open")))                                    \
     void *exact_wasm_open(const exact_host *host) {                                               \
         if (!host) return (OPEN_FN)(NULL);                                                        \
@@ -1399,9 +1361,10 @@ static inline void exact_app_encode_exports_all_(
     extern int exact_app_export_end_(void)
 #elif defined(_WIN32)
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+    static void exact_app_drop_view_(uint64_t h) { exact_drop_view_impl_(h); }                    \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
-        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), exact_app_drop_view_};                    \
     static BOOL CALLBACK exact_app_init_once_(PINIT_ONCE once, PVOID param, PVOID *ctx) {         \
         (void)once; (void)param; (void)ctx;                                                       \
         exact_app_encode_exports_all_(                                                            \
@@ -1417,9 +1380,10 @@ static inline void exact_app_encode_exports_all_(
     extern int exact_app_export_end_(void)
 #else
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+    static void exact_app_drop_view_(uint64_t h) { exact_drop_view_impl_(h); }                    \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
-        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), exact_app_drop_view_};                    \
     static void exact_app_init_(void) {                                                           \
         exact_app_encode_exports_all_(                                                            \
             &exact_app_library_, (SRCS), (NSRCS), (FNNAMES), (FNDIGESTS), (FNPTRS), (NFNS));      \

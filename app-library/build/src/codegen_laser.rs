@@ -1,6 +1,9 @@
 //! Generates `exact_types.lsr`, `exact_entry.lsr`, and `exact_laser_bridge.c` from the
 //! language-neutral [`AppIr`] for Laser S app code (LLP 1279 D1, D4, D6).
 
+#[path = "codegen_laser_c.rs"]
+mod bridge_c;
+
 use crate::codegen::ContractPlans;
 use crate::codegen_schema_c::{render_schema_c, type_key};
 use crate::direct::{AppDirectSurface, ExportDecl};
@@ -32,7 +35,7 @@ pub(crate) fn generate_laser_files(
     let schema = render_schema_c(&ir, "exact_lsr");
     let types_lsr = render_types_lsr(&ir, &schema.type_ids);
     let entry_lsr = render_entry_lsr(&ir, export, hooks);
-    let bridge_c = render_bridge_c(&ir, export, hooks, &schema.c_code);
+    let bridge_c = bridge_c::render_bridge_c(&ir, export, hooks, &schema.c_code);
     Ok(GeneratedLaser {
         types_lsr,
         entry_lsr,
@@ -577,28 +580,26 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
          record {ty}Rows:\n\
          \thandle: u64\n\
          \tcount: u32\n\
-         \towned: bool\n\
-         \t_: u8[3]\n\n\
+         \t_: u8[4]\n\n\
          record {ty}Table:\n\
          \thandle: u64\n\n\
          fn {ty}Table_open(t: {ty}Table) -> {ty}Rows or ExactErr:\n\
-         \tlet n = exact_lsr_slab_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         \tlet n = exact_lsr_table_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
          \tif n == 0xffffffff: return ExactErr.Table\n\
-         \treturn {ty}Rows(handle: t.handle, count: n, owned: false)\n\n\
-         fn {ty}Table_keep(t: {ty}Table, call: u64, tag: u64, ctx: u64):\n\
-         \texact_lsr_slab_keep(call, t.handle, tag, ctx)\n\n\
-         fn {ty}Rows_open(bytes: u8[]) -> {ty}Rows or ExactErr:\n\
-         \tlet h = exact_lsr_slab_open_bytes(bytes, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         \treturn {ty}Rows(handle: t.handle, count: n)\n\n\
+         fn {ty}Table_len(t: {ty}Table) -> u32:\n\
+         \tlet n = exact_lsr_table_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         \treturn 0 if n == 0xffffffff else n\n\n\
+         fn {ty}Table_retain(t: {ty}Table) -> {ty}Table:\n\
+         \treturn {ty}Table(handle: exact_lsr_table_retain(t.handle))\n\n\
+         fn {ty}Table_release(t: {ty}Table):\n\
+         \texact_lsr_table_release(t.handle)\n\n\
+         fn {ty}Table_bytes(t: {ty}Table) -> u8[+]:\n\
+         \treturn table_bytes(t.handle)\n\n\
+         fn {ty}Table_from_bytes(bytes: u8[]) -> {ty}Table or ExactErr:\n\
+         \tlet h = exact_lsr_table_from_bytes(bytes, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
          \tif h == 0: return ExactErr.Table\n\
-         \treturn {ty}Rows(handle: h, count: exact_lsr_slab_count(h), owned: true)\n\n\
-         fn {ty}Rows_close(rows: {ty}Rows):\n\
-         \tif rows.owned and rows.handle != 0: exact_lsr_slab_close_bytes(rows.handle)\n\n\
-         fn {ty}Rows_from_kept(kept: u64) -> {ty}Rows or ExactErr:\n\
-         \tlet vh = exact_lsr_kept_view(kept)\n\
-         \tif vh == 0: return ExactErr.Table\n\
-         \tlet n = exact_lsr_slab_open(vh, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
-         \tif n == 0xffffffff: return ExactErr.Table\n\
-         \treturn {ty}Rows(handle: vh, count: n, owned: false)\n\n\
+         \treturn {ty}Table(handle: h)\n\n\
          fn {ty}Rows_len(rows: {ty}Rows) -> u32:\n\
          \treturn rows.count\n"
     );
@@ -607,15 +608,15 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         emit_table_col_accessor(out, &ty, col);
     }
 
-    // Pure Laser S IBSL v1 table builder for this record.
+    // Tracked C-backed IBSL v1 table builder for this record (zero-copy finish, any size on native).
     let _ = writeln!(
         out,
         "record {ty}Builder:\n\
-         \tslab: SlabBuilder\n\n\
+         \thandle: u64\n\n\
          fn {ty}Builder_new() -> {ty}Builder:\n\
-         \treturn {ty}Builder(slab: slab_builder_new())\n\n\
+         \treturn {ty}Builder(handle: exact_lsr_builder_new({ty}_SCHEMA_ID, {ty}_STRIDE, {mask}))\n\n\
          fn {ty}Builder_push(edit b: {ty}Builder, row: {ty}) or ExactErr:\n\
-         \tlet start = try slab_begin_row(edit b.slab, {ty}_STRIDE)"
+         \tif not exact_lsr_builder_begin_row(b.handle): return ExactErr.Table"
     );
     for (f, col) in r.fields.iter().zip(&tbl.columns) {
         let fname = lsr_ident(&f.name);
@@ -625,50 +626,52 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
             (ColKind::F64, false, _) => {
                 let _ = writeln!(
                     out,
-                    "\ttry slab_put_f64(edit b.slab, start, {off}, row.{fname})"
+                    "\tif not exact_lsr_builder_put_f64(b.handle, {off}, row.{fname}): return ExactErr.Table"
                 );
             }
             (ColKind::F64, true, _) => {
                 let _ = writeln!(
                     out,
                     "\tmatch row.{fname}:\n\
-                     \t\tNone: slab_set_null(edit b.slab, start, {fi})\n\
-                     \t\tSome(v): try slab_put_f64(edit b.slab, start, {off}, v)"
+                     \t\tNone: exact_lsr_builder_set_null(b.handle, {fi})\n\
+                     \t\tSome(v):\n\
+                     \t\t\tif not exact_lsr_builder_put_f64(b.handle, {off}, v): return ExactErr.Table"
                 );
             }
             (ColKind::Bool, false, _) => {
                 let _ = writeln!(
                     out,
-                    "\tslab_put_bool(edit b.slab, start, {off}, row.{fname})"
+                    "\texact_lsr_builder_put_bool(b.handle, {off}, row.{fname})"
                 );
             }
             (ColKind::Bool, true, _) => {
                 let _ = writeln!(
                     out,
                     "\tmatch row.{fname}:\n\
-                     \t\tNone: slab_set_null(edit b.slab, start, {fi})\n\
-                     \t\tSome(v): slab_put_bool(edit b.slab, start, {off}, v)"
+                     \t\tNone: exact_lsr_builder_set_null(b.handle, {fi})\n\
+                     \t\tSome(v): exact_lsr_builder_put_bool(b.handle, {off}, v)"
                 );
             }
             (ColKind::Str, false, None) => {
                 let _ = writeln!(
                     out,
-                    "\ttry slab_put_str(edit b.slab, start, {off}, row.{fname})"
+                    "\tif not exact_lsr_builder_put_str(b.handle, {off}, row.{fname}): return ExactErr.Table"
                 );
             }
             (ColKind::Str, true, None) => {
                 let _ = writeln!(
                     out,
                     "\tmatch row.{fname}:\n\
-                     \t\tNone: slab_set_null(edit b.slab, start, {fi})\n\
-                     \t\tSome(v): try slab_put_str(edit b.slab, start, {off}, v)"
+                     \t\tNone: exact_lsr_builder_set_null(b.handle, {fi})\n\
+                     \t\tSome(v):\n\
+                     \t\t\tif not exact_lsr_builder_put_str(b.handle, {off}, v): return ExactErr.Table"
                 );
             }
             (ColKind::Str, false, Some(en)) => {
                 let ety = lsr_ident(en);
                 let _ = writeln!(
                     out,
-                    "\ttry slab_put_str(edit b.slab, start, {off}, {ety}_wire(row.{fname}))"
+                    "\tif not exact_lsr_builder_put_str(b.handle, {off}, {ety}_wire(row.{fname})): return ExactErr.Table"
                 );
             }
             (ColKind::Str, true, Some(en)) => {
@@ -676,8 +679,9 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 let _ = writeln!(
                     out,
                     "\tmatch row.{fname}:\n\
-                     \t\tNone: slab_set_null(edit b.slab, start, {fi})\n\
-                     \t\tSome(v): try slab_put_str(edit b.slab, start, {off}, {ety}_wire(v))"
+                     \t\tNone: exact_lsr_builder_set_null(b.handle, {fi})\n\
+                     \t\tSome(v):\n\
+                     \t\t\tif not exact_lsr_builder_put_str(b.handle, {off}, {ety}_wire(v)): return ExactErr.Table"
                 );
             }
             _ => {}
@@ -685,9 +689,18 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
     }
     let _ = writeln!(
         out,
-        "\tb.slab.count += 1\n\n\
-         fn {ty}Builder_finish(b: {ty}Builder) -> u8[+] or ExactErr:\n\
-         \treturn slab_finish(b.slab, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n"
+        "\texact_lsr_builder_commit_row(b.handle)\n\n\
+         fn {ty}Builder_finish(b: {ty}Builder) -> {ty}Table or ExactErr:\n\
+         \tlet h = exact_lsr_builder_finish(b.handle)\n\
+         \tif h == 0: return ExactErr.Table\n\
+         \treturn {ty}Table(handle: h)\n\n\
+         fn {ty}Builder_free(b: {ty}Builder):\n\
+         \texact_lsr_builder_free(b.handle)\n\n\
+         fn {ty}Table_from_list(items: {ty}[]) -> {ty}Table or ExactErr:\n\
+         \tvar b = {ty}Builder_new()\n\
+         \tfor item in items:\n\
+         \t\ttry {ty}Builder_push(edit b, item)\n\
+         \treturn try {ty}Builder_finish(b)\n"
     );
 }
 
@@ -824,6 +837,15 @@ fn emit_tagged_json(out: &mut String, t: &TaggedEnumIr, type_ids: &BTreeMap<Stri
 
 fn emit_source_answer(out: &mut String, s: &SourceIr) {
     let sname = lsr_ident(&s.name);
+    if let Some(tbl) = &s.ret_table {
+        let rty = lsr_ident(&tbl.name);
+        let _ = writeln!(
+            out,
+            "fn answer_{sname}(call: u64, val: {rty}Table):\n\
+             \texact_lsr_answer_table(call, val.handle)\n"
+        );
+        return;
+    }
     let mut tmp = 0;
     let ret = s.ret.as_ref().unwrap_or(&TypeRef::Unit);
     if matches!(ret, TypeRef::Unit) {
@@ -927,15 +949,6 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
             out.push_str("\ton_drop(edit box.app, tag, ctx)\n\n");
         } else {
             out.push_str("\tpass\n\n");
-        }
-
-        out.push_str(
-            "pub fn exact_laser_kept(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, kept_h: u64):\n",
-        );
-        if hooks.has_on_kept {
-            out.push_str("\ton_kept(edit box.app, call, tag, ctx, kept_h)\n\n");
-        } else {
-            out.push_str("\tif kept_h != 0: exact_lsr_kept_release(kept_h)\n\n");
         }
     } else {
         out.push_str("record ExactAppBox:\n\t_keep: u8[+]\n\n");
@@ -1076,13 +1089,15 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
                 door_params.push(format!("p{i}: u8[]"));
                 call_args.push(format!("p{i}"));
             }
-            DirectParamIr::Table { record, .. } => {
+            DirectParamIr::Table { record, owned, .. } => {
                 let rty = lsr_ident(record);
                 door_params.push(format!("p{i}_h: u64"));
-                door_params.push(format!("p{i}_n: u32"));
-                call_args.push(format!(
-                    "{rty}Rows(handle: p{i}_h, count: p{i}_n, owned: false)"
-                ));
+                if *owned {
+                    call_args.push(format!("{rty}Table(handle: p{i}_h)"));
+                } else {
+                    door_params.push(format!("p{i}_n: u32"));
+                    call_args.push(format!("{rty}Rows(handle: p{i}_h, count: p{i}_n)"));
+                }
             }
         }
     }
@@ -1134,284 +1149,11 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
             out.push_str("\treturn 0\n\n");
         }
         DirectReturnIr::Table { .. } => {
-            out.push_str("\treturn -2\n\n");
+            out.push_str(
+                "\tlet h = res.handle\n\
+                 \tfor k in 0..<8: out_bytes[k] = u8((h >> (k * 8)) & 255)\n\
+                 \treturn 0\n\n",
+            );
         }
     }
-}
-
-fn render_bridge_c(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks, schema_c: &str) -> String {
-    let has_sources = !export.sources.is_empty();
-    let mut out = String::from(
-        "/* Generated Exact C bridge for app.lsr (LLP 1279 D1, D4, D6). Do not edit. */\n\
-         #include \"exact_laser_bridge.h\"\n\n",
-    );
-    out.push_str(schema_c);
-    out.push_str(
-        "static const exact_sch_table *exact_lsr_schema_ptr_(void) { return &exact_lsr_schema_; }\n\n\
-         #include \"laser_out.c\"\n\n",
-    );
-
-    if has_sources {
-        out.push_str(
-            "static void exact_lsr_dispatch_http_(\n\
-             \x20   void *app_box, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
-             \x20   uint64_t rep_h, uint32_t status, bool ok\n\
-             ) {\n\
-             \x20   DOOR(exact_laser_http)((T_ExactAppBox *)app_box, call_h, tag, ctx, rep_h, status, ok);\n\
-             }\n\
-             static void exact_lsr_dispatch_drop_(void *app_box, uint64_t tag, uint64_t ctx) {\n\
-             \x20   DOOR(exact_laser_drop)((T_ExactAppBox *)app_box, tag, ctx);\n\
-             }\n\
-             static void exact_lsr_dispatch_kept_(\n\
-             \x20   void *app_box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t kept_h\n\
-             ) {\n\
-             \x20   DOOR(exact_laser_kept)((T_ExactAppBox *)app_box, call_h, tag, ctx, kept_h);\n\
-             }\n\n\
-             static void exact_lsr_app_open_(void *app, exact_runtime *rt) {\n\
-             \x20   (void)rt;\n",
-        );
-        if hooks.has_app_init {
-            out.push_str("    DOOR(exact_laser_init)((T_ExactAppBox *)app);\n");
-        } else {
-            out.push_str("    (void)app;\n");
-        }
-        out.push_str(
-            "}\n\
-             static void exact_lsr_app_close_(void *app) {\n\
-             \x20   if (app) end_ExactAppBox((T_ExactAppBox *)app);\n\
-             }\n\n\
-             static bool exact_lsr_dispatch_(\n\
-             \x20   void *app, exact_call *call, exact_str source,\n\
-             \x20   exact_val_r *args, const exact_view *views, size_t view_count\n\
-             ) {\n\
-             \x20   exact_runtime *rt = exact_call_runtime(call);\n\
-             \x20   uint64_t *vhandles = view_count\n\
-             \x20       ? (uint64_t *)exact_arena_alloc(rt, view_count * sizeof(uint64_t))\n\
-             \x20       : NULL;\n\
-             \x20   for (size_t i = 0; i < view_count; i++) {\n\
-             \x20       exact_lsr_view_slot_ *slot =\n\
-             \x20           (exact_lsr_view_slot_ *)exact_arena_alloc(rt, sizeof(exact_lsr_view_slot_));\n\
-             \x20       memset(slot, 0, sizeof(*slot));\n\
-             \x20       slot->rt = rt;\n\
-             \x20       slot->turn_seq = rt->turn_seq;\n\
-             \x20       slot->view = views[i];\n\
-             \x20       vhandles[i] = (uint64_t)(uintptr_t)slot;\n\
-             \x20   }\n\
-             \x20   return DOOR(exact_laser_dispatch)(\n\
-             \x20       (T_ExactAppBox *)app,\n\
-             \x20       (uint64_t)(uintptr_t)call,\n\
-             \x20       (const uint8_t *)source.data, source.len,\n\
-             \x20       args->data, args->len,\n\
-             \x20       vhandles, view_count\n\
-             \x20   );\n\
-             }\n\n",
-        );
-    } else {
-        out.push_str(
-            "static void exact_lsr_dispatch_http_(\n\
-             \x20   void *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint32_t f, bool g\n\
-             ) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }\n\
-             static void exact_lsr_dispatch_drop_(void *a, uint64_t b, uint64_t c) {\n\
-             \x20   (void)a; (void)b; (void)c;\n\
-             }\n\
-             static void exact_lsr_dispatch_kept_(\n\
-             \x20   void *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e\n\
-             ) { (void)a; (void)b; (void)c; (void)d; (void)e; }\n\n",
-        );
-    }
-
-    // Direct function C wrappers with native `sigsetjmp` trap containment.
-    for f in &ir.direct_functions {
-        emit_bridge_direct_c(&mut out, f);
-    }
-
-    // Runtime open / turn (with native trap containment) / release / close.
-    let hooks_init = if has_sources {
-        "{ sizeof(T_ExactAppBox), exact_lsr_app_open_, exact_lsr_app_close_, exact_lsr_dispatch_ }"
-    } else {
-        "{ 0u, NULL, NULL, NULL }"
-    };
-    let _ = writeln!(
-        out,
-        "static void *exact_lsr_open_(const exact_host *host) {{\n\
-         \x20   exact_hooks_ h = {hooks_init};\n\
-         \x20   return exact_rt_open_(host, h);\n\
-         }}\n\
-         static int32_t exact_lsr_turn_(void *raw, const exact_batch *ev, exact_batch *w) {{\n\
-         #ifndef __wasm__\n\
-         \x20   sigjmp_buf jb;\n\
-         \x20   sigjmp_buf *prev = exact_lsr_jmp_;\n\
-         \x20   exact_lsr_jmp_ = &jb;\n\
-         \x20   exact_lsr_trapped_ = false;\n\
-         \x20   if (sigsetjmp(jb, 0) != 0) {{\n\
-         \x20       exact_lsr_jmp_ = prev;\n\
-         \x20       return 2;\n\
-         \x20   }}\n\
-         \x20   int32_t rc = exact_rt_turn_(raw, ev, w);\n\
-         \x20   exact_lsr_jmp_ = prev;\n\
-         \x20   return exact_lsr_trapped_ ? 2 : rc;\n\
-         #else\n\
-         \x20   return exact_rt_turn_(raw, ev, w);\n\
-         #endif\n\
-         }}\n\
-         static void exact_lsr_release_(void *raw) {{ exact_rt_release_(raw); }}\n\
-         static void exact_lsr_close_(void *raw) {{ exact_rt_close_(raw); }}\n"
-    );
-
-    // Export tables + `exact_library_laser` / wasm exports.
-    let n_src = export.sources.len();
-    out.push_str("static const char *const exact_lsr_sources_[] = { ");
-    for (i, s) in export.sources.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(&lsr_str_lit(s));
-    }
-    if n_src == 0 {
-        out.push_str("NULL");
-    }
-    out.push_str(" };\n");
-
-    let n_dir = ir.direct_functions.len();
-    out.push_str("static const char *const exact_lsr_fn_names_[] = { ");
-    for (i, f) in ir.direct_functions.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(&lsr_str_lit(&f.name));
-    }
-    if n_dir == 0 {
-        out.push_str("NULL");
-    }
-    out.push_str(" };\n");
-
-    out.push_str("static const char *const exact_lsr_fn_digests_[] = { ");
-    for (i, f) in ir.direct_functions.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(&lsr_str_lit(&f.digest));
-    }
-    if n_dir == 0 {
-        out.push_str("NULL");
-    }
-    out.push_str(" };\n");
-
-    out.push_str("static const exact_direct_fn exact_lsr_fn_ptrs_[] = { ");
-    for (i, f) in ir.direct_functions.iter().enumerate() {
-        if i > 0 {
-            out.push_str(", ");
-        }
-        let _ = write!(out, "exact_lsr_c_direct_{}", lsr_ident(&f.name));
-    }
-    if n_dir == 0 {
-        out.push_str("NULL");
-    }
-    out.push_str(" };\n\n");
-
-    let _ = writeln!(
-        out,
-        "EXACT_EMIT_LIBRARY_NAMED_(\n\
-         \x20   exact_library_laser,\n\
-         \x20   exact_lsr_open_, exact_lsr_turn_, exact_lsr_release_, exact_lsr_close_,\n\
-         \x20   exact_lsr_sources_, {n_src}u,\n\
-         \x20   exact_lsr_fn_names_, exact_lsr_fn_digests_, exact_lsr_fn_ptrs_, {n_dir}u\n\
-         );\n"
-    );
-
-    out
-}
-
-fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
-    let fname = lsr_ident(&f.name);
-    let out_size: usize = match &f.ret {
-        DirectReturnIr::Number => 8,
-        DirectReturnIr::Bool => 1,
-        DirectReturnIr::Record { layout, .. } => layout.size,
-        DirectReturnIr::Table { .. } => 24,
-    };
-    let _ = writeln!(
-        out,
-        "#ifdef __wasm__\n\
-         __attribute__((export_name(\"exact_function_{}\")))\n\
-         #endif\n\
-         int32_t exact_lsr_c_direct_{fname}(const exact_direct_arg *args, void *out) {{\n\
-         \x20   if (!out) return EXACT_ERR_INVALID;",
-        f.name
-    );
-    if f.params.is_empty() {
-        out.push_str("    (void)args;\n");
-    } else {
-        out.push_str("    if (!args) return EXACT_ERR_INVALID;\n");
-    }
-
-    let mut call_args = Vec::new();
-    for (i, p) in f.params.iter().enumerate() {
-        match p {
-            DirectParamIr::Number => {
-                let _ = writeln!(
-                    out,
-                    "    double a{i} = args[{i}].number;\n    if (!exact_is_finite_(a{i})) return EXACT_ERR_INVALID;"
-                );
-                call_args.push(format!("a{i}"));
-            }
-            DirectParamIr::Bool => {
-                let _ = writeln!(out, "    bool a{i} = args[{i}].boolean != 0;");
-                call_args.push(format!("a{i}"));
-            }
-            DirectParamIr::String => {
-                let _ = writeln!(
-                    out,
-                    "    exact_bytes b{i} = args[{i}].bytes;\n\
-                     \x20   if (b{i}.length > 0 && !b{i}.data) return EXACT_ERR_UTF8;\n\
-                     \x20   if (!exact_utf8_valid_(b{i}.data, b{i}.length)) return EXACT_ERR_UTF8;"
-                );
-                call_args.push(format!("b{i}.data"));
-                call_args.push(format!("b{i}.length"));
-            }
-            DirectParamIr::Table {
-                schema_id,
-                stride,
-                has_null_mask,
-                ..
-            } => {
-                let mask = if *has_null_mask { "true" } else { "false" };
-                let _ = writeln!(
-                    out,
-                    "    exact_lsr_view_slot_ slot{i};\n\
-                     \x20   memset(&slot{i}, 0, sizeof(slot{i}));\n\
-                     \x20   slot{i}.view = args[{i}].view;\n\
-                     \x20   if (!exact_slab_header_open(slot{i}.view.bytes.data, slot{i}.view.bytes.length, slot{i}.view.bytes.length, {schema_id:#018x}ULL, {stride}u, {mask}, &slot{i}.hdr)) return EXACT_ERR_TABLE;\n\
-                     \x20   slot{i}.base = slot{i}.view.bytes.data;\n\
-                     \x20   slot{i}.opened = true;"
-                );
-                call_args.push(format!("(uint64_t)(uintptr_t)&slot{i}"));
-                call_args.push(format!("(uint32_t)slot{i}.hdr.row_count"));
-            }
-        }
-    }
-    call_args.push("(uint8_t *)out".into());
-    call_args.push(format!("{out_size}u"));
-
-    let _ = writeln!(
-        out,
-        "#ifndef __wasm__\n\
-         \x20   sigjmp_buf jb;\n\
-         \x20   sigjmp_buf *prev = exact_lsr_jmp_;\n\
-         \x20   exact_lsr_jmp_ = &jb;\n\
-         \x20   exact_lsr_trapped_ = false;\n\
-         \x20   if (sigsetjmp(jb, 0) != 0) {{\n\
-         \x20       exact_lsr_jmp_ = prev;\n\
-         \x20       return EXACT_ERR_PANIC;\n\
-         \x20   }}\n\
-         \x20   int32_t rc = DOOR(exact_laser_direct_{fname})({});\n\
-         \x20   exact_lsr_jmp_ = prev;\n\
-         \x20   return exact_lsr_trapped_ ? EXACT_ERR_PANIC : rc;\n\
-         #else\n\
-         \x20   return DOOR(exact_laser_direct_{fname})({});\n\
-         #endif\n\
-         }}\n",
-        call_args.join(", "),
-        call_args.join(", ")
-    );
 }

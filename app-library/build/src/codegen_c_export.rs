@@ -18,7 +18,7 @@ pub(super) fn emit_table_api(out: &mut String, table: &TableIr, has_record: bool
          #define {cn}_HAS_NULL_MASK {}\n\
          typedef struct {{ const uint8_t *row; const uint8_t *pool; size_t pool_len; }} {cn}Row;\n\
          typedef struct {{ const uint8_t *rows; const uint8_t *pool; size_t pool_len; size_t len; }} {cn}Rows;\n\
-         typedef struct {{ exact_table raw; }} {cn}Table;\n\
+         typedef struct {{ exact_table_ref_ ref; }} {cn}Table;\n\
          typedef struct {{ exact_slab_builder raw; }} {cn}Builder;",
         table.schema_id,
         table.stride,
@@ -130,22 +130,33 @@ pub(super) fn emit_table_api(out: &mut String, table: &TableIr, has_record: bool
              {cn}Row r = {{ t.rows + i * {cn}_ROW_STRIDE, t.pool, t.pool_len }};\n    \
              return r;\n\
          }}\n\
+         static inline bool {cn}Table_is_valid({cn}Table t) {{ return t.ref.owned != NULL || t.ref.held != NULL; }}\n\
+         static inline {cn}Table {cn}Table_retain({cn}Table t) {{\n    \
+             {cn}Table out = {{ exact_table_ref_retain_(t.ref) }};\n    \
+             return out;\n\
+         }}\n\
+         static inline void {cn}Table_release({cn}Table *t) {{\n    \
+             if (t) exact_table_ref_release_(&t->ref);\n\
+         }}\n\
+         static inline exact_bytes {cn}Table_bytes({cn}Table t) {{ return exact_table_ref_bytes_(t.ref); }}\n\
          static inline bool {cn}Table_open({cn}Table t, {cn}Rows *out) {{\n    \
-             exact_bytes b = exact_table_bytes_(t.raw);\n    \
+             exact_bytes b = exact_table_ref_bytes_(t.ref);\n    \
              return {cn}Rows_open(b.data, b.length, out);\n\
          }}\n\
-         static inline void {cn}Table_keep(exact_call *call, {cn}Table t, exact_kept_cb on_kept, exact_drop_cb on_drop, void *userdata) {{\n    \
-             exact_table_keep(call, t.raw, on_kept, on_drop, userdata);\n\
+         static inline {cn}Rows {cn}Table_rows({cn}Table t) {{\n    \
+             {cn}Rows r;\n    \
+             if (!{cn}Table_open(t, &r)) memset(&r, 0, sizeof(r));\n    \
+             return r;\n\
          }}\n\
-         static inline bool {cn}Kept_open(exact_kept *k, {cn}Rows *out) {{\n    \
-             exact_bytes b = exact_kept_bytes(k);\n    \
-             return {cn}Rows_open(b.data, b.length, out);\n\
-         }}\n\
+         static inline size_t {cn}Table_len({cn}Table t) {{ return {cn}Table_rows(t).len; }}\n\
          static inline void {cn}Builder_init({cn}Builder *b, size_t cap) {{\n    \
              exact_slab_builder_init(&b->raw, {cn}_SCHEMA_ID, {cn}_ROW_STRIDE, {cn}_HAS_NULL_MASK, cap);\n\
          }}\n\
          static inline void {cn}Builder_free({cn}Builder *b) {{ exact_slab_builder_free(&b->raw); }}\n\
-         static inline bool {cn}Builder_finish({cn}Builder *b, exact_buf *out) {{ return exact_slab_builder_finish(&b->raw, out); }}"
+         static inline {cn}Table {cn}Builder_finish({cn}Builder *b) {{\n    \
+             {cn}Table out = {{ exact_table_ref_from_owned_(exact_slab_buf_finish_(&b->raw)) }};\n    \
+             return out;\n\
+         }}"
     )
     .unwrap();
 
@@ -200,7 +211,19 @@ pub(super) fn emit_table_api(out: &mut String, table: &TableIr, has_record: bool
                 emit_write(out, &format!("v->{cf}"), "    ");
             }
         }
-        writeln!(out, "    return true;\n}}\n").unwrap();
+        writeln!(
+            out,
+            "    return true;\n}}\n\
+             static inline {cn}Table {cn}Table_from_slice(const {cn} *items, size_t len) {{\n    \
+                 {cn}Builder b;\n    \
+                 {cn}Builder_init(&b, len);\n    \
+                 for (size_t i = 0; i < len; i++) {{\n        \
+                     if (!{cn}Builder_push(&b, &items[i])) {{ {cn}Builder_free(&b); {cn}Table empty = {{ {{ NULL, NULL }} }}; return empty; }}\n    \
+                 }}\n    \
+                 return {cn}Builder_finish(&b);\n\
+             }}\n"
+        )
+        .unwrap();
     } else {
         out.push('\n');
     }
@@ -213,7 +236,15 @@ pub(super) fn emit_sources_and_exports(out: &mut String, ir: &AppIr) -> Result<(
         }
         let csrc = c_ident(&src.name);
         let ret = src.ret.as_ref().expect("active source ret");
-        if matches!(ret, TypeRef::Unit) {
+        if let Some(tbl) = &src.ret_table {
+            let cn = c_type_name(&tbl.name);
+            writeln!(
+                out,
+                "static inline void exact_answer_{csrc}(exact_call *call, {cn}Table value) {{\n    \
+                     exact_answer_table_(call, value.ref);\n}}"
+            )
+            .unwrap();
+        } else if matches!(ret, TypeRef::Unit) {
             writeln!(
                 out,
                 "static inline void exact_answer_{csrc}(exact_call *call) {{\n    \
@@ -300,22 +331,42 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             DirectReturnIr::Number => "double".to_owned(),
             DirectReturnIr::Bool => "bool".to_owned(),
             DirectReturnIr::Record { name, .. } => c_type_name(name),
-            DirectReturnIr::Table { .. } => "exact_view".to_owned(),
+            DirectReturnIr::Table { record, .. } => format!("{}Table", c_type_name(record)),
         };
         let mut sig_params = Vec::new();
         let mut reads = String::new();
+        let mut cleanups = String::new();
         let mut call_args = Vec::new();
         for (i, p) in f.params.iter().enumerate() {
             call_args.push(format!("a{i}"));
             match p {
-                DirectParamIr::Table { record, .. } => {
+                DirectParamIr::Table {
+                    record,
+                    schema_id,
+                    stride,
+                    has_null_mask,
+                    owned,
+                } => {
                     let cn = c_type_name(record);
-                    sig_params.push(format!("{cn}Rows"));
-                    writeln!(
-                        reads,
-                        "        {cn}Rows a{i}; if (!{cn}Rows_open_direct(&args[{i}].view, &a{i})) return EXACT_ERR_TABLE; \\"
-                    )
-                    .unwrap();
+                    if *owned {
+                        let mask = if *has_null_mask { "true" } else { "false" };
+                        sig_params.push(format!("{cn}Table"));
+                        writeln!(
+                            reads,
+                            "        exact_slab_buf_ *buf{i}_ = exact_slab_buf_from_direct_(&args[{i}].view, {schema_id:#018x}ULL, {stride}u, {mask}); \\\n        \
+                             if (!buf{i}_) {{ {cleanups}return EXACT_ERR_TABLE; }} \\\n        \
+                             {cn}Table a{i} = {{ exact_table_ref_from_owned_(buf{i}_) }}; \\"
+                        )
+                        .unwrap();
+                        write!(cleanups, "exact_table_ref_release_(&a{i}.ref); ").unwrap();
+                    } else {
+                        sig_params.push(format!("{cn}Rows"));
+                        writeln!(
+                            reads,
+                            "        {cn}Rows a{i}; if (!{cn}Rows_open_direct(&args[{i}].view, &a{i})) {{ {cleanups}return EXACT_ERR_TABLE; }} \\"
+                        )
+                        .unwrap();
+                    }
                 }
                 DirectParamIr::Number => {
                     sig_params.push("double".into());
@@ -329,12 +380,28 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
                     sig_params.push("exact_str".into());
                     writeln!(
                         reads,
-                        "        exact_str a{i}; if (!exact_direct_read_str(&args[{i}].bytes, &a{i})) return EXACT_ERR_UTF8; \\"
+                        "        exact_str a{i}; if (!exact_direct_read_str(&args[{i}].bytes, &a{i})) {{ {cleanups}return EXACT_ERR_UTF8; }} \\"
                     )
                     .unwrap();
                 }
             }
         }
+        let write_out = match &f.ret {
+            DirectReturnIr::Table {
+                schema_id,
+                stride,
+                has_null_mask,
+                ..
+            } => {
+                let mask = if *has_null_mask { "true" } else { "false" };
+                format!(
+                    "exact_view view_; \\\n        \
+                     if (!exact_table_ref_into_direct_view_(&result_.ref, {schema_id:#018x}ULL, {stride}u, {mask}, &view_)) {{ {cleanups}return EXACT_ERR_TABLE; }} \\\n        \
+                     {cleanups}memcpy(out, &view_, sizeof(view_)); return 0; \\"
+                )
+            }
+            _ => format!("{cleanups}memcpy(out, &result_, sizeof(result_)); return 0; \\"),
+        };
         let null_check = if f.params.is_empty() {
             "!out"
         } else {
@@ -353,8 +420,8 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
                 format!(
                     "        {ret_ty} result_; memset(&result_, 0, sizeof(result_)); \\\n        \
                      int32_t rc_ = exact_check_direct_{cf}_({}); \\\n        \
-                     if (rc_ != 0) return rc_; \\\n        \
-                     memcpy(out, &result_, sizeof(result_)); return 0; \\",
+                     if (rc_ != 0) {{ {cleanups}return rc_; }} \\\n        \
+                     {write_out}",
                     ca.join(", ")
                 ),
             )
@@ -368,7 +435,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
                 format!("{ret_ty} (*const exact_check_direct_{cf}_)({ps}) = {cf};"),
                 format!(
                     "        {ret_ty} result_ = exact_check_direct_{cf}_({}); \\\n        \
-                     memcpy(out, &result_, sizeof(result_)); return 0; \\",
+                     {write_out}",
                     call_args.join(", ")
                 ),
             )
@@ -450,6 +517,7 @@ fn emit_source_export_macro(
         }
         let mut sig_params = vec!["APP_TY *".to_owned(), "exact_call *".to_owned()];
         let mut decodes = String::new();
+        let mut releases = String::new();
         let mut call_args = vec!["(APP_TY *)raw_app_".to_owned(), "call_".to_owned()];
         let mut tidx = 0usize;
         for p in &src.params {
@@ -461,9 +529,10 @@ fn emit_source_export_macro(
                     sig_params.push(format!("{cn}Table"));
                     writeln!(
                         decodes,
-                        "            {cn}Table a{idx}_ = {{ {{ call_->rt, call_->rt->turn_seq, views_[{tidx}u] }} }}; \\"
+                        "            {cn}Table a{idx}_ = {{ exact_table_ref_from_view_(call_->rt, views_[{tidx}u]) }}; \\"
                     )
                     .unwrap();
+                    write!(releases, "exact_table_ref_release_(&a{idx}_.ref); ").unwrap();
                     tidx += 1;
                 }
                 SourceParamKind::Value(ty) => {
@@ -473,7 +542,7 @@ fn emit_source_export_macro(
                     writeln!(
                         decodes,
                         "            {ct} a{idx}_; memset(&a{idx}_, 0, sizeof(a{idx}_)); \\\n            \
-                         if (!{cp}from_val(call_->rt, args_, &a{idx}_)) {{ exact_fail(call_, \"E_ARGS\", \"wrong argument type for `{}`\"); return true; }} \\",
+                         if (!{cp}from_val(call_->rt, args_, &a{idx}_)) {{ {releases}exact_fail(call_, \"E_ARGS\", \"wrong argument type for `{}`\"); return true; }} \\",
                         src.name
                     )
                     .unwrap();
@@ -493,7 +562,7 @@ fn emit_source_export_macro(
                         };
                         writeln!(
                             decodes,
-                            "            if ({cond}) {{ exact_fail(call_, \"E_ARGS\", \"bad enum argument for `{}`\"); return true; }} \\",
+                            "            if ({cond}) {{ {releases}exact_fail(call_, \"E_ARGS\", \"bad enum argument for `{}`\"); return true; }} \\",
                             src.name
                         )
                         .unwrap();
@@ -511,7 +580,7 @@ fn emit_source_export_macro(
                  }} \\\n            \
                  {decodes}\
                  fn_check_({}); \\\n            \
-                 return true; \\\n        \
+                 {releases}return true; \\\n        \
              }} \\",
             c_str_lit(&src.name),
             sig_params.join(", "),

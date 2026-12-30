@@ -91,7 +91,7 @@ component App:
         r#"namespace app
 
 pub const EXACT_SOURCES: str = "notes, selftest"
-pub const EXACT_DIRECT: str = "sum_orders, checked_double, explode"
+pub const EXACT_DIRECT: str = "sum_orders, checked_double, explode, build_orders, pass_orders"
 
 pub struct App {{
     pub unused: u32
@@ -102,8 +102,12 @@ pub fn app_init() -> App {{
 }}
 
 pub fn notes(mut app: App, call: exact.Call) needs {{ exact.Host }} {{
-    let empty: Vec<exact_types.Note> = []
+    let b = exact_types.NoteBuilder_new()
+    let empty = try {{ exact_types.NoteBuilder_finish(b)? }} catch {{
+        _ => {{ exact.fail(call, "E_TABLE", "empty build failed"); return }}
+    }}
     exact_types.answer_notes(call, empty)
+    exact_types.NoteTable_release(empty)
 }}
 
 pub fn selftest(mut app: App, call: exact.Call) needs {{ exact.Host }} {{
@@ -115,24 +119,27 @@ pub fn selftest(mut app: App, call: exact.Call) needs {{ exact.Host }} {{
     }} catch {{
         e => {{ exact.fail(call, "E_TEST", "push failed"); return }}
     }}
-    let built = try {{ exact_types.OrderBuilder_finish(b)? }} catch {{
+    let tbl = try {{ exact_types.OrderBuilder_finish(b)? }} catch {{
         e => {{ exact.fail(call, "E_TEST", "finish failed"); return }}
     }}
+    let built = exact_types.OrderTable_bytes(tbl)
     let bv = built.view_of()
     if bv.len() != golden.len() {{
+        exact_types.OrderTable_release(tbl)
         exact.fail(call, "E_TEST", "golden len mismatch")
         return
     }}
     let k: u64 = 0
     while k < bv.len() {{
         if bv[k] != golden[k] {{
+            exact_types.OrderTable_release(tbl)
             exact.fail(call, "E_TEST", "golden byte mismatch")
             return
         }}
         k = k + 1
     }}
 
-    // NaN is refused by OrderBuilder.
+    // NaN is refused by OrderBuilder (and abandoned builder is freed cleanly).
     let bad_b = exact_types.OrderBuilder_new()
     let nan_ok = try {{
         exact_types.OrderBuilder_push(mut bad_b, exact_types.Order {{ price: 0.0 / 0.0, active: true, name: "x" }})?
@@ -140,14 +147,16 @@ pub fn selftest(mut app: App, call: exact.Call) needs {{ exact.Host }} {{
     }} catch {{
         _ => false
     }}
+    exact_types.OrderBuilder_free(bad_b)
     if nan_ok {{
+        exact_types.OrderTable_release(tbl)
         exact.fail(call, "E_TEST", "nan accepted")
         return
     }}
 
-    // Zero-copy OrderRows open + field access.
-    let rows = try {{ exact_types.OrderRows_open(bv)? }} catch {{
-        _ => {{ exact.fail(call, "E_TEST", "open failed"); return }}
+    // Zero-copy OrderRows open + field access + safe double-release no-op.
+    let rows = try {{ exact_types.OrderTable_open(tbl)? }} catch {{
+        _ => {{ exact_types.OrderTable_release(tbl); exact.fail(call, "E_TEST", "open failed"); return }}
     }}
     if exact_types.OrderRows_len(rows) != 2
         || exact_types.OrderRows_price(rows, 0) != 12.5
@@ -157,11 +166,12 @@ pub fn selftest(mut app: App, call: exact.Call) needs {{ exact.Host }} {{
         || exact_types.OrderRows_active(rows, 1)
         || exact_types.OrderRows_name(rows, 1) != "ok"
     {{
-        exact_types.OrderRows_close(rows)
+        exact_types.OrderTable_release(tbl)
         exact.fail(call, "E_TEST", "rows wrong")
         return
     }}
-    exact_types.OrderRows_close(rows)
+    exact_types.OrderTable_release(tbl)
+    exact_types.OrderTable_release(tbl)
 
     // Strict RFC 8259 JSON round-trip + surrogate pairs + RFC 6901 error paths + duplicate refusal.
     let ok_json = "[{{\"id\":\"1\",\"title\":\"a\\uD83D\\uDE00b\",\"priority\":\"normal\",\"extra\":99}},{{\"id\":\"2\",\"title\":\"ok\",\"priority\":\"urgent\",\"tag\":\"v\"}}]"
@@ -230,9 +240,22 @@ pub fn checked_double(x: f64) -> f64 fails {{ exact.Error }} {{
     x * 2.0
 }}
 
-pub fn explode(x: f64) -> f64 {{
+pub fn explode(x: f64) -> f64 needs {{ exact.Host }} {{
+    let b = exact_types.OrderBuilder_new()
+    try {{ exact_types.OrderBuilder_push(mut b, exact_types.Order {{ price: 1.0, active: true, name: "trap" }})? }} catch {{ _ => () }}
     assert x >= 0.0
     x
+}}
+
+pub fn build_orders(second_price: f64) -> exact_types.OrderTable needs {{ exact.Host }} fails {{ exact.Error }} {{
+    let b = exact_types.OrderBuilder_new()
+    exact_types.OrderBuilder_push(mut b, exact_types.Order {{ price: 12.5, active: true, name: "hi" }})?
+    exact_types.OrderBuilder_push(mut b, exact_types.Order {{ price: second_price, active: false, name: "ok" }})?
+    exact_types.OrderBuilder_finish(b)?
+}}
+
+pub fn pass_orders(t: exact_types.OrderTable) -> exact_types.OrderTable {{
+    t
 }}
 "#
     );
@@ -280,7 +303,7 @@ int main(void) {{
     if (!entry) {{ puts("dlsym failed"); return 2; }}
     exact_platform plat = {{ NULL, NULL }};
     const exact_library *lib = entry(&plat);
-    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 3u) return 3;
+    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 5u || !lib->drop_view) return 3;
 
     // Direct call 0: sum_orders over GOLDEN_ORDER_BYTES.
     exact_direct_fn sum_fn = (exact_direct_fn)lib->functions[0];
@@ -304,10 +327,25 @@ int main(void) {{
     exact_direct_arg bad_arg; bad_arg.number = -1.0;
     if (dbl_fn(&bad_arg, &res) == 0) return 7;
 
-    // Direct call 2: Blood assert trap contained to EXACT_ERR_PANIC without crashing process.
+    // Direct call 2: Blood assert trap contained to EXACT_ERR_PANIC without leaking builder.
     exact_direct_fn exp_fn = (exact_direct_fn)lib->functions[2];
     int32_t trap_rc = exp_fn(&bad_arg, &res);
     if (trap_rc != EXACT_ERR_PANIC) {{ printf("explode rc=%d\n", trap_rc); return 8; }}
+
+    // Direct calls 3 & 4: zero-copy Table return and O(1) pass-back with drop_view.
+    exact_direct_fn build_fn = (exact_direct_fn)lib->functions[3];
+    exact_direct_fn pass_fn = (exact_direct_fn)lib->functions[4];
+    exact_direct_arg p_arg; p_arg.number = 4.0;
+    exact_view built = {{0, {{NULL, 0}}}};
+    if (build_fn(&p_arg, &built) != 0) return 13;
+    if (built.handle == 0 || built.bytes.length != sizeof(GOLDEN) ||
+        memcmp(built.bytes.data, GOLDEN, sizeof(GOLDEN)) != 0) return 14;
+    exact_direct_arg pass_arg; pass_arg.view = built;
+    exact_view passed = {{0, {{NULL, 0}}}};
+    if (pass_fn(&pass_arg, &passed) != 0) return 15;
+    if (passed.handle != built.handle || passed.bytes.data != built.bytes.data) return 16;
+    lib->drop_view(passed.handle);
+    lib->drop_view(built.handle);
 
     // Run `selftest` turn and verify answer is "all-ok".
     exact_host host = {{ 1u, NULL, noop_wake }};

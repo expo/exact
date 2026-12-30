@@ -2,6 +2,9 @@
 //! (LLP 1279 D1, D4, D6). Matches `exact_slab::GOLDEN_ORDER_BYTES` bit-for-bit.
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+const is_wasm = builtin.cpu.arch == .wasm32;
 
 // Plan value tags (matching app-library/abi/src/constants.rs).
 pub const TAG_NUMBER: u8 = 0;
@@ -21,7 +24,12 @@ pub const SLAB_DIR_ENTRY_BYTES: usize = 24;
 pub const SLAB_FLAG_ASCII_ONLY: u32 = 1;
 pub const SLAB_FLAG_STR_OFFS_UTF16: u32 = 2;
 pub const SLAB_FLAG_HAS_NULL_MASK: u32 = 4;
-pub const SLAB_MAX_BYTES: usize = 16 << 20;
+pub const SLAB_MAX_BYTES: usize = if (is_wasm)
+    (16 << 20)
+else if (@sizeOf(usize) > 4)
+    0xffff_fff8
+else
+    std.math.maxInt(usize) & ~@as(usize, 7);
 
 // Direct error codes.
 pub const ERR_PANIC: i32 = -1;
@@ -389,7 +397,53 @@ pub fn Rows(comptime T: type) type {
     };
 }
 
-pub fn TableBuilder(comptime T: type) type {
+pub const SlabBuf = struct {
+    refs: std.atomic.Value(usize),
+    bytes: []align(8) u8,
+    header: SlabHeader,
+    alloc: std.mem.Allocator,
+
+    pub fn create(alloc: std.mem.Allocator, total: usize, header: SlabHeader) !*SlabBuf {
+        const buf = try alloc.create(SlabBuf);
+        errdefer alloc.destroy(buf);
+        const raw = try alloc.alignedAlloc(u8, .@"8", total);
+        buf.* = .{
+            .refs = std.atomic.Value(usize).init(1),
+            .bytes = raw,
+            .header = header,
+            .alloc = alloc,
+        };
+        return buf;
+    }
+
+    pub fn fromBytes(alloc: std.mem.Allocator, raw: []const u8, meta: TableMeta) !*SlabBuf {
+        const hdr = try openHeader(raw, meta);
+        const buf = try create(alloc, raw.len, hdr);
+        @memcpy(buf.bytes, raw);
+        return buf;
+    }
+
+    pub fn retain(self: *SlabBuf) *SlabBuf {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    pub fn release(self: *SlabBuf) void {
+        if (self.refs.fetchSub(1, .acq_rel) == 1) {
+            const alloc = self.alloc;
+            alloc.free(self.bytes);
+            alloc.destroy(self);
+        }
+    }
+};
+
+pub fn dropView(handle: u64) callconv(.c) void {
+    if (handle == 0) return;
+    const buf: *SlabBuf = @ptrFromInt(@as(usize, @intCast(handle)));
+    buf.release();
+}
+
+pub fn SlabBuilder(comptime T: type) type {
     const meta = T.exact_table_meta;
     return struct {
         const Self = @This();
@@ -405,12 +459,20 @@ pub fn TableBuilder(comptime T: type) type {
         pub fn deinit(self: *Self) void {
             self.rows.deinit(self.alloc);
             self.pool.deinit(self.alloc);
+            self.rows = .empty;
+            self.pool = .empty;
+            self.row_count = 0;
         }
 
         pub fn push(self: *Self, row: T) !void {
+            if (self.row_count >= std.math.maxInt(u32)) return error.TableTooLarge;
             const next_count = self.row_count + 1;
-            const dir_end = SLAB_HEADER_BYTES + next_count * SLAB_DIR_ENTRY_BYTES;
-            const rows_end = dir_end + next_count * meta.stride;
+            const per_row = SLAB_DIR_ENTRY_BYTES + meta.stride;
+            if (per_row > 0 and next_count > (SLAB_MAX_BYTES - SLAB_HEADER_BYTES) / per_row) {
+                return error.TableTooLarge;
+            }
+            const rows_end = SLAB_HEADER_BYTES + next_count * per_row;
+            if (self.pool.items.len > SLAB_MAX_BYTES - rows_end) return error.TableTooLarge;
             if (align8(rows_end + self.pool.items.len) > SLAB_MAX_BYTES) return error.TableTooLarge;
             const start_len = self.rows.items.len;
             const pool_start = self.pool.items.len;
@@ -443,7 +505,8 @@ pub fn TableBuilder(comptime T: type) type {
             switch (comptime col.kind) {
                 .f64 => {
                     if (!std.math.isFinite(v)) return error.NonFiniteNumber;
-                    std.mem.writeInt(u64, slot[col.offset..][0..8], @bitCast(v), .little);
+                    const clean: f64 = if (v == 0.0) 0.0 else v;
+                    std.mem.writeInt(u64, slot[col.offset..][0..8], @bitCast(clean), .little);
                 },
                 .bool => {
                     std.mem.writeInt(u32, slot[col.offset..][0..4], if (v) 1 else 0, .little);
@@ -455,7 +518,14 @@ pub fn TableBuilder(comptime T: type) type {
                         v;
                     if (!std.unicode.utf8ValidateSlice(s)) return error.InvalidUtf8;
                     const rows_end = SLAB_HEADER_BYTES + (self.row_count + 1) * SLAB_DIR_ENTRY_BYTES + self.rows.items.len;
-                    if (s.len > SLAB_MAX_BYTES or align8(rows_end + self.pool.items.len + s.len) > SLAB_MAX_BYTES) {
+                    const start_len = self.pool.items.len;
+                    if (s.len > std.math.maxInt(u32) or start_len > std.math.maxInt(u32) - s.len) {
+                        return error.TableTooLarge;
+                    }
+                    if (rows_end > SLAB_MAX_BYTES or start_len > SLAB_MAX_BYTES - rows_end or
+                        s.len > SLAB_MAX_BYTES - rows_end - start_len or
+                        align8(rows_end + start_len + s.len) > SLAB_MAX_BYTES)
+                    {
                         return error.TableTooLarge;
                     }
                     for (s) |b| {
@@ -464,7 +534,7 @@ pub fn TableBuilder(comptime T: type) type {
                             break;
                         }
                     }
-                    const start: u32 = @intCast(self.pool.items.len);
+                    const start: u32 = @intCast(start_len);
                     const slen: u32 = @intCast(s.len);
                     try self.pool.appendSlice(self.alloc, s);
                     std.mem.writeInt(u32, slot[col.offset..][0..4], start, .little);
@@ -473,16 +543,32 @@ pub fn TableBuilder(comptime T: type) type {
             }
         }
 
-        pub fn finish(self: *Self) ![]u8 {
+        pub fn finishBuf(self: *Self, out_alloc: std.mem.Allocator) !*SlabBuf {
+            defer self.deinit();
+            if (self.row_count > std.math.maxInt(u32) or self.pool.items.len > std.math.maxInt(u32)) {
+                return error.TableTooLarge;
+            }
             const rows_off = SLAB_HEADER_BYTES + self.row_count * SLAB_DIR_ENTRY_BYTES;
             const pool_off = rows_off + self.rows.items.len;
             const pool_len = self.pool.items.len;
+            if (rows_off > std.math.maxInt(u32) or pool_off > std.math.maxInt(u32)) {
+                return error.TableTooLarge;
+            }
+            if (pool_len > SLAB_MAX_BYTES - pool_off) return error.TableTooLarge;
             const total = align8(pool_off + pool_len);
             if (total > SLAB_MAX_BYTES) return error.TableTooLarge;
-            const out = try self.alloc.alloc(u8, total);
-            @memset(out, 0);
             const flags: u32 = (if (self.ascii_only) SLAB_FLAG_ASCII_ONLY else 0) |
                 (if (meta.has_null_mask) SLAB_FLAG_HAS_NULL_MASK else 0);
+            const hdr = SlabHeader{
+                .row_count = self.row_count,
+                .rows_offset = rows_off,
+                .pool_offset = pool_off,
+                .pool_end = pool_off + pool_len,
+                .flags = flags,
+            };
+            const buf = try SlabBuf.create(out_alloc, total, hdr);
+            const out = buf.bytes;
+            @memset(out, 0);
             std.mem.writeInt(u32, out[0..4], SLAB_MAGIC, .little);
             std.mem.writeInt(u32, out[4..8], SLAB_VERSION, .little);
             std.mem.writeInt(u64, out[8..16], meta.schema_id, .little);
@@ -501,7 +587,7 @@ pub fn TableBuilder(comptime T: type) type {
             }
             @memcpy(out[rows_off .. rows_off + self.rows.items.len], self.rows.items);
             @memcpy(out[pool_off .. pool_off + pool_len], self.pool.items);
-            return out;
+            return buf;
         }
     };
 }

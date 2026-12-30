@@ -3,7 +3,11 @@
  *
  * Included by generated `exact_laser_bridge.c` BEFORE `laser_out.c`, setting `STOPPED`, `AGAIN`,
  * and `GIVE_BACK` so Laser S lists allocate through `exact_app.h` on native and freestanding
- * wasm32, and Laser S stops unwind cleanly to the turn/direct boundary on native hosts. */
+ * wasm32, and Laser S stops unwind cleanly to the turn/direct boundary on native hosts.
+ *
+ * All tables and builders are tracked by generational handles in the active runtime or direct-call
+ * scope: releasing twice is a safe no-op, stale handles are rejected, and closing the runtime or
+ * unwinding a trap releases every remaining table and builder with zero leaks. */
 #ifndef EXACT_LASER_BRIDGE_H
 #define EXACT_LASER_BRIDGE_H
 
@@ -12,15 +16,38 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__wasm__)
+#define EXACT_LSR_TLS_
+#elif defined(_WIN32)
+#define EXACT_LSR_TLS_ __declspec(thread)
+#else
+#define EXACT_LSR_TLS_ _Thread_local
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define EXACT_LSR_NORETURN_ __declspec(noreturn)
+#else
+#define EXACT_LSR_NORETURN_ _Noreturn
+#endif
+
 #ifndef __wasm__
 #include <setjmp.h>
-static _Thread_local sigjmp_buf *exact_lsr_jmp_ = NULL;
-static _Thread_local bool exact_lsr_trapped_ = false;
-static inline _Noreturn void exact_lsr_stopped_(int code) {
+#ifdef _WIN32
+#define EXACT_LSR_JMPBUF_ jmp_buf
+#define EXACT_LSR_SETJMP_(jb) setjmp(jb)
+#define EXACT_LSR_LONGJMP_(jb) longjmp((jb), 1)
+#else
+#define EXACT_LSR_JMPBUF_ sigjmp_buf
+#define EXACT_LSR_SETJMP_(jb) sigsetjmp((jb), 0)
+#define EXACT_LSR_LONGJMP_(jb) siglongjmp((jb), 1)
+#endif
+static EXACT_LSR_TLS_ EXACT_LSR_JMPBUF_ *exact_lsr_jmp_ = NULL;
+static EXACT_LSR_TLS_ bool exact_lsr_trapped_ = false;
+static inline EXACT_LSR_NORETURN_ void exact_lsr_stopped_(int code) {
     (void)code;
     if (exact_lsr_jmp_) {
         exact_lsr_trapped_ = true;
-        siglongjmp(*exact_lsr_jmp_, 1);
+        EXACT_LSR_LONGJMP_(*exact_lsr_jmp_);
     }
     abort();
 }
@@ -35,8 +62,6 @@ static inline _Noreturn void exact_lsr_stopped_(int code) {
 /* Generated schema table accessor in `exact_laser_bridge.c` for strict RFC 8259 JSON. */
 static const exact_sch_table *exact_lsr_schema_ptr_(void);
 
-/* Per-turn / per-call runtime context pointer for the currently executing Laser S call.
- * Always single-threaded per turn; restored before leaving every turn or direct entry. */
 typedef struct exact_lsr_res_ {
     bool ok;
     exact_buf data;
@@ -60,29 +85,170 @@ typedef struct exact_lsr_http_builder_ {
     size_t hdr_cap;
 } exact_lsr_http_builder_;
 
-typedef struct exact_lsr_view_slot_ {
-    exact_runtime *rt;
-    uint64_t turn_seq;
-    exact_view view;
-    const uint8_t *base;
-    exact_slab_header hdr;
+typedef struct exact_lsr_table_slot_ {
+    uint32_t gen;
+    bool in_use;
     bool opened;
-} exact_lsr_view_slot_;
+    exact_table_ref_ ref;
+    exact_bytes borrowed;
+    exact_slab_header hdr;
+} exact_lsr_table_slot_;
+
+typedef struct exact_lsr_builder_slot_ {
+    uint32_t gen;
+    bool in_use;
+    bool in_row;
+    exact_slab_builder sb;
+    size_t row_offset;
+    size_t row_pool_start;
+} exact_lsr_builder_slot_;
+
+typedef struct exact_lsr_scope_ {
+    exact_lsr_table_slot_ *tables;
+    size_t tables_cap;
+    exact_lsr_builder_slot_ *builders;
+    size_t builders_cap;
+    uint32_t next_gen;
+} exact_lsr_scope_;
+
+static EXACT_LSR_TLS_ exact_lsr_scope_ *exact_lsr_active_scope_ = NULL;
 
 static void exact_lsr_dispatch_http_(
-    void *app_box, uint64_t call_h, uint64_t tag, uint64_t ctx,
+    void *app_state, uint64_t call_h, uint64_t tag, uint64_t ctx,
     uint64_t rep_h, uint32_t status, bool ok
 );
-static void exact_lsr_dispatch_drop_(void *app_box, uint64_t tag, uint64_t ctx);
-static void exact_lsr_dispatch_kept_(
-    void *app_box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t kept_h
-);
+static void exact_lsr_dispatch_drop_(void *app_state, uint64_t tag, uint64_t ctx);
+
+/* --- Generational scope management (zero leaks, zero double-frees) --- */
+static uint32_t exact_lsr_next_gen_(exact_lsr_scope_ *sc) {
+    sc->next_gen++;
+    if (sc->next_gen == 0u) sc->next_gen = 1u;
+    return sc->next_gen;
+}
+
+static uint64_t exact_lsr_scope_alloc_table_(
+    exact_lsr_scope_ *sc, exact_table_ref_ ref, exact_bytes borrowed
+) {
+    if (!sc) {
+        exact_table_ref_release_(&ref);
+        return 0u;
+    }
+    size_t idx = sc->tables_cap;
+    for (size_t i = 0; i < sc->tables_cap; i++) {
+        if (!sc->tables[i].in_use) { idx = i; break; }
+    }
+    if (idx == sc->tables_cap) {
+        size_t next = sc->tables_cap ? sc->tables_cap * 2u : 8u;
+        exact_lsr_table_slot_ *arr =
+            (exact_lsr_table_slot_ *)realloc(sc->tables, next * sizeof(*arr));
+        if (!arr) {
+            exact_table_ref_release_(&ref);
+            abort();
+        }
+        memset(arr + sc->tables_cap, 0, (next - sc->tables_cap) * sizeof(*arr));
+        sc->tables = arr;
+        sc->tables_cap = next;
+    }
+    exact_lsr_table_slot_ *s = &sc->tables[idx];
+    memset(s, 0, sizeof(*s));
+    s->gen = exact_lsr_next_gen_(sc);
+    s->in_use = true;
+    s->ref = ref;
+    s->borrowed = borrowed;
+    return ((uint64_t)s->gen << 32) | (uint64_t)(idx + 1u);
+}
+
+static exact_lsr_table_slot_ *exact_lsr_scope_get_table_(exact_lsr_scope_ *sc, uint64_t h) {
+    if (!sc || h == 0u) return NULL;
+    uint32_t idx1 = (uint32_t)(h & 0xffffffffu);
+    uint32_t gen = (uint32_t)(h >> 32);
+    if (idx1 == 0u || (size_t)(idx1 - 1u) >= sc->tables_cap) return NULL;
+    exact_lsr_table_slot_ *s = &sc->tables[idx1 - 1u];
+    if (!s->in_use || s->gen != gen) return NULL;
+    return s;
+}
+
+static exact_bytes exact_lsr_slot_bytes_(exact_lsr_table_slot_ *s) {
+    if (s->borrowed.data || (!s->ref.owned && !s->ref.held)) return s->borrowed;
+    return exact_table_ref_bytes_(s->ref);
+}
+
+static exact_lsr_builder_slot_ *exact_lsr_scope_get_builder_(exact_lsr_scope_ *sc, uint64_t h) {
+    if (!sc || h == 0u) return NULL;
+    uint32_t idx1 = (uint32_t)(h & 0xffffffffu);
+    uint32_t gen = (uint32_t)(h >> 32);
+    if (idx1 == 0u || (size_t)(idx1 - 1u) >= sc->builders_cap) return NULL;
+    exact_lsr_builder_slot_ *b = &sc->builders[idx1 - 1u];
+    if (!b->in_use || b->gen != gen) return NULL;
+    return b;
+}
+
+static void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
+    if (!sc) return;
+    for (size_t i = 0; i < sc->builders_cap; i++) {
+        if (sc->builders[i].in_use) {
+            exact_slab_builder_free(&sc->builders[i].sb);
+            sc->builders[i].in_use = false;
+            sc->builders[i].gen++;
+        }
+    }
+    free(sc->builders);
+    sc->builders = NULL;
+    sc->builders_cap = 0u;
+    for (size_t i = 0; i < sc->tables_cap; i++) {
+        if (sc->tables[i].in_use) {
+            exact_table_ref_ ref = sc->tables[i].ref;
+            memset(&sc->tables[i].ref, 0, sizeof(ref));
+            sc->tables[i].in_use = false;
+            sc->tables[i].gen++;
+            exact_table_ref_release_(&ref);
+        }
+    }
+    free(sc->tables);
+    sc->tables = NULL;
+    sc->tables_cap = 0u;
+}
+
+static int32_t exact_lsr_table_take_direct_view_(
+    exact_lsr_scope_ *sc, uint64_t h,
+    uint64_t schema_id, uint32_t stride, bool has_null_mask, exact_view *out
+) {
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(sc, h);
+    if (!s || (!s->ref.owned && !s->ref.held)) return EXACT_ERR_TABLE;
+    exact_bytes b = exact_table_ref_bytes_(s->ref);
+    exact_slab_header hdr;
+    if (!exact_slab_header_open(
+            b.data, b.length, b.length, schema_id, stride, has_null_mask, &hdr)) {
+        return EXACT_ERR_TABLE;
+    }
+    exact_table_ref_ ref = s->ref;
+    memset(&s->ref, 0, sizeof(ref));
+    s->in_use = false;
+    s->opened = false;
+    s->gen++;
+    if (!exact_table_ref_into_direct_view_(&ref, schema_id, stride, has_null_mask, out)) {
+        exact_table_ref_release_(&ref);
+        return EXACT_ERR_TABLE;
+    }
+    return 0;
+}
 
 /* --- Call & runtime handle helpers --- */
 void exact_lsr_answer_raw(uint64_t call_h, const uint8_t *pv, uint32_t n_pv) {
     exact_call *call = (exact_call *)(uintptr_t)call_h;
     if (!call) return;
     exact_answer_encoded_(call, pv, n_pv);
+}
+
+void exact_lsr_answer_table(uint64_t call_h, uint64_t table_h) {
+    exact_call *call = (exact_call *)(uintptr_t)call_h;
+    if (!call) return;
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, table_h);
+    if (!s || (!s->ref.owned && !s->ref.held)) {
+        exact_fail(call, "E_TABLE", "invalid or released table");
+        return;
+    }
+    exact_answer_table_(call, s->ref);
 }
 
 void exact_lsr_fail_raw(
@@ -308,175 +474,228 @@ void exact_lsr_reply_error_copy(uint64_t rep_h, uint8_t *dst, uint32_t n_dst) {
     }
 }
 
-/* --- IBSL v1 zero-copy slab views & kept handles --- */
-uint32_t exact_lsr_slab_open(
-    uint64_t view_h, uint64_t schema_id, uint32_t stride, bool need_null_mask
+/* --- Zero-copy IBSL v1 tables & builders --- */
+uint32_t exact_lsr_table_open(
+    uint64_t table_h, uint64_t schema_id, uint32_t stride, bool need_null_mask
 ) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot) return 0xffffffffu;
-    if (slot->rt && slot->turn_seq != slot->rt->turn_seq) return 0xffffffffu;
-    if (!slot->opened) {
-        const uint8_t *data = slot->view.bytes.data;
-        size_t len = slot->view.bytes.length;
-#ifdef __wasm__
-        if (slot->rt && len > 0) {
-            uint8_t *copy = (uint8_t *)exact_arena_alloc(slot->rt, len);
-            if (!copy || exact_wasm_read(slot->view.handle, 0u, len, copy) != 0) return 0xffffffffu;
-            data = copy;
-        }
-#endif
-        if (!exact_slab_header_open(data, len, len, schema_id, stride, need_null_mask, &slot->hdr)) {
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, table_h);
+    if (!s) return 0xffffffffu;
+    if (!s->opened) {
+        exact_bytes b = exact_lsr_slot_bytes_(s);
+        if (!exact_slab_header_open(
+                b.data, b.length, b.length, schema_id, stride, need_null_mask, &s->hdr)) {
             return 0xffffffffu;
         }
-        slot->base = data;
-        slot->opened = true;
+        s->opened = true;
     }
-    return (uint32_t)slot->hdr.row_count;
+    return (uint32_t)s->hdr.row_count;
 }
 
-uint64_t exact_lsr_slab_open_bytes(
+uint64_t exact_lsr_table_retain(uint64_t table_h) {
+    exact_lsr_scope_ *sc = exact_lsr_active_scope_;
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(sc, table_h);
+    if (!s || (!s->ref.owned && !s->ref.held)) return 0u;
+    exact_table_ref_ dup = exact_table_ref_retain_(s->ref);
+    exact_bytes none = { NULL, 0u };
+    return exact_lsr_scope_alloc_table_(sc, dup, none);
+}
+
+void exact_lsr_table_release(uint64_t table_h) {
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, table_h);
+    if (!s) return;
+    exact_table_ref_ ref = s->ref;
+    memset(&s->ref, 0, sizeof(ref));
+    s->in_use = false;
+    s->opened = false;
+    s->gen++;
+    exact_table_ref_release_(&ref);
+}
+
+uint64_t exact_lsr_table_from_bytes(
     const uint8_t *data, uint32_t n_data, uint64_t schema_id, uint32_t stride, bool need_null_mask
 ) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)calloc(1, sizeof(*slot));
-    if (!slot) return 0u;
-    uint8_t *copy = n_data ? (uint8_t *)malloc(n_data) : NULL;
-    if (n_data && !copy) { free(slot); return 0u; }
-    if (n_data) memcpy(copy, data, n_data);
-    if (!exact_slab_header_open(copy, n_data, n_data, schema_id, stride, need_null_mask, &slot->hdr)) {
-        free(copy);
-        free(slot);
-        return 0u;
-    }
-    slot->view.bytes.data = copy;
-    slot->view.bytes.length = n_data;
-    slot->base = copy;
-    slot->opened = true;
-    return (uint64_t)(uintptr_t)slot;
+    exact_lsr_scope_ *sc = exact_lsr_active_scope_;
+    if (!sc) return 0u;
+    exact_slab_buf_ *buf = exact_slab_buf_from_bytes_(data, n_data, schema_id, stride, need_null_mask);
+    if (!buf) return 0u;
+    exact_bytes none = { NULL, 0u };
+    return exact_lsr_scope_alloc_table_(sc, exact_table_ref_from_owned_(buf), none);
 }
 
-void exact_lsr_slab_close_bytes(uint64_t view_h) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot) return;
-    free((void *)slot->view.bytes.data);
-    free(slot);
+uint32_t exact_lsr_table_bytes_len(uint64_t table_h) {
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, table_h);
+    if (!s) return 0u;
+    exact_bytes b = exact_lsr_slot_bytes_(s);
+    return b.length <= (size_t)UINT32_MAX ? (uint32_t)b.length : 0u;
 }
 
-uint32_t exact_lsr_slab_count(uint64_t view_h) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    return (slot && slot->opened) ? (uint32_t)slot->hdr.row_count : 0u;
+void exact_lsr_table_bytes_copy(uint64_t table_h, uint8_t *dst, uint32_t n_dst) {
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, table_h);
+    if (!s || n_dst == 0u) return;
+    exact_bytes b = exact_lsr_slot_bytes_(s);
+    if (b.data && n_dst <= b.length) memcpy(dst, b.data, n_dst);
 }
 
 static inline const uint8_t *exact_lsr_row_ptr_(
-    const exact_lsr_view_slot_ *slot, uint32_t row, uint32_t stride
+    exact_lsr_table_slot_ *s, uint32_t row, uint32_t stride
 ) {
-    return slot->base + slot->hdr.rows_offset + (size_t)row * (size_t)stride;
+    exact_bytes b = exact_lsr_slot_bytes_(s);
+    return b.data + s->hdr.rows_offset + (size_t)row * (size_t)stride;
 }
 
 double exact_lsr_slab_f64(uint64_t view_h, uint32_t row, uint32_t stride, uint32_t offset) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot || !slot->opened || row >= slot->hdr.row_count) return 0.0;
-    return exact_slab_f64(exact_lsr_row_ptr_(slot, row, stride), offset);
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, view_h);
+    if (!s || !s->opened || row >= s->hdr.row_count) return 0.0;
+    return exact_slab_f64(exact_lsr_row_ptr_(s, row, stride), offset);
 }
 
 bool exact_lsr_slab_bool(uint64_t view_h, uint32_t row, uint32_t stride, uint32_t offset) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot || !slot->opened || row >= slot->hdr.row_count) return false;
-    return exact_slab_bool(exact_lsr_row_ptr_(slot, row, stride), offset);
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, view_h);
+    if (!s || !s->opened || row >= s->hdr.row_count) return false;
+    return exact_slab_bool(exact_lsr_row_ptr_(s, row, stride), offset);
 }
 
 bool exact_lsr_slab_is_null(uint64_t view_h, uint32_t row, uint32_t stride, uint32_t field_idx) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot || !slot->opened || row >= slot->hdr.row_count) return true;
-    return exact_slab_is_null(exact_lsr_row_ptr_(slot, row, stride), field_idx);
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, view_h);
+    if (!s || !s->opened || row >= s->hdr.row_count) return true;
+    return exact_slab_is_null(exact_lsr_row_ptr_(s, row, stride), field_idx);
 }
 
 uint32_t exact_lsr_slab_str_len(uint64_t view_h, uint32_t row, uint32_t stride, uint32_t offset) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot || !slot->opened || row >= slot->hdr.row_count) return 0u;
-    exact_str s = exact_slab_str(
-        exact_lsr_row_ptr_(slot, row, stride),
-        slot->base + slot->hdr.pool_offset,
-        slot->hdr.pool_end - slot->hdr.pool_offset,
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, view_h);
+    if (!s || !s->opened || row >= s->hdr.row_count) return 0u;
+    exact_bytes b = exact_lsr_slot_bytes_(s);
+    exact_str str = exact_slab_str(
+        b.data + s->hdr.rows_offset + (size_t)row * (size_t)stride,
+        b.data + s->hdr.pool_offset,
+        s->hdr.pool_end - s->hdr.pool_offset,
         offset
     );
-    return (uint32_t)s.len;
+    return (uint32_t)str.len;
 }
 
 void exact_lsr_slab_str_copy(
     uint64_t view_h, uint32_t row, uint32_t stride, uint32_t offset, uint8_t *dst, uint32_t n_dst
 ) {
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!slot || !slot->opened || row >= slot->hdr.row_count || n_dst == 0) return;
-    exact_str s = exact_slab_str(
-        exact_lsr_row_ptr_(slot, row, stride),
-        slot->base + slot->hdr.pool_offset,
-        slot->hdr.pool_end - slot->hdr.pool_offset,
+    exact_lsr_table_slot_ *s = exact_lsr_scope_get_table_(exact_lsr_active_scope_, view_h);
+    if (!s || !s->opened || row >= s->hdr.row_count || n_dst == 0u) return;
+    exact_bytes b = exact_lsr_slot_bytes_(s);
+    exact_str str = exact_slab_str(
+        b.data + s->hdr.rows_offset + (size_t)row * (size_t)stride,
+        b.data + s->hdr.pool_offset,
+        s->hdr.pool_end - s->hdr.pool_offset,
         offset
     );
-    if (s.data && n_dst <= s.len) memcpy(dst, s.data, n_dst);
+    if (str.data && n_dst <= str.len) memcpy(dst, str.data, n_dst);
 }
 
-typedef struct exact_lsr_kept_box_ {
-    exact_kept *kept;
-    exact_lsr_view_slot_ slot;
-} exact_lsr_kept_box_;
-
-static void exact_lsr_on_kept_(exact_call *call, exact_kept *kept, void *raw) {
-    exact_lsr_cb_ *cb = (exact_lsr_cb_ *)raw;
-    if (!cb) return;
-    exact_runtime *rt = cb->rt;
-    uint64_t tag = cb->tag;
-    uint64_t ctx = cb->ctx;
-    free(cb);
-    uint64_t box_h = 0u;
-    if (kept) {
-        exact_lsr_kept_box_ *box = (exact_lsr_kept_box_ *)calloc(1, sizeof(*box));
-        box->kept = kept;
-        box->slot.view.handle = kept->handle;
-        box->slot.view.bytes = exact_kept_bytes(kept);
-        box_h = (uint64_t)(uintptr_t)box;
+/* --- Tracked C-backed IBSL v1 slab builder (zero-copy finish, any size on native) --- */
+uint64_t exact_lsr_builder_new(uint64_t schema_id, uint32_t stride, bool has_null_mask) {
+    exact_lsr_scope_ *sc = exact_lsr_active_scope_;
+    if (!sc) return 0u;
+    size_t idx = sc->builders_cap;
+    for (size_t i = 0; i < sc->builders_cap; i++) {
+        if (!sc->builders[i].in_use) { idx = i; break; }
     }
-    if (rt && rt->app) {
-        exact_lsr_dispatch_kept_(rt->app, (uint64_t)(uintptr_t)call, tag, ctx, box_h);
-    } else if (box_h) {
-        exact_lsr_kept_box_ *box = (exact_lsr_kept_box_ *)(uintptr_t)box_h;
-        exact_kept_release(box->kept);
-        free(box);
+    if (idx == sc->builders_cap) {
+        size_t next = sc->builders_cap ? sc->builders_cap * 2u : 4u;
+        exact_lsr_builder_slot_ *arr =
+            (exact_lsr_builder_slot_ *)realloc(sc->builders, next * sizeof(*arr));
+        if (!arr) abort();
+        memset(arr + sc->builders_cap, 0, (next - sc->builders_cap) * sizeof(*arr));
+        sc->builders = arr;
+        sc->builders_cap = next;
     }
+    exact_lsr_builder_slot_ *b = &sc->builders[idx];
+    memset(b, 0, sizeof(*b));
+    b->gen = exact_lsr_next_gen_(sc);
+    b->in_use = true;
+    exact_slab_builder_init(&b->sb, schema_id, stride, has_null_mask, 0u);
+    return ((uint64_t)b->gen << 32) | (uint64_t)(idx + 1u);
 }
 
-void exact_lsr_slab_keep(uint64_t call_h, uint64_t view_h, uint64_t tag, uint64_t ctx) {
-    exact_call *call = (exact_call *)(uintptr_t)call_h;
-    exact_lsr_view_slot_ *slot = (exact_lsr_view_slot_ *)(uintptr_t)view_h;
-    if (!call || !slot) return;
-    exact_lsr_cb_ *cb = (exact_lsr_cb_ *)calloc(1, sizeof(*cb));
-    cb->rt = exact_call_runtime(call);
-    cb->tag = tag;
-    cb->ctx = ctx;
-    exact_table tbl = { slot->rt, slot->turn_seq, slot->view };
-    exact_table_keep(call, tbl, exact_lsr_on_kept_, exact_lsr_drop_cb_, cb);
+static void exact_lsr_builder_abort_row_(exact_lsr_builder_slot_ *b) {
+    if (!b || !b->in_row) return;
+    b->sb.rows.len = b->row_offset;
+    b->sb.pool.len = b->row_pool_start;
+    if (b->sb.row_count > 0u) b->sb.row_count--;
+    b->in_row = false;
 }
 
-uint64_t exact_lsr_kept_view(uint64_t kept_h) {
-    exact_lsr_kept_box_ *box = (exact_lsr_kept_box_ *)(uintptr_t)kept_h;
-    return box ? (uint64_t)(uintptr_t)&box->slot : 0u;
+bool exact_lsr_builder_begin_row(uint64_t bh) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b) return false;
+    if (b->in_row) exact_lsr_builder_abort_row_(b);
+    b->row_offset = b->sb.rows.len;
+    b->row_pool_start = b->sb.pool.len;
+    if (!exact_slab_builder_begin_row(&b->sb)) return false;
+    b->in_row = true;
+    return true;
 }
 
-void exact_lsr_kept_release(uint64_t kept_h) {
-    exact_lsr_kept_box_ *box = (exact_lsr_kept_box_ *)(uintptr_t)kept_h;
-    if (!box) return;
-    exact_kept_release(box->kept);
-    free(box);
+void exact_lsr_builder_set_null(uint64_t bh, uint32_t field_idx) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b || !b->in_row) return;
+    exact_slab_builder_null(b->sb.rows.data + b->row_offset, field_idx);
+}
+
+bool exact_lsr_builder_put_f64(uint64_t bh, uint32_t offset, double v) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b || !b->in_row) return false;
+    if (!exact_slab_builder_f64(b->sb.rows.data + b->row_offset, offset, v)) {
+        exact_lsr_builder_abort_row_(b);
+        return false;
+    }
+    return true;
+}
+
+void exact_lsr_builder_put_bool(uint64_t bh, uint32_t offset, bool v) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b || !b->in_row) return;
+    exact_slab_builder_bool(b->sb.rows.data + b->row_offset, offset, v);
+}
+
+bool exact_lsr_builder_put_str(uint64_t bh, uint32_t offset, const uint8_t *data, uint32_t len) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b || !b->in_row) return false;
+    exact_str s = { (const char *)data, len };
+    if (!exact_slab_builder_str(&b->sb, b->sb.rows.data + b->row_offset, offset, s)) {
+        exact_lsr_builder_abort_row_(b);
+        return false;
+    }
+    return true;
+}
+
+void exact_lsr_builder_commit_row(uint64_t bh) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (b) b->in_row = false;
+}
+
+uint64_t exact_lsr_builder_finish(uint64_t bh) {
+    exact_lsr_scope_ *sc = exact_lsr_active_scope_;
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(sc, bh);
+    if (!b) return 0u;
+    if (b->in_row) exact_lsr_builder_abort_row_(b);
+    exact_slab_buf_ *buf = exact_slab_buf_finish_(&b->sb);
+    b->in_use = false;
+    b->gen++;
+    if (!buf) return 0u;
+    exact_bytes none = { NULL, 0u };
+    return exact_lsr_scope_alloc_table_(sc, exact_table_ref_from_owned_(buf), none);
+}
+
+void exact_lsr_builder_free(uint64_t bh) {
+    exact_lsr_builder_slot_ *b = exact_lsr_scope_get_builder_(exact_lsr_active_scope_, bh);
+    if (!b) return;
+    exact_slab_builder_free(&b->sb);
+    b->in_use = false;
+    b->in_row = false;
+    b->gen++;
 }
 
 /* --- Strict RFC 8259 JSON encode/decode over `exact_schema_json.h` --- */
-#ifndef __wasm__
-static _Thread_local char exact_lsr_last_err_[512];
-static _Thread_local uint32_t exact_lsr_last_err_n_ = 0u;
-#else
-static char exact_lsr_last_err_[512];
-static uint32_t exact_lsr_last_err_n_ = 0u;
-#endif
+static EXACT_LSR_TLS_ char exact_lsr_last_err_[512];
+static EXACT_LSR_TLS_ uint32_t exact_lsr_last_err_n_ = 0u;
 
 static void exact_lsr_set_last_err_(const exact_buf *err) {
     uint32_t n = (uint32_t)err->len;

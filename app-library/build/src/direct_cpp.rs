@@ -147,6 +147,7 @@ pub(crate) fn inspect_cpp_direct(
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
     let mut owners = Vec::with_capacity(export.direct.len());
+    let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
         let (ret_raw, params_raw) = find_cpp_fn_signature(&clean, fn_name).ok_or_else(|| {
@@ -156,12 +157,15 @@ pub(crate) fn inspect_cpp_direct(
         })?;
         let raw_params = split_top_level(&params_raw, ',');
         let mut params = Vec::new();
+        let mut owned_flags = Vec::new();
         for p in raw_params {
             let p = p.trim();
             if p.is_empty() || p == "void" {
                 continue;
             }
-            params.push(parse_cpp_param(fn_name, p, shapes)?);
+            let (param, owned) = parse_cpp_param(fn_name, p, shapes)?;
+            params.push(param);
+            owned_flags.push(owned);
         }
         if params.len() > MAX_DIRECT_PARAMS {
             return Err(sig_err(
@@ -180,6 +184,7 @@ pub(crate) fn inspect_cpp_direct(
         });
         fallible.push(is_fallible);
         owners.push(crate::Language::Cpp);
+        owned_table_params.push(owned_flags);
     }
 
     Ok(AppDirectSurface {
@@ -187,7 +192,7 @@ pub(crate) fn inspect_cpp_direct(
         functions,
         fallible,
         owners,
-        owned_table_params: Vec::new(),
+        owned_table_params,
     })
 }
 
@@ -195,22 +200,22 @@ fn parse_cpp_param(
     fn_name: &str,
     raw: &str,
     shapes: &ContractShapes,
-) -> Result<DirectParam, String> {
+) -> Result<(DirectParam, bool), String> {
     let ty = strip_param_name(raw);
     let compact = compact_type(&ty);
     if compact == "double" {
-        return Ok(DirectParam::Number);
+        return Ok((DirectParam::Number, false));
     }
     if compact == "bool" {
-        return Ok(DirectParam::Bool);
+        return Ok((DirectParam::Bool, false));
     }
     if matches!(
         compact.as_str(),
         "std::string_view" | "conststd::string_view" | "string_view"
     ) {
-        return Ok(DirectParam::String);
+        return Ok((DirectParam::String, false));
     }
-    if let Some(rec) = extract_rows_type(&compact) {
+    if let Some((rec, owned)) = extract_table_param_type(&compact) {
         if let Some(unit_field) = shapes.unit_fields.get(&rec) {
             return Err(sig_err(
                 fn_name,
@@ -223,12 +228,12 @@ fn parse_cpp_param(
                 &format!("table type `{rec}` is not a flat Contract record"),
             ));
         };
-        return Ok(DirectParam::Table(schema.clone()));
+        return Ok((DirectParam::Table(schema.clone()), owned));
     }
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported C++ direct parameter `{raw}`; use `double`, `bool`, `std::string_view`, or `exact::Rows<Record>`"
+            "unsupported C++ direct parameter `{raw}`; use `double`, `bool`, `std::string_view`, `exact::Rows<Record>`, or `exact::Table<Record>`"
         ),
     ))
 }
@@ -268,6 +273,21 @@ fn parse_cpp_return_inner(
     if compact == "bool" {
         return Ok(DirectReturn::Bool);
     }
+    if let Some(rec) = extract_owned_table_type(compact) {
+        if let Some(unit_field) = shapes.unit_fields.get(&rec) {
+            return Err(sig_err(
+                fn_name,
+                &format!("uses table `{rec}` whose field `{unit_field}` has unit type"),
+            ));
+        }
+        let Some(schema) = shapes.tables.iter().find(|t| t.name == rec) else {
+            return Err(sig_err(
+                fn_name,
+                &format!("table type `{rec}` is not a flat Contract record"),
+            ));
+        };
+        return Ok(DirectReturn::Table(schema.clone()));
+    }
     if crate::is_ident(compact) {
         let Some(schema) = shapes.tables.iter().find(|t| t.name == compact) else {
             return Err(sig_err(
@@ -291,21 +311,35 @@ fn parse_cpp_return_inner(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported C++ direct return type `{compact}`; use `double`, `bool`, a flat Contract record, or `exact::Result<T>`"
+            "unsupported C++ direct return type `{compact}`; use `double`, `bool`, a flat Contract record, `exact::Table<Record>`, or `exact::Result<T>`"
         ),
     ))
 }
 
-fn extract_rows_type(compact: &str) -> Option<String> {
-    if let Some(inner) = strip_wrapper(compact, &["exact::Rows<", "Rows<"]) {
-        return Some(inner);
+fn extract_owned_table_type(compact: &str) -> Option<String> {
+    if let Some(inner) = strip_wrapper(compact, &["exact::Table<", "Table<"]) {
+        if crate::is_ident(&inner) {
+            return Some(inner);
+        }
     }
-    if let Some(base) = compact.strip_suffix("Rows") {
+    if let Some(base) = compact.strip_suffix("Table") {
         if crate::is_ident(base) {
             return Some(base.to_owned());
         }
     }
     None
+}
+
+fn extract_table_param_type(compact: &str) -> Option<(String, bool)> {
+    if let Some(inner) = strip_wrapper(compact, &["exact::Rows<", "Rows<"]) {
+        return Some((inner, false));
+    }
+    if let Some(base) = compact.strip_suffix("Rows") {
+        if crate::is_ident(base) {
+            return Some((base.to_owned(), false));
+        }
+    }
+    extract_owned_table_type(compact).map(|rec| (rec, true))
 }
 
 fn strip_wrapper(s: &str, prefixes: &[&str]) -> Option<String> {

@@ -800,7 +800,6 @@ fn emit_row_traits(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         out,
         "using {ty}Rows = exact::Rows<{ty}>;\n\
          using {ty}Table = exact::Table<{ty}>;\n\
-         using {ty}Kept = exact::Kept<{ty}>;\n\
          using {ty}Builder = exact::TableBuilder<{ty}>;\n"
     );
 }
@@ -971,11 +970,14 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
         .collect();
     for s in &pruned_sources {
         let method = cpp_ident(&s.name);
-        let ret_ty = s
-            .ret
-            .as_ref()
-            .map(cpp_type)
-            .unwrap_or_else(|| "exact::Unit".into());
+        let ret_ty = if let Some(tbl) = &s.ret_table {
+            format!("exact::Table<{}>", cpp_ident(&tbl.name))
+        } else {
+            s.ret
+                .as_ref()
+                .map(cpp_type)
+                .unwrap_or_else(|| "exact::Unit".into())
+        };
         let param_tys: Vec<String> = s
             .params
             .iter()
@@ -1034,11 +1036,14 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
     let sl = c_str_lit(&s.name);
     let sn = s.name.len();
     let method = cpp_ident(&s.name);
-    let ret_ty = s
-        .ret
-        .as_ref()
-        .map(cpp_type)
-        .unwrap_or_else(|| "exact::Unit".into());
+    let ret_ty = if let Some(tbl) = &s.ret_table {
+        format!("exact::Table<{}>", cpp_ident(&tbl.name))
+    } else {
+        s.ret
+            .as_ref()
+            .map(cpp_type)
+            .unwrap_or_else(|| "exact::Unit".into())
+    };
     let _ = writeln!(
         out,
         "        if (source.len == {sn}u && memcmp(source.data, {sl}, {sn}u) == 0) {{ \\\n\
@@ -1067,10 +1072,10 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
                 let rty = cpp_ident(record);
                 let _ = writeln!(
                     out,
-                    "            exact::Table<{rty}> a{idx}(exact_table{{ call->rt, call->rt->turn_seq, views[{table_i}u] }}); \\"
+                    "            exact::Table<{rty}> a{idx}(exact_table_ref_from_view_(call->rt, views[{table_i}u])); \\"
                 );
                 table_i += 1;
-                call_args.push(format!("a{idx}"));
+                call_args.push(format!("std::move(a{idx})"));
             }
         }
     }
@@ -1201,14 +1206,23 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 );
                 call_args.push(format!("a{i}"));
             }
-            DirectParamIr::Table { record, .. } => {
+            DirectParamIr::Table { record, owned, .. } => {
                 let rty = cpp_ident(record);
-                let _ = writeln!(
-                    out,
-                    "        exact::Rows<{rty}> a{i}; \\\n\
-                     \x20       if (!exact::Rows<{rty}>::open(args[{i}].view.bytes.data, args[{i}].view.bytes.length, &a{i})) return EXACT_ERR_TABLE; \\"
-                );
-                call_args.push(format!("a{i}"));
+                if *owned {
+                    let _ = writeln!(
+                        out,
+                        "        exact::Table<{rty}> a{i}; \\\n\
+                         \x20       if (!exact::Table<{rty}>::from_direct(&args[{i}].view, &a{i})) return EXACT_ERR_TABLE; \\"
+                    );
+                    call_args.push(format!("std::move(a{i})"));
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        exact::Rows<{rty}> a{i}; \\\n\
+                         \x20       if (!exact::Rows<{rty}>::open(args[{i}].view.bytes.data, args[{i}].view.bytes.length, &a{i})) return EXACT_ERR_TABLE; \\"
+                    );
+                    call_args.push(format!("a{i}"));
+                }
             }
         }
     }
@@ -1226,8 +1240,11 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                     "{rty} rv_ = ({val_expr}); exact_cpp_write_direct_{rty}_(out, rv_);"
                 )
             }
-            DirectReturnIr::Table { .. } => {
-                format!("exact_view rv_ = ({val_expr}).into_direct_view_(); memcpy(out, &rv_, sizeof(exact_view));")
+            DirectReturnIr::Table { record, .. } => {
+                let rty = cpp_ident(record);
+                format!(
+                    "exact::Table<{rty}> rv_ = ({val_expr}); exact_view view_{{}}; if (!rv_.into_direct_view(&view_)) return EXACT_ERR_TABLE; memcpy(out, &view_, sizeof(exact_view));"
+                )
             }
         }
     };

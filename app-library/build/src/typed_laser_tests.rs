@@ -94,7 +94,7 @@ use exact_types
 use text
 
 const EXACT_SOURCES = "notes, selftest"
-const EXACT_DIRECT = "sum_orders, checked_double, explode"
+const EXACT_DIRECT = "sum_orders, checked_double, explode, build_orders, pass_orders"
 
 const GOLDEN: u8[] = [{golden_bytes}]
 
@@ -102,11 +102,15 @@ record App:
 	_unused: u32
 
 fn notes(edit app: App, call: u64):
-	var empty: Note[+]
+	var b = NoteBuilder_new()
+	let empty = NoteBuilder_finish(b) else:
+		exact_fail(call, "E_TABLE", "empty build failed")
+		return
 	answer_notes(call, empty)
+	NoteTable_release(empty)
 
 fn selftest(edit app: App, call: u64):
-	// 1. Pure Laser S IBSL v1 TableBuilder matches GOLDEN_ORDER_BYTES bit-for-bit.
+	// 1. Tracked C-backed IBSL v1 TableBuilder matches GOLDEN_ORDER_BYTES bit-for-bit.
 	var b = OrderBuilder_new()
 	OrderBuilder_push(edit b, Order(price: 12.5, active: true, name: str("hi"))) else:
 		exact_fail(call, "E_TEST", "push0 failed")
@@ -114,9 +118,10 @@ fn selftest(edit app: App, call: u64):
 	OrderBuilder_push(edit b, Order(price: 4.0, active: false, name: str("ok"))) else:
 		exact_fail(call, "E_TEST", "push1 failed")
 		return
-	let built = OrderBuilder_finish(b) else:
+	let tbl = OrderBuilder_finish(b) else:
 		exact_fail(call, "E_TEST", "finish failed")
 		return
+	let built = OrderTable_bytes(tbl)
 	if built != GOLDEN:
 		var msg: u8[+]
 		msg.add_all("golden mismatch len=")
@@ -132,31 +137,35 @@ fn selftest(edit app: App, call: u64):
 				msg.add_all(" want=")
 				msg.add_number(GOLDEN[k])
 				break
+		OrderTable_release(tbl)
 		exact_fail(call, "E_TEST", msg)
 		return
 
-	// NaN is refused by OrderBuilder.
+	// NaN is refused by OrderBuilder (and abandoned builder is freed cleanly).
 	var bad_b = OrderBuilder_new()
 	match OrderBuilder_push(edit bad_b, Order(price: nan, active: true, name: str("x"))):
 		Fine:
+			OrderTable_release(tbl)
 			exact_fail(call, "E_TEST", "nan accepted")
 			return
 		Failed(e):
-			pass
+			OrderBuilder_free(bad_b)
 
-	// Zero-copy OrderRows open + field access.
-	let rows = OrderRows_open(built) else:
+	// Zero-copy OrderRows open + field access + safe double-release no-op.
+	let rows = OrderTable_open(tbl) else:
+		OrderTable_release(tbl)
 		exact_fail(call, "E_TEST", "open failed")
 		return
 	if OrderRows_len(rows) != 2 or OrderRows_price(rows, 0) != 12.5 or not OrderRows_active(rows, 0) or OrderRows_name(rows, 0) != "hi":
-		OrderRows_close(rows)
+		OrderTable_release(tbl)
 		exact_fail(call, "E_TEST", "row0 wrong")
 		return
 	if OrderRows_price(rows, 1) != 4.0 or OrderRows_active(rows, 1) or OrderRows_name(rows, 1) != "ok":
-		OrderRows_close(rows)
+		OrderTable_release(tbl)
 		exact_fail(call, "E_TEST", "row1 wrong")
 		return
-	OrderRows_close(rows)
+	OrderTable_release(tbl)
+	OrderTable_release(tbl)
 
 	// 2. Strict RFC 8259 JSON round-trip + surrogate pairs + RFC 6901 error paths + duplicate refusal.
 	read ok_json = "[{{\"id\":\"1\",\"title\":\"a\\uD83D\\uDE00b\",\"priority\":\"normal\",\"extra\":99}},{{\"id\":\"2\",\"title\":\"ok\",\"priority\":\"urgent\",\"tag\":\"v\"}}]"
@@ -208,8 +217,19 @@ fn checked_double(x: f64) -> f64 or ExactErr:
 	return x * 2.0
 
 fn explode(x: f64) -> f64:
+	var b = OrderBuilder_new()
+	let _ = OrderBuilder_push(edit b, Order(price: 1.0, active: true, name: str("trap")))
 	assert x >= 0.0
 	return x
+
+fn build_orders(second_price: f64) -> OrderTable or ExactErr:
+	var b = OrderBuilder_new()
+	try OrderBuilder_push(edit b, Order(price: 12.5, active: true, name: str("hi")))
+	try OrderBuilder_push(edit b, Order(price: second_price, active: false, name: str("ok")))
+	return try OrderBuilder_finish(b)
+
+fn pass_orders(t: OrderTable) -> OrderTable:
+	return t
 "#
     );
     fs::write(app.join("app.lsr"), app_lsr).unwrap();
@@ -257,7 +277,7 @@ int main(void) {{
     if (!entry) {{ puts("dlsym failed"); return 2; }}
     exact_platform plat = {{ NULL, NULL }};
     const exact_library *lib = entry(&plat);
-    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 3u) return 3;
+    if (!lib || lib->version != EXACT_LIBRARY_VERSION || lib->function_count != 5u || !lib->drop_view) return 3;
 
     // Direct call 0: sum_orders over GOLDEN_ORDER_BYTES.
     exact_direct_fn sum_fn = (exact_direct_fn)lib->functions[0];
@@ -281,9 +301,24 @@ int main(void) {{
     exact_direct_arg bad_arg; bad_arg.number = -1.0;
     if (dbl_fn(&bad_arg, &res) == 0) return 7;
 
-    // Direct call 2: Laser S assert trap contained to EXACT_ERR_PANIC without crashing process.
+    // Direct call 2: Laser S assert trap contained to EXACT_ERR_PANIC without leaking builder.
     exact_direct_fn exp_fn = (exact_direct_fn)lib->functions[2];
     if (exp_fn(&bad_arg, &res) != EXACT_ERR_PANIC) return 8;
+
+    // Direct calls 3 & 4: zero-copy Table return and O(1) pass-back with drop_view.
+    exact_direct_fn build_fn = (exact_direct_fn)lib->functions[3];
+    exact_direct_fn pass_fn = (exact_direct_fn)lib->functions[4];
+    exact_direct_arg p_arg; p_arg.number = 4.0;
+    exact_view built = {{0, {{NULL, 0}}}};
+    if (build_fn(&p_arg, &built) != 0) return 13;
+    if (built.handle == 0 || built.bytes.length != sizeof(GOLDEN) ||
+        memcmp(built.bytes.data, GOLDEN, sizeof(GOLDEN)) != 0) return 14;
+    exact_direct_arg pass_arg; pass_arg.view = built;
+    exact_view passed = {{0, {{NULL, 0}}}};
+    if (pass_fn(&pass_arg, &passed) != 0) return 15;
+    if (passed.handle != built.handle || passed.bytes.data != built.bytes.data) return 16;
+    lib->drop_view(passed.handle);
+    lib->drop_view(built.handle);
 
     // Run `selftest` turn and verify answer is "all-ok".
     exact_host host = {{ 1u, NULL, noop_wake }};

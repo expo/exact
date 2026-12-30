@@ -295,8 +295,14 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
                 && matches!(cell.status, capabilities::CellStatus::Refused { .. })
         })
         .count();
-    assert_eq!(works_ran, expected_works, "expected {expected_works} passing works cells");
-    assert_eq!(gaps_checked, expected_gaps, "expected {expected_gaps} verified gap cells");
+    assert_eq!(
+        works_ran, expected_works,
+        "expected {expected_works} passing works cells"
+    );
+    assert_eq!(
+        gaps_checked, expected_gaps,
+        "expected {expected_gaps} verified gap cells"
+    );
     assert_eq!(
         refused_checked, expected_refused,
         "expected {expected_refused} verified refused cells"
@@ -367,17 +373,39 @@ fn seeded_mistakes_fail_each_suite_row() {
             "https://api.example.test/profile",
         ),
         ("tables", "rust", "{tag}-{i}", "wrong-{i}"),
-        ("tables", "c", "EXACT_ANSWER_HANDLE", "EXACT_ANSWER"),
+        (
+            "tables",
+            "c",
+            "exact_answer_echoItems(call, items);",
+            "exact_fail(call, \"E_BAD\", \"bad\");",
+        ),
+        ("tables", "cpp", "co_return items;", "co_return exact::Error::code(\"E_BAD\", \"bad\");"),
+        ("tables", "zig", "call.answer(items);", "call.fail(\"E_BAD\", \"bad\");"),
+        ("tables", "laser", "answer_echoItems(call, items)", "exact_fail(call, \"E_BAD\", \"bad\")"),
+        (
+            "tables",
+            "blood",
+            "exact_types.answer_echoItems(call, items)",
+            "exact.fail(call, \"E_BAD\", \"bad\")",
+        ),
         ("tables", "ts", "`${tag}-${i}`", "`wrong-${i}`"),
         ("keep_table", "rust", "kept:{len}", "wrong:{len}"),
         ("keep_table", "c", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "cpp", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "zig", "\"kept:{d}\"", "\"bad:{d}\""),
+        ("keep_table", "laser", "\"kept:\"", "\"bad:\""),
+        ("keep_table", "blood", "\"kept:${n}\"", "\"bad:${n}\""),
         (
             "large_table",
             "rust",
             "{id_sum}:{bytes}:ok",
             "{id_sum}:0:ok",
         ),
-        ("large_table", "c", "\":ok\"", "\":no\""),
+        ("large_table", "c", ":ok", ":no"),
+        ("large_table", "cpp", ":ok", ":no"),
+        ("large_table", "zig", ":ok", ":no"),
+        ("large_table", "laser", ":ok", ":no"),
+        ("large_table", "blood", ":ok", ":no"),
         (
             "large_table",
             "ts",
@@ -1156,13 +1184,16 @@ static void app_close(App *app) {
 }
 
 static void trips(App *app, exact_call *call) {
-    size_t total = 2u + app->count;
-    Trip *items = (Trip *)malloc(total * sizeof(Trip));
-    items[0] = (Trip){ .name = exact_str_lit("Harbor"), .km = 4.0, .minutes = 14.0 };
-    items[1] = (Trip){ .name = exact_str_lit("Forest"), .km = 18.0, .minutes = 52.0 };
-    for (size_t i = 0; i < app->count; i++) items[2u + i] = app->added[i];
-    exact_answer_trips(call, (TripList){ items, total });
-    free(items);
+    TripBuilder b;
+    TripBuilder_init(&b, 2u + app->count);
+    Trip t0 = { .name = exact_str_lit("Harbor"), .km = 4.0, .minutes = 14.0 };
+    Trip t1 = { .name = exact_str_lit("Forest"), .km = 18.0, .minutes = 52.0 };
+    TripBuilder_push(&b, &t0);
+    TripBuilder_push(&b, &t1);
+    for (size_t i = 0; i < app->count; i++) TripBuilder_push(&b, &app->added[i]);
+    TripTable tbl = TripBuilder_finish(&b);
+    exact_answer_trips(call, tbl);
+    TripTable_release(&tbl);
 }
 
 static void summarize(App *app, exact_call *call, TripTable trips, double least) {
@@ -1290,13 +1321,12 @@ component App:
 struct App {
     std::vector<Trip> added;
 
-    exact::Task<std::vector<Trip>> trips() {
-        std::vector<Trip> list = {
-            Trip{ "Harbor", 4.0, 14.0 },
-            Trip{ "Forest", 18.0, 52.0 },
-        };
-        for (const auto &t : added) list.push_back(t);
-        co_return list;
+    exact::Task<exact::Table<Trip>> trips() {
+        exact::TableBuilder<Trip> b(2u + added.size());
+        b.push(Trip{ "Harbor", 4.0, 14.0 });
+        b.push(Trip{ "Forest", 18.0, 52.0 });
+        for (const auto &t : added) b.push(t);
+        co_return co_await b.finish();
     }
 
     exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {

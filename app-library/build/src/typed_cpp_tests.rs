@@ -79,8 +79,8 @@ component App:
 #include <stdexcept>
 
 struct TestApp {
-    exact::Task<std::vector<Note>> notes() {
-        co_return std::vector<Note>{};
+    exact::Task<exact::Table<Note>> notes() {
+        co_return co_await exact::TableBuilder<Note>().finish();
     }
     exact::Task<std::string> crash() {
         throw std::runtime_error("asked for");
@@ -98,13 +98,17 @@ static Total sum_orders(exact::Rows<Order> rows, double min_price) {
     return out;
 }
 
+static exact::Table<Order> echo_orders(exact::Table<Order> orders) {
+    return orders;
+}
+
 static double explode(double x) {
     if (x < 0.0) throw std::runtime_error("negative");
     return x * 2.0;
 }
 
 EXACT_EXPORT(TestApp, notes, crash);
-EXACT_EXPORT_DIRECT(sum_orders, explode);
+EXACT_EXPORT_DIRECT(sum_orders, echo_orders, explode);
 "#;
     fs::write(app.join("app.cpp"), app_cpp).unwrap();
 
@@ -162,16 +166,17 @@ int main() {{
     if (!b.push(Order{{ 4.0, false, "ok" }})) {{ std::puts("push1"); return 2; }}
     auto built = b.finish();
     if (!built) {{ std::puts("finish"); return 3; }}
-    const auto &bytes = built.value();
-    if (bytes.size() != sizeof(GOLDEN) || std::memcmp(bytes.data(), GOLDEN, sizeof(GOLDEN)) != 0) {{
-        std::printf("golden mismatch len=%zu want=%zu\n", bytes.size(), sizeof(GOLDEN));
+    const auto &table = built.value();
+    auto raw = table.raw_bytes();
+    if (raw.length != sizeof(GOLDEN) || std::memcmp(raw.data, GOLDEN, sizeof(GOLDEN)) != 0) {{
+        std::printf("golden mismatch len=%zu want=%zu\n", raw.length, sizeof(GOLDEN));
         return 4;
     }}
     exact::TableBuilder<Order> bad;
     if (bad.push(Order{{ NAN, true, "x" }})) {{ std::puts("nan accepted"); return 5; }}
 
-    exact::Rows<Order> rows;
-    if (!exact::Rows<Order>::open(bytes.data(), bytes.size(), &rows) || rows.size() != 2u) return 6;
+    auto rows = table.rows();
+    if (rows.size() != 2u) return 6;
     if (rows[0].price() != 12.5 || !rows[0].active() || rows[0].name() != "hi") return 7;
     if (rows[1].price() != 4.0 || rows[1].active() || rows[1].name() != "ok") return 8;
 
@@ -205,11 +210,11 @@ int main() {{
     if (!entry) {{ std::puts("dlsym failed"); return 17; }}
     exact_platform plat{{ nullptr, nullptr }};
     const exact_library *lib = entry(&plat);
-    if (!lib || lib->function_count != 2u) return 18;
+    if (!lib || lib->function_count != 3u || !lib->drop_view) return 18;
 
     auto sum_fn = reinterpret_cast<exact_direct_fn>(const_cast<void *>(lib->functions[0]));
     exact_direct_arg sum_args[2];
-    sum_args[0].view = exact_view{{ 1u, {{ GOLDEN, sizeof(GOLDEN) }} }};
+    sum_args[0].view = exact_view{{ 0u, {{ GOLDEN, sizeof(GOLDEN) }} }};
     sum_args[1].number = 5.0;
     uint8_t total_out[16] = {{}};
     if (sum_fn(sum_args, total_out) != 0) return 19;
@@ -218,7 +223,21 @@ int main() {{
     std::memcpy(&count, total_out + 8, 8u);
     if (amount != 12.5 || count != 1.0) return 20;
 
-    auto explode_fn = reinterpret_cast<exact_direct_fn>(const_cast<void *>(lib->functions[1]));
+    // Direct function taking & returning Table<Order> with zero-copy passback + drop_view.
+    auto echo_fn = reinterpret_cast<exact_direct_fn>(const_cast<void *>(lib->functions[1]));
+    exact_direct_arg echo_in;
+    echo_in.view = exact_view{{ 0u, {{ GOLDEN, sizeof(GOLDEN) }} }};
+    exact_view echoed1{{}};
+    if (echo_fn(&echo_in, &echoed1) != 0 || echoed1.handle == 0 || echoed1.bytes.length != sizeof(GOLDEN)) return 29;
+    // Pass the library-owned handle back in: must reuse the exact same buffer address with zero copy!
+    exact_direct_arg echo_in2;
+    echo_in2.view = echoed1;
+    exact_view echoed2{{}};
+    if (echo_fn(&echo_in2, &echoed2) != 0 || echoed2.handle != echoed1.handle || echoed2.bytes.data != echoed1.bytes.data) return 30;
+    lib->drop_view(echoed1.handle);
+    lib->drop_view(echoed2.handle);
+
+    auto explode_fn = reinterpret_cast<exact_direct_fn>(const_cast<void *>(lib->functions[2]));
     exact_direct_arg ok_arg; ok_arg.number = 3.0;
     double f_out = 0.0;
     if (explode_fn(&ok_arg, &f_out) != 0 || f_out != 6.0) return 21;

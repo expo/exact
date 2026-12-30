@@ -619,34 +619,33 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
          pub struct {ty}Rows {{\n\
          \x20   pub handle: u64\n\
          \x20   pub count: u32\n\
-         \x20   pub owned: bool\n\
          }}\n\n\
          @derive(Copy)\n\
          pub struct {ty}Table {{\n\
          \x20   pub handle: u64\n\
          }}\n\n\
          pub fn {ty}Table_open(t: {ty}Table) -> {ty}Rows needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
-         \x20   let n = exact.Host.slab_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         \x20   let n = exact.Host.table_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
          \x20   if n == 0xffffffff {{ fail exact.error(\"E_TABLE\", \"invalid {ty} table\") }}\n\
-         \x20   {ty}Rows {{ handle: t.handle, count: n, owned: false }}\n\
+         \x20   {ty}Rows {{ handle: t.handle, count: n }}\n\
          }}\n\n\
-         pub fn {ty}Table_keep(t: {ty}Table, call: exact.Call, tag: u64, ctx: u64) needs {{ exact.Host }} {{\n\
-         \x20   exact.Host.slab_keep(call.raw, t.handle, tag, ctx)\n\
+         pub fn {ty}Table_len(t: {ty}Table) -> u32 needs {{ exact.Host }} {{\n\
+         \x20   let n = exact.Host.table_open(t.handle, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         \x20   if n == 0xffffffff {{ 0 }} else {{ n }}\n\
          }}\n\n\
-         pub fn {ty}Rows_open(bytes: [u8]) -> {ty}Rows needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
-         \x20   let h = exact.Host.slab_open_bytes(bytes, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
+         pub fn {ty}Table_retain(t: {ty}Table) -> {ty}Table needs {{ exact.Host }} {{\n\
+         \x20   {ty}Table {{ handle: exact.Host.table_retain(t.handle) }}\n\
+         }}\n\n\
+         pub fn {ty}Table_release(t: {ty}Table) needs {{ exact.Host }} {{\n\
+         \x20   exact.Host.table_release(t.handle)\n\
+         }}\n\n\
+         pub fn {ty}Table_bytes(t: {ty}Table) -> std.bytes.Bytes needs {{ exact.Host }} {{\n\
+         \x20   exact.table_bytes(t.handle)\n\
+         }}\n\n\
+         pub fn {ty}Table_from_bytes(bytes: [u8]) -> {ty}Table needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+         \x20   let h = exact.Host.table_from_bytes(bytes, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
          \x20   if h == 0 {{ fail exact.error(\"E_TABLE\", \"invalid {ty} table bytes\") }}\n\
-         \x20   {ty}Rows {{ handle: h, count: exact.Host.slab_count(h), owned: true }}\n\
-         }}\n\n\
-         pub fn {ty}Rows_close(rows: {ty}Rows) needs {{ exact.Host }} {{\n\
-         \x20   if rows.owned && rows.handle != 0 {{ exact.Host.slab_close_bytes(rows.handle) }}\n\
-         }}\n\n\
-         pub fn {ty}Rows_from_kept(kept: u64) -> {ty}Rows needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
-         \x20   let vh = exact.Host.kept_view(kept)\n\
-         \x20   if vh == 0 {{ fail exact.error(\"E_TABLE\", \"invalid kept handle\") }}\n\
-         \x20   let n = exact.Host.slab_open(vh, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})\n\
-         \x20   if n == 0xffffffff {{ fail exact.error(\"E_TABLE\", \"invalid kept {ty} table\") }}\n\
-         \x20   {ty}Rows {{ handle: vh, count: n, owned: false }}\n\
+         \x20   {ty}Table {{ handle: h }}\n\
          }}\n\n\
          pub fn {ty}Rows_len(rows: {ty}Rows) -> u32 {{ rows.count }}\n"
     );
@@ -655,17 +654,18 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         emit_table_col_accessor(out, &ty, col);
     }
 
-    // Pure Blood IBSL v1 table builder.
+    // Tracked C-backed IBSL v1 table builder (zero-copy finish, any size on native).
     let _ = writeln!(
         out,
-        "pub struct {ty}Builder {{\n\
-         \x20   pub slab: exact.SlabBuilder\n\
+        "@derive(Copy)\n\
+         pub struct {ty}Builder {{\n\
+         \x20   pub handle: u64\n\
          }}\n\n\
-         pub fn {ty}Builder_new() -> {ty}Builder {{\n\
-         \x20   {ty}Builder {{ slab: exact.slab_builder_new() }}\n\
+         pub fn {ty}Builder_new() -> {ty}Builder needs {{ exact.Host }} {{\n\
+         \x20   {ty}Builder {{ handle: exact.Host.builder_new({ty}_SCHEMA_ID, {ty}_STRIDE, {mask}) }}\n\
          }}\n\n\
-         pub fn {ty}Builder_push(mut b: {ty}Builder, row: {ty}) fails {{ exact.Error }} {{\n\
-         \x20   let start = exact.slab_begin_row(mut b.slab, {stride})?"
+         pub fn {ty}Builder_push(mut b: {ty}Builder, row: {ty}) needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+         \x20   if !exact.Host.builder_begin_row(b.handle) {{ fail exact.error(\"E_TABLE\", \"table limit exceeded\") }}"
     );
     for (f, col) in r.fields.iter().zip(&tbl.columns) {
         let fname = bld_ident(&f.name);
@@ -675,45 +675,45 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
             (ColKind::F64, false, _) => {
                 let _ = writeln!(
                     out,
-                    "    exact.slab_put_f64(mut b.slab, start, {off}, row.{fname})?"
+                    "    if !exact.Host.builder_put_f64(b.handle, {off}, row.{fname}) {{ fail exact.error(\"E_TABLE\", \"non-finite number\") }}"
                 );
             }
             (ColKind::F64, true, _) => {
                 let _ = writeln!(
                     out,
                     "    match row.{fname} {{\n\
-                     \x20       .None => exact.slab_set_null(mut b.slab, start, {fi}),\n\
-                     \x20       .Some(v) => exact.slab_put_f64(mut b.slab, start, {off}, v)?,\n\
+                     \x20       .None => exact.Host.builder_set_null(b.handle, {fi}),\n\
+                     \x20       .Some(v) => {{ if !exact.Host.builder_put_f64(b.handle, {off}, v) {{ fail exact.error(\"E_TABLE\", \"non-finite number\") }} }},\n\
                      \x20   }}"
                 );
             }
             (ColKind::Bool, false, _) => {
                 let _ = writeln!(
                     out,
-                    "    exact.slab_put_bool(mut b.slab, start, {off}, row.{fname})"
+                    "    exact.Host.builder_put_bool(b.handle, {off}, row.{fname})"
                 );
             }
             (ColKind::Bool, true, _) => {
                 let _ = writeln!(
                     out,
                     "    match row.{fname} {{\n\
-                     \x20       .None => exact.slab_set_null(mut b.slab, start, {fi}),\n\
-                     \x20       .Some(v) => exact.slab_put_bool(mut b.slab, start, {off}, v),\n\
+                     \x20       .None => exact.Host.builder_set_null(b.handle, {fi}),\n\
+                     \x20       .Some(v) => exact.Host.builder_put_bool(b.handle, {off}, v),\n\
                      \x20   }}"
                 );
             }
             (ColKind::Str, false, None) => {
                 let _ = writeln!(
                     out,
-                    "    exact.slab_put_str(mut b.slab, start, {off}, row.{fname})?"
+                    "    if !exact.builder_put_str(b.handle, {off}, row.{fname}) {{ fail exact.error(\"E_TABLE\", \"invalid string or table limit\") }}"
                 );
             }
             (ColKind::Str, true, None) => {
                 let _ = writeln!(
                     out,
                     "    match row.{fname} {{\n\
-                     \x20       .None => exact.slab_set_null(mut b.slab, start, {fi}),\n\
-                     \x20       .Some(v) => exact.slab_put_str(mut b.slab, start, {off}, v)?,\n\
+                     \x20       .None => exact.Host.builder_set_null(b.handle, {fi}),\n\
+                     \x20       .Some(v) => {{ if !exact.builder_put_str(b.handle, {off}, v) {{ fail exact.error(\"E_TABLE\", \"invalid string or table limit\") }} }},\n\
                      \x20   }}"
                 );
             }
@@ -721,7 +721,7 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 let ety = bld_ident(en);
                 let _ = writeln!(
                     out,
-                    "    exact.slab_put_str(mut b.slab, start, {off}, {ety}_wire(row.{fname}))?"
+                    "    if !exact.builder_put_str(b.handle, {off}, {ety}_wire(row.{fname})) {{ fail exact.error(\"E_TABLE\", \"table limit exceeded\") }}"
                 );
             }
             (ColKind::Str, true, Some(en)) => {
@@ -729,8 +729,8 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 let _ = writeln!(
                     out,
                     "    match row.{fname} {{\n\
-                     \x20       .None => exact.slab_set_null(mut b.slab, start, {fi}),\n\
-                     \x20       .Some(v) => exact.slab_put_str(mut b.slab, start, {off}, {ety}_wire(v))?,\n\
+                     \x20       .None => exact.Host.builder_set_null(b.handle, {fi}),\n\
+                     \x20       .Some(v) => {{ if !exact.builder_put_str(b.handle, {off}, {ety}_wire(v)) {{ fail exact.error(\"E_TABLE\", \"table limit exceeded\") }} }},\n\
                      \x20   }}"
                 );
             }
@@ -739,9 +739,22 @@ fn emit_record_table(out: &mut String, r: &RecordIr, tbl: &TableIr) {
     }
     let _ = writeln!(
         out,
-        "    b.slab.count = b.slab.count + 1\n}}\n\n\
-         pub fn {ty}Builder_finish(b: {ty}Builder) -> std.bytes.Bytes fails {{ exact.Error }} {{\n\
-         \x20   exact.slab_finish(b.slab, {ty}_SCHEMA_ID, {ty}_STRIDE, {mask})?\n}}\n"
+        "    exact.Host.builder_commit_row(b.handle)\n}}\n\n\
+         pub fn {ty}Builder_finish(b: {ty}Builder) -> {ty}Table needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+         \x20   let h = exact.Host.builder_finish(b.handle)\n\
+         \x20   if h == 0 {{ fail exact.error(\"E_TABLE\", \"failed to finish {ty} table\") }}\n\
+         \x20   {ty}Table {{ handle: h }}\n}}\n\n\
+         pub fn {ty}Builder_free(b: {ty}Builder) needs {{ exact.Host }} {{\n\
+         \x20   exact.Host.builder_free(b.handle)\n}}\n\n\
+         pub fn {ty}Table_from_vec(items: Vec<{ty}>) -> {ty}Table needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+         \x20   let b = {ty}Builder_new()\n\
+         \x20   let n = items.len()\n\
+         \x20   let i: u64 = 0\n\
+         \x20   while i < n {{\n\
+         \x20       {ty}Builder_push(mut b, items[i])?\n\
+         \x20       i = i + 1\n\
+         \x20   }}\n\
+         \x20   {ty}Builder_finish(b)?\n}}\n"
     );
 }
 
@@ -893,6 +906,15 @@ fn emit_tagged_json(out: &mut String, t: &TaggedEnumIr, type_ids: &BTreeMap<Stri
 
 fn emit_source_answer(out: &mut String, s: &SourceIr) {
     let sname = bld_ident(&s.name);
+    if let Some(tbl) = &s.ret_table {
+        let rty = bld_ident(&tbl.name);
+        let _ = writeln!(
+            out,
+            "pub fn answer_{sname}(call: exact.Call, val: {rty}Table) needs {{ exact.Host }} {{\n\
+             \x20   exact.Host.answer_table(call.raw, val.handle)\n}}\n"
+        );
+        return;
+    }
     let ret = s.ret.as_ref().unwrap_or(&TypeRef::Unit);
     let mut tmp = 0;
     if matches!(ret, TypeRef::Unit) {
@@ -1046,24 +1068,6 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, tag, ctx)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
-             @export(\"exact_blood_entry_kept\")\n\
-             pub fn exact_blood_entry_kept(box_h: u64, call_h: u64, tag: u64, ctx: u64, kept_h: u64) {\n\
-             \x20   provide { exact.Host } {\n",
-        );
-        if hooks.has_on_kept {
-            out.push_str(
-                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
-                 \x20           app.on_kept(mut inst, exact.Call { raw: call_h }, tag, ctx, kept_h)\n\
-                 \x20       })\n",
-            );
-        } else {
-            out.push_str(
-                "        let _ = (box_h, call_h, tag, ctx)\n\
-                 \x20       if kept_h != 0 { exact.kept_release(kept_h) }\n",
-            );
-        }
         out.push_str("    }\n}\n\n");
     }
 
@@ -1097,13 +1101,17 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
                 );
                 args.push(format!("s{i}"));
             }
-            DirectParamIr::Table { record, .. } => {
+            DirectParamIr::Table { record, owned, .. } => {
                 let rty = bld_ident(record);
                 params.push(format!("p{i}_h: u64"));
-                params.push(format!("p{i}_n: u32"));
-                args.push(format!(
-                    "exact_types.{rty}Rows {{ handle: p{i}_h, count: p{i}_n, owned: false }}"
-                ));
+                if *owned {
+                    args.push(format!("exact_types.{rty}Table {{ handle: p{i}_h }}"));
+                } else {
+                    params.push(format!("p{i}_n: u32"));
+                    args.push(format!(
+                        "exact_types.{rty}Rows {{ handle: p{i}_h, count: p{i}_n }}"
+                    ));
+                }
             }
         }
     }
@@ -1148,7 +1156,16 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
             );
         }
         DirectReturnIr::Table { .. } => {
-            out.push_str("        -2\n    }\n}\n\n");
+            out.push_str(
+                "        let h = res.handle\n\
+                 \x20       let k: u64 = 0\n\
+                 \x20       while k < 8 {\n\
+                 \x20           out_bytes[k] = ((h >> (k * 8)) & 255).to_u8()\n\
+                 \x20           k = k + 1\n\
+                 \x20       }\n\
+                 \x20       0\n\
+                 \x20   }\n}\n\n",
+            );
         }
         DirectReturnIr::Record { layout, .. } => {
             let _ = writeln!(
