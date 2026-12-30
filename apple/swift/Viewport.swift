@@ -1175,16 +1175,20 @@ extension SessionView {
   var viewportCover: Bool {
     session.map(exact_session_viewport_cover) ?? false
   }
+  var samplesBeforeOpen: Bool {
+    viewportCover || readsGlassAvailability(self)
+  }
+
   func fitViewport(cover: Bool) {
     let chain = sequence(first: self as UIResponder, next: \.next)
     (chain.first { $0 is ScreenController } as? ScreenController)?.fitViewport(self, cover: cover)
   }
 
-  func prepareOpeningViewport() -> String? {
+  func prepareOpeningViewport(size: CGSize? = nil) -> String? {
     fitViewport(cover: viewportCover)
     prepareFoldHost(self)
     layoutIfNeeded()
-    return reportViewport(publish: false)
+    return reportViewport(publish: false, openingSize: size)
   }
 
   func scheduleViewportUpdate() {
@@ -1235,12 +1239,12 @@ extension SessionView {
     if sampleViewGeometry(self) { take() }
   }
 
-  private func reportViewport(publish: Bool) -> String? {
+  private func reportViewport(publish: Bool, openingSize: CGSize? = nil) -> String? {
     guard let session, window != nil else {
       return publish ? nil : "attach the session view to a window before opening"
     }
     // Flushing layout before reading view-local insets lets two rotations restore the held pair.
-    let (size, insets) = (contentRect.size, safeAreaInsets)
+    let (size, insets) = (openingSize ?? contentRect.size, safeAreaInsets)
     let font = Float(
       UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
     guard size.width > 0, size.height > 0 else {
@@ -1280,6 +1284,7 @@ extension SessionView {
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
 private func reportDisplayCorner(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func prepareFoldHost(_: some UIView) {}
+private func readsGlassAvailability(_: some UIView) -> Bool { false }
 private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 

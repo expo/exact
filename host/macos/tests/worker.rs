@@ -1152,6 +1152,10 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
     assert_eq!(source.matches("STYLE").count(), 3);
     for (style, reads) in [
         (
+            r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#,
+            true,
+        ),
+        (
             r#"padding-right="var(--exact-safe-area-inset-right)""#,
             true,
         ),
@@ -1210,7 +1214,9 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
             let (header, swift) = emit_links(&selected);
             assert_eq!(swift.contains("class AppViewport"), reads, "{style}");
             assert_eq!(swift.contains(r"view.observe(\.safeAreaInsets)"), reads);
-            let extra = selected.screen_insets || selected.window_content_insets;
+            let margins = style.contains("--exact-container-margins-");
+            assert_eq!(swift.contains("layoutMarginsGuide"), margins);
+            let extra = margins || selected.screen_insets || selected.window_content_insets;
             assert_eq!(header.contains("resize_with_window_insets"), extra);
             assert_eq!(
                 swift.contains(r#"window.observe(\.contentLayoutRect)"#),

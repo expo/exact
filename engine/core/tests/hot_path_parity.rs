@@ -351,6 +351,9 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
                 )?;
                 t.set_string_property(page, StringProperty::NavigationKey, &format!("{}", i + 10))?;
                 t.set_string_property(page, StringProperty::NavigationBar, "transparent")?;
+                if i == 0 {
+                    t.set_string_property(page, StringProperty::NavigationBack, "inner")?;
+                }
                 t.set_string_property(page, StringProperty::NavigationScroll, &format!("sc-{i}"))?;
                 let scroller = t.layout_node(
                     "body",
@@ -388,7 +391,12 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
         assert_eq!(session.counters().reader_row_reads - reads, 1);
     }
     for host in &rows[1..] {
-        assert_eq!(host.outlet, Some(root_num));
+        let outlet = if host.row.id == routes[0].1 {
+            rows[1].node
+        } else {
+            root_num
+        };
+        assert_eq!(host.outlet, Some(outlet));
     }
     nav.resolve_incremental().unwrap();
     let inc_scrolls: Vec<(u32, Option<u64>, u32, u32)> = nav

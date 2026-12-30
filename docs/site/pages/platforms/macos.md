@@ -49,7 +49,39 @@ let file = folder.appendingPathComponent("words.sqlite")
 
 Writes to the copy don’t trigger a rebuild. Keep the folder separate from the app’s sources. Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
 
-Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` without the flag and in release builds.
+Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` in release builds and when you use neither `--data-dir` nor preview setup.
+
+To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
+
+```text
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+```
+
+Put each function in its own file under the module’s `previews` folder. Exact compiles the selected file as a separate Swift program. It can import system libraries. It receives an empty folder and runs before the app opens any provider.
+
+```swift modules/words/previews/threeWords.swift
+import Foundation
+
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+```swift modules/words/previews/empty.swift
+import Foundation
+
+func empty(_ folder: URL) throws {
+  try "".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
+
+The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. Only the Mac launcher runs setup. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
 ## Window and system version
 
@@ -566,7 +598,8 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 
 | Command | Result |
 | --- | --- |
-| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the page (the default, `"scope":"page"`), or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","scope":"window","path":"/abs/window.png"}` | Start the app without `--exact-background` on an unlocked Mac. This asks macOS for just the app window, including its title bar and native toolbar. The server replies before running the next command. On macOS 14.0 through 14.3 you may need Screen Recording permission. If the window is hidden or macOS cannot capture it, the command returns `ok: false` and leaves the file alone. |
 | `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window, sheet or dialog. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |

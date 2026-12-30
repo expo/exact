@@ -396,7 +396,9 @@ The system's colour stays in these cases:
 - **Clock and battery, before iOS 26:** when the app's content area reaches the top of the window, as with `viewport-fit="cover"` on the root element.
 - **Clock and battery, on iOS 26:** when the content area reaches the top of the window and the screen's bar is `opaque`.
 
-`clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
+On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
+
+Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
 
@@ -695,7 +697,7 @@ routes nav:
     deck "/deck" Deck
 ```
 
-At `/`, a wide window shows the library and All Decks. A narrow window shows the library first. Opening `/deck` replaces the default view. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
+At `/`, a wide window shows the library and All Decks. On macOS the toolbar uses the All Decks header, with no Back button. A [wordmark](#what-a-header-becomes) stays centered over the detail and yields to the buttons when space runs short. A narrow window shows the library and its header first. Opening `/deck` replaces the default view. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
 
 The default leaves the URL and `top(nav)` at the library. In `Library`, mark the row for the current page using the split width and the route together.
 
@@ -709,7 +711,7 @@ Use an `outlet` and a direct child page without parameters, a guard, a presentat
 
 The component must work without route props, resources, mutations or values supplied by the list. Provide shared values from the app root. A guard on the split also protects its default. The default and an explicit visit have separate state.
 
-On the web the header and actions appear in the page. On iPad and Mac the default draws them in the page too. It has no native navigation item of its own. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
+On the web and iPad the default shows its header and actions in the page. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
 
 For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
 
@@ -796,6 +798,7 @@ component Compose:
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
 - A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
+- On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
 - On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
@@ -823,7 +826,7 @@ component Article:
 - Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
 - The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
-- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
+- On macOS a split gets the standard sidebar button, **View > Hide Sidebar** and Control-Command-S automatically. The button stays available while the sidebar is hidden and disappears in a single column. The detail’s title and actions follow the divider. The menu and shortcut act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. If your app calls `hidePane` or `showPane`, it must save that choice itself to keep it across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
@@ -896,7 +899,7 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 - A `navigationSelectedDetent` that is not offered is ignored.
 - The page stays open and keeps its text and scroll position.
 - In a browser at least 840 pixels wide the sheet is a centered card, and the list changes nothing.
-- In a browser, a page that computes `navigationPresentation`, or sets it on a `modal-on-compact` route, has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
+- In a browser, a page that computes `navigationPresentation` has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 

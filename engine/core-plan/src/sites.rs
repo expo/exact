@@ -910,14 +910,12 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
-    let (mut tag, mut popover, mut sticky) = (None, false, false);
+    let (mut tag, mut popover) = (None, false);
     for b in node_bindings(p, n) {
         if b.is_prop(PropId::SemanticTag) {
             tag = b.direct_text(p);
         } else if b.is_prop(PropId::Popover) {
             popover = b.direct_text(p).is_some();
-        } else if b.written && b.is_style(StyleId::PositionType) {
-            sticky = b.direct_text(p) == Some("sticky");
         }
     }
     match tag {
@@ -927,7 +925,7 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
             Some(LayoutKind::Popover)
         }
         Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
-        _ if popover && !sticky => Some(if scrolls {
+        _ if popover => Some(if scrolls {
             LayoutKind::ScrollPopover
         } else {
             LayoutKind::Popover
