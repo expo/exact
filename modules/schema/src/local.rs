@@ -37,11 +37,11 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, ios_remote_notification, mounts_routes,
-    refused_background_modes, requests_background_audio, requests_remote_notification,
-    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH, REMOTE_NOTIFICATION,
-    SPOTLIGHT,
+    alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
+    ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
+    mounts_routes, refused_background_modes, requests_background_audio,
+    requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
+    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -266,10 +266,12 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == PROCESS_RUN {
         return programs(manifest).next().is_some();
     }
-    grant_lines(manifest).any(|line| {
-        line == name
-            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
-    })
+    // A grant line for files names a path, and a provider's picked files are in the app's `tmp`.
+    permits_temporary_files(manifest, name)
+        || grant_lines(manifest).any(|line| {
+            line == name
+                || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
+        })
 }
 
 /// The service types that the app may search for, as in `net.dns-sd _example._tcp`.
@@ -685,10 +687,6 @@ pub fn vapid_encoding(key: &str) -> bool {
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
-pub fn clipboard_image_refusal(target: &str) -> String {
-    format!("Use `readImage` on iOS and macOS. On `{target}`, omit the Paste picture button.")
-}
-
 pub fn clipboard_items_refusal(target: &str) -> String {
     format!("`writeItems` works on iOS and macOS. On `{target}`, use `copyText` and paste plain text into a text field.")
 }
@@ -697,9 +695,6 @@ impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
-        if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::PASTE {
-            return Some(clipboard_image_refusal(row.target.as_str()));
-        }
         if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::ITEMS {
             return Some(clipboard_items_refusal(row.target.as_str()));
         }
@@ -710,6 +705,7 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
+            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
@@ -724,6 +720,7 @@ impl ModuleSchema {
 
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
+pub const REMINDER_ACTIONS: &str = "actions";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -740,7 +737,9 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
-        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        NOTIFICATIONS => {
+            matches!(option, REMINDER_PATH | REMINDER_ACTIONS) || REMINDER_TIMES.contains(&option)
+        }
         _ => false,
     }
 }
@@ -812,6 +811,9 @@ pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
+pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
+pub const STATUS: &str = "notificationStatus";
+pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -857,13 +859,58 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+pub const GOOGLE_IOS_CLIENT: &str = "google.iosClientId";
+pub const GOOGLE_ANDROID_LEGACY: &str = "google.androidLegacy";
+
+pub fn legacy_google(manifest: &serde_json::Value) -> Result<bool, String> {
+    match manifest["config"][SIGN_IN].get(GOOGLE_ANDROID_LEGACY) {
+        None => Ok(false),
+        Some(value) if value == "play-services" => Ok(true),
+        Some(_) => Err(format!(
+            "Set config[{SIGN_IN}][{GOOGLE_ANDROID_LEGACY}] to play-services or omit it."
+        )),
+    }
+}
+
+/// Only client IDs with a reversible scheme can receive the native callback.
+pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), String> {
+    let config = &manifest["config"][SIGN_IN];
+    let client = |key: &str| config[key].as_str().unwrap_or_default();
+    let server = client("google.serverClientId");
+    let ios = client(GOOGLE_IOS_CLIENT);
+    for (key, id) in [("google.serverClientId", server), (GOOGLE_IOS_CLIENT, ios)] {
+        if !id
+            .strip_suffix(".apps.googleusercontent.com")
+            .is_some_and(|prefix| {
+                !prefix.is_empty()
+                    && prefix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(format!("Set config[{SIGN_IN}][{key}] in app.json to a Google client ID ending in .apps.googleusercontent.com."));
+        }
+    }
+    if ios == server {
+        return Err(format!("Set {GOOGLE_IOS_CLIENT} to the iOS client ID for this bundle, distinct from google.serverClientId."));
+    }
+    Ok((server, ios))
+}
+
+pub fn uses_sign_in(plan: &exact_plan::Plan, slice: &str) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == SIGN_IN
+            && request_slice(plan.str(row.request)) == Some(slice)
+    })
+}
+
 /// Compare the token audience with the identifier selected for signing.
 pub fn check_apple_client(
     plan: &exact_plan::Plan,
     manifest: &serde_json::Value,
     bundle_id: &str,
 ) -> Result<bool, String> {
-    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+    if !uses_sign_in(plan, "apple") {
         return Ok(false);
     }
     let client = manifest["config"][SIGN_IN]["apple.clientId"]
@@ -900,8 +947,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
-            | translation::PACKAGE_ID => Some((name, id)),
-            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
+            | translation::PACKAGE_ID
+            | SIGN_IN => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
                     || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
@@ -976,7 +1023,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
             matches!(target, "ios" | "macos")
         }
-        (SIGN_IN, "google", "signInWithGoogle") => target == "android",
+        (SIGN_IN, "google", "signInWithGoogle") => matches!(target, "android" | "ios" | "macos"),
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
@@ -995,6 +1042,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (vision::PACKAGE_ID, "faces" | "crop", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1007,11 +1055,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
-        }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
-            matches!(target, "ios" | "android")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
@@ -1024,18 +1069,18 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
             matches!(target, "ios" | "macos" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
+        (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
-        (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE)
-        | (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
+        (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => target == "macos",
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
@@ -1046,9 +1091,13 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (NOTIFICATIONS, "dismiss", CANCEL) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
+            matches!(target, "ios" | "android")
+        }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {

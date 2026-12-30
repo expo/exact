@@ -105,7 +105,7 @@ pub struct Edit {
 
 fn addresses(plan: &Plan) -> Vec<exact_plan::Code> {
     let mut refs = Vec::new();
-    plan.clone().each_code_mut(&mut |code| refs.push(*code));
+    plan.each_code(&mut |code| refs.push(code));
     refs
 }
 
@@ -214,6 +214,8 @@ impl Edit {
         {
             return Err("The app structure, logic or code addresses changed.".into());
         }
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&before, &after)?;
         for (i, (a, b)) in before
             .bindings
             .iter()

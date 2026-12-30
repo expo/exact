@@ -1,16 +1,23 @@
 //! Presentation and retired frame storage for one session (LLP 1231).
 use super::*;
+#[cfg(feature = "native-fields")]
+use exact_core_engine::EditorCommand;
 
 pub(super) enum Aim {
     Element(Aimed, String),
+    /// A command for the window's own editor, first by the field's `id`.
     #[cfg(feature = "native-fields")]
-    Range(String, [u32; 2], bool),
+    Field(String, EditorCommand),
+    /// The same once its field has the focus, by node and generation.
     #[cfg(feature = "native-fields")]
-    Selected(u32, u32, [u32; 2], bool),
+    Focused(u32, u32, EditorCommand),
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
     Row(Vec<Value>, Option<Correction>),
+    /// A mounted row for the window's own scroller.
+    #[cfg(feature = "list-seek")]
+    NativeRow(Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -77,8 +84,6 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
-        #[cfg(feature = "app-surfaces")]
-        self.engine.collect_surface_messages();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }
@@ -290,16 +295,12 @@ impl<
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
         #[cfg(feature = "native-fields")]
-        if self.native_aim.is_none() && name == "setSelectionRange" {
-            use exact_core_engine::EditorCommand;
-            if let Some((
-                id,
-                EditorCommand::Range {
-                    offsets, backward, ..
-                },
-            )) = EditorCommand::read(name, arguments)
-            {
-                self.aimed.push(Aim::Range(id, offsets, backward));
+        if self.native_aim.is_none()
+            && matches!(name, "setSelectionRange" | "setRangeText")
+            && self.engine.windows_forms()
+        {
+            if let Some((id, command)) = EditorCommand::read(name, arguments) {
+                self.aimed.push(Aim::Field(id, command));
             }
             return;
         }
@@ -355,6 +356,12 @@ impl<
                             seek(track, *seconds);
                         }
                     }
+                }
+            }
+            #[cfg(feature = "videos")]
+            ("fastSeek", Some(id)) => {
+                if let Some(&Value::Number(second)) = arguments.get(1) {
+                    self.seeks.push((id.into(), second));
                 }
             }
             ("preventDefault", _) => self.prevented = true,
@@ -425,8 +432,13 @@ impl<
                 self.stale |= self.blur.is_some();
                 #[cfg(feature = "native-fields")]
                 {
-                    let focus = |aim: &Aim| matches!(aim, Aim::Element(Aimed::Focus, _));
-                    self.aimed.retain(|aim| !focus(aim));
+                    // A pending replacement would bring the focus back to the field.
+                    self.aimed.retain(|aim| {
+                        !matches!(
+                            aim,
+                            Aim::Element(Aimed::Focus, _) | Aim::Field(..) | Aim::Focused(..)
+                        )
+                    });
                     // Without an open editor the focus is on something that the page draws.
                     if self.blur.is_none() {
                         self.set_focus(None);
@@ -437,23 +449,36 @@ impl<
                 .aimed
                 .push(Aim::Element(Aimed::Focus, target.to_string())),
             #[cfg(feature = "list-seek")]
-            ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
-                self.aimed.push(Aim::Row(arguments.to_vec(), None));
+            ("scrollIntoView", Some(_)) if arguments.len() == 7 => {
+                let args = arguments.to_vec();
+                if self.native_aim.is_none() {
+                    self.aimed.push(Aim::Row(args, None));
+                // Mounted now, the row is in the revision that the commands after this one read.
+                } else if self.engine.mount_list_row(&args) {
+                    self.aimed.push(Aim::NativeRow(args));
+                }
             }
-            // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
-            ("scrollBy", id) if id != Some("") => {
-                let distances = &arguments[arguments.len().min(usize::from(id.is_some()))..];
-                if let Some(delta) = exact_core_engine::scroll_delta(distances) {
-                    let id = id.unwrap_or_default().to_string();
+            ("scrollBy", _) => {
+                if let Some((id, delta)) = reveal::scroll_by(arguments) {
                     self.aimed.push(Aim::Element(Aimed::ScrollBy(delta), id));
                 }
             }
             ("scrollIntoView", Some(target)) => {
+                let align = reveal::Align::read(&arguments[1..]);
                 self.aimed
-                    .push(Aim::Element(Aimed::Reveal, target.to_string()));
+                    .push(Aim::Element(Aimed::Reveal(align), target.to_string()));
             }
             _ => {}
         }
+    }
+
+    /// The moves that actions asked of videos since the last call, in order.
+    #[cfg(feature = "videos")]
+    pub fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        let seeks = std::mem::take(&mut self.seeks).into_iter();
+        let finite = seeks.filter(|(_, second)| second.is_finite());
+        let named = finite.filter_map(|(id, at)| Some((editor_node(&self.companion, &id)?, at)));
+        named.collect()
     }
 
     /// A seek names a unique element in the committed action's input frame.
@@ -469,43 +494,60 @@ impl<
         self.replacement.take()
     }
 
-    /// A focus handler can replace the named field before the window gets its frame.
+    /// The commands for the focused field, in order. A focus handler can replace the
+    /// named field before the window gets its frame, and its commands go with it.
     #[cfg(feature = "native-fields")]
-    pub fn take_field_range(&mut self) -> Option<([u32; 2], bool)> {
+    pub fn take_field_commands(&mut self) -> Vec<EditorCommand> {
         let live = self
             .focused_field()
             .and_then(|n| Some((n, self.snapshot.item(n)?.node.generation)));
-        let mut range = None;
-        self.aimed.retain(|aim| {
-            let &Aim::Selected(node, generation, offsets, backward) = aim else {
-                return true;
-            };
-            if live == Some((node, generation)) {
-                range = Some((offsets, backward));
+        let mut commands = Vec::new();
+        for aim in std::mem::take(&mut self.aimed) {
+            match aim {
+                Aim::Focused(node, generation, command) => {
+                    if live == Some((node, generation)) {
+                        commands.push(command);
+                    }
+                }
+                aim => self.aimed.push(aim),
             }
-            false
-        });
-        range
+        }
+        commands
     }
 
     pub(super) fn apply_aims(&mut self) {
+        // A frame in flight can hold back the revision that shows a new canvas. Its messages stay
+        // in the engine until then.
+        #[cfg(feature = "surfaces")]
+        self.messages.extend(self.engine.take_surface_messages());
         for aim in std::mem::take(&mut self.aimed) {
             let (name, target) = match aim {
                 Aim::Element(name, target) => (name, target),
                 #[cfg(feature = "native-fields")]
-                Aim::Range(id, offsets, backward) => {
-                    if let Some(node) = self
-                        .focused_field()
-                        .filter(|&n| editor_node(&self.companion, &id) == Some(n))
-                    {
+                Aim::Field(id, command) => {
+                    let Some(node) = editor_node(&self.companion, &id) else {
+                        continue;
+                    };
+                    // `setRangeText` brings the focus. The other commands need it there.
+                    if matches!(command, EditorCommand::Replace(_)) {
+                        if !self.editable(node) || !self.accepts_text(node) {
+                            continue;
+                        }
+                        if self.focus != Some(node) {
+                            self.focus_on(node);
+                        }
+                        if self.focus == Some(node) {
+                            self.blur = None;
+                        }
+                    }
+                    if self.focused_field() == Some(node) {
                         let generation = self.snapshot.item(node).unwrap().node.generation;
-                        self.aimed
-                            .push(Aim::Selected(node, generation, offsets, backward));
+                        self.aimed.push(Aim::Focused(node, generation, command));
                     }
                     continue;
                 }
                 #[cfg(feature = "native-fields")]
-                Aim::Selected(..) => {
+                Aim::Focused(..) => {
                     self.aimed.push(aim);
                     continue;
                 }
@@ -523,12 +565,25 @@ impl<
                     self.seek_row(args, measured);
                     continue;
                 }
+                #[cfg(feature = "list-seek")]
+                Aim::NativeRow(args) => {
+                    let row = reveal::row_aim(&self.engine, &args);
+                    if let Some((requests, (list, aim))) = self.native_aim.as_mut().zip(row) {
+                        requests.push((list, Aimed::ScrollWithin(aim)));
+                        self.stale = true;
+                    }
+                    continue;
+                }
             };
             let node = match name {
                 #[cfg(feature = "commands")]
                 Aimed::Edit(_) => editor_node(&self.companion, &target),
-                Aimed::ScrollBy(_) => self.scroller_in_front(&target),
-                _ => self.find(&target),
+                Aimed::ScrollBy(_) => {
+                    let inert = |node| self.inert(node);
+                    let (companion, scene) = (&self.companion, &self.snapshot);
+                    reveal::scroller_in_front(&self.engine, companion, scene, &target, inert)
+                }
+                _ => reveal::named(&self.companion, &target, |node| self.inert(node)),
             };
             let Some(node) = node else {
                 #[cfg(feature = "commands")]
@@ -546,22 +601,22 @@ impl<
                 continue;
             };
             if let Some(requests) = &mut self.native_aim {
-                requests.push((node, name));
+                // A field that takes the focus scrolls itself into view, in GTK by the place that
+                // it had before its list moved. So the list moves to its row after that.
+                #[cfg(feature = "list-seek")]
+                let placed = |(_, aim): &_| matches!(aim, Aimed::ScrollWithin(_));
+                #[cfg(not(feature = "list-seek"))]
+                let placed = |_: &_| false;
+                let row = requests.iter().position(placed);
+                let at = row.filter(|_| matches!(name, Aimed::Focus));
+                let at = at.unwrap_or(requests.len());
+                requests.insert(at, (node, name));
                 self.stale = true;
                 continue;
             }
             match name {
-                Aimed::Focus => {
-                    #[cfg(feature = "dialogs")]
-                    if !self.enter_dialog(node) {
-                        continue;
-                    }
-                    self.set_focus(Some(node));
-                    // GTK brings the focus into view itself.
-                    #[cfg(any(feature = "pointing", not(feature = "desktop")))]
-                    self.reveal(node);
-                }
-                Aimed::Reveal => self.reveal(node),
+                Aimed::Focus => self.focus_on(node),
+                Aimed::Reveal(align) => self.align(node, align),
                 Aimed::ScrollBy(delta) => {
                     let [_x, y] = delta.map(f32::from_bits);
                     #[cfg(feature = "pointing")]
@@ -579,14 +634,35 @@ impl<
                 // `open_pickers` hands it to GTK.
                 #[cfg(feature = "commands")]
                 Aimed::Picker => {}
+                #[cfg(feature = "list-seek")]
+                Aimed::ScrollWithin(_) => {}
             }
         }
     }
 
+    fn focus_on(&mut self, node: u32) {
+        #[cfg(feature = "dialogs")]
+        if !self.enter_dialog(node) {
+            return;
+        }
+        self.set_focus(Some(node));
+        // GTK brings the focus into view itself.
+        #[cfg(any(feature = "pointing", not(feature = "desktop")))]
+        self.reveal(node);
+    }
+
     /// `command` hears the other commands by name.
-    #[cfg(feature = "commands")]
-    pub(super) fn open_pickers(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+    #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+    pub(super) fn resolved_commands(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
         for command in commands {
+            #[cfg(feature = "surface-snapshots")]
+            if let exact_core_engine::HostCommand::CaptureCanvas(node, capture) = command {
+                if let Some(generation) = self.engine.node_generation(node) {
+                    self.captures.push((node, generation, capture));
+                }
+                continue;
+            }
+            #[cfg(feature = "commands")]
             if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
                 if let Some(requests) = &mut self.native_aim {
                     requests.push((id, Aimed::Picker));
@@ -594,23 +670,6 @@ impl<
                 }
             }
         }
-    }
-
-    /// What a `scrollBy` moves. A screen under the open one stays mounted, and its elements can
-    /// have the same ids. An inert scroller stays, but a dialog does not make the page inert.
-    fn scroller_in_front(&self, id: &str) -> Option<u32> {
-        if id.is_empty() {
-            let pages = self.engine.document_scrollers();
-            let page = pages.into_iter().rfind(|&node| !self.inert(node));
-            if page.is_none() {
-                eprintln!("{}", exact_core_engine::NO_DOCUMENT_SCROLLER);
-            }
-            return page;
-        }
-        self.companion.nodes.iter().find_map(|(&node, m)| {
-            let named = m.id.as_deref() == Some(id) || m.test_id.as_deref() == Some(id);
-            (named && self.port(node).is_some() && !self.inert(node)).then_some(node)
-        })
     }
 
     /// Tell the action of a `setSelectionRange`, or the log for a `format`, that no field took it.
@@ -627,15 +686,11 @@ impl<
 
     #[cfg(feature = "list-seek")]
     fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
-        let [list, key, block, _, _, outer, offset] = args.as_slice() else {
+        let Some((node, aim)) = reveal::row_aim(&self.engine, &args) else {
             return;
         };
-        let Some(list) = list.as_str() else { return };
-        let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
-        let Some((node, top, height)) = self.engine.display_row(list, key, outer) else {
-            return;
-        };
-        let Some((clip, most)) = self.port(node) else {
+        let [least, greatest] = aim.within.map(f64::from_bits);
+        let Some((_, most)) = self.port(node) else {
             return;
         };
         let Some(item) = self.snapshot.item(node) else {
@@ -645,30 +700,30 @@ impl<
         if measured.as_ref().is_some_and(|check| check.list != list) {
             return;
         }
-        let end = top + height - f64::from(clip.height);
-        let wanted = match block.as_str() {
-            Some("end") => end,
-            Some("center") => (top + end) / 2.,
-            Some("nearest") => f64::from(self.offset(node)).clamp(top.min(end), top.max(end)),
-            _ => top + offset.as_number().unwrap_or(0.),
-        };
-        if wanted.is_finite() {
-            let posted = self.scroll_to(node, wanted as f32, most);
-            // A distant row and the end of its list can both be estimates.
-            // Apply the same alignment once after measuring that window.
-            if measured.is_none() && posted {
-                let check = Correction {
-                    list,
-                    focus_from: None,
-                };
-                self.aimed.push(Aim::Row(args, Some(check)));
-            } else if measured.and_then(|check| check.focus_from) == Some((self.focus, self.ring)) {
-                let Some(row) = key.as_str().and_then(|id| self.find(id)) else {
-                    return;
-                };
-                if self.inside(row, node) && self.enabled(row) && !self.inert(row) {
-                    self.set_focus(Some(row));
-                }
+        let wanted = |at: f32| f64::from(at).clamp(least, greatest) as f32;
+        #[cfg(feature = "pointing")]
+        let across = aim
+            .across
+            .then(|| self.pan_to(node, wanted(self.offset_across(node))));
+        #[cfg(not(feature = "pointing"))]
+        let across = None;
+        let posted =
+            across.unwrap_or_else(|| self.scroll_to(node, wanted(self.offset(node)), most));
+        self.align_row(node, aim);
+        // A distant row and the end of its list can both be estimates.
+        // Apply the same alignment once after measuring that window.
+        if measured.is_none() && posted {
+            let check = Correction {
+                list,
+                focus_from: None,
+            };
+            self.aimed.push(Aim::Row(args, Some(check)));
+        } else if measured.and_then(|check| check.focus_from) == Some((self.focus, self.ring)) {
+            let Some(row) = args[1].as_str().and_then(|id| self.find(id)) else {
+                return;
+            };
+            if self.inside(row, node) && self.enabled(row) && !self.inert(row) {
+                self.set_focus(Some(row));
             }
         }
     }
@@ -725,8 +780,6 @@ impl<
                 facts.seed = seed.into();
             });
         }
-        #[cfg(feature = "list-seek")]
-        engine.deliver_list_seeks();
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
@@ -788,7 +841,7 @@ impl<
     pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
         let asked = commands.iter().find(|(name, _)| name == "openURL");
         if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-            #[cfg(feature = "reader")]
+            #[cfg(all(feature = "desktop", feature = "web-links"))]
             if crate::web_address(address) {
                 self.links.push(address.into());
             }
@@ -988,17 +1041,13 @@ impl<
         self.stage_native_layers::<false>(pixels, native, None, effect)
     }
 
-    /// How the `scale` of a node draws its box away from its layout.
+    /// How a node draws its box away from its layout.
     #[cfg(feature = "poses")]
     pub fn pose(&self, node: u32) -> Option<crate::paint::Pose> {
         let node = self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
-        let scale = self.engine.painted_motion(node.node, size)?.1.scale?;
-        (scale != [1.; 2]).then(|| crate::paint::Pose {
-            shift: [0.; 2],
-            degrees: 0.,
-            scale: scale.map(f64::from),
-        })
+        let (_, paint) = self.engine.painted_motion(node.node, size)?;
+        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(
@@ -1147,10 +1196,10 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
-                self.open_pickers(commands);
+                self.resolved_commands(commands);
             }
         }
         if held || revision.is_some() {

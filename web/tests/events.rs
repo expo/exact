@@ -348,7 +348,8 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
         false,
         false,
         false,
-        Default::default()
+        Default::default(),
+        Default::default(),
     )
     .is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
@@ -362,7 +363,8 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
             false,
             false,
             false,
-            Default::default()
+            Default::default(),
+            Default::default(),
         )
         .is_err());
     }
@@ -1019,6 +1021,10 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
             false,
             false,
             Default::default(),
+            events::Mount {
+                pointer_fields: events::optional_fields(&single, "PointerEvent"),
+                ..Default::default()
+            },
         );
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(

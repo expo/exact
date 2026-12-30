@@ -83,11 +83,15 @@ The parser's refusals, for every verb: [`cli.missing-verb`](../diag/REFERENCE.md
 
 ### Build for the web
 
-Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [website guide](../web/AUTHORING.md).
+Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev` for a development build, `--embed` for an ES module that another page mounts, or `--fragment ID` for HTML to insert in an existing page. See the [website guide](../web/AUTHORING.md) and [all build flags](../web/REFERENCE.md#build-flags).
+
+### Agent preflight
+
+`exact dev-preflight [workspace_root]` starts `exact-agent-mcp`, the local MCP server that checks Contract, on a directory (the current one by default). See [Check Contract over MCP](../docs/site/pages/agents.md#check-contract-over-mcp).
 
 ### Terminal apps
 
-`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`.
+`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`. It lists the flags of [`exact tui dev`](../docs/site/pages/platforms/terminal.md#control-reloads) and [`exact tui build`](../docs/site/pages/platforms/terminal.md#package-files-and-types), and the [environment variables](../docs/site/pages/platforms/terminal.md#environment-variables).
 
 ### The Contract compiler
 
@@ -1191,27 +1195,30 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
 
-w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
-Linux and Windows restart on valid edits with separate data.
-For show, inspect, requests, press and type, name ios or macos if both
-are shared. Press a to toggle input for the last Apple app opened.
-iOS also supports scroll, back, style, lookup and wait.
+w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
+Linux and Windows relaunch on save.
+If both are shared, name ios or macos.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
-  --data-dir <string>  optional. Existing folder for Mac Swift providers.
-  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
-  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
+  --port <integer>  optional. Web port, 0 for any.
+  --data-dir <string>  optional. Mac provider folder.
+  --preview <string>  optional. Mac or Simulator preview.
+  --sim <string>  optional. Simulator UDID or name.
+  --device <string>  optional. iPhone UDID.
+  --sign-identity <string>  optional. Certificate fingerprint.
+  --provisioning-profile <string>  optional. App profile.
+  --bundle-id <string>  optional. iOS app ID.
 Flags:
-  --pick            Pick an iOS Simulator.
-  --no-interactive  Disable keys and pickers.
-  --once            Build without launching (default web).
-  --agent-input     Allow input on ios or macos.
-  --lan             Share web on a trusted IPv4 LAN.
+  --pick            Pick Simulator.
+  --phone           Save to iPhone over LAN.
+  --no-interactive  No keys or picker.
+  --once            Build only.
+  --agent-input     Allow Apple input.
+  --lan             Share web on trusted LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1306,20 +1313,20 @@ exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` adds modules/NAME and updates app.json.
+`new NAME` adds modules/NAME and edits app.json.
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
-Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
-iOS reading-editor, scenes
-Android documents
-Web camera, maps
-Windows global-shortcuts, screen-capture
+Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
+iOS alarms, face-tracking, scenes, watch-pulse
+watchOS watch-workout
+iOS/Android gallery
+Web maps
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, window-capture
-Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
-iOS/Android/web midi
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
+Apple/Android documents, speech, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 
@@ -1471,6 +1478,15 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "app_groups": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
     "errors": {
       "minimum": 0,
       "type": "integer"
@@ -4941,7 +4957,7 @@ Usage: exact test [host] [file]... [--target <string>]...
 
 iOS needs a Mac with Xcode.
 
-Hosts: web, ios; optional (with none, runs hostless).
+Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
   --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
@@ -5311,10 +5327,10 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
 .deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
@@ -5336,11 +5352,11 @@ Arguments:
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
   --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. iOS development or Mac release.
+  --provisioning-profile <string>  optional. One per iOS bundle or one for a Mac release.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
-  --plan                      Offline blockers. Exits 0.
+  --plan                      Blockers and source errors.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.
@@ -5359,6 +5375,15 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "app_groups": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
     "archive": {
       "type": "string"
     },
@@ -5557,7 +5582,8 @@ Its result, when it passes:
     },
     "signing": {
       "enum": [
-        "local-test"
+        "local-test",
+        "keystore"
       ]
     },
     "stampable": {

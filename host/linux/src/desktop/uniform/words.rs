@@ -11,26 +11,6 @@ struct Link {
     widget: Widget,
 }
 
-// The text that has the selection.
-thread_local!(static LAST: glib::WeakRef<Words> = glib::WeakRef::new());
-
-/// The keys that copy the selection, for a window. What has the focus takes them first.
-pub(super) fn copying() -> gtk4::ShortcutController {
-    let copy = gtk4::CallbackAction::new(|widget, _| {
-        let last = LAST.with(glib::WeakRef::upgrade);
-        let here = last.filter(|words| words.root() == widget.root());
-        let Some(text) = here.as_ref().and_then(Words::chosen) else {
-            return glib::Propagation::Proceed;
-        };
-        widget.clipboard().set_text(&text);
-        glib::Propagation::Stop
-    });
-    let trigger = gtk4::ShortcutTrigger::parse_string("<Control>c|<Control>Insert");
-    let keys = gtk4::ShortcutController::new();
-    keys.add_shortcut(gtk4::Shortcut::new(trigger, Some(copy)));
-    keys
-}
-
 glib::wrapper! {
     pub(in crate::desktop) struct Words(ObjectSubclass<WordsData>)
         @extends Widget,
@@ -45,6 +25,10 @@ pub(in crate::desktop) struct WordsData {
     links: RefCell<Vec<Link>>,
     /// Where a selection began and where it ends.
     selected: Cell<[usize; 2]>,
+    /// What a middle click pastes while this text has the selection of the desktop.
+    offered: RefCell<Option<gdk::ContentProvider>>,
+    /// Hears when something else takes that selection.
+    primary: RefCell<Option<(gdk::Clipboard, glib::SignalHandlerId)>>,
 }
 
 #[glib::object_subclass]
@@ -66,6 +50,9 @@ impl ObjectImpl for WordsData {
     }
 
     fn dispose(&self) {
+        if let Some((primary, changed)) = self.primary.take() {
+            primary.disconnect(changed);
+        }
         self.links
             .take()
             .iter()
@@ -279,15 +266,38 @@ impl Words {
         click.group_with(&press);
     }
 
-    /// Gives the selection to a middle click. No other text of the window keeps one.
+    /// Copies the selection, if there is one.
+    pub fn copy(&self) -> bool {
+        let text = self.chosen();
+        if let Some(text) = &text {
+            self.clipboard().set_text(text);
+        }
+        text.is_some()
+    }
+
+    /// Gives the selection to a middle click. It ends when a field, another text or another app
+    /// has one, as in a label of GTK.
     fn offer(&self) {
         let Some(text) = self.chosen() else { return };
-        LAST.with(|last| {
-            if let Some(other) = last.upgrade().filter(|other| other != self) {
-                other.select([0; 2]);
-            }
-            last.set(Some(self));
+        let words = self.imp();
+        let mut heard = words.primary.borrow_mut();
+        let (primary, _) = heard.get_or_insert_with(|| {
+            let primary = self.primary_clipboard();
+            let this = self.downgrade();
+            let changed = primary.connect_changed(move |primary| {
+                let Some(this) = this.upgrade() else { return };
+                if primary.content() != *this.imp().offered.borrow() {
+                    this.select([0; 2]);
+                }
+            });
+            (primary, changed)
         });
-        self.primary_clipboard().set_text(&text);
+        let primary = primary.clone();
+        drop(heard);
+        let content = gdk::ContentProvider::for_value(&text.to_value());
+        words.offered.replace(Some(content.clone()));
+        if let Err(why) = primary.set_content(Some(&content)) {
+            eprintln!("A middle click cannot paste the selected words: {why}");
+        }
     }
 }

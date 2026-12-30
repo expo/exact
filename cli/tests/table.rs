@@ -22,6 +22,8 @@ mod ios;
 mod ios_development;
 #[path = "table/ios_filters.rs"]
 mod ios_filters;
+#[path = "table/late_refusals.rs"]
+mod late_refusals;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[cfg(target_os = "macos")]
@@ -324,6 +326,33 @@ fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+/// These hosts read `touch-action` only as a literal, in a shared body too.
+#[test]
+fn a_shared_body_names_a_computed_touch_action() {
+    let view = r#"column touch-action=(on ? "none" : "auto"):
+      text "Pad"
+"#;
+    let app = "component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    column:\n      button \"Flip\" press=flip\n";
+    let inline = format!("{app}      {}", view.replace("\n      ", "\n        "));
+    let shared = format!(
+        "{app}      Pad(on=on)\n      Pad(on=false)\n\ncomponent Pad(on: bool):\n  view:\n    {view}"
+    );
+    for host in ["macos", "android", "linux"] {
+        for (source, line) in [(&inline, 8), (&shared, 13)] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            );
+            assert_eq!(
+                finding_sites(&out, "style-binding.computed"),
+                [("app.contract", line)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }
 
 #[test]

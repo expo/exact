@@ -85,7 +85,7 @@ fn collect_derives(plan: &exact_plan::Plan, code: Code, found: &mut Vec<usize>) 
 
 fn reads_derive(plan: &exact_plan::Plan, id: usize) -> bool {
     let mut read = false;
-    plan.each_code(&mut |code| read |= derives_in(plan, code).any(|other| other == id));
+    plan.each_code(&mut |code| read = read || derives_in(plan, code).any(|other| other == id));
     read
 }
 

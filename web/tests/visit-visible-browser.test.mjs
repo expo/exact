@@ -268,11 +268,12 @@ for (const flags of [[], ['--dev']]) {
 
   const computed = value => `inset=0 navigationPresentation=(big ? "modal" : "${value}"):\n      text "Note"`;
   const noteState = ['component Note:\n', 'component Note:\n  state big = false\n'];
-  // A sheet leaves the page below it on screen, and a full-screen page covers it.
+  // A sheet leaves the page below it on screen, and a full-screen page covers it. A page that asks
+  // for `push` in a split opens beside its list.
   for (const [name, change, shown, width, ...more] of [
     ['sheet', ['"/note" Note', '"/note" modal Note'], true],
     ['fullscreen', ['"/note" Note', '"/note" fullscreen Note'], false],
-    ['compact-page', ['"/note" Note', '"/note" modal-on-compact Note'], false, 500],
+    ['compact-sheet', ['"/note" Note', '"/note" modal-on-compact Note'], true, 500],
     ['wide-push', ['"/note" Note', '"/note" modal-on-compact Note'], false, 900],
     ['asked-sheet', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="sheet":\n      text "Note"'], true],
     ['asked-fullscreen', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="fullscreen":\n      text "Note"'], false],
@@ -281,7 +282,7 @@ for (const flags of [[], ['--dev']]) {
     ['computed-empty-over-modal', ['inset=0:\n      text "Note"', computed('')], false, 900, noteState, ['"/note" Note', '"/note" modal Note']],
     ['asked-push', ['"/note" Note', '"/note" modal Note'], false, 900,
       ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
-    ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], false, 900,
+    ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], true, 900,
       ['component Note:\n', 'component Blank:\n  view:\n    column:\n      text "Blank"\n\ncomponent Note:\n'],
       ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
   ]) test(`a page below ${name} ${shown ? 'goes on' : 'pauses'}, ${form}`, async () => {

@@ -11,9 +11,10 @@ use commands::{
     into_view_args, picker_args, root_font_size_args, save_file_args, share_args, show_file_args,
 };
 mod midi;
+pub(crate) mod models;
 mod observe;
 mod open_url;
-mod permission;
+pub(crate) mod permission;
 mod sounds;
 
 /// Whether a roster parameter admits `t`. The roster table spells three
@@ -216,7 +217,8 @@ impl Shapes {
                 self.map
                     .keys()
                     .map(String::as_str)
-                    .filter(|name| !primitives.contains(name)),
+                    // No source can write a name with `@`: the checker made that type.
+                    .filter(|name| !primitives.contains(name) && !name.starts_with('@')),
             )
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -982,6 +984,9 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 ..
             } => {
                 check_view_element(tag, positional, attrs, *instance, scope, shapes, sink);
+                if tag == "list" {
+                    check_rotor_key(attrs, children, scope, shapes, sink);
+                }
                 match tag.as_str() {
                     "select" => crate::ids::check_select(attrs, children, scope, shapes, sink),
                     "option" => {
@@ -1142,32 +1147,71 @@ pub fn surface_color<'a>(
     }
 }
 
+const ROTOR_KEYS: &str =
+    "Give `-exact-rotor` a list of strings in `keys` and use a stable string key for each row.";
+
+// The virtualized rotor is on the list. Its key expression belongs to the loop.
+fn check_rotor_key(
+    attrs: &[Attr],
+    children: &[Node],
+    scope: &Scope,
+    shapes: &Shapes,
+    sink: &mut Sink,
+) {
+    let Some(rotor) = attrs.iter().find(|a| {
+        a.name == "-exact-rotor" && matches!(&a.value, Expr::Call(op, ..) if op == "Rotor")
+    }) else {
+        return;
+    };
+    let [Node::Each {
+        var,
+        index,
+        list,
+        key,
+        ..
+    }] = children
+    else {
+        return;
+    };
+    let Ok(rows) = infer(list, scope, shapes) else {
+        return;
+    };
+    let mut inner = scope.clone();
+    inner.push_each_of(var, index.as_deref(), rows);
+    if infer(key, &inner, shapes).is_ok_and(|ty| !ty.is_string()) {
+        sink.push(TypeError::new(
+            "type-argument",
+            ROTOR_KEYS.into(),
+            rotor.span,
+        ));
+    }
+}
+
 /// One element attribute's value.
 pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
     if a.name == "-exact-rotor" {
-        // Normalization puts includes(keys, key) on the row. Point to the list declaration.
-        let args = match &a.value {
+        // Mounted rows test includes(keys, key). A window carries the keys on the list.
+        let keys = match &a.value {
+            Expr::Call(op, args, _) if !a.written && op == "Rotor" => args.get(1),
             Expr::Ternary(test, ..) if !a.written => match test.as_ref() {
-                Expr::Call(op, args, _) if op == "includes" => args.as_slice(),
-                _ => &[],
+                Expr::Call(op, args, _)
+                    if op == "includes"
+                        && args.len() == 2
+                        && infer(&args[1], scope, shapes)?.is_string() =>
+                {
+                    args.first()
+                }
+                _ => None,
             },
-            _ => &[],
+            _ => None,
         };
-        let valid = match args {
-            [keys, key] => {
-                let list = infer(keys, scope, shapes)?;
-                infer(key, scope, shapes)?.is_string()
-                    && accepts_expr(&Ty::List(Box::new(Ty::String)), keys, &list, scope, shapes)
+        if let Some(keys) = keys {
+            let ty = infer(keys, scope, shapes)?;
+            if accepts_expr(&Ty::List(Box::new(Ty::String)), keys, &ty, scope, shapes) {
+                return Ok(());
             }
-            _ => false,
-        };
-        if !valid {
-            return err(
-                "type-argument",
-                "Give `-exact-rotor` a list of strings in `keys` and use a stable string key for each row.",
-                a.span,
-            );
         }
+        return err("type-argument", ROTOR_KEYS, a.span);
     }
     if matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing")
         && matches!(&a.value, Expr::Call(name, ..) if name == "SwipeActions")

@@ -148,7 +148,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
-        P::VideoStart => NotYet("Remove `-exact-video-start` outside iOS and macOS."),
+        P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
@@ -903,7 +903,15 @@ pub(crate) fn expression_scoped(
 ) -> Result<String, String> {
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
-        return Ok(format!("'{}':{}", id.name(), retained()?));
+        if value.is_empty() {
+            return Ok("...{}".into());
+        }
+        let expr = retained()?;
+        return Ok(if expr.is_empty() {
+            "...{}".into()
+        } else {
+            format!("'{}':{expr}", id.name())
+        });
     }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
@@ -1217,7 +1225,7 @@ pub(crate) fn attribute_at(
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() {
+        if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
             return Ok(name.into());
         }
         let by_site = ids.by_site.get_or_init(|| {
@@ -1290,7 +1298,8 @@ pub(crate) fn attribute_at(
             alert_id(site, dialog)?
         } else {
             let name = value.as_str().ok_or("id needs text")?;
-            if idref::repeated_id(plan, site).is_some() {
+            // A browser looks for the plain name. The opening document shows one visit.
+            if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
                 name.to_owned()
@@ -1348,7 +1357,16 @@ pub(crate) fn media_runtime(plan: &Plan) -> String {
 /// `blob` lets object URLs through: a web module can create them for picked files and media
 /// streams, and the page for the pictures of sources.
 fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
-    let base = guard(pick(blob, &["blob"]));
+    let mut base = guard(pick(blob, &["blob"]));
+    let picked = crate::modules::shows_picked(plan);
+    if picked || (name == "$mediaAssets" && crate::modules::plays_clips(plan)) {
+        base = base.replacen("(s){", "(s){s=r._picked?.get(s)??s;", 1);
+        if picked && plan.facts.development {
+            let remedy =
+                "URL. For a picked file, return path: URL.createObjectURL(file) from pickFiles'";
+            base = base.replacen("URL'", remedy, 1);
+        }
+    }
     if plan.facts.asset_urls.is_empty() {
         return base;
     }

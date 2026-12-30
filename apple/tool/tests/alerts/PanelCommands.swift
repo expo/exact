@@ -1,0 +1,42 @@
+import XCTest
+
+final class Observe: XCTestCase {
+  func testPanelCommands() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
+    app.launch()
+    let modal = ["Close", "Request", "Script"]
+    let popover = ["Hide", "Target", "Toggle", "Hide action", "Toggle action"]
+    for opener in ["Popover", "Modal"] {
+      let sheet = opener == "Modal"
+      for (index, command) in ((sheet ? modal : popover) + ["Dismiss"]).enumerated() {
+        app.buttons[opener].tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        if index == 0 {
+          for ignored in sheet ? popover : modal {
+            app.buttons[ignored].tap()
+            XCTAssertTrue(close.isHittable, "\(ignored) dismissed \(opener)")
+          }
+        }
+        if command != "Dismiss" {
+          app.buttons[command].tap()
+        } else if sheet {
+          let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: app.frame.width * 0.9, dy: close.frame.midY))
+          start.press(
+            forDuration: 0.1,
+            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.95)))
+        } else {
+          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "\(command) left \(opener) open")
+        let log =
+          command == "Request" || command == "Dismiss" ? "Opened cancel close" : "Opened close"
+        XCTAssertTrue(
+          app.staticTexts[sheet ? log : "Opened"].waitForExistence(timeout: 5),
+          "\(command) on \(opener) \(app.debugDescription)")
+      }
+    }
+  }
+}

@@ -30,9 +30,9 @@ fn cases() -> Vec<(&'static str, &'static str, Value, &'static str)> {
         TypeKind::String => vec![("string", "string", json!("text"), "r.string")],
         TypeKind::Unit => vec![], // Unit has no authored resource-field form.
         TypeKind::Option => vec![
-            ("optional", "option<string>", Value::Null, "(match r.optional { case some(x) => x, case none => \"none\" })"),
-            ("record_option", "option<Tag>", json!({"name":"nested"}), "(match r.record_option { case some(x) => x.name, case none => \"none\" })"),
-            ("list_option", "option<string[]>", json!(["a","b"]), "(match r.list_option { case some(x) => x.join(\"|\"), case none => \"none\" })"),
+            ("optional", "string?", Value::Null, "(match r.optional { case some(x) => x, case none => \"none\" })"),
+            ("record_option", "Tag?", json!({"name":"nested"}), "(match r.record_option { case some(x) => x.name, case none => \"none\" })"),
+            ("list_option", "string[]?", json!(["a","b"]), "(match r.list_option { case some(x) => x.join(\"|\"), case none => \"none\" })"),
         ],
         TypeKind::List => vec![("list", "string[]", json!(["a","b"]), "r.list.join(\"|\")")],
         TypeKind::Record => vec![("record", "Tag", json!({"name":"nested","private":"hidden"}), "r.record.name")],
@@ -626,8 +626,10 @@ fn gated_route_reads_use_the_selected_source() {
         .replace("read(\"a\") when", "detail(\"a\") when")
         .replace("read(\"home\") as", "read(\"home\") when askedA as");
     let request = |html: &str| {
-        let start = html.find("const sources=[").unwrap();
-        let (tables, _) = html[start..].split_once("},];").unwrap();
+        let sources = html.find("const sources=[").unwrap();
+        // Closures that several rows share are declared before the tables.
+        let shared = html[..sources].rfind("const $rd0=").unwrap_or(sources);
+        let (tables, _) = html[shared..].split_once("},];").unwrap();
         observe_script(&format!(
             "const urlEncode=encodeURIComponent;{tables}}},];console.log(JSON.stringify(resources[0].request().url));"
         ))

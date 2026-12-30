@@ -43,6 +43,16 @@ pub enum Typed {
     #[cfg(feature = "edits")]
     Edit(crate::Edit),
 }
+impl From<Key<'_>> for Typed {
+    fn from(key: Key<'_>) -> Self {
+        Self::Key {
+            code: key.code.into(),
+            key: key.key.into(),
+            down: key.down,
+            modifiers: key.modifiers,
+        }
+    }
+}
 impl Typed {
     pub fn input(&self) -> Input<'_> {
         match self {
@@ -77,8 +87,13 @@ pub struct Link {
     /// Tells the host that a message waits.
     tell: Arc<dyn Fn() + Send + Sync>,
 }
+#[cfg(any(windows, test, feature = "test-files"))]
+type Open = dyn Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync;
+
 #[derive(Default)]
 struct Passed {
+    #[cfg(any(windows, test, feature = "test-files"))]
+    open: Option<Arc<Open>>,
     #[cfg(feature = "capture")]
     captures: Vec<Capture>,
     #[cfg(feature = "capture")]
@@ -93,6 +108,8 @@ struct Passed {
     typed: Vec<Typed>,
     /// The codes of the keys that are down.
     held: Vec<String>,
+    #[cfg(feature = "text-cursor")]
+    cursor: Option<[f32; 3]>,
     described: Option<Rows>,
     read: bool,
     /// Whether the last reader has stopped since the last frame.
@@ -102,6 +119,22 @@ impl Link {
     pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
         let passed = Arc::default();
         Self { passed, tell }
+    }
+    #[cfg(any(windows, test, feature = "test-files"))]
+    pub fn set_file_opener(
+        &self,
+        open: impl Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync + 'static,
+    ) {
+        self.passed().open = Some(Arc::new(open));
+    }
+    #[cfg(any(windows, test, feature = "test-files"))]
+    pub(crate) fn open_granted_file(&self, name: &str) -> Result<std::fs::File, Refusal> {
+        let open = self
+            .passed()
+            .open
+            .clone()
+            .ok_or("Open app files in a mounted Windows canvas.")?;
+        open(name)
     }
     fn passed(&self) -> MutexGuard<'_, Passed> {
         self.passed.lock().unwrap_or_else(PoisonError::into_inner)
@@ -164,14 +197,24 @@ impl Link {
             Some(_) => {}
             None => passed.held.push(key.code.into()),
         }
-        passed.typed.push(Typed::Key {
-            code: key.code.into(),
-            key: key.key.into(),
-            down: key.down,
-            modifiers: key.modifiers,
-        });
+        passed.typed.push(key.into());
         true
     }
+    /// End the responder's presses in typing order, even if the frame has yet to take them.
+    pub fn release_keys(&self) -> bool {
+        let mut passed = self.passed();
+        let any = !passed.held.is_empty();
+        while let Some(code) = passed.held.pop() {
+            passed.typed.push(Typed::Key {
+                code,
+                key: String::new(),
+                down: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+        any
+    }
+
     /// Keys and edits wait in order. A cancel always finds room, for when the editor leaves, and
     /// one after another adds nothing.
     #[cfg(feature = "edits")]
@@ -200,6 +243,22 @@ impl Link {
         let end = typed.iter().position(|typed| away && press(typed));
         let end = end.unwrap_or(typed.len());
         typed.drain(..end).collect()
+    }
+
+    #[cfg(feature = "text-cursor")]
+    pub(crate) fn set_text_cursor(&self, [x, y]: [f32; 2], height: f32) {
+        let cursor = [x, y, height];
+        if height > 0.0
+            && cursor.into_iter().all(f32::is_finite)
+            && self.passed().cursor.replace(cursor) != Some(cursor)
+        {
+            (self.tell)();
+        }
+    }
+
+    #[cfg(feature = "text-cursor")]
+    pub fn text_cursor(&self) -> Option<[f32; 3]> {
+        self.passed().cursor
     }
 
     pub(crate) fn describe(&self, rows: Rows) {
@@ -269,4 +328,23 @@ impl Link {
         passed.bytes -= text.len();
         Some(text)
     }
+}
+
+#[cfg(all(test, feature = "text-cursor"))]
+#[test]
+fn only_a_new_insertion_point_wakes_the_host() {
+    let (tell, heard) = std::sync::mpsc::channel();
+    let link = Link::new(Arc::new(move || tell.send(()).unwrap()));
+    assert_eq!(link.text_cursor(), None);
+    for (at, height) in [
+        ([2., 3.], 14.),
+        ([2., 3.], 14.),
+        ([2., 3.], 18.),
+        ([f32::NAN, 3.], 14.),
+        ([1., 2.], 0.),
+    ] {
+        link.set_text_cursor(at, height);
+    }
+    assert_eq!(heard.try_iter().count(), 2);
+    assert_eq!(link.text_cursor(), Some([2., 3., 18.]));
 }

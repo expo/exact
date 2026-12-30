@@ -116,11 +116,21 @@ pub(super) fn lines<const HARDWARE: bool>(
     let alignment = snapshot
         .row::<TextStyle>(label.id)
         .map_or(0, |(style, _)| style.alignment);
+    let grid = native.grid();
+    let draw = |frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>, line: &str, at, ink| {
+        if grid == crate::frame::Grid::ONE {
+            caption::<HARDWARE>(frame, batch, line, at, scale, clip, ink);
+        } else {
+            flush::<HARDWARE>(frame, batch);
+            frame.text_on(grid, line, at, scale, clip, ink);
+        }
+    };
     wrapped_for_paint(label, scale, |line, width, top| {
         let spare = rect.w - (width * scale) as i32;
         let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
         if label.runs.is_empty() {
-            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+            let line = font::hyphenated(line);
+            draw(frame, batch, &line, (left, top), label.ink);
             return;
         }
         // Each line is a slice of the displayed text.
@@ -131,16 +141,28 @@ pub(super) fn lines<const HARDWARE: bool>(
         let mut x = left;
         for run in runs.take_while(|r| r.bytes.start < end) {
             let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
+            let part = if run.bytes.end >= end {
+                font::hyphenated(part)
+            } else {
+                part.into()
+            };
             let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
             // The measured line leaves out the space after its last glyph.
             let space = if run.bytes.end >= end { scale } else { 0 };
             let area = Rect::new(x, top, width - space as i32, (font::LINE * scale) as i32);
             run.record_hit(area);
             for &rgba in &run.backgrounds {
-                fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
+                fill_inline::<HARDWARE>(
+                    frame,
+                    batch,
+                    native,
+                    grid.rect(area),
+                    grid.clip(clip),
+                    rgba,
+                );
             }
             if run.ink & 255 != 0 {
-                caption::<HARDWARE>(frame, batch, part, (x, top), scale, clip, run.ink);
+                draw(frame, batch, &part, (x, top), run.ink);
             }
             x += width;
         }

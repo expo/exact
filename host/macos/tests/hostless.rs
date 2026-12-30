@@ -708,10 +708,10 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
         sel_img.archive_plan.images,
         sel_img.archive_plan.tier2,
     );
-    let build_rs = include_str!("../src/build.rs");
+    let job = include_str!("../src/swift_job.rs");
     assert!(
-        build_rs.contains("selected.typography || selected.archive_plan.images"),
-        "build.rs must pass effective typography flag matching core_product.rs"
+        job.contains("selected.typography || selected.archive_plan.images"),
+        "the scene header must use the same typography flag as core_product.rs"
     );
     assert!(
         rust_match_h.contains("ExactSceneTextStyle"),
@@ -771,13 +771,15 @@ fn macos_wave4_dogfood_regressions_hold() {
 
     // 2. Default font size parity (`NSFont.systemFontSize`, never hardcoded 15pt).
     assert!(!applier.contains("snapshot.font(id) ?? 15"));
-    assert!(applier.contains("snapshot.font(id) ?? Float(NSFont.systemFontSize)"));
+    assert!(
+        applier.contains("snapshot.font(id) ?? previewFont(host) ?? Float(NSFont.systemFontSize)")
+    );
 
     // 3. Native `<button>` face detection ignores zero-sized child text nodes.
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
 
     // The AppKit window checks the order after a sibling loses its paint rank.
-    assert!(placement.contains("current.filter { isAppBackdropSubview($0)"));
+    assert!(placement.contains("isAppBackdropSubview($0) || MacParagraph.isReader($0)"));
     assert!(placement.contains("($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0)"));
     assert!(materials.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 
@@ -1148,7 +1150,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(world.contains(&format!(
         "extension SessionView {{\n  {flags}\n    if !forwardMacWorldKey(self, event: event, down: false)"
     )));
-    assert!(world.contains("case (var w3cCode, let down)? = Self.worldKey(event, down: down)"));
+    assert!(world.contains("case (let w3cCode, let down)? = Self.worldKey(event, down: down)"));
     assert!(
         world.contains("exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)")
     );
@@ -1161,7 +1163,7 @@ fn macos_wave6_dogfood_regressions_hold() {
 #[test]
 fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let build_rs = fs::read_to_string(manifest_dir.join("src/build.rs")).unwrap();
+    let dev_rs = fs::read_to_string(manifest_dir.join("src/build_dev.rs")).unwrap();
     let package_rs = fs::read_to_string(manifest_dir.join("src/package.rs")).unwrap();
 
     // Preserve symbols until dsymutil has extracted the release archive.
@@ -1194,9 +1196,10 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs
         .contains("dialog_commands: true from exact_core_link::dialog_commands_required(plan)"));
     assert!(select_rs.contains("appkit_host: true from true,"));
-    assert!(build_rs.contains("dev_host_cache_key("));
-    assert!(build_rs.contains("fs::copy(&template_exec"));
-    assert!(build_rs.contains("codesign failed on dev host"));
+    let (_, key) = dev_rs.split_once("pub fn dev_host_cache_key(").unwrap();
+    assert!(key.contains("url-result/URLPolicy.swift"));
+    assert!(dev_rs.contains("fs::copy(&template_exec"));
+    assert!(dev_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));
     assert!(package_rs.contains("\"--timestamp\""));
 

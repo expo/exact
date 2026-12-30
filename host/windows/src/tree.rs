@@ -74,7 +74,7 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
-    /// The text that `aria-describedby` names.
+    /// A file button’s selection and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
@@ -227,7 +227,10 @@ impl Watch {
 impl Viewport {
     /// Keep what a tree needs only while a client reads the page.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
-        host.keep_places(self.targets.tree.0.lock().unwrap().strong_count() > 0);
+        host.keep_places(
+            cfg!(feature = "authored-tests")
+                || self.targets.tree.0.lock().unwrap().strong_count() > 0,
+        );
     }
 
     /// Describe the frame that has just been shown, while `host` still holds it.
@@ -322,6 +325,14 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
+pub(super) fn visible_text(scene: &Snapshot, node: u32) -> String {
+    let mut all = String::new();
+    words(scene, node, &mut all);
+    // A paragraph with no shown text leaves its separator behind.
+    all.truncate(all.trim_end().len());
+    all
+}
+
 pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
@@ -375,20 +386,18 @@ fn build<C: Sources>(
     let scene = host.snapshot();
     let companion = host.companion();
     let index = std::cell::OnceCell::new();
-    let explain = |node: u32, ids: &str| {
+    let explain = |node: u32, ids: &str, all: &mut String| {
         let named = index.get_or_init(|| {
             let ids = companion.nodes.values();
             let ids = ids.filter_map(|m| m.described_by.as_deref());
             let wanted: HashSet<_> = ids.flat_map(str::split_ascii_whitespace).collect();
             companion.nearest(scene, |id| wanted.contains(id))
         });
-        let mut all = String::new();
         for id in ids.split_ascii_whitespace() {
             if let Some(text) = named.find(scene, node, id) {
-                words(scene, text, &mut all);
+                words(scene, text, all);
             }
         }
-        all
     };
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
@@ -449,6 +458,14 @@ fn build<C: Sources>(
             let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let facts = host.companion().nodes.get(&node);
+            let mut description = String::new();
+            if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
+            {
+                description.push_str(host.field_text(node));
+            }
+            if let Some(ids) = facts.and_then(|m| m.described_by.as_deref()) {
+                explain(node, ids, &mut description);
+            }
             tree.items.push(Element {
                 id,
                 kind,
@@ -463,9 +480,7 @@ fn build<C: Sources>(
                 bounds,
                 state: states,
                 enabled: usable,
-                description: facts
-                    .and_then(|m| m.described_by.as_ref())
-                    .map_or_else(String::new, |ids| explain(node, ids)),
+                description,
                 keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
                 multiline: flags & flag::FIELDMULTILINE != 0,
                 read_only: facts
@@ -513,11 +528,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         if !name.is_empty() {
             return name;
         }
-        let mut all = String::new();
-        words(scene, node, &mut all);
-        // A paragraph with no shown text leaves its separator behind.
-        all.truncate(all.trim_end().len());
-        all
+        visible_text(scene, node)
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {
         let secure = meta.is_some_and(|m| m.secure);

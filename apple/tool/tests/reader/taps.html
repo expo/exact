@@ -1,0 +1,28 @@
+<style>
+  body { margin: 0 }
+  a, button { display: block; width: 200px; height: 60px; font: 20px system-ui }
+</style>
+<a href="https://example.com/notes">Notes</a>
+<button>Turn</button>
+<form action="https://example.com/send">
+  <input type="hidden" name="private" value="secret">
+  <button>Send</button>
+  <button formmethod="post" formaction="https://example.com/save">Save</button>
+</form>
+<script>
+  const form = document.forms[0]
+  form.submit()
+  form.requestSubmit()
+  form.onsubmit = () => {
+    form.onsubmit = null
+    queueMicrotask(() => form.requestSubmit())
+  }
+  const notes = document.links[0]
+  const turn = document.querySelector("button")
+  notes.click()
+  turn.onclick = () => setTimeout(() => {
+    form.requestSubmit()
+    notes.click()
+    turn.textContent = "Turned"
+  }, 1000)
+</script>

@@ -239,6 +239,10 @@ pub struct LeafMemo {
     pub last_h: i32,
     pub last_baseline: i32,
     pub last_block_cap: i32,
+    /// The widest line at `last_w`.
+    pub last_line: i32,
+    /// Whether an answer showed lines past the box.
+    pub reaches: bool,
 }
 
 impl LeafMemo {
@@ -257,6 +261,8 @@ impl LeafMemo {
             last_h: 0,
             last_baseline: NO_LEAF_UNIT,
             last_block_cap: NO_LEAF_UNIT,
+            last_line: 0,
+            reaches: false,
         }
     }
 }
@@ -824,6 +830,12 @@ impl FragmentArena {
         });
         id
     }
+    /// Gives a fragment that no parent has placed yet another overflow.
+    pub(crate) fn set_overflow(&self, id: FragmentId, overflow: LayoutRect) {
+        let mut store = self.store.borrow_mut();
+        let entry = store.fragments.get_mut(&id).expect("unknown fragment");
+        entry.0.overflow = overflow;
+    }
     /// Inserts a copy of `id` with `children` in place of its own.
     #[inline(never)]
     pub(crate) fn insert_with_children(&self, id: FragmentId, children: ChildList) -> FragmentId {
@@ -968,7 +980,6 @@ impl FragmentArena {
     pub fn retain(&self, id: FragmentId) {
         self.store.borrow_mut().retain(id)
     }
-    #[inline]
     pub fn release(&self, id: FragmentId) {
         self.store.borrow_mut().release(id)
     }
@@ -1045,7 +1056,6 @@ impl FragmentArena {
     pub(crate) fn intern_normalized_space(&self, norm: &ConstraintSpace) -> SpaceId {
         self.store.borrow_mut().pack_normalized(norm)
     }
-    #[inline]
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {
         self.store.borrow().space(&id)
     }

@@ -1,4 +1,5 @@
-# run: cargo test --locked -p exact-layout --lib a_local_move_and_tail_removal_only_write_changed_ordinals
+# test: exact-layout lib style::order::tests::a_local_move_and_tail_removal_only_write_changed_ordinals
+# expect: 128 children: move and tail removal
 --- a/layout/api/src/style/order.rs
 +++ b/layout/api/src/style/order.rs
 @@ -162,7 +162,7 @@

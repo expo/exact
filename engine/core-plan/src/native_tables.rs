@@ -335,9 +335,15 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
-/// Whether a `text` of the plan is a popover, which takes no room on the page.
+/// Whether a write of `popover` moves an element out of the flow of the page: on a `text`, and on
+/// a box whose value is computed. A box with a literal value mounts outside the flow.
 pub fn uses_text_popover(plan: &Plan) -> bool {
-    node_has(plan, NodeType::Text, PropId::Popover)
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::Popover)
+                && (n.node_type == NodeType::Text as u8 || b.direct_text(plan).is_none())
+        })
+    })
 }
 
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
@@ -475,6 +481,10 @@ pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
     {
         let presentation = crate::presentation::hears_pan(plan)
+            || plan
+                .nodes
+                .iter()
+                .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
         (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
@@ -600,6 +610,8 @@ macro_rules! native_readers {
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            pub(crate) sequence_observer: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -631,6 +643,8 @@ macro_rules! native_readers {
                     preview: false,
                     restart_session: false,
                     record_commands: false,
+                    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    sequence_observer: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -682,6 +696,7 @@ native_readers! {
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
+        "gtk-video" => [gtk_video],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -704,8 +719,8 @@ impl NativeTables {
     }
 
     /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
 
     /// Select only when the window owner can install a fresh engine and provider graph.
     pub const fn with_session_restart(mut self) -> Self {
@@ -757,7 +772,25 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A portable command observer that also schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
+
+    /// A resident UIKit session observes commands but cannot replace its listener.
+    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
+
+    /// A resident UIKit session whose page schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::UIKIT_OBSERVER
+    };
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if self.sequence_metadata(key) {
+            return true;
+        }
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")
                 || key
@@ -768,6 +801,10 @@ impl NativeTables {
         }
         match key {
             "handlers.event.paste" => self.unpainted,
+            #[cfg(feature = "gtk-video")]
+            "command.fastSeek" if self.gtk_video => true,
+            #[cfg(feature = "gtk-video")]
+            _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -922,6 +959,13 @@ impl NativeTables {
         self
     }
 
+    /// A GTK presenter that plays bundled videos and reports what their players do.
+    #[cfg(feature = "gtk-video")]
+    pub const fn with_gtk_video(mut self) -> Self {
+        self.gtk_video = true;
+        self
+    }
+
     #[cfg(feature = "before-unload")]
     pub const fn with_before_unload(mut self) -> Self {
         self.before_unload = true;
@@ -1050,7 +1094,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)
@@ -1119,14 +1163,18 @@ fn allows_route(
     })
 }
 
-/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
-/// attributes at each call, so the enclosing arms include the guards at that call.
+/// The routes among `of` whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call. The list is
+/// empty for a page outside a loop over a stack.
 #[cfg(not(exact_core_no_std))]
-fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
-    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
+pub fn page_routes<'p>(
+    plan: &'p Plan,
+    node: &NodesRow,
+    of: impl Fn(&&RoutesRow) -> bool,
+) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, Stdlib};
     use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
-    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
-    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let mut routes: Vec<_> = plan.routes.iter().filter(of).collect();
     let around = |arm| {
         core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
@@ -1181,7 +1229,9 @@ pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow>
     {
         return Vec::new();
     }
-    let routes = page_routes(plan, node);
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let routes = page_routes(plan, node, sheet);
     if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
         return Vec::new();
     }

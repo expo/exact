@@ -10,6 +10,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let dialogs_path = tmp.path().join("Dialogs.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("dialog_anchor");
+    fs::write(tmp.path().join("ExactShareReads.json"), r#"["app:/data"]"#).unwrap();
 
     fs::write(
         &anim_path,
@@ -36,7 +37,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         "Dialogs.swift must never anchor popovers to full host.bounds"
     );
 
-    let seeds: [(&str, String, &str); 9] = [
+    let seeds = [
         (
             "sheet",
             dialogs_src.replacen(
@@ -103,7 +104,38 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
             "partially clipped invoker must anchor to its visible rect",
         ),
     ];
-    let mut seed_targets = Vec::with_capacity(seeds.len());
+    let mut seed_targets = Vec::new();
+    let share = repo_root().join("apple/swift/Share.swift");
+    // Exercise the two early exits in the real applier. Ordinary boxes fall
+    // through to a viewless tier and ordinary views join the test window.
+    let applier = include_str!("../../../swift/ApplierMount.swift");
+    let prefix = |start: &str, end: &str| {
+        let begin = applier.find(start).unwrap();
+        applier[begin..].split_once(end).unwrap().0
+    };
+    let tier = prefix("  func presentationTier(", "    if boxEdges");
+    let mount = prefix("  func mount(_ id:", "    let wasJoining = joinsLayout");
+    let template = tmp.path().join("Template.swift");
+    let renderer = include_str!("../../../share/Template.swift");
+    fs::write(
+        &template,
+        format!(
+            r#"{renderer}
+enum SceneTier {{ case view, nothing }}
+extension SessionView {{
+  func finishMount(_ id: UInt32, ordering: Bool, framing: Bool) {{}}
+{tier}
+    return .nothing
+  }}
+{mount}
+    if let view = views[id] {{ addSubview(view) }}
+    return self
+  }}
+}}
+"#
+        ),
+    )
+    .unwrap();
     for (name, src, expected) in &seeds {
         assert_ne!(
             src, &dialogs_src,
@@ -112,24 +144,126 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         let src_path = tmp.path().join(format!("Dialogs-{name}-seed.swift"));
         let bin_path = tmp.path().join(format!("dialog_anchor_{name}_seed"));
         fs::write(&src_path, src).unwrap();
-        seed_targets.push((*name, src_path, bin_path, *expected));
+        seed_targets.push((
+            *name,
+            [src_path, share.clone(), template.clone()],
+            bin_path,
+            *expected,
+        ));
+    }
+    for (name, from, to, expected) in [
+        (
+            "tier",
+            "if templateScale(snapshot, n.node) != nil",
+            "if false",
+            "give the report a view",
+        ),
+        (
+            "mount",
+            "if detachTemplate(self, id)",
+            "if false",
+            "place the report outside the window",
+        ),
+        (
+            "loading",
+            ", loaded(view)",
+            "",
+            "a nested image is still loading",
+        ),
+        (
+            "order",
+            "$0.zPosition < $1.zPosition",
+            "$0.zPosition > $1.zPosition",
+            "paint the higher z-index last",
+        ),
+        (
+            "dark",
+            "= traits.userInterfaceStyle",
+            "= .light",
+            "dark report background",
+        ),
+        (
+            "size",
+            "= traits.preferredContentSizeCategory",
+            "= .small",
+            "text size follows the host",
+        ),
+        (
+            "scale",
+            "traitOverrides.displayScale = scale",
+            "traitOverrides.displayScale = 2",
+            "report display scale",
+        ),
+        (
+            "restore",
+            "restore.append { view.contentScaleFactor = previous }",
+            "",
+            "restore the label scale",
+        ),
+        ("empty", ", !view.bounds.isEmpty", "", "refuse empty width"),
+        (
+            "axis",
+            "width <= 16384, height <= 16384, ",
+            "",
+            "refuse pixel width",
+        ),
+        (
+            "area",
+            "width * height <= 16_777_216, ",
+            "",
+            "refuse pixel area",
+        ),
+        (
+            "presenter",
+            "source?.0 ?? owner ?? page",
+            "source?.0 ?? owner ?? host",
+            "share from the route without an invoker",
+        ),
+        (
+            "preview",
+            "let picture = shown?.render()",
+            "let picture = shown?.anchor.view === host ? nil : shown?.render()",
+            "the report previews the text",
+        ),
+    ] {
+        let mut files = [dialogs_path.clone(), share.clone(), template.clone()];
+        let file = if matches!(name, "preview" | "presenter") {
+            &mut files[1]
+        } else {
+            &mut files[2]
+        };
+        let source = fs::read_to_string(&file).unwrap();
+        assert!(source.contains(from), "missed {name} guard");
+        *file = tmp.path().join(format!("Share-{name}.swift"));
+        fs::write(file, source.replacen(from, to, 1)).unwrap();
+        seed_targets.push((name, files, tmp.path().join(name), expected));
     }
 
     let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
-    let compile = |dialogs: &Path, bin: &Path| {
-        compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+    let compile = |[dialogs, share, template]: &[PathBuf; 3], bin: &Path| {
+        compile_swift(
+            &[
+                &anim_path,
+                dialogs,
+                share,
+                template,
+                &update_path,
+                &harness_path,
+            ],
+            bin,
+        )
     };
-    std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
-        let built: Vec<_> = seed_targets
-            .iter()
-            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
-            .collect();
-        ctrl.join().unwrap();
-        for handle in built {
-            handle.join().unwrap();
-        }
-    });
+    let control = [dialogs_path, share, template];
+    let targets = std::iter::once((&control, &bin))
+        .chain(seed_targets.iter().map(|(_, files, bin, _)| (files, bin)))
+        .collect::<Vec<_>>();
+    for batch in targets.chunks(5) {
+        std::thread::scope(|scope| {
+            for &(files, output) in batch {
+                scope.spawn(move || compile(files, output));
+            }
+        });
+    }
 
     let Some(sim) = create_ephemeral_simulator(
         &format!("dialog-popover-anchor-{}", std::process::id()),

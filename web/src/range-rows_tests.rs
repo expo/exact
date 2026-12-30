@@ -193,7 +193,7 @@ fn seeded_filtered_text_keeps_keys_without_instance_snapshots() {
         ] {
             let page = crate::expr_tests::build(&fixture).unwrap();
             assert!(page.contains("function each("));
-            assert!(!page.contains("structuredClone(routeLocals)"), "{fixture}");
+            assert!(!page.contains("saved.instances"), "{fixture}");
             assert_eq!(!page.contains("function scopeRetire("), shared, "{fixture}");
         }
     }
@@ -221,7 +221,7 @@ fn seeded_conditional_range_needs_no_row_snapshots() {
             let page = crate::expr_tests::build(&fixture).unwrap();
             assert_eq!(page.contains("'range:1'"), direct, "{fixture}");
             assert_eq!(!page.contains("function each("), direct, "{fixture}");
-            assert!(!page.contains("structuredClone(routeLocals)"), "{fixture}");
+            assert!(!page.contains("saved.instances"), "{fixture}");
             assert_eq!(!page.contains("function scopeRetire("), direct, "{fixture}");
         }
     }
@@ -266,7 +266,7 @@ fn seeded_root_text_skips_only_the_unused_region_and_frame() {
     ] {
         let page = crate::expr_tests::build(fixture).unwrap();
         assert!(!page.contains("function region("), "{fixture}");
-        for marker in ["regionCache", "items=env.at("] {
+        for marker in ["regionCache", "items[0]", "site??=inputs.at(-1)"] {
             assert_eq!(page.contains(marker), !direct, "{marker} in {fixture}");
         }
         assert!(page.contains("bindingCache.clear()") || page.contains("cacheUndo"));

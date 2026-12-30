@@ -247,6 +247,58 @@ fn type_from_host_and_clock_to_work_on_core_engine() {
     assert_eq!(engine.now_ms(), 12.);
 }
 
+#[cfg(debug_assertions)]
+fn row_reads(engine: &CoreEngine) -> u64 {
+    let core = engine.session.as_ref().unwrap().core();
+    core.counters().reader_row_reads
+}
+
+#[test]
+fn keyed_actions_reuse_frames_only_while_the_same_names_win() {
+    use crate::failure_tests::{Host, Op};
+    let plan = compile(
+        r#"component App:
+  state width = 0
+  state covered = false
+  action cover:
+    covered = true
+  action read:
+    width = frame("item").width
+  view:
+    column:
+      for i in [1, 2] key=i:
+        column:
+          column id="item" inert=(covered && i == 2) width=(20*i) height=10
+          button "Measure" press=read testId=`read-${i}`
+      button "Outside" press=read testId="outside"
+"#,
+    );
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let read = |h: &mut Host, button, width, _next| {
+        assert_eq!(h.apply(&Op::Press(button)), "(Queued, Accepted)");
+        assert_eq!(h.engine.slot_by_name("width"), Some(&Value::Number(width)));
+        #[cfg(debug_assertions)]
+        {
+            let node = h.node(_next);
+            let e = &mut h.engine;
+            let session = e.session.as_ref().unwrap();
+            let slot = e.view.numbers.resolve(&session.reader(), node).unwrap();
+            let before = row_reads(e);
+            e.sync_input_frames(Some(slot));
+            assert_eq!(row_reads(e), before, "unchanged frames");
+        }
+    };
+    read(&mut h, "read-1", 20., "read-1");
+    read(&mut h, "read-2", 40., "read-2");
+    h.engine.act_by_name("cover", &[]).unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    read(&mut h, "read-1", 20., "read-2");
+    read(&mut h, "read-2", 20., "read-1");
+    read(&mut h, "outside", 40., "outside");
+}
+
 #[test]
 fn timers_read_published_frames_and_live_scroll_offsets() {
     use crate::failure_tests::{Host, Op};
@@ -281,29 +333,24 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
         assert_eq!(e.slot_by_name("width"), Some(&Value::Number(width)));
     };
     #[cfg(debug_assertions)]
-    let reads = |e: &CoreEngine| {
-        let core = e.session.as_ref().unwrap().core();
-        core.counters().reader_row_reads
-    };
-    #[cfg(debug_assertions)]
-    let before = reads(&h.engine);
+    let before = row_reads(&h.engine);
     assert_eq!(
         h.engine.drive_due_with_live(1., None, None),
         (Verdict::Accepted, false)
     );
     #[cfg(debug_assertions)]
-    assert_eq!(reads(&h.engine), before, "no firing");
+    assert_eq!(row_reads(&h.engine), before, "no firing");
     read(&mut h.engine, 20., 320.);
     #[cfg(debug_assertions)]
     assert!(
-        reads(&h.engine) - before < 20,
+        row_reads(&h.engine) - before < 20,
         "measuring one box read unrelated rows"
     );
     #[cfg(debug_assertions)]
-    let before = reads(&h.engine);
+    let before = row_reads(&h.engine);
     read(&mut h.engine, 20., 320.);
     #[cfg(debug_assertions)]
-    assert_eq!(reads(&h.engine), before, "unchanged frames");
+    assert_eq!(row_reads(&h.engine), before, "unchanged frames");
 
     let node = h.node("port");
     assert_eq!(

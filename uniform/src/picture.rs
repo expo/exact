@@ -1,4 +1,6 @@
-use crate::{Bytes, Corners, Letter, LetterKey, Shape};
+use crate::{Bytes, Corners, Group, Image, Item, Letter, LetterKey, Page, Shape};
+#[cfg(target_arch = "x86_64")]
+use fearless_simd::{Level, Simd};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -32,6 +34,38 @@ impl Picture {
             }
         }
         Self { size, pixels }
+    }
+
+    /// Whether every pixel is opaque.
+    pub fn is_opaque(&self) -> bool {
+        is_opaque(self.pixels.as_chunks::<4>().0)
+    }
+}
+
+impl Page {
+    /// A page of pictures alone, each as it is, with its left top corner at a pixel.
+    pub fn of_pictures(pictures: impl Iterator<Item = (RasterKey, [i32; 2])>) -> Self {
+        let images: Vec<Image> = pictures
+            .map(|(key, [left, top])| {
+                let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
+                Image {
+                    key,
+                    enlarged: None,
+                    shape: Shape {
+                        edges: [left, top, right, bottom].map(|edge| edge as f32),
+                        corners: Corners::default(),
+                    },
+                    group: 0,
+                }
+            })
+            .collect();
+        let items = (0..images.len() as u32).map(Item::Image).collect();
+        Self {
+            items,
+            images,
+            groups: vec![Group::PAGE],
+            ..Self::default()
+        }
     }
 }
 
@@ -155,6 +189,17 @@ pub struct RasterKey {
 }
 
 impl RasterKey {
+    /// All of a picture in its own size. The number names it in one renderer.
+    pub fn whole(picture: u32, size: [u32; 2]) -> Self {
+        let edges = [0., 0., size[0] as f32, size[1] as f32].map(f32::to_bits);
+        Self {
+            picture,
+            size,
+            shape: edges,
+            whole: edges,
+        }
+    }
+
     pub(crate) fn pixels(&self) -> i64 {
         self.size.map(i64::from).iter().product()
     }
@@ -254,9 +299,7 @@ impl RasterKey {
     fn is_as_it_is(&self, picture: &Picture) -> bool {
         let [width, height] = self.size.map(|side| (side as f32).to_bits());
         let edges = [0, 0, width, height];
-        self.size == picture.size
-            && [self.whole, self.shape] == [edges; 2]
-            && is_opaque(picture.pixels.as_chunks::<4>().0)
+        self.size == picture.size && [self.whole, self.shape] == [edges; 2] && picture.is_opaque()
     }
 
     /// The same into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
@@ -266,7 +309,6 @@ impl RasterKey {
     pub fn resample_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
-        let pixels = picture.pixels.as_chunks::<4>().0;
         if self.is_as_it_is(picture) {
             let row = area[0] * 4;
             for (to, from) in out.chunks_mut(pitch).zip(picture.pixels.chunks(row)) {
@@ -274,12 +316,28 @@ impl RasterKey {
             }
             return true;
         }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = Level::new().as_avx2() {
+            return avx2.vectorize(
+                #[inline(always)]
+                || self.mean_into(picture, out, pitch),
+            );
+        }
+        self.mean_into(picture, out, pitch)
+    }
+
+    /// As [`Self::resample_into`], for a raster that has other pixels than the picture. This and what
+    /// it calls is inlined, so that it has the instructions of its caller.
+    #[inline(always)]
+    pub(crate) fn mean_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
+        let area = picture.size.map(|side| side as usize);
+        let pixels = picture.pixels.as_chunks::<4>().0;
         let [across, down] = [0, 1].map(|axis| {
             let side = |edges: &[u32; 4]| [axis, axis + 2].map(|i| f32::from_bits(edges[i]));
             let sides = (side(&self.shape), side(&self.whole));
             weights(self.size[axis], sides, picture.size[axis])
         });
-        if is_opaque(pixels) {
+        if picture.is_opaque() {
             let lines = |lines: Range<usize>| {
                 let bytes = lines.start * area[0] * 4..lines.end * area[0] * 4;
                 Cow::Borrowed(&picture.pixels[bytes])
@@ -319,6 +377,7 @@ const ROWS: usize = 16;
 
 /// The weighted means of a picture `width` pixels wide, down and then across. `lines` gives rows of
 /// it. A sum down, shifted right by `BY`, is 256 times a channel of the result.
+#[inline(always)]
 fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
     lines: impl Fn(Range<usize>) -> Cow<'a, [T]>,
     width: usize,
@@ -394,6 +453,7 @@ fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
 
 /// Adds the weighted values of `lines` to `from`, and gives `out` what `end` makes of each sum. It takes four
 /// lines at a time, whose values a processor weighs side by side. `sums` is room for those of more lines.
+#[inline(always)]
 fn add<'a, T: Copy + Into<u32> + 'a, U>(
     sums: &mut [u32],
     from: u32,
@@ -418,6 +478,7 @@ fn add<'a, T: Copy + Into<u32> + 'a, U>(
 }
 
 /// Adds the last one to four lines to what `before` gives for each place.
+#[inline(always)]
 fn finish<'a, T: Copy + Into<u32> + 'a, U>(
     parts: &[u16],
     mut line: impl FnMut() -> &'a [T],
@@ -437,6 +498,7 @@ fn finish<'a, T: Copy + Into<u32> + 'a, U>(
     }
 }
 
+#[inline(always)]
 fn last<T: Copy + Into<u32>, U, const N: usize>(
     parts: [u16; N],
     lines: [&[T]; N],
@@ -450,6 +512,7 @@ fn last<T: Copy + Into<u32>, U, const N: usize>(
     }
 }
 
+#[inline(always)]
 fn weighed<T: Copy + Into<u32>, const N: usize>(
     parts: &[u16; N],
     lines: &[&[T]; N],

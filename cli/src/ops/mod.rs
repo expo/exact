@@ -35,6 +35,15 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
     if request.host.is_none() {
         return exact_session::cli::test_with_builder(request, crate::APP_BUILDER);
     }
+    if request.host == Some("windows") {
+        #[cfg(windows)]
+        return exact_session::cli::windows_test(request, windows::tests_host::publish);
+        #[cfg(not(windows))]
+        return exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
+            exact_diag::ids::CLI_HOST_UNSUPPORTED,
+            "Run `exact test windows` on Windows with the Windows host source and C++ build tools. For a hostless test, run `exact test --target windows`.",
+        )]);
+    }
     #[cfg(unix)]
     if request.host != Some("ios") {
         return verify::web_test(request);

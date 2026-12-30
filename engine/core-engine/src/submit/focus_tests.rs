@@ -84,7 +84,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         #[cfg(not(exact_native))]
         let event = Event::Field {
             node,
-            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.])),
+            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.]), None),
         };
         #[cfg(exact_native)]
         let event = Event::Native {
@@ -707,7 +707,7 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
         assert_eq!(asks(&mut host, "bound"), typing);
         assert_eq!(
             asks(&mut host, "terminal"),
-            cfg!(exact_android_surface_ime) && typing
+            cfg!(any(exact_apple_world, exact_android_surface_ime)) && typing
         );
         assert!(asks(&mut host, "release"));
         for id in ["deaf", "plain", "box"] {
@@ -715,5 +715,97 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
         }
         host.apply(&Op::Press("toggle"));
         host.apply(&Op::Present);
+    }
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[path = "../../tests/fixtures/button_core.rs"]
+mod button_core;
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn button_core_loading_indicator_native_focus_pointer_disabled_parity() {
+    use exact_scene::NativeEvent::{PointerDown, PointerUp};
+
+    fn check(host: &mut Host, a: &str, b: &str, counts: &str) {
+        for (name, expected) in [("btn-a-state", a), ("btn-b-state", b), ("counts", counts)] {
+            let node = host.node(name);
+            assert_eq!(
+                host.engine.sync(Question::Text { node }).unwrap(),
+                Answered::Texts(vec![expected.to_owned()]),
+                "{name}"
+            );
+        }
+    }
+
+    for plan in button_core::plans(true, true) {
+        let mut host = Host::new(&plan);
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        let initial = "A:0 B:0 ";
+        check(&mut host, "U:B", "U:B", initial);
+        for (name, command) in [("cmd-focus-a", "focus"), ("cmd-blur-a", "blur")] {
+            host.apply(&Op::Press(name));
+            let args = if command == "focus" || cfg!(exact_field_commands) {
+                vec![exact_plan::Value::str("btn-a")]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                host.engine.drain_terminal_commands(),
+                [(command.to_owned(), args)]
+            );
+            host.apply(&Op::Present);
+        }
+        moves(&mut host, "btn-a", true, None, false);
+        check(&mut host, "U:F", "U:B", initial);
+        moves(&mut host, "btn-a", false, Some("btn-b"), false);
+        moves(&mut host, "btn-b", true, Some("btn-a"), false);
+        check(&mut host, "U:B", "U:F", initial);
+
+        let a = host.node("btn-a");
+        let b = host.node("btn-b");
+        let send = |host: &mut Host, event: fn(Target) -> Event| {
+            let revision = host.scene.header.revision;
+            let generation = host.scene.item(a).unwrap().node.generation;
+            let identity = host.engine.shown_identity();
+            let input = event(Target::new(revision, a, generation));
+            assert_eq!(
+                host.engine
+                    .post_shown(identity, revision, generation, input),
+                Verdict::Queued
+            );
+            host.engine.run()
+        };
+        let down = |target| Event::Native {
+            target,
+            kind: PointerDown,
+            request: 0,
+            value: "3,4,5,6,0,1,0".into(),
+        };
+        let up = |target| Event::Native {
+            target,
+            kind: PointerUp,
+            request: 0,
+            value: "3,4,5,6,0,0,0".into(),
+        };
+        assert_eq!(send(&mut host, down), Verdict::Accepted);
+        host.apply(&Op::Present);
+        check(&mut host, "D:B", "U:F", "A:0 B:0 A:down:1;");
+        assert_eq!(send(&mut host, up), Verdict::Accepted);
+        host.apply(&Op::Present);
+        check(&mut host, "U:B", "U:F", "A:0 B:0 A:down:1;A:up:0;");
+        host.apply(&Op::Press("toggle-load-a"));
+        host.apply(&Op::Present);
+        assert_ne!(host.scene.item(a).unwrap().node.flags & flag::DISABLED, 0);
+        assert_eq!(host.scene.item(b).unwrap().node.flags & flag::DISABLED, 0);
+        assert_eq!(
+            send(&mut host, |t| Event::Press { node: t.node }),
+            Verdict::Dropped
+        );
+        assert_eq!(send(&mut host, down), Verdict::Dropped);
+        host.apply(&Op::Press("btn-b"));
+        host.apply(&Op::Present);
+        check(&mut host, "U:B", "D:F", "A:0 B:1 A:down:1;A:up:0;B;");
     }
 }

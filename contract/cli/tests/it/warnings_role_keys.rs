@@ -1,5 +1,5 @@
 use super::warnings::warned;
-use std::path::PathBuf;
+use crate::folder::Folder;
 
 fn source(view: &str) -> String {
     let view: String = view.lines().map(|line| format!("    {line}\n")).collect();
@@ -145,22 +145,12 @@ fn a_group_is_judged_by_what_its_uses_and_slots_draw() {
     assert_eq!(warned(&plain), [("lower-role-keys".into(), 6)], "{plain}");
 }
 
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// The warnings' ids of an app whose `app.contract` uses `Choices` from
 /// `choices.contract`, each file as given.
-fn across(name: &str, app: &str, choices: &str) -> Vec<String> {
-    let dir = std::env::temp_dir().join(format!("exact-role-keys-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = Dir(dir.canonicalize().unwrap());
-    std::fs::write(dir.0.join("choices.contract"), choices).unwrap();
-    let path = dir.0.join("app.contract");
+fn across(app: &str, choices: &str) -> Vec<String> {
+    let dir = Folder::new();
+    std::fs::write(dir.join("choices.contract"), choices).unwrap();
+    let path = dir.join("app.contract");
     std::fs::write(&path, app).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
     if let Err(all) = result {
@@ -178,13 +168,11 @@ fn an_aria_controls_in_another_file_names_the_group() {
         format!("use Choices from \"./choices.contract\"\n\ncomponent App\n  state q = \"\"\n  view\n    column\n      {field}\n      Choices()\n")
     };
     let named = across(
-        "named",
         &app("input value=q aria-label=\"Fruit\" aria-controls=\"choices\""),
         choices,
     );
     assert!(!named.iter().any(|id| id == "lower-role-keys"), "{named:?}");
     let other = across(
-        "other",
         &app("input value=q aria-label=\"Fruit\" aria-controls=\"elsewhere\""),
         choices,
     );

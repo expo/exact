@@ -78,7 +78,7 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode, x: Float, y: Float, height: Float) {
-        if (HOVER_LOOK) over?.add(node.id)
+        if (HOVER_LOOK || POINTER_EVENTS) over?.add(node.id)
         if ((SWIPE_ROWS || INTEREST || APP_SURFACES) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
@@ -251,6 +251,24 @@ internal inline fun GestureTransform.localPoint(
     receive((dx * c - dy * s) / scale + cx, (dx * s + dy * c) / scaleY + cy)
 }
 
+internal inline fun ExactTransforms.unmap(
+    node: SceneNode, gt: GestureTransform?, u: Float, v: Float, height: Float,
+    receive: (Float, Float) -> Unit,
+): Boolean {
+    if (gt != null && gt.collapsed) return false
+    if (BOX_LISTS) {
+        val list = list(node.id)
+        if (list != null) {
+            val point = list.localPoint(gt, node.shownWidth, height, u, v) ?: return false
+            receive(point[0], point[1])
+            return true
+        }
+    }
+    if (gt != null && gt.hasNonIdentity()) gt.localPoint(u, v, node.shownWidth, height, receive)
+    else receive(u, v)
+    return true
+}
+
 private inline val SceneNode.hitPolicy: Int
     get() = if (LAYOUT_PANS && !isDisabled) motion?.policy ?: 0 else motion?.closed ?: 0
 
@@ -269,7 +287,7 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    val hovers = HOVER_LOOK && out.over != null
+    val hovers = (HOVER_LOOK || POINTER_EVENTS) && out.over != null
     if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) ||
         node.unseen && !hovers ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
@@ -284,24 +302,14 @@ private fun hitTestNode(
     val colX = column?.colX ?: 0f
     var nx = 0f
     var ny = 0f
-    val sx: Float
-    val sy: Float
-    val dxNode = node.shownX + scene.transforms.dx(node)
+    val dxNode = node.shownX + scene.transforms.dx(node) + colX
     val dyNode = node.shownY + scene.transforms.dy(node)
-    if (gt != null && gt.hasNonIdentity()) {
-        if (gt.collapsed) return false
-        gt.localPoint(localX - dxNode - colX, localY - dyNode, node.shownWidth, effH) { x, y ->
-            nx = x
-            ny = y
-        }
-        sx = screenOffsetX + dxNode + colX + gt.tx
-        sy = screenOffsetY + dyNode + gt.ty
-    } else {
-        nx = localX - dxNode - colX
-        ny = localY - dyNode
-        sx = screenOffsetX + dxNode + colX
-        sy = screenOffsetY + dyNode
-    }
+    val sx = screenOffsetX + dxNode + (gt?.tx ?: 0f)
+    val sy = screenOffsetY + dyNode + (gt?.ty ?: 0f)
+    if (!scene.transforms.unmap(node, gt, localX - dxNode, localY - dyNode, effH) { x, y ->
+        nx = x
+        ny = y
+    }) return false
     val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() &&
         (scene.isOverflowAncestor(node.id) || HIT_SLOP && scene.holdsHitSlop(node))
     val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH ||

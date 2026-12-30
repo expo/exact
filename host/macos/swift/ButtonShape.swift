@@ -46,5 +46,5 @@ class MacShapedCell: MacRoleCell {
   guard cell.corner != corner else { return }
   cell.corner = corner
   face.invalidateDisplay()
-  face.superview?.noteFocusRingMaskChanged()
+  face.control?.noteFocusRingMaskChanged()
 }

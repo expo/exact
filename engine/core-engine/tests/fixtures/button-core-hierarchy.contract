@@ -1,0 +1,103 @@
+enum ButtonSize = "xs" | "sm" | "md" | "lg" | "xl"
+enum LoadingSize = "sm" | "md" | "lg"
+fn buttonHeight(s: ButtonSize) -> number = s == "xs" ? 32 : s == "sm" ? 40 : s == "md" ? 56 : s == "lg" ? 96 : 136
+fn loadingBox(s: LoadingSize) -> number = s == "sm" ? 24 : s == "lg" ? 48 : 38
+fn buttonLoadingSize(h: number) -> LoadingSize = h >= 96 ? "lg" : h <= 36 ? "sm" : "md"
+
+component App:
+  state frameClock = 100
+  state clicksA = 0
+  state clicksB = 0
+  state loadingA = false
+  state showB = true
+  state log = ""
+  provide:
+    frameClock = frameClock
+  action tapA:
+    clicksA = clicksA + 1
+    log = log + "A;"
+  action tapB:
+    clicksB = clicksB + 1
+    log = log + "B;"
+  action note(s: string):
+    log = log + s + ";"
+  action toggleLoadA:
+    loadingA = !loadingA
+  action toggleShowB:
+    showB = !showB
+  // FIELD_CMDS
+  view:
+    column:
+      text `A:${clicksA} B:${clicksB} ${log}` testId="counts"
+      button "ToggleLoadA" testId="toggle-load-a" press=toggleLoadA
+      button "ToggleShowB" testId="toggle-show-b" press=toggleShowB
+      // CMD_BUTTONS
+      ButtonCore(id="btn-a", label="Alpha", size="xs", loading=loadingA, press=tapA, note=note, tag="A", testId="btn-a"):
+        text "SlotA" testId="slot-a"
+      ButtonCore(id="btn-c", label="Gamma", size="sm", loading=false, press=tapA, note=note, tag="C", testId="btn-c"):
+        text "SlotC" testId="slot-c"
+      ButtonCore(id="btn-d", label="Delta", size="md", loading=false, press=tapA, note=note, tag="D", testId="btn-d"):
+        text "SlotD" testId="slot-d"
+      ButtonCore(id="btn-e", label="Eps", size="xl", loading=false, press=tapA, note=note, tag="E", testId="btn-e"):
+        text "SlotE" testId="slot-e"
+      LoadingIndicatorCore(size="md", clock=frameClock, testId="standalone-l1")
+      LoadingIndicatorCore(size="lg", clock=frameClock, testId="standalone-l2")
+      if showB:
+        ButtonCore(id="btn-b", label="Beta", size="lg", loading=false, press=tapB, note=note, tag="B", testId="btn-b"):
+          text "SlotB" testId="slot-b"
+
+component ButtonCore:
+  props:
+    id: string
+    label: string
+    size: ButtonSize
+    loading: bool
+    press: action()
+    note: action(string)
+    tag: string
+    testId: string
+  slot
+  inject:
+    frameClock: number
+  state down = false
+  state focused = false
+  action onPress:
+    down = !down
+    press()
+  action onDown(e: PointerEvent):
+    down = true
+    note(`${tag}:down:${e.buttons}`)
+  action onUp(e: PointerEvent):
+    down = false
+    note(`${tag}:up:${e.buttons}`)
+  action onCancel(e: PointerEvent):
+    down = false
+    note(`${tag}:cancel:${e.buttons}`)
+  action onFocus:
+    focused = true
+  action onBlur:
+    focused = false
+  view:
+    button id=id appearance="none" testId=testId
+      aria-label=label
+      aria-busy=loading
+      disabled=loading
+      height=40
+      press=onPress
+      // POINTER_HANDLERS
+      focus=onFocus
+      blur=onBlur
+      row opacity=(loading ? 0 : 1):
+        text `${down ? "D" : "U"}:${focused ? "F" : "B"}` font-size=20 testId=`${testId}-state`
+        children
+      if loading:
+        LoadingIndicatorCore(size=buttonLoadingSize(buttonHeight(size)), clock=frameClock, testId=`${testId}-loader`)
+
+component LoadingIndicatorCore:
+  props:
+    size: LoadingSize
+    clock: number
+    testId: string
+  view:
+    view role="progressbar" aria-label="Loading" width=24 height=24 testId=testId:
+      text `L:${loadingBox(size)}:${clock}` font-size=12

@@ -104,6 +104,56 @@ export async function countLetters(text:string) {
 }
 
 #[test]
+fn kv_storage_example_app_ts_builds_and_compiles_to_confined_ibc() {
+    use exact_js_ts_build::build_with_hoisted_packages;
+    use std::fs;
+    if resolve_tools_or_skip("kv_storage_example_app_ts").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().canonicalize().unwrap();
+    let module_dir = app.join("modules/kv-storage");
+    fs::create_dir_all(&module_dir).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.kv","name":"Kv"},"packages":["local/kv-storage"],"grants":["storage.files"]}"#,
+    )
+    .unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/schema/src/local/install/kv-storage");
+    fs::copy(
+        example.join("module.contract"),
+        module_dir.join("module.contract"),
+    )
+    .unwrap();
+    fs::copy(example.join("app.ts"), app.join("app.ts")).unwrap();
+    let contract_path = app.join("app.contract");
+    fs::copy(example.join("app.contract"), &contract_path).unwrap();
+    let (dts, expected) = compile_contract_seam(&contract_path);
+    let req = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts: &dts,
+        expected_sources: &expected,
+        dep_root: None,
+        grants: GrantedCapabilities::default(),
+        mode: BuildMode::Release,
+    };
+    let bundle = build_with_hoisted_packages(&req).unwrap();
+    assert!(bundle
+        .manifest
+        .exports
+        .iter()
+        .any(|n| n == "__exactLocalPump"));
+    assert!(bundle.bundle_mjs.contains("local/kv-storage#getItem"));
+    assert!(bundle.bundle_mjs.contains("local/kv-storage#setItem"));
+    assert!(bundle.bundle_mjs.contains("local/kv-storage#removeItem"));
+    assert!(bundle.bundle_mjs.contains("local/kv-storage#listKeys"));
+    assert!(!bundle.bundle_mjs.contains("globalThis"));
+    exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
+}
+
+#[test]
 fn standard_package_imports_are_typed_and_leave_types_out_of_the_bundle() {
     use exact_js_ts_build::build_with_hoisted_packages;
     use std::fs;
@@ -156,7 +206,12 @@ export async function countLetters(text: string): Promise<number> {
   return text.length;
 }
 "#;
-    for option in ["tapUrl: \"/\"", "at: 0", "daily: \"08:30\""] {
+    for option in [
+        "tapUrl: \"/\"",
+        "at: 0",
+        "daily: \"08:30\"",
+        r#"actions: [{ action: "reply", title: "Reply", placeholder: "Where?", textInputButtonTitle: "Send" }]"#,
+    ] {
         with_source(dir.path(), &tap.replace("tapUrl: \"/\"", option), |req| {
             let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
             assert!(error.contains("TS2353"), "{error}");
@@ -325,6 +380,7 @@ export function countLetters(text: string) { return text.length + word.length + 
                 req.contract_dts,
                 req.expected_sources,
                 &[],
+                false,
                 None,
                 None,
                 None,
@@ -350,8 +406,8 @@ export function countLetters(text: string) { return text.length + word.length + 
                 dep_root: Some(workspace),
                 ..req
             };
-            let err =
-                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
+            let err = exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None, None)
+                .unwrap_err();
             assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
             assert_eq!(err.location.unwrap().file, workspace.join(suffix));
         },
@@ -422,7 +478,9 @@ fn web_uploads_follow_runtime_http_imports() {
     let app = tempfile::tempdir().unwrap();
     let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
     let bundle = |id: &str, import: &str, grants: &str| {
-        let code = format!("{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}");
+        let code = format!(
+            "{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}"
+        );
         std::fs::write(app.path().join("app.ts"), code).unwrap();
         exact_js_ts_build::bundle_app_sources(
             &tools,
@@ -433,6 +491,7 @@ fn web_uploads_follow_runtime_http_imports() {
             &types,
             &sources,
             &[],
+            false,
             None,
             None,
             None,
@@ -491,6 +550,7 @@ fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
             &types,
             &sources,
             &[],
+            false,
             account.then_some(exact_js_ts_build::Factory::Login),
             Some(&mut |names: &[String]| {
                 asked.push(names.to_vec());

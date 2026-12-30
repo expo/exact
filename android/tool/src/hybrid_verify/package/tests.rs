@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::process::Command;
 
 mod features;
+mod fields;
 mod images;
 mod interactive;
 mod shell_parity;
@@ -67,7 +68,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
     let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
-        "host":{"android":{"minSdkVersion":30}}}"#;
+        "host":{"android":{"minSdkVersion":30,"targetSdkVersion":37}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
     let plan = Plan::decode(bytes).unwrap();
     check_resource_plan(Some(&stage), &plan).unwrap();
@@ -108,7 +109,7 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     )
     .unwrap();
     assert!(
-        badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'37'"),
         "{badge}"
     );
     assert!(

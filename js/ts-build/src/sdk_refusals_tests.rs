@@ -131,8 +131,9 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
         assert!(err.message.contains(&case.first), "{name}: {err}");
     }
     if matches!(name, "zod" | "viem" | "viem/utils") {
-        let (esm, _, bytes) = crate::stateless_product(&req, &Default::default())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (esm, _, bytes) =
+            crate::stateless_product_with_direct(&req, &Default::default(), None, None)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(esm.is_none() && bytes.starts_with(b"XSC1"));
         if let Some(dir) = env::var_os("SDK_RELEASE_BUNDLES") {
             fs::write(
@@ -308,4 +309,72 @@ fn convex_actor_bytecode() {
     let (esm, _, bytes) = crate::actor_product(&req, &Default::default()).unwrap();
     assert!(esm.is_none());
     fs::write(env::var_os("CONVEX_ACTOR").unwrap(), bytes).unwrap();
+}
+
+/// Compile the account of the TypeScript guide with a typed API in place of the generated one.
+/// The types are those of `@convex-dev/auth` 2.1.
+#[test]
+#[ignore = "needs convex from SDK_MATRIX and writes the admitted module to CONVEX_ACCOUNT"]
+fn convex_account_bytecode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let guide = &fs::read_to_string(root.join("docs/site/pages/typescript.md")).unwrap();
+    let (_, section) = guide.split_once("### Sign in to Convex\n").unwrap();
+    let block = |text: &str, name: &str| {
+        let (_, code) = text.split_once(&format!("```ts {name}\n")).unwrap();
+        code.split_once("```\n").unwrap().0.to_owned()
+    };
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write("newest.ts", &block(guide, "newest.ts"));
+    write("account.ts", &block(section, "account.ts"));
+    let (_, native) = section.split_once("### Keep the Convex sign-in").unwrap();
+    write("kept.ts", &block(native, "kept.ts"));
+    let entry = block(section, "app.ts");
+    let origin = "wss://happy-animal-123.convex.cloud";
+    assert!(entry.contains(origin));
+    let grants = "wss://a.example.test\nsecret.keep convex.refresh";
+    write("app.ts", &entry.replace(origin, grants));
+    fs::create_dir_all(app.path().join("convex/_generated")).unwrap();
+    write(
+        "convex/_generated/api.ts",
+        r#"import { anyApi, type FunctionReference as F } from "convex/server"
+type Tokens = { accessToken: string; refreshToken: string; refreshTokenExpiresAt: number; userId: string }
+type SignIn =
+  | { status: "complete"; tokens: Tokens }
+  | { status: "error"; userError: { error: "USER_NOT_FOUND" | "INVALID_CREDENTIALS" } | { error: "RATE_LIMITED"; retryAfterMs: number } }
+type Refresh = { kind: "rotated"; tokens: Tokens } | { kind: "noSession" }
+export const api = anyApi as unknown as {
+  auth: {
+    signInWithUsernamePassword: F<"mutation", "public", { username: string; password: string }, SignIn>
+    refreshSession: F<"mutation", "public", { refreshToken: string }, Refresh>
+    signOut: F<"mutation", "public", { refreshToken: string }, null>
+  }
+  messages: { list: F<"query", "public", { channel: string }, string[]> }
+}
+"#,
+    );
+    let deps = env::var_os("SDK_MATRIX").unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "type Account = { signedIn: boolean; refused: string; closed: string }
+export interface TypeScriptSources {
+  account(): Account; messages(channel: string): string[]; resume(): Promise<string>
+  signIn(username: string, password: string): Promise<string>; signOut(): Promise<string>
+}
+export interface __ActorReads { account: true; messages: true }",
+        expected_sources: &["account", "messages", "resume", "signIn", "signOut"].map(String::from),
+        dep_root: Some(Path::new(&deps)),
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: false,
+        },
+    };
+    let url = Some("https://a.example.test".to_owned());
+    let settings = [("CONVEX_URL".to_owned(), url)].into();
+    let public = crate::PublicEnv::for_app(settings, []);
+    let kept = Some(&Default::default());
+    let actor = crate::native::Publication::Actor;
+    let (_, _, bytes) = crate::native::product(&req, &public, actor, None, kept, None).unwrap();
+    fs::write(env::var_os("CONVEX_ACCOUNT").unwrap(), bytes).unwrap();
 }

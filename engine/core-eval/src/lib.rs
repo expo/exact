@@ -524,7 +524,7 @@ pub trait Scope {
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    /// Only an action scope can run another action in the same turn (LLP 1243.002).
     fn call_action_prop(
         &mut self,
         _prop: ActionsId,
@@ -560,6 +560,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
+    /// Forget the answers of a keyed resource and ask for every member again.
+    Restart,
     /// Close the resource and show its first value, whatever its gate says.
     Close,
 }
@@ -567,6 +569,7 @@ pub enum Demand {
 impl Demand {
     pub fn merge(self, other: Self) -> Self {
         match (self, other) {
+            (Self::Restart, _) | (_, Self::Restart) => Self::Restart,
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,
@@ -708,12 +711,13 @@ impl<'a> Frame<'a> {
             |s| s.pc as u32,
         )
     }
+    // An eager Trap can run its recursive drop code on every successful operand read.
     /// A table operand of a plan that may not be the one the body came from.
     #[inline]
     fn index(&self, s: &Step, len: usize) -> Result<u32, Trap> {
         (s.operand < len as u64)
             .then_some(s.operand as u32)
-            .ok_or(Trap::Malformed { pc: s.pc })
+            .ok_or_else(|| Trap::Malformed { pc: s.pc })
     }
     #[inline]
     fn arguments(&self, count: usize) -> Option<usize> {
@@ -737,13 +741,13 @@ impl<'a> Frame<'a> {
         if self.stack.len() == self.stack_base {
             return Err(Trap::StackUnderflow { pc });
         }
-        self.stack.pop().ok_or(Trap::StackUnderflow { pc })
+        self.stack.pop().ok_or_else(|| Trap::StackUnderflow { pc })
     }
     #[inline]
     fn top_mut(&mut self, pc: usize) -> Result<&mut Value, Trap> {
         self.stack[self.stack_base..]
             .last_mut()
-            .ok_or(Trap::StackUnderflow { pc })
+            .ok_or_else(|| Trap::StackUnderflow { pc })
     }
     fn active_callback(&self) -> Option<&callback::Callback> {
         self.callbacks[self.callback_base..].last()
@@ -765,8 +769,29 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
+        self.evaluate(steps, plan, scope, &mut Evaluation::default())
+    }
+
+    /// A computed region subject, normalized before retention (LLP 1190 C10).
+    pub fn run_retained(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
         let mut eval = Evaluation::default();
-        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        let result = self.evaluate(steps, plan, scope, &mut eval)?;
+        Ok(normalize(result, eval.fuel.sizes.clean()))
+    }
+
+    fn evaluate(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+        eval: &mut Evaluation,
+    ) -> Result<Value, Trap> {
+        let result = execute(&mut Frame::new(steps, plan, scope, self, eval));
         self.stack.clear();
         self.locals.clear();
         result
@@ -906,8 +931,9 @@ pub mod op {
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let text = f.plan.strings.get(s.operand as usize);
-        f.stack
-            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        f.stack.push(Value::str(
+            text.ok_or_else(|| Trap::Malformed { pc: s.pc })?,
+        ));
         Ok(())
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -974,7 +1000,7 @@ pub mod op {
                 .scope
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
-                .ok_or(Trap::BadScope { pc, depth: 0 })?;
+                .ok_or_else(|| Trap::BadScope { pc, depth: 0 })?;
             #[cfg(exact_shared_derives)]
             if SHARE {
                 return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
@@ -996,7 +1022,10 @@ pub mod op {
         {
             f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
-        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
+        let body = f
+            .scope
+            .executable(derive)
+            .ok_or_else(|| Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
         // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
@@ -1158,7 +1187,7 @@ pub mod op {
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let prop = ActionsId((s.operand >> 16) as u32);
-        if f.plan.component_action_prop(prop).is_none() {
+        if (prop.0 as usize) >= f.plan.actions.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let args = f.intent_args(s)?;
@@ -1337,17 +1366,24 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
 /// allocation it was, so an item of a list is the kept item still when another item of
 /// the list holds a NaN.
 pub fn one_nan(value: Value) -> Value {
-    fn other(value: &Value) -> bool {
+    normalize(value, None)
+}
+
+fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
+    fn other(value: &Value, clean: Option<&exact_plan::Items>) -> bool {
         match value {
             Value::Number(n) => n.is_nan() && n.to_bits() != ONE_NAN,
-            Value::List(items) | Value::Record(items) => items.iter().any(other),
-            Value::Option(Some(inner)) => other(inner),
+            Value::List(items) | Value::Record(items) => {
+                !clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items))
+                    && items.iter().any(|v| other(v, clean))
+            }
+            Value::Option(Some(inner)) => other(inner, clean),
             _ => false,
         }
     }
     /// `value`, which holds another NaN, with each made the one NaN.
     fn held(value: &Value) -> Value {
-        let beside = |item: &Value| match other(item) {
+        let beside = |item: &Value| match other(item, None) {
             true => held(item),
             false => item.clone(),
         };
@@ -1359,7 +1395,7 @@ pub fn one_nan(value: Value) -> Value {
             other => other.clone(),
         }
     }
-    if other(&value) {
+    if other(&value, clean) {
         held(&value)
     } else {
         value

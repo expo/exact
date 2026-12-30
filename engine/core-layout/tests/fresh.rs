@@ -88,7 +88,7 @@ fn everything_published_is_a_fresh_layout_for_the_sequences_of_the_day() {
         .collect();
     assert!(
         failed.is_empty(),
-        "day {day} on {}, {failed:?}; draw it again there with EXACT_FRESH_DAY={day} cargo test --release -p exact-core-layout --test fresh of_the_day -- --ignored --nocapture",
+        "day {day} on {}, {failed:?}; draw it again there with EXACT_FRESH_DAY={day} cargo test --release -p exact-core-layout --test all fresh::everything_published_is_a_fresh_layout_for_the_sequences_of_the_day -- --ignored --nocapture",
         std::env::consts::OS
     );
 }

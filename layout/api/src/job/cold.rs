@@ -103,6 +103,9 @@ pub struct ColdObs {
     pub ineligible: bool,
     /// How the parent read the height of the child's content.
     pub content_height: ContentHeight,
+    /// Whether the parent measured the content before it had a height, so that a percentage of
+    /// that height counted as `auto`.
+    pub content_before_height: bool,
     /// Intrinsic widths used to size the child along the main axis of a row
     /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
@@ -788,7 +791,6 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Roll back recorded cold observations to `mark` after a solver declines.
-    #[inline]
     pub fn truncate_obs(&mut self, mark: (usize, usize, usize, usize)) {
         if let Some(s) = self.obs_mut() {
             s.records.truncate(mark.0);
@@ -881,7 +883,6 @@ impl<'a> ColdContext<'a> {
     /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
     /// that run is applied, or a later run has replaced them: `prev` can be an older answer
     /// that a parent found again.
-    #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
         let root = node == self.root;
         if self.records_anew() || root && self.measures {
@@ -1158,8 +1159,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                         && !self.state.deferred.edits.alternate()
                         && work.stack.is_empty()
                         && self.tree.parent(q.node).is_some();
-                    !(edited || self.state.patched_live.contains_key(&q.node))
-                        || !self.leaves_gaps(q.node)
+                    !(edited && self.state.txn.over_gap == Some(q.node))
+                        && (!(edited || self.state.patched_live.contains_key(&q.node))
+                            || !self.leaves_gaps(q.node))
                 }
                 _ => false,
             };

@@ -1,7 +1,10 @@
 //! The writer owns the directory. Only the worker drives the collection engine.
 use super::*;
 use crate::{
-    host::{viewport, WindowFacts},
+    host::{
+        reveal::{self, Align},
+        viewport, Aimed, WindowFacts,
+    },
     navigation::Navigation,
     paint::View,
     Painted,
@@ -21,6 +24,7 @@ use exact_origin_state::{
     Draws,
 };
 use exact_partition_writer::ProjectedOrigin;
+use exact_plan::Value;
 use exact_scene::Snapshot;
 use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -208,7 +212,7 @@ pub(super) fn open_collecting(
     let measure = font.for_plan(selection.plan().plan());
     #[cfg(test)]
     inspect(&measure);
-    Collecting::from_styled_selection(
+    let mut engine = Collecting::from_styled_selection(
         selection,
         1,
         Box::new(measure),
@@ -219,7 +223,9 @@ pub(super) fn open_collecting(
             epoch: launch.epoch,
             draws: Draws::Live(Box::new(draw)),
         },
-    )
+    )?;
+    engine.engine_mut().deliver_list_seeks();
+    Ok(engine)
 }
 
 pub(super) fn draw() -> [u8; 16] {
@@ -264,6 +270,7 @@ pub(super) fn run<const MOTION: bool>(
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
+    channels.follow_turns(envelope.plan());
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
@@ -330,8 +337,7 @@ pub(super) struct Display {
     modal_serial: u64,
     #[cfg(feature = "commands")]
     launches: links::Launches,
-    #[cfg(feature = "commands")]
-    pub(super) aim: Vec<(u32, crate::host::Aimed)>,
+    pub(super) aim: Vec<(u32, Aimed)>,
     focus_serial: u64,
     editor: Option<Edit>,
     scene: Snapshot,
@@ -353,6 +359,9 @@ pub(super) struct Display {
     /// The texts of `postMessage` from the turns up to the scene's revision.
     #[cfg(feature = "surfaces")]
     messages: Vec<exact_core_engine::SurfaceMessage>,
+    /// Where the turns up to the scene's revision moved videos with `fastSeek`.
+    #[cfg(feature = "videos")]
+    pub(super) seeks: Vec<(u32, f64)>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -380,8 +389,7 @@ impl Backend for Device {
     fn provider(&self) -> &impl Http {
         &()
     }
-    #[cfg(feature = "commands")]
-    fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
+    fn aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(&mut self.view.aim)
     }
 
@@ -404,6 +412,10 @@ impl Backend for Device {
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.view.messages)
     }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.view.seeks)
+    }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
@@ -412,6 +424,13 @@ impl Backend for Device {
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         if facts.tell(&mut self.session.engine.0) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    fn follow_hours(&mut self, hours: Option<language::Hours>) -> Result<(), String> {
+        if language::follow_collection(&mut self.session.engine.0, hours) {
             self.settle()?;
         }
         Ok(())
@@ -588,6 +607,11 @@ fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
     })
 }
 
+/// Whether a command scrolls a list to the row with a key.
+fn keyed(name: &str, args: &[Value]) -> bool {
+    name == "scrollIntoView" && args.len() == 7
+}
+
 impl Display {
     #[cfg(feature = "tray")]
     pub(super) fn statuses(&self) -> &[crate::host::status::Status] {
@@ -683,11 +707,41 @@ impl Display {
                 Fullscreen(full) => self.fill = Some(full),
                 #[cfg(feature = "commands")]
                 ShowPicker { id, .. } => {
-                    self.aim.push((id, crate::host::Aimed::Picker));
+                    self.aim.push((id, Aimed::Picker));
                     self.dirty = true;
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Hand the scroll commands of the last turns to the window, which owns the offsets.
+    fn scroll(
+        &mut self,
+        engine: &exact_core_engine::CoreEngine,
+        commands: Vec<(String, Vec<Value>)>,
+    ) {
+        let inert = |node| {
+            self.nav.covered(&self.scene, node)
+                || self.nav.inert(&self.scene, &self.companion, node)
+                || self.menus.hidden(&self.scene, &self.companion, node)
+        };
+        for (name, args) in commands {
+            let aim = if keyed(&name, &args) {
+                reveal::row_aim(engine, &args).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)))
+            } else if name == "scrollIntoView" {
+                let id = args.first().and_then(Value::as_str);
+                let node = id.and_then(|id| reveal::named(&self.companion, id, inert));
+                node.map(|node| (node, Aimed::Reveal(Align::read(&args[1..]))))
+            } else {
+                reveal::scroll_by(&args).and_then(|(id, delta)| {
+                    let (companion, scene) = (&self.companion, &self.scene);
+                    let node = reveal::scroller_in_front(engine, companion, scene, &id, inert)?;
+                    Some((node, Aimed::ScrollBy(delta)))
+                })
+            };
+            self.dirty |= aim.is_some();
+            self.aim.extend(aim);
         }
     }
 
@@ -701,6 +755,11 @@ impl Display {
                 self.launches = links::Launches::default();
                 self.modal_serial += 1;
                 self.dirty = true;
+            }
+            let scrolls = engine.take_scroll_commands();
+            // Mounted now, a row is in the revision that the scrolls after it read.
+            for (_, args) in scrolls.iter().filter(|(name, args)| keyed(name, args)) {
+                engine.engine_mut().mount_list_row(args);
             }
             if let Some((delta, companion)) =
                 engine.take_revision_with_terminal(Some(&self.companion))?
@@ -788,10 +847,16 @@ impl Display {
                     self.obey(commands);
                 }
             }
+            self.scroll(engine.engine(), scrolls);
             // A frame in flight can hold back the revision that shows a new canvas. Its messages
             // stay in the engine until then.
             #[cfg(feature = "surfaces")]
             self.messages.extend(engine.take_surface_messages());
+            #[cfg(feature = "videos")]
+            for (id, second) in engine.take_video_seeks() {
+                let node = crate::host::editor_node(&self.companion, &id);
+                self.seeks.extend(node.map(|node| (node, second)));
+            }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
             let open = open || !self.menus.stack.is_empty();
@@ -828,7 +893,7 @@ impl Display {
             #[cfg(feature = "commands")]
             for (id, edit) in engine.take_editor_commands() {
                 if let Some(node) = crate::host::editor_node(&self.companion, &id) {
-                    self.aim.push((node, crate::host::Aimed::Edit(edit)));
+                    self.aim.push((node, Aimed::Edit(edit)));
                     self.dirty = true;
                 } else {
                     crate::host::unformatted(&edit, crate::host::NO_MARKDOWN);
@@ -861,7 +926,7 @@ impl Display {
         name: &str,
         release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
-        let Some(dialog) = crate::paint::dialog(&self.companion, name) else {
+        let Some(dialog) = self.companion.dialog(name) else {
             return Ok(());
         };
         let generation = self
@@ -992,6 +1057,8 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            #[cfg(feature = "videos")]
+            Action::Played(event) => return event.collect(engine),
             Action::Moved(ended) => {
                 engine.post(ended.event());
                 return Ok(());
@@ -1021,14 +1088,14 @@ impl Display {
             #[cfg(feature = "commands")]
             Action::Link(t, request) => return self.follow(engine, t, request),
             #[cfg(feature = "commands")]
-            Action::Hover(t, entered)
+            Action::Hover(t, bounds, mouse)
                 if self
                     .companion
                     .nodes
                     .get(&t.node)
                     .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                return self.field(engine, t, FieldAction::Hover(entered));
+                return self.field(engine, t, FieldAction::Hover(bounds, mouse));
             }
             Action::Intersect(t, seen) => {
                 let (inside, ratio) = (seen.inside, seen.ratio);

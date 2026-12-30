@@ -9,15 +9,25 @@ pub struct Table {
 
 impl Table {
     pub fn new(bytes: &[u8]) -> Self {
-        let words = bytes.chunks(8).map(|chunk| {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            u64::from_ne_bytes(word)
-        });
+        let word_count = bytes.len().div_ceil(8);
+        let mut words: Arc<[u64]> = (0..word_count).map(|_| 0u64).collect();
+        if !bytes.is_empty() {
+            let slice = Arc::get_mut(&mut words).expect("unique newly allocated table");
+            // SAFETY: `slice` holds `word_count * 8 >= bytes.len()` initialized bytes.
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(slice.as_mut_ptr().cast::<u8>(), bytes.len())
+            };
+            dst.copy_from_slice(bytes);
+        }
         Self {
-            words: words.collect(),
+            words,
             length: bytes.len(),
         }
+    }
+
+    pub fn from_words(words: Arc<[u64]>, length: usize) -> Self {
+        assert!(length <= words.len().saturating_mul(8));
+        Self { words, length }
     }
 
     pub fn bytes(&self) -> &[u8] {

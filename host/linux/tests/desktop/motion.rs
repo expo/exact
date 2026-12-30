@@ -201,7 +201,7 @@ fn a_calculated_translate_adds_nothing_to_the_records_of_a_box() {
     let style = size_of::<exact_core_engine::MotionStyle>();
     assert_eq!(
         [style, size_of::<Motion>(), size_of::<Moved>()],
-        [152, 280, 1000]
+        [152, 280, 976]
     );
 }
 
@@ -731,7 +731,7 @@ component App:
       text "After" testId="after"
 "##;
 
-fn hidden_from_assistive_technology(widget: &Widget) -> bool {
+pub(super) fn hidden_from_assistive_technology(widget: &Widget) -> bool {
     use gtk4::ffi;
     // GTK's variadic check takes a `gboolean` and returns an owned mismatch.
     let mismatch: Option<glib::GString> = unsafe {

@@ -30,14 +30,14 @@ pub fn browser_provider(
 }
 
 /// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
-/// native sanitizer. Both picture calls use the PNG sanitizer.
+/// native sanitizer. Apple also asks for the sanitizer on a paste.
 pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
             && match plan.str(m.declared) {
-                clipboard::READ_IMAGE | clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
+                clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
                 declared => declared == call,
             }
     })
@@ -63,6 +63,7 @@ const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
             clipboard::WRITE_HTML,
             clipboard::WRITE_URL,
             clipboard::WRITE_ITEMS,
+            clipboard::WRITE_PNG,
             clipboard::WRITE_IMAGE,
         ],
     ),
@@ -118,11 +119,12 @@ pub fn clipboard_provider(
         include_bytes!("../../../registry/declarations/clipboard.json"),
     )?;
     if target == Target::Windows {
-        // Windows links only the image slice. Other targets can name omitted slices.
+        // Other targets' predicates can name slices absent from this program.
         for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
             for rule in &mut row.predicates {
                 if rule.field == crate::SLICE_PREDICATE {
-                    rule.allowed_values.retain(|s| s == IMAGE);
+                    rule.allowed_values
+                        .retain(|name| schema.slices.iter().any(|s| s.name == *name));
                 }
             }
         }
@@ -246,15 +248,19 @@ pub fn sign_in_provider(
     schema: ModuleSchema,
     target: Target,
 ) -> Result<ModuleSchema, String> {
-    let calls: (&str, &[&str]) = match target {
-        Target::Android => ("google", &["signInWithGoogle"]),
-        _ => ("apple", &["signInWithApple", "getAppleCredentialState"]),
-    };
+    let calls: &[(&str, &[&str])] = &[
+        ("google", &["signInWithGoogle"]),
+        ("apple", &["signInWithApple", "getAppleCredentialState"]),
+    ];
     linked_slice(
         plan,
         id,
         schema,
-        &[calls],
+        if target == Target::Android {
+            &calls[..1]
+        } else {
+            calls
+        },
         include_bytes!("../../../registry/declarations/sign-in.json"),
     )
 }
@@ -328,11 +334,18 @@ pub fn passkeys_provider(
     Ok(linked)
 }
 
+pub(super) fn omit_reminder_actions(schema: &mut ModuleSchema) {
+    for op in &mut schema.operations {
+        op.args.retain(|field| field.name != REMINDER_ACTIONS);
+    }
+}
+
 pub fn reminder_provider(
     plan: &exact_plan::Plan,
     id: &str,
-    schema: ModuleSchema,
+    mut schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
+    omit_reminder_actions(&mut schema);
     linked_slice(
         plan,
         id,
@@ -342,7 +355,9 @@ pub fn reminder_provider(
             ("dismiss", &[CANCEL]),
             BADGE,
             ("settings", &[NOTIFICATION_SETTINGS]),
-            ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+            ("status", &[STATUS]),
+            ("permission", &[REQUEST_PERMISSION]),
+            ("push", &[SUBSCRIBE, UNSUBSCRIBE, PUSH_SUBSCRIPTION]),
             ("events", &[PUSH_EVENTS]),
         ],
         include_bytes!("../../../registry/declarations/notifications.json"),

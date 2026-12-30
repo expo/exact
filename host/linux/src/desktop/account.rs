@@ -39,8 +39,8 @@ use std::time::Duration;
 pub(super) use super::opening::Screen;
 
 /// What a partition opens with: the clock, the zone and the person's languages.
-fn launch(wall: &WallPoll) -> Launch {
-    wall.posix_launch(true, |key| std::env::var(key).ok())
+fn launch(wall: &WallPoll, window: &Cell<WindowState>) -> Launch {
+    language::launch(wall, true, window.get().hours)
 }
 
 pub(super) fn wait(
@@ -137,6 +137,7 @@ type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthErro
 struct WindowState {
     size: (u32, u32),
     facts: WindowFacts,
+    hours: Option<language::Hours>,
 }
 
 struct Session<'a, B: LeasedBackend + 'static> {
@@ -331,6 +332,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 let window = self.window.get();
                 engine.resize(viewport(window.size));
                 window.facts.tell(engine);
+                language::follow_collection(engine, window.hours);
             }
             self.view.update(engine)?;
         }
@@ -379,7 +381,6 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         &()
     }
 
-    #[cfg(feature = "commands")]
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
         std::mem::take(&mut self.view.aim)
     }
@@ -403,6 +404,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         std::mem::take(&mut self.view.unselect)
     }
 
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.view.seeks)
+    }
+
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
@@ -419,6 +425,18 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         });
         let shown = self.door.engine().filter(|_| self.born.is_some());
         if shown.is_some_and(|engine| facts.tell(engine)) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    fn follow_hours(&mut self, hours: Option<language::Hours>) -> Result<(), String> {
+        self.window.set(WindowState {
+            hours,
+            ..self.window.get()
+        });
+        let shown = self.door.engine().filter(|_| self.born.is_some());
+        if shown.is_some_and(|engine| language::follow_collection(engine, hours)) {
             self.settle()?;
         }
         Ok(())
@@ -456,7 +474,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
             wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
         }
-        launching_with(launch(&self.wall), || self.pump())
+        launching_with(launch(&self.wall, &self.window), || self.pump())
     }
 
     fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {
@@ -469,7 +487,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         let Some(engine) = self.door.engine() else {
             return Ok(false);
         };
-        let accepted = launching_with(launch(&self.wall), || {
+        let accepted = launching_with(launch(&self.wall, &self.window), || {
             self.view.pick_files(engine, target, wire)
         })?;
         self.settle()?;
@@ -481,7 +499,9 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             if id == self.prompt {
                 if let Some(generation) = self.retry_generation.take() {
                     // The door may open the page outside before it returns.
-                    launching_with(launch(&self.wall), || self.door.retry_start(generation));
+                    launching_with(launch(&self.wall, &self.window), || {
+                        self.door.retry_start(generation)
+                    });
                     return self.settle();
                 }
             }
@@ -510,7 +530,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
                     calls.press(&mut self.door, made);
                 }
             }
-            launching_with(launch(&self.wall), || self.release())?;
+            launching_with(launch(&self.wall, &self.window), || self.release())?;
         }
         self.settle()
     }
@@ -562,6 +582,7 @@ fn present(
     name: String,
     options: Options,
     answers: Answers,
+    turns: bool,
 ) -> Result<(), String> {
     let Browser {
         route,
@@ -586,6 +607,9 @@ fn present(
             else {
                 return Ok(());
             };
+            if let Some(door) = channels.turns.take().filter(|_| turns) {
+                channels.seen.turn = door.follow();
+            }
             let input = channels.input.clone();
             let _changes = store
                 .backend()
@@ -671,6 +695,7 @@ fn start<'a, B: LeasedBackend + 'static>(
     let window = Rc::new(Cell::new(WindowState {
         size,
         facts: channels.seen.facts(),
+        hours: channels.seen.system.hours,
     }));
     let opener = opener(
         font,
@@ -682,7 +707,7 @@ fn start<'a, B: LeasedBackend + 'static>(
     let wake = Arc::new(move || {
         let _ = tx.send(Action::Wake);
     });
-    let door = launching_with(launch(&wall), || {
+    let door = launching_with(launch(&wall, &window), || {
         AccountDoor::open(config, store, opener, wake)
     })?;
     let (send, answers) = mpsc::channel();

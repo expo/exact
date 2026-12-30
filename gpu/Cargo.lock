@@ -243,6 +243,15 @@ name = "exact-gpu-device"
 version = "0.1.0"
 
 [[package]]
+name = "exact-gpu-gles"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+]
+
+[[package]]
 name = "exact-gpu-manifest"
 version = "0.1.0"
 dependencies = [

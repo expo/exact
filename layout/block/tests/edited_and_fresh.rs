@@ -16,6 +16,8 @@ mod asked_widths;
 mod baseline_rows;
 #[path = "edited_and_fresh/begins_to_count.rs"]
 mod begins_to_count;
+#[path = "edited_and_fresh/buttons.rs"]
+mod buttons;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
@@ -26,18 +28,24 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/empty_containers.rs"]
 mod empty_containers;
+#[path = "edited_and_fresh/environments.rs"]
+mod environments;
 #[path = "edited_and_fresh/filled_columns.rs"]
 mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
 mod fitted_positioned;
+#[path = "edited_and_fresh/grid_edits.rs"]
+mod grid_edits;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/grids_in_rows.rs"]
 mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/growing_items.rs"]
+mod growing_items;
 #[path = "edited_and_fresh/heights_in_grids.rs"]
 mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
@@ -54,14 +62,22 @@ mod least_sizes;
 mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/measured_anew.rs"]
+mod measured_anew;
 #[path = "edited_and_fresh/natural_heights.rs"]
 mod natural_heights;
 #[path = "edited_and_fresh/new_heights.rs"]
 mod new_heights;
+#[path = "edited_and_fresh/old_baselines.rs"]
+mod old_baselines;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
+#[path = "edited_and_fresh/own_alignment.rs"]
+mod own_alignment;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
 mod percent_of_vertical_text;
+#[path = "edited_and_fresh/positioned_rows.rs"]
+mod positioned_rows;
 #[path = "edited_and_fresh/random.rs"]
 mod random;
 #[path = "edited_and_fresh/records.rs"]
@@ -74,8 +90,16 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/shown_lines.rs"]
+mod shown_lines;
+#[path = "edited_and_fresh/shrinking_items.rs"]
+mod shrinking_items;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
+#[path = "edited_and_fresh/sticky.rs"]
+mod sticky;
+#[path = "edited_and_fresh/stretched_columns.rs"]
+mod stretched_columns;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]
@@ -375,6 +399,12 @@ fn job_after(
         // The deepest boxes first, so that those above are looked for.
         for (node, id) in placed.into_iter().rev() {
             assert_eq!(job.accepted_fragment(node), Some(id), "{node:?}");
+        }
+        // The baseline of a box that is no text can be of before an edit if nobody reads it.
+        for (node, .., (_, baselines)) in &mut now {
+            if !baseline_is_read(job.tree(), *node) {
+                *baselines = Baselines::default();
+            }
         }
         out.push(now);
     }
@@ -734,7 +764,6 @@ fn padding_inside_a_flex_basis_changes_how_far_the_item_shrinks() {
 }
 
 /// An item without a size fills its area whatever its margins were before, as in Chromium.
-/// The dense flow keeps the grid from solving the edited row alone.
 #[test]
 fn a_stretched_item_fills_its_area_with_another_margin() {
     let mut tall = style(Display::Block);

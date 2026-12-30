@@ -276,6 +276,26 @@ pub enum MachoPolicy {
 
 /// Verify one slice against the CPU and packaging policy selected by the caller.
 pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> crate::Result<()> {
+    verify_binary(cpu, bytes, path, policy, false)
+}
+
+/// An app extension can carry its own signature and entitlement sections.
+pub fn verify_ios_extension(bytes: &[u8], path: &str, simulator: bool) -> crate::Result<()> {
+    let policy = MachoPolicy::IosTemplate { simulator };
+    visit_slices(
+        bytes,
+        |why| bad(path, why, "rebuild the extension for arm64"),
+        |cpu, slice| verify_binary(cpu, slice, path, policy, true),
+    )
+}
+
+fn verify_binary(
+    cpu: u32,
+    bytes: &[u8],
+    path: &str,
+    policy: MachoPolicy,
+    extension: bool,
+) -> crate::Result<()> {
     use MachoPolicy::*;
     let executable = matches!(policy, IosTemplate { .. } | Stamp | MacHelper { .. });
     let fix = "rebuild the Mach-O binary for the listed architecture with the matching Apple SDK";
@@ -304,7 +324,7 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
         }
     };
     let object = matches!(policy, IosObject { .. });
-    let platform_required = cpu == CPU_TYPE_ARM64 && policy != Stamp;
+    let platform_required = extension || (cpu == CPU_TYPE_ARM64 && policy != Stamp);
     if executable && read(bytes, 12) != MH_EXECUTE {
         return Err(bad(path, "expected a Mach-O executable", fix));
     }
@@ -326,7 +346,10 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
         }
         let (command, rest) = commands.split_at(cmdsize);
         commands = rest;
-        if cmd == LC_CODE_SIGNATURE && !matches!(policy, IosArchiveOrBinary | MacHelper { .. }) {
+        if !extension
+            && cmd == LC_CODE_SIGNATURE
+            && !matches!(policy, IosArchiveOrBinary | MacHelper { .. })
+        {
             return Err(bad(
                 path,
                 "prebuilt iOS host binary carries LC_CODE_SIGNATURE",
@@ -338,11 +361,14 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
             if cmdsize < 72 || read(command, 64).checked_mul(80) != Some((cmdsize - 72) as u32) {
                 return Err(bad(path, "invalid Mach-O section table", fix));
             }
-            for section in command[72..].chunks_exact(80) {
-                if section.starts_with(b"__entitlements\0") || section.starts_with(b"__ents_der\0")
-                {
-                    let remedy = "link the executable without entitlement sections";
-                    return Err(bad(path, "embedded host entitlements", remedy));
+            if !extension {
+                for section in command[72..].chunks_exact(80) {
+                    if section.starts_with(b"__entitlements\0")
+                        || section.starts_with(b"__ents_der\0")
+                    {
+                        let remedy = "link the executable without entitlement sections";
+                        return Err(bad(path, "embedded host entitlements", remedy));
+                    }
                 }
             }
         }

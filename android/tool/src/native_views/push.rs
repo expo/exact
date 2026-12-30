@@ -3,12 +3,14 @@
 
 use super::protocol::literal;
 use super::{
-    language_model, libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result,
+    language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit, write,
+    Result,
 };
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
+use exact_pkg_sign_in as sign_in;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -43,6 +45,7 @@ fn pictures(plan: &exact_plan::Plan) -> Option<&str> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Credentials {
+    Google,
     Signal,
     Immediate,
 }
@@ -50,20 +53,31 @@ pub(super) enum Credentials {
 impl Credentials {
     pub(super) fn project(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Signal => &passkeys::ANDROID_PROJECT,
+            Self::Signal | Self::Google => &passkeys::ANDROID_PROJECT,
             Self::Immediate => &passkeys::ANDROID_IMMEDIATE_PROJECT,
         }
     }
 
     pub(super) fn manifest(self) -> &'static str {
         match self {
+            Self::Google => sign_in::ANDROID_MANIFEST,
             Self::Signal => passkeys::ANDROID_MANIFEST,
             Self::Immediate => passkeys::ANDROID_IMMEDIATE_MANIFEST,
         }
     }
 }
 
-pub(super) fn credential_manager(plan: &exact_plan::Plan) -> Option<Credentials> {
+pub(super) fn credential_manager(
+    plan: &exact_plan::Plan,
+    config: &serde_json::Value,
+) -> Result<Option<Credentials>> {
+    if local::uses_sign_in(plan, "google") && local::legacy_google(config)? {
+        return Ok(Some(Credentials::Google));
+    }
+    Ok(passkey_manager(plan))
+}
+
+fn passkey_manager(plan: &exact_plan::Plan) -> Option<Credentials> {
     let updates = plan.modules.iter().any(|row| {
         local::provider_interface(plan.str(row.package)) == passkeys::PACKAGE_ID
             && plan.str(row.declared) == passkeys::SIGNAL
@@ -116,8 +130,9 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
+    ids.extend(vision::provider(plan).map(|_| vision::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
-    ids.extend(credential_manager(plan).map(|_| passkeys::PACKAGE_ID));
+    ids.extend(passkey_manager(plan).map(|_| passkeys::PACKAGE_ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
     ids
 }
@@ -137,7 +152,13 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     } else {
         None
     };
-    let project_files = model.map(|_| language_model::project(plan, lock.as_ref()));
+    let config = if local::uses_sign_in(plan, "google") {
+        crate::hybrid_verify::app_config(app)?
+    } else {
+        serde_json::Value::Null
+    };
+    let credentials = credential_manager(plan, &config)?;
+    let project_files = language_model::project(plan, credentials, lock.as_ref());
     let shared = project_files.as_ref().map(|files| files.as_slice());
     if used(plan) || waits(plan) {
         let id = format!("local/{}", notifications::PACKAGE_ID);
@@ -163,7 +184,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
             .into_iter()
             .chain(
                 shared
-                    .unwrap_or(&project(plan))
+                    .unwrap_or(&project(credentials))
                     .iter()
                     .map(|&(_, text)| text),
             ) {
@@ -186,19 +207,35 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(clipboard::PACKAGE_ID.into(), digest)].into()));
     }
-    if let Some(credentials) = credential_manager(plan) {
-        let id = format!("local/{}", passkeys::PACKAGE_ID);
-        let schema = local::passkeys_provider(plan, &id, passkeys::schema())?;
+    if let Some(credentials) = credentials {
         let mut hash = Sha256::new();
         hash.update(Sha256::digest(credentials.manifest()));
         for (_, source) in shared.unwrap_or_else(|| credentials.project()) {
             hash.update(Sha256::digest(source));
         }
-        for source in super::passkey_sources(&schema)?.values() {
-            hash.update(Sha256::digest(source));
+        if matches!(credentials, Credentials::Google) {
+            let id = format!("local/{}", sign_in::PACKAGE_ID);
+            let schema = local::sign_in_provider(plan, &id, sign_in::schema(), Target::Android)?;
+            let mut google = hash.clone();
+            for source in [
+                sign_in::ANDROID_SOURCE,
+                sign_in::ANDROID_LEGACY,
+                &super::google_client(&config)?,
+            ] {
+                google.update(Sha256::digest(source));
+            }
+            let digest = format!("{:x}", google.finalize());
+            linked.push((schema, [(sign_in::PACKAGE_ID.into(), digest)].into()));
         }
-        let digest = format!("{:x}", hash.finalize());
-        linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
+        if passkey_manager(plan).is_some() {
+            let id = format!("local/{}", passkeys::PACKAGE_ID);
+            let schema = local::passkeys_provider(plan, &id, passkeys::schema())?;
+            for source in super::passkey_sources(&schema)?.values() {
+                hash.update(Sha256::digest(source));
+            }
+            let digest = format!("{:x}", hash.finalize());
+            linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
+        }
     }
     if sharing::used(plan) {
         let sources = [sharing::PROVIDER, sharing::LENT_FILES];
@@ -216,6 +253,21 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     }
     if let (Some(id), Some(project)) = (model, shared) {
         linked.push(language_model::record(plan, id, project)?);
+    }
+    if let Some(id) = vision::provider(plan) {
+        let sources = vision::sources(app, plan)?;
+        let faces = vision::faces(plan);
+        let inputs = shared
+            .unwrap_or(&vision::PROJECT)
+            .iter()
+            .map(|(_, text)| *text)
+            .chain([vision::MANIFEST])
+            .filter(|_| faces)
+            .chain(sources.iter().map(|(_, text)| text.as_str()));
+        linked.push((
+            local::vision::linked(plan, id)?,
+            host_record(vision::ID, inputs).1,
+        ));
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);
@@ -309,8 +361,8 @@ pub(super) fn sources(
     )
 }
 
-fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 4] {
-    if credential_manager(plan).is_some() {
+fn project(credentials: Option<Credentials>) -> [(&'static str, &'static str); 4] {
+    if credentials.is_some() {
         notifications::ANDROID_PUSH_WITH_CREDENTIALS
     } else {
         notifications::ANDROID_PUSH_PROJECT
@@ -320,14 +372,14 @@ fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 4] {
 /// Resolve Firebase from the package's locked project and link it.
 pub(super) fn link(
     libraries: &mut Libraries,
-    plan: &exact_plan::Plan,
+    credentials: Option<Credentials>,
     dir: &Path,
     min_sdk: u32,
 ) -> Result<()> {
     libraries
         .link_package(
             notifications::PACKAGE_ID,
-            &project(plan),
+            &project(credentials),
             notifications::ANDROID_PUSH_MANIFEST,
             Some(notifications::ANDROID_PUSH_NATIVE),
             dir,

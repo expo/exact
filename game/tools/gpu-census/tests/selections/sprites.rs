@@ -273,8 +273,8 @@ fn particles(s: Sprites, choice: usize) -> Sprites {
 
 /// The axes, in order: atlas (a kept one waiting or not), registration, shapes, numbers, text, pixel
 /// placement, particles, layers, pictures (waiting or not), the particle layer hook, the
-/// catalogue's dimension, and the seed.
-const AXES: [usize; 12] = [5, 3, 2, 2, 5, 2, 7, 4, 3, 2, 2, 1 + 32 + 5 + 24 + 2];
+/// catalogue's dimension, the seed, and meshes (without and with masks).
+const AXES: [usize; 13] = [5, 3, 2, 2, 5, 2, 7, 4, 3, 2, 2, 1 + 32 + 5 + 24 + 2, 3];
 
 pub fn family(groups: &mut Groups) {
     family_of(groups, 60);
@@ -334,6 +334,11 @@ fn add(r: &mut exact_game_render_core::Renderer, p: &[usize]) {
     if p[9] == 1 {
         s = s.particle_layers();
     }
+    s = match p[12] {
+        0 => s,
+        1 => s.meshes(),
+        _ => s.mesh_masks(),
+    };
     // A delivery build plants no seed: each seed's point registers as the origin's.
     #[cfg(debug_assertions)]
     match p[11] {

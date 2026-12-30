@@ -1,5 +1,13 @@
 import AVFAudio
 
+func bundledSoundSession(_ name: String) -> (playback: Bool, mixes: Bool) {
+  (name == "playback" || name == "playback-mix", name == "playback-mix")
+}
+
+func sequenceBackgroundAudio(playback: Bool, modes: [String]?) -> Bool {
+  playback && modes?.contains("audio") == true
+}
+
 /// ExactAudioHold uses the same monitor to acquire and release a recording.
 func activateSoundSession(longForm: Bool) throws {
   let session = AVAudioSession.sharedInstance()

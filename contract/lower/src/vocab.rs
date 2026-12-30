@@ -20,7 +20,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS and the web"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS, Linux and the web"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("auto alone on an iOS popover for the system sheet heights, or space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
@@ -51,6 +51,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
+        "font-size" => Some(
+            r#"`font-size="-exact-scaled(20px, -exact-title2)"` starts at 20 points and follows the title2 Dynamic Type curve on iOS. On macOS it stays at 20 points. The same size applies to a fallback face. On other targets use a fixed size or a named text style."#,
+        ),
         "line-height" => Some(
             r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
@@ -70,7 +73,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
         "-exact-rotor" => Some(
-            "On iOS and macOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+            "On iOS and macOS, offer a named subset of a list in row order. The list can use `virtualized=true`. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
@@ -88,10 +91,10 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web, Linux and Windows mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. Linux and Windows show no marks while two would be closer than 8 px, and the browser decides for itself. On the web, iOS and macOS, text and search fields offer suggestions while a person types and accept other text too. On iOS and macOS, each row shows the option text with its `title` beneath it. Choosing a row enters its `value`. On iOS a date picker marks each suggested day with a dot. See `-exact-list-only` to limit selection to those days. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
         ),
         "accept" => Some(
-            "The web, Linux, iOS and macOS also take an expression, as in `accept=kinds`, and read it each time the picker opens. Android takes only a list that is known when the app compiles.",
+            "Every file picker reads the current value of an expression such as `accept=kinds` each time it opens.",
         ),
         "webkitdirectory" => Some(
-            r#"On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android, use `multiple` to choose the files."#,
+            r#"On the web, Linux, Windows, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android, use `multiple` to choose the files."#,
         ),
         "-exact-list-only" => Some(
             r#"On iOS, `input type="date" list="days" -exact-list-only=true` lets a person choose only marked days. Each enabled option in the datalist supplies a local `YYYY-MM-DD` within the field's bounds. The default is false."#,
@@ -370,7 +373,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Only the web and Linux transition a list";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other lists at rest, in `keyframes` and in transitions";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -385,6 +388,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("template", r##"In a standalone iOS or macOS app, `template id="report" width=360 scale=2:` lays out a report offscreen. Use `share(files=["#report"])` or `preview="#report"`. Width is in points and scale is 1 (default), 2 or 3. Style the children."##),
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all."),
     ("datalist", "The suggestions of an `input`, which names it: `datalist id=\"goals\":` and its `option`s, then `input type=\"range\" list=\"goals\"`. It shows nothing itself. See `contract vocab list`."),
@@ -511,6 +515,8 @@ pub fn attributes<'a>(
             tags::HEAD_FIELDS.contains(name)
         } else if tag == "datalist" {
             crate::options::datalist_attr(name)
+        } else if tag == "template" {
+            matches!(*name, "id" | "width" | "scale")
         } else if !ordinary {
             false
         } else {

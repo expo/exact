@@ -4,6 +4,7 @@ use super::diagnostics::{diagnostics, App};
 use std::fs;
 
 mod maps;
+mod serving;
 mod streams;
 
 const BUNDLE: &str = "app.bundle.mjs";
@@ -15,7 +16,7 @@ const MAP: &str = "out.plan.map.json";
 
 #[test]
 fn native_build_refuses_inline_screenshot_steps_before_writing_a_plan() {
-    let app = App::new("screenshot-target");
+    let app = App::new();
     let source = r#"component App:
   view:
     box testId="stage"
@@ -38,7 +39,7 @@ test "read":
 
 #[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
-    let app = App::new("typescript-unsupported");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../fixtures/typescript-unsupported/app.contract"),
@@ -116,7 +117,7 @@ component Card:
 
 #[test]
 fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
-    let app = App::new("activity-text");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.test","name":"Test"},"live_activities":[
@@ -199,7 +200,7 @@ fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
 
 #[test]
 fn watch_entry_needs_no_phone_code_and_refuses_app_calls_before_publishing() {
-    let app = App::new("watch-typescript");
+    let app = App::new();
     let mut manifest = serde_json::json!({
         "app": {"id": "dev.exact.test", "name": "Test"},
         "watch": {"source": "wrist.contract", "component": "Wrist"}
@@ -281,7 +282,7 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
         eprintln!("SKIP: set EXACT_TS_TOOLS_DIR to the native TypeScript tool pack");
         return;
     }
-    let app = App::new("typescript-publication");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -355,7 +356,7 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
 
 #[test]
 fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
-    let app = App::new("standard-unavailable");
+    let app = App::new();
     app.write(
         "app.contract",
         "use Missing from \"@exact/nonexistent\"\ncomponent App\n  view\n    text \"hello\"\n",
@@ -403,7 +404,7 @@ pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
 #[cfg(unix)]
 #[test]
 fn stateless_bytecode_replaces_esm_only_on_supported_native_targets() {
-    let app = App::new("stateless-bytecode");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -492,7 +493,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn the_driver_learns_that_the_sources_share_an_actor() {
-    let app = App::new("driver-actor");
+    let app = App::new();
     app.write(
         "app.contract",
         r#"component App:
@@ -585,7 +586,7 @@ echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
 #[cfg(unix)]
 #[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
-    let app = App::new("stateless-fetch");
+    let app = App::new();
     let tools = install_driver(&app);
     app.write(
         "app.contract",
@@ -640,7 +641,7 @@ export function countLetters(text: string) { return text.length; }
 #[cfg(unix)]
 #[test]
 fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
-    let app = App::new("typescript-ibc-publication");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -738,7 +739,7 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
 
 #[test]
 fn barcode_scanner_needs_a_host_its_grant_and_known_formats() {
-    let app = App::new("barcode-scanner");
+    let app = App::new();
     let manifest = |rest: &str| {
         app.write(
             "app.json",
@@ -859,7 +860,7 @@ component App:
 
 #[test]
 fn a_viewfinder_shares_the_camera_slice_and_framing_is_web_only() {
-    let app = App::new("viewfinder");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"example.scan","name":"Scan"},"packages":["@exact/media"],"grants":["media.camera"],"permissions":{"android.permission.CAMERA":"Photograph a card."},"apple":{"permissions":{"NSCameraUsageDescription":"Photograph a card."}}}"#,
@@ -1012,7 +1013,7 @@ component Scan:
 
 #[test]
 fn browser_panel_selects_only_the_appkit_slice_and_checks_saved_plans() {
-    let app = App::new("browser-panel");
+    let app = App::new();
     let source = r#"use Browser as browser-tab from "@exact/webview"
 component App:
   view:

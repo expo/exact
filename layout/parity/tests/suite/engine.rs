@@ -1,5 +1,6 @@
 use super::{style::*, Case, ComparisonRule, Outcome};
 use exact_layout::*;
+use exact_layout_block::CheckedButton;
 use std::{
     collections::{HashMap, HashSet},
     panic::{catch_unwind, AssertUnwindSafe},
@@ -875,18 +876,12 @@ fn layout(
         let kernel_publication = case.kernel_publication;
         let inline_labels = case.inline_button_labels;
         let fractional_font_metrics = case.fractional_font_metrics;
-        // A button's frame, and whether its automatic inline size fits its
-        // content, by the rule the corpus uses.
-        let buttons: HashMap<NodeKey, bool> = case
+        let buttons: HashSet<NodeKey> = case
             .nodes
             .iter()
             .filter(|n| n.kind == "Pressable" && !hidden.contains(&n.id))
             .filter(|n| inputs.get(&n.id).is_none_or(|data| !data.is_link()))
-            .map(|n| {
-                let style = &computed[&n.id].style;
-                let parent = n.parent.map(|p| computed[&p].style.display);
-                (keys[&n.id], exact_layout_block::button_fits(style, parent))
-            })
+            .map(|n| keys[&n.id])
             .collect();
         // The alignment rules are linked only for a case that asks for them.
         let aligned = case.nodes.iter().any(|n| {
@@ -930,38 +925,19 @@ fn layout(
                     ))
                 }
             };
-            let button = |frame: exact_layout_block::ButtonFrame| -> Box<dyn SolverFrame> {
-                Box::new(if inline_labels {
-                    frame.with_inline_labels()
-                } else {
-                    frame
-                })
-            };
-            let frame: Box<dyn SolverFrame> = match (question.solver, buttons.get(&node)) {
-                (Solver::Columns, Some(true)) => {
-                    return Some(exact_layout_columns::fitted_button(node, &question.kind))
-                }
-                (Solver::Block, Some(&fits)) => button(exact_layout_block::ButtonFrame::new(
-                    &question.kind,
-                    fits,
-                    move |kind| Ok(block(kind)),
-                )),
-                (Solver::Flex | Solver::Grid, Some(&fits)) => {
-                    let factory = if question.solver == Solver::Flex {
-                        flex
-                    } else {
-                        grid
-                    };
-                    button(exact_layout_block::ButtonFrame::new(
-                        &question.kind,
-                        fits,
-                        move |kind| factory(node, kind),
-                    ))
-                }
-                (Solver::Block, None) => block(&question.kind),
+            let frame = match question.solver {
+                Solver::Block => Ok(block(&question.kind)),
+                Solver::Flex if buttons.contains(&node) => flex(node, &question.kind),
+                Solver::Grid if buttons.contains(&node) => grid(node, &question.kind),
                 _ => return None,
             };
-            Some(Ok(frame))
+            Some(frame.map(|frame| {
+                if buttons.contains(&node) {
+                    CheckedButton::around(frame, inline_labels)
+                } else {
+                    frame
+                }
+            }))
         });
         let mut space = ConstraintSpace::root(case.offer, EnvRevision(1));
         let style = tree.style(root);

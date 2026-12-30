@@ -1,11 +1,19 @@
-// Resolve the model and any other selected SDKs together so they share Guava and AndroidX.
+// Resolve the selected SDKs together so they share Guava and AndroidX.
 // Run Gradle with --write-locks --write-verification-metadata sha256 dependencies
 // --configuration runtimeClasspath for each partner (model, maps, push or both) with
 // -Ppartner=<partner> and optionally -Ppasskeys=immediate or -Ppasskeys=signal.
+// Without ML Kit use -Ppartner=map-push or -Ppartner=map-credentials (requires -Ppasskeys).
 // Save gradle.lockfile as <partner>[-<passkeys>].lockfile except for the model alone.
+// For the detector add -Pfaces=true and save locks and verification metadata under faces/.
+// Without the prompt client use map-credentials, map-push, face-push or face (credentials only).
 plugins {
     id 'base'
     id 'jvm-ecosystem'
+}
+
+if (!project.hasProperty('faces') && findProperty('partner') == 'map-credentials' &&
+        !(findProperty('passkeys') in ['immediate', 'signal'])) {
+    throw new GradleException('map-credentials requires -Ppasskeys=immediate or -Ppasskeys=signal')
 }
 
 dependencyLocking { lockAllConfigurations() }
@@ -42,12 +50,12 @@ dependencies {
         runtimeClasspath 'com.google.guava:guava:33.5.0-android'
         runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
     }
-    if (findProperty('partner') in ['maps', 'both']) {
+    if (findProperty('partner') in ['maps', 'both', 'map-push', 'map-credentials']) {
         runtimeClasspath('org.maplibre.gl:android-sdk-opengl:13.6.1!!') {
             exclude group: 'androidx.fragment'
         }
     }
-    if (findProperty('partner') in ['push', 'both']) {
+    if (findProperty('partner') in ['push', 'both', 'map-push', 'face-push']) {
         runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1!!'
     }
     if (findProperty('passkeys') == 'signal') {
@@ -59,7 +67,12 @@ dependencies {
             exclude group: 'androidx.biometric'
         }
     }
-    runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0!!'
+    if (project.hasProperty('faces')) {
+        runtimeClasspath 'com.google.mlkit:face-detection:16.1.7!!'
+    }
+    if (!(findProperty('partner') in ['map-push', 'map-credentials', 'face', 'face-push'])) {
+        runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0!!'
+    }
     runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2!!'
 }
 

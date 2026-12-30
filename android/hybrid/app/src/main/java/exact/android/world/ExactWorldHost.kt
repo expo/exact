@@ -7,6 +7,11 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import dev.exact.shell.ExactWorldSurface
 
+private object WorldMotionNative {
+    @JvmStatic external fun pending(session: Long): Boolean
+    @JvmStatic external fun answer(session: Long, ready: Boolean, available: Boolean)
+}
+
 /**
  * Opt-in world host compiled only when an app declares embedded worlds
  * (LLP 1221.000 D4.3, LLP 1225.004 D1/D4). Mounts ExactWorldSurface
@@ -116,6 +121,13 @@ internal class ExactWorldHost {
             surface = null
         }
         onWake()
+    }
+
+    fun answerMotion(session: Long): Boolean {
+        if (!WorldMotionNative.pending(session)) return false
+        val available = surface?.accelerometerAvailable()
+        WorldMotionNative.answer(session, available != null, available == true)
+        return WorldMotionNative.pending(session)
     }
 
     fun latestRecord(): String? = latestJson

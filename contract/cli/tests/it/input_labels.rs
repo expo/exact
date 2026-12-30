@@ -82,7 +82,7 @@ fn apple_offers_a_rotor_on_mounted_keyed_rows() {
     }
     for (from, to) in [
         ("list id", "column id"),
-        ("list id", "list virtualized=true id"),
+        ("list id", "list virtualized=held id"),
         ("Missed answers", " "),
         ("keys=missedIds", "name=missedIds"),
         ("Rotor(", "Other("),
@@ -105,4 +105,55 @@ fn apple_offers_a_rotor_on_mounted_keyed_rows() {
             "{refusal}"
         );
     }
+}
+
+#[test]
+fn apple_seeks_a_virtualized_rotor() {
+    let path = std::path::Path::new("app.contract");
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract").replace(
+        "list id",
+        "list virtualized=true estimated-item-height=44 id",
+    );
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.as_str());
+    for &host in contract::MODULE_TARGETS {
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        for map in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, map, path);
+            if matches!(host, "ios" | "macos") {
+                result.unwrap();
+                assert!(checked.is_ok());
+            } else {
+                let refusal = &result.unwrap_err()[0].message;
+                assert!(refusal.contains("-exact-rotor"), "{refusal}");
+                assert_eq!(checked.as_ref().err().unwrap()[0].message, *refusal);
+            }
+        }
+    }
+    for (from, to) in [("key=row:", "key=1:"), ("keys=missedIds", "keys=[1]")] {
+        let error = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert!(error.to_string().contains("Give `-exact-rotor`"), "{error}");
+    }
+}
+
+#[test]
+fn mounted_rotor_checks_only_the_outer_key() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"component App:
+  view:
+    list height=200 -exact-rotor=Rotor(name="Groups", keys=["A"]):
+      for group in ["A", "B"] key=group:
+        list height=80 virtualized=true estimated-item-height=40:
+          for item in ["X", "Y"] key=item:
+            text item height=40
+"#;
+    let plan = contract::compile(source).unwrap();
+    contract::check_plan_target(&plan, "macos", None, path).unwrap();
+    contract::compile(
+        &source
+            .replace(r#"["X", "Y"]"#, "range(2)")
+            .replace("text item", "text group"),
+    )
+    .unwrap();
 }

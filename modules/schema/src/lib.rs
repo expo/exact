@@ -259,14 +259,20 @@ impl TypeRef {
     /// The type for a reader that does not know IDs, with the string that carries each one.
     pub fn wire(&self) -> TypeRef {
         let mut wire = self.clone();
-        let mut leaf = &mut wire;
-        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
-            leaf = inner;
-        }
+        let leaf = wire.leaf();
         if matches!(leaf, TypeRef::Id { .. }) {
             *leaf = TypeRef::String { max_bytes: None };
         }
         wire
+    }
+
+    /// The type inside every option and list.
+    fn leaf(&mut self) -> &mut TypeRef {
+        let mut leaf = self;
+        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+            leaf = inner;
+        }
+        leaf
     }
 }
 
@@ -547,7 +553,7 @@ pub enum BundleContribution {
     },
     AndroidMetadata {
         name: String,
-        value: String,
+        value: android::Metadata,
     },
     /// An attribute of the application element, such as its layout direction.
     AndroidApplication {
@@ -735,6 +741,54 @@ impl std::fmt::Display for SchemaError {
 impl ModuleSchema {
     pub fn from_toml(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| format!("module schema parse error: {e}"))
+    }
+
+    /// Whether a value of type `ty` can have bytes, also in a record.
+    pub fn holds_bytes(&self, ty: &TypeRef) -> bool {
+        let mut types = vec![ty];
+        let mut next = 0;
+        while let Some(&ty) = types.get(next) {
+            next += 1;
+            match ty {
+                TypeRef::Bytes { .. } => return true,
+                TypeRef::Option { inner } | TypeRef::List { item: inner, .. } => types.push(inner),
+                TypeRef::Named { name } if !types[..next - 1].contains(&ty) => {
+                    let shapes = self.shapes.iter().filter(|s| s.name == *name);
+                    types.extend(shapes.flat_map(|s| &s.fields).map(|f| &f.ty));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether an operation or a stream can carry bytes.
+    pub fn has_bytes(&self) -> bool {
+        let operations = self.operations.iter().map(|op| (&op.args, &op.result));
+        let streams = self.streams.iter().map(|s| (&s.args, &s.item));
+        operations.chain(streams).any(|(args, result)| {
+            let mut types = args.iter().map(|arg| &arg.ty).chain([result]);
+            types.any(|ty| self.holds_bytes(ty))
+        })
+    }
+
+    /// Declare each `bytes` as the string that a plan value has for it.
+    pub fn bytes_as_text(&mut self) {
+        let operations = self.operations.iter_mut();
+        let types = operations
+            .flat_map(|op| (op.args.iter_mut().map(|f| &mut f.ty)).chain([&mut op.result]))
+            .chain(
+                self.shapes
+                    .iter_mut()
+                    .flat_map(|s| &mut s.fields)
+                    .map(|f| &mut f.ty),
+            );
+        for ty in types {
+            let leaf = ty.leaf();
+            if let TypeRef::Bytes { .. } = leaf {
+                *leaf = TypeRef::String { max_bytes: None };
+            }
+        }
     }
 
     pub fn validate(&self) -> Result<(), Vec<SchemaError>> {
