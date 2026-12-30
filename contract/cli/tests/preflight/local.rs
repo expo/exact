@@ -627,10 +627,16 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 #[test]
 fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
     let app = App::new();
-    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    for host in ["apple", "android"] {
+        std::fs::create_dir_all(app.0.join("modules/reader").join(host)).unwrap();
+    }
     app.write(
         "modules/reader/apple/Reader.swift",
         "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/android/Reader.kt",
+        "package exact.local.reader",
     );
     app.write(
         "modules/reader/module.contract",
@@ -645,10 +651,21 @@ fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
             "app":{"id":"example.reader","name":"Reader"},
             "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
         }));
-        for target in [None, Some("ios"), Some("macos")] {
+        for target in [None, Some("ios"), Some("macos"), Some("android")] {
+            // Android also takes the bare name.
+            let allowed = allowed || target == Some("android");
             let checked = contract::preflight(&app.0, target);
             assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
         }
+    }
+    app.manifest(&json!({
+        "app":{"id":"example.reader","name":"Reader"},
+        "packages":["local/reader"], "grants":[], "host":{"ios":{},"android":{}}
+    }));
+    for target in [None, Some("ios"), Some("android")] {
+        let missing = contract::preflight(&app.0, target).unwrap_err();
+        let named = |e: &contract::PreflightDiagnostic| e.remedy.contains("`fs.read app:/tmp`");
+        assert!(missing.iter().any(named), "{target:?} {missing:?}");
     }
 }
 

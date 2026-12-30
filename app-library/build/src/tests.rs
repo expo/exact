@@ -469,7 +469,11 @@ fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
         ("net.websocket local-network", false, false),
     ] {
         assert_eq!(sends(&app(grant)), sends_any, "{grant}");
-        assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
+        assert_eq!(
+            plain_http(&app(grant)).map(|at| at != exact_grants::PlainHttp::NONE),
+            Ok(plain),
+            "{grant}"
+        );
     }
     for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
         assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));

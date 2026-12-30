@@ -200,7 +200,7 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
                 let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
                 let export = gate.exports.values().next();
                 both.wait();
-                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                let admitted = gate.admit(export, &args, Vec::new(), Answer::to(1, mail.clone()));
                 admitted.map(|(_, job)| job.context.cancelled)
             });
             both.wait();
@@ -279,6 +279,52 @@ pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
     };
     let (bytes, grants) = clipboard_provider(app.parent().unwrap(), &plan);
     (plan, bytes, grants)
+}
+
+/// What the build makes of the `app.ts` of `modules/packages/clipboard/tests/picture`. `writePng`
+/// gives its bytes beside the text of the call.
+#[cfg(all(feature = "script", feature = "clipboard-image"))]
+pub(crate) fn picture_module() -> Vec<u8> {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/picture/app.ts");
+    let app = std::fs::read_to_string(app).unwrap();
+    let samples: Vec<_> = app
+        .lines()
+        .filter(|line| line.starts_with("const "))
+        .collect();
+    let bundle = samples.join("\n")
+        + r#"
+const pending = new Map();
+function writePng({ png }) {
+    return new Promise((resolve, reject) => {
+        __exact_turn_host("@open", "");
+        const args = JSON.stringify({ png: __exact_turn_host("@give", png) });
+        pending.set(__exact_turn_host("{scope}/clipboard#writePng", args), [resolve, reject]);
+    });
+}
+export async function copyPicture(sample) {
+    const data = sample === "unreadable" ? unreadable : picture;
+    const png = Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
+    if (sample === "invalid") png[0] = 0;
+    try { await writePng({ png }); return "Copied"; }
+    catch (error) { return error.code ?? error.message; }
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, id, kind, body] = /^(\d+):(.)(.*)$/.exec(text);
+    const [resolve, reject] = pending.get(id);
+    if (kind === "+") resolve(JSON.parse(body));
+    else {
+        const [, code, message] = kind === "!" ? /^(\S*) (.*)$/.exec(body) : [, undefined, body];
+        reject(Object.assign(new Error(message), { code }));
+    }
+    return true;
+}
+"#;
+    exact_js_ibex_compile::compile_module("app.ts", &bundle.replace("{scope}", "@exact"))
+        .unwrap()
+        .bytes
 }
 
 /// The schema and the grants of the clipboard calls of the app in `root`.

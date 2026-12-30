@@ -395,6 +395,8 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let automatic = cfg!(any(test, exact_video_picture))
+        && enabled(PropId::CanStartPictureInPictureAutomaticallyFromInline);
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
@@ -408,6 +410,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(stays) << 8)
         | (u32::from(stacked) << 9)
         | (u32::from(best) << 11)
+        | (u32::from(automatic) << 12)
 }
 
 #[cfg(test)]
