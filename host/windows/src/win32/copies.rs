@@ -51,7 +51,7 @@ pub(crate) struct Pending {
     #[cfg(all(windows, feature = "tray"))]
     outside: Option<u64>,
     writes: VecDeque<Output>,
-    #[cfg(feature = "controls")]
+    #[cfg(any(feature = "controls", test))]
     chosen: Option<u64>,
     #[cfg(feature = "text-export")]
     save: Option<(String, String)>,
@@ -83,13 +83,13 @@ impl Pending {
 
     /// Note whether the last file dialog gave the window back to the person. The files can be
     /// copied long after that, and the window can lose the focus in between.
-    #[cfg(feature = "controls")]
+    #[cfg(any(feature = "controls", test))]
     pub(crate) fn note_choice(&mut self, active: bool) {
         self.chosen = active.then_some(self.interval);
     }
 
     /// The press that chose the files of the last file dialog.
-    #[cfg(feature = "controls")]
+    #[cfg(any(feature = "controls", test))]
     pub(crate) fn choice(&self) -> Option<u64> {
         self.chosen
     }

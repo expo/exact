@@ -877,7 +877,7 @@ fn seeded_delayed_copy_dies_on_focus_loss_and_never_replaces_an_earlier_write() 
     assert!(copies.take().is_none());
 }
 
-#[cfg(all(feature = "copy-text", feature = "controls"))]
+#[cfg(feature = "copy-text")]
 #[test]
 fn a_chosen_file_is_a_press_until_the_window_loses_the_focus() {
     let mut copies = copies::Pending::default();
