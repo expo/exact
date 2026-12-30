@@ -278,7 +278,7 @@ Build from source with `exact build ios --sdk simulator` or `exact build ios --s
 
 Use the [Next train declaration and component](#iphone-widgets) unchanged for the desktop and Notification Center. Run `exact check macos` and build from source with `exact build macos`. Exact generates the WidgetKit extension from Contract. The Mac offers `systemSmall`, `systemMedium`, `systemLarge` and `systemExtraLarge`. It skips a kind that has only accessory families. A `link` opens the app through the reserved `exact3` scheme.
 
-When `refresh` names a root value, the app saves changes while it runs, including changes to the rows of a choice. The default ad hoc build refuses widgets with saved values or rows because it cannot authorize their App Group. WidgetKit can keep showing the dated entries after the app quits. To share them, include a team-prefixed group such as `ABCDE12345.com.example.trains.widgets` in `host.macos.appGroups` and build with `--release --sign-identity <identity>` for that team. The extension gets only `<team>.<bundle-id>.widgets`. Without a team prefix, use `--release --unsigned` and profiles authorizing `group.<bundle-id>.widgets` for both bundles. Sign `Contents/Frameworks/ExactWidgetReload.dylib`, then the [extension and app](#your-own-widgetkit-extension).
+When `refresh` names a root value, the app saves changes while it runs, including changes to the rows of a choice. The default ad hoc build refuses widgets with saved values or rows because it cannot authorize their App Group. WidgetKit can keep showing the dated entries after the app quits. To share them, include a team-prefixed group such as `ABCDE12345.com.example.trains.widgets` in `host.macos.appGroups` and build with `--release --sign-identity <identity>` for that team. The extension gets only `<team>.<bundle-id>.widgets`. Without a team prefix, [pass two profiles](#your-own-widgetkit-extension) authorizing `group.<bundle-id>.widgets`, one for the app and one for the extension. If you use `--release --unsigned`, sign `Contents/Frameworks/ExactWidgetReload.dylib`, then the [extension and app](#your-own-widgetkit-extension).
 
 For a Mac widget that computes a new timeline while the app is closed, omit the root value and export the function named by `refresh` from `app.ts`. Both `now` and `date` are Unix milliseconds. For example, a train every ten minutes can use the same `NextTrain` component.
 
@@ -558,7 +558,17 @@ Exact compiles asset catalogs and copies plain resources to the extension root, 
 
 On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. It replaces `widgets` on the Mac only. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
 
-Run `exact build macos` without a host pack. For a group starting with `group.`, use `--release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
+For a group starting with `group.`, enable the group for the Mac app and `<bundle-id>.widgets`. Set `IDENTITY` to the signing identity included in both profiles. For a direct release, pass the profiles in either order.
+
+```sh
+exact build macos --release --sign-identity "$IDENTITY" \
+  --provisioning-profile Shelf.provisionprofile \
+  --provisioning-profile Widgets.provisionprofile
+```
+
+Exact matches each profile by application identifier, embeds it in that bundle’s `Contents/embedded.provisionprofile` and signs and verifies the extension before the app.
+
+To sign externally, use `exact build macos --release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
 
 Share data through an App Group. Shelf's [Swift module](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/Shelf.swift) writes a snapshot to the group's container, then asks WidgetKit to reload just the book widget.
 
@@ -1281,7 +1291,7 @@ On macOS, set `host.macos.appGroups`. The app requests `com.apple.security.appli
 
 - To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile <path>`. Exact checks that the profile allows the group and includes the signing certificate, embeds the profile and signs the app. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
   - To sign an app that uses a `group.` identifier externally, run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist.
-  - An app that uses a `group.` identifier and sets `host.macos.widgetBundle` needs external signing, because the widget needs its own profile. See [Your own WidgetKit extension](#your-own-widgetkit-extension) for the signing order.
+  - If `host.macos.widgetBundle` shares the group, [pass a second profile](#your-own-widgetkit-extension) for `<bundle-id>.widgets`.
 - For Mac apps on one team without a profile, replace `ABC1234567` below with your Team ID. Outside the store, run `exact build macos --release --sign-identity "$IDENTITY"` with that team's Developer ID Application identity. The Mac verifies the prefix against the signature. An ad hoc signature has no team.
 
 ```json

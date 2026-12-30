@@ -550,6 +550,13 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
+/// Archive the program's folder once the program accepts the files beside it. `pack` checked
+/// the package before the program got its version and icon.
+fn checked_zip(program: &Path) -> Result<PathBuf, String> {
+    verify(program, None)?;
+    zip(program.parent().unwrap())
+}
+
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
         Outcome::refused(vec![crate::module_error(
@@ -659,8 +666,8 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
             format!("Share {}. {UNSIGNED}", output.display()),
         ));
     }
+    let made = release.then(|| checked_zip(&program)).transpose()?;
     let program = program.file_name().unwrap().to_owned();
-    let made = release.then(|| zip(&built)).transpose()?;
     let archive = archive(&bundle);
     let moved = made.as_deref().map(|made| (made, archive.as_path()));
     publish(&built, &bundle, &program.to_string_lossy(), moved)?;
@@ -865,6 +872,23 @@ mod tests {
         let folder = dir.path().join("folder.exe");
         fs::create_dir(&folder).unwrap();
         assert!(meter(&folder).unwrap_err().contains("unused"));
+    }
+
+    /// The program is this test's own, which refuses the argument `--verify`.
+    #[test]
+    fn seeded_a_program_that_fails_its_check_is_not_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Meter");
+        fs::create_dir(&folder).unwrap();
+        let program = folder.join("Meter.exe");
+        let this = std::env::current_exe().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(this, &program).unwrap();
+        #[cfg(not(unix))]
+        fs::copy(this, &program).unwrap();
+        let error = checked_zip(&program).unwrap_err();
+        assert!(error.contains("the program refused this app"), "{error}");
+        assert!(!archive(&folder).exists());
     }
 
     #[test]
