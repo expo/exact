@@ -247,7 +247,7 @@ pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc
     let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
     if navigation {
         deps.extend(crate::bindings::split_revision(plan));
-        deps.extend(crate::bindings::compact_width(plan));
+        deps.extend(crate::bindings::presented(plan));
     }
     Ok(Some(crate::shapes::inputs(plan, scope, deps).into()))
 }

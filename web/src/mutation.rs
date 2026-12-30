@@ -1101,6 +1101,7 @@ pub(crate) fn script(
         )?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
+    crate::routes::split::watch_asks(plan, &mut js);
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");

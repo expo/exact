@@ -1046,9 +1046,13 @@ pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
         .then(|| "routeSplitRevision".into())
 }
 
-/// The input that changes when the width of the window makes a page a sheet or a pushed page.
-pub(crate) fn compact_width(plan: &Plan) -> Option<String> {
-    crate::routes::split::compact_sheets(plan).then(|| "routeCompact()".into())
+/// The inputs that change when the width of the window makes a page a sheet or a pushed page, and
+/// when an open page asks to open over the page below.
+pub(crate) fn presented(plan: &Plan) -> impl Iterator<Item = String> {
+    use crate::routes::split;
+    let compact = split::compact_sheets(plan).then(|| "routeCompact()".into());
+    let asked = split::watches_asks(plan).then(|| "routeOver".into());
+    compact.into_iter().chain(asked)
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
@@ -1106,7 +1110,7 @@ pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInput
         };
         deps.push(visibility);
         deps.extend(split_revision(plan));
-        deps.extend(compact_width(plan));
+        deps.extend(presented(plan));
     }
     Ok(RowInputs { deps, fast })
 }

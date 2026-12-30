@@ -69,9 +69,11 @@ component Note:
 component Next:
   inject:
     leave: action
+    more: action
   view:
     column position="absolute" inset=0 testId="next-page":
       text "Next"
+      button "Again" press=more testId="again"
       button "Done" press=leave testId="done"
 `;
 
@@ -273,6 +275,53 @@ for (const flags of [[], ['--dev']]) {
     await at.press('next');
     expect(await at.drawn('next-page')).toStartWith('dialog ');
     expect(await at.drawn('home')).toBe('div 0 320 shown inert');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a page that a sheet pushes leaves the list in view, ${form}`, async () => {
+    const at = await open(`sheet-push-${form}`, app(`${home}    note "/note" modal Note`, list), {flags, width: 1000});
+    await at.press('both');
+    await at.press('next');
+    expect(await at.drawn('next-page')).toBe('div 320 1000 shown live');
+    expect(await at.drawn('home')).toBe('div 0 320 shown inert');
+    await at.close();
+  }, 60000);
+
+  for (const [name, rows] of [['a stack', home], ['a split', `${split}    other "/other" Next\n`]])
+    test.concurrent(`a sheet below another sheet in ${name} stays up to date, ${form}`, async () => {
+      const source = app(`${rows}    note "/note" modal Note`).replace('"/next" Next', '"/next" modal Next');
+      const at = await open(`two-${name}-${form}`, source, {flags, width: 1000});
+      await at.press('both');
+      await at.press('next');
+      await at.press('again');
+      expect(await at.drawn('note')).toEndWith(' shown inert');
+      expect(await at.text('above')).toBe('Note 2 ');
+      await at.close();
+    }, 60000);
+
+  // Only the first draw of a page that computes what it asks for tells that it covers the one below.
+  for (const [name, rows, pages, width] of [
+    ['a full screen in a split', `${split}    other "/other" Next\n    note "/note" fullscreen Note`, {}, 1000],
+    ['a page that computes no modal', `${home}    note "/note" Note`, asks('mode'), 1000],
+    ['a page that computes no modal in a narrow split', `${split}    note "/note" Note`, asks('mode'), 500],
+  ]) test.concurrent(`the page below ${name} does no work, ${form}`, async () => {
+    const at = await open(`idle-${name}-${form}`, app(rows, pages), {flags, width});
+    await at.press('both');
+    await at.press('more');
+    expect(await at.text('above')).toBe('Note 2 ');
+    expect(await at.text('below')).toBe('Home 1');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a compact modal in a zoomed window below 600 pixels covers the list at its own address, ${form}`, async () => {
+    const source = app(`${home}    note "/note" modal-on-compact Note`, computed);
+    const at = await open(`zoomed-${form}`, source, {flags, path: '/note'});
+    // Zoom can give a window a width between two whole pixels.
+    await at.page.setContent('<iframe src="https://app.test/note" style="border:0;zoom:1.25;width:599.2px;height:500px"></iframe>');
+    const frame = at.page.frameLocator('iframe');
+    await frame.locator('[data-testid=more]').evaluate(node => node.click());
+    expect(await frame.locator('[data-testid=above]').textContent()).toBe('Note 1 ');
+    expect(await frame.locator('[data-testid=home]').evaluate(node => node.checkVisibility({visibilityProperty: true}))).toBe(false);
     await at.close();
   }, 60000);
 

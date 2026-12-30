@@ -441,14 +441,22 @@ pub(crate) fn asks_overlay(plan: &Plan) -> bool {
 }
 
 /// Whether the page on top can be one that asks to open over the page below. Only the commit tells
-/// what it asks for. With `alone`, a page that the runtime of declared sheets presents is none.
+/// what a page that opens asks for. With `alone`, a page that the runtime of declared sheets
+/// presents is none.
 fn asks_on_top(plan: &Plan, alone: bool) -> Option<String> {
     let mut names = std::collections::BTreeSet::new();
     for site in overlay_sites(plan) {
         let node = plan.node(exact_plan::NodesId(site as u32));
         let routes = exact_core_plan::native_tables::page_routes(plan, &node, |_| true);
         if routes.is_empty() {
-            return Some("true".into());
+            return Some(
+                if watches_asks(plan) {
+                    ASKS_OVER
+                } else {
+                    "true"
+                }
+                .into(),
+            );
         }
         let declared = alone && presents_declared(plan, site);
         let sheets = &plan.facts.route_options.sheets;
@@ -456,7 +464,34 @@ fn asks_on_top(plan: &Plan, alone: bool) -> Option<String> {
         names.extend(names_of.filter(|&name| !declared || !sheets.contains(name)));
     }
     let names = serde_json::to_string(&names).expect("route names are strings");
-    (names != "[]").then(|| format!("{names}.includes(routeTop()[1])"))
+    (names != "[]").then(|| {
+        let over = pick(watches_asks(plan), format!("&&{ASKS_OVER}"));
+        format!("{names}.includes(routeTop()[1]){over}")
+    })
+}
+
+const ASKS_OVER: &str = "routeAsksOver()";
+
+/// Whether the document keeps what the page on top asks for, in `routeOver`: a page can compute it,
+/// and change it while it is open.
+pub(crate) fn watches_asks(plan: &Plan) -> bool {
+    let presentation = |site| props::direct(plan, site, PropId::NavigationPresentation);
+    (plan.facts.binding_graph.get() || selected(plan))
+        && !top_only(plan)
+        && overlay_sites(plan).any(|site| presentation(site).is_none())
+}
+
+/// Keep what the page on top asked for in the last commit, so that a page it covers does no work.
+/// When it then asks to open over the page below, that page catches up in a turn of its own.
+pub(crate) fn watch_asks(plan: &Plan, js: &mut String) {
+    if watches_asks(plan) {
+        js.push_str(
+            "let routeOver,routeOverTop;function routeAsksOver(){return routeTop()[0]!==routeOverTop||routeOver;}\
+const overCommit=commitView;commitView=(...args)=>{overCommit(...args);const id=routeTop()[0],\
+over=!!r.querySelector(':is([navigationpresentation=modal],[navigationpresentation=sheet]):not([inert])');\
+if(over&&!routeOver&&id===routeOverTop)queueMicrotask(()=>turn(()=>{}));routeOver=over;routeOverTop=id;};",
+        );
+    }
 }
 
 /// Whether `visit`, a page that is not on top, shows below a modal, in a document that keeps it. A
@@ -1452,18 +1487,37 @@ fn cold_modes<'a>(
         .collect()
 }
 
-/// Whether a page covers the list below it, as in `routeSplitCommit`: from the first modal up, one
-/// is no overlay that leaves the list in view.
+/// Whether a page covers the list below it, as in `routeSplitCommit`: one opens as a modal and is
+/// no sheet that leaves the list in view.
 pub(crate) fn cold_over(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
-    let Some((stack, modal)) = selected_stack(plan, runner).zip(cold_modal(plan, node, runner))
-    else {
-        return false;
-    };
     let modes = cold_modes(plan, node, runner);
-    stack.iter().skip(modal).any(|visit| {
-        let mode = visit_key(visit).and_then(|key| modes.get(&key).copied());
-        !matches!(mode, Some("modal" | "sheet"))
+    selected_stack(plan, runner).is_some_and(|stack| {
+        (stack.iter().skip(1)).any(|visit| {
+            !matches!(cold_mode(&modes, visit), Some("modal" | "sheet"))
+                && cold_opens(plan, visit, &modes)
+        })
     })
+}
+
+/// What the page of a visit asks for, among `modes`.
+fn cold_mode<'a>(
+    modes: &std::collections::HashMap<String, &'a str>,
+    visit: &Value,
+) -> Option<&'a str> {
+    modes.get(&visit_key(visit)?).copied()
+}
+
+/// Whether a visit opens as a modal, as in `routeSplitKind`. The document does not know its width.
+fn cold_opens(plan: &Plan, visit: &Value, modes: &std::collections::HashMap<String, &str>) -> bool {
+    use exact_plan::RoutePresentation::{FullScreen, Sheet};
+    match cold_mode(modes, visit) {
+        Some("push") => false,
+        Some("modal" | "sheet" | "fullscreen") => true,
+        _ => plan.routes.iter().any(|route| {
+            Some(plan.str(route.name)) == visit_route_name(visit)
+                && matches!(route.presentation, Sheet | FullScreen)
+        }),
+    }
 }
 
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.
@@ -1472,23 +1526,10 @@ pub(crate) fn cold_modal(
     node: &SsrNode<'_>,
     runner: &DevStyleSnapshot,
 ) -> Option<usize> {
-    use exact_plan::RoutePresentation::{FullScreen, Sheet};
     let modes = cold_modes(plan, node, runner);
-    let declared = |visit| {
-        let name = visit_route_name(visit);
-        plan.routes.iter().any(|route| {
-            Some(plan.str(route.name)) == name && matches!(route.presentation, Sheet | FullScreen)
-        })
-    };
     let stack = selected_stack(plan, runner)?;
     (stack.iter().enumerate().skip(1))
-        .find(
-            |(_, visit)| match visit_key(visit).and_then(|key| modes.get(&key).copied()) {
-                Some("push") => false,
-                Some("modal" | "sheet" | "fullscreen") => true,
-                _ => declared(visit),
-            },
-        )
+        .find(|(_, visit)| cold_opens(plan, visit, &modes))
         .map(|(at, _)| at)
 }
 
@@ -1572,6 +1613,8 @@ pub(crate) fn runtime_for(
     // `routeSplitAskedModes` reads what each mounted page asks for in place of its declared
     // presentation. `routeSplitUnder` tells whether a visit shows below a modal. Only the commit
     // tells what a page that opens asks for, so with `split-late` the page below one that can ask counts.
+    // A page covers the list if its route or itself makes it a modal and it asks for no sheet: it is
+    // then drawn as a whole page (`split-over`).
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
