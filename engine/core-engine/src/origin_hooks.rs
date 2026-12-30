@@ -737,8 +737,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut stack: Vec<_> = self.view.sites.roots.iter().rev().copied().collect();
         std::iter::from_fn(move || {
             let slot = stack.pop()?;
-            let children = reader.child_order(slot);
-            stack.extend((0..children.len()).rev().filter_map(|i| children.get(i)));
+            reader.append_children(slot, &mut stack).reverse();
             Some(slot)
         })
     }
