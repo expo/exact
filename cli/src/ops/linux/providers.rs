@@ -496,11 +496,26 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             panic!("the app links its providers")
         };
         data.queries = Some(api::live::Receipt::new("reader-logic", None));
-        let beside = (
-            format!(r#"{features}", "queries"#),
-            format!("queries-{lock}"),
-        );
-        assert_eq!(services(&app, &plan, false), beside);
+        for (grants, needs, prefix) in [
+            ("", "", ""),
+            ("secret.keep token", r#"", "query-secrets"#, "secrets-"),
+            ("fs.read app:/data", r#"", "query-files"#, "files-"),
+            (
+                "secret.keep token\nfs.write app:/data",
+                r#"", "query-secrets", "query-files"#,
+                "files-secrets-",
+            ),
+        ] {
+            api::live::pin(&mut app, None, grants.into());
+            let beside = (
+                format!(r#"{features}", "queries{needs}"#),
+                format!("{prefix}queries-{lock}"),
+            );
+            assert_eq!(services(&app, &plan, false), beside);
+            let packages = super::debian_dependencies(&app, &plan, false);
+            let keeps = grants.contains("secret.keep");
+            assert_eq!(packages.contains("libsecret-1-0"), keeps, "{grants}");
+        }
         Ok::<_, String>((features, lock))
     };
     let copy = "  state words = \"\"\n  action go:\n    copyText(words)\n";
@@ -896,6 +911,15 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     if api::live::receipt(app).is_some() {
         features.push_str(r#"", "queries"#);
         lock = format!("queries-{lock}");
+        for (name, keeps) in [
+            ("secrets", api::live::keeps_secrets(app)),
+            ("files", api::live::keeps_files(app)),
+        ] {
+            if keeps {
+                features.push_str(&format!(r#"", "query-{name}"#));
+                lock = format!("{name}-{lock}");
+            }
+        }
     }
     (features, lock)
 }

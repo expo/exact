@@ -630,7 +630,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         result["state"] = json!(blocker.as_ref().map_or("prepared", |_| "blocked"));
         result["blockers"] = json!(blocker.as_slice());
         let text = match blocker {
-            None => "Windows x64 plan admitted".into(),
+            None => "Windows plan admitted".into(),
             Some(why) => format!("The app passes the Windows check. This build is blocked. {why}"),
         };
         return Ok(Outcome::new(result, text));

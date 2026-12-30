@@ -494,6 +494,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
+    sources.swift(
+        own.config.playback.picture && exact_core_plan::native_tables::automatic_picture(plan),
+        "video/VideoAutomatic",
+    );
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -1119,6 +1123,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.surface_editor {
+        bridge += surface::EDITOR_HEADER;
+    }
     if hooks.canvas_capture {
         bridge += surface::CAPTURE_HEADER;
     }

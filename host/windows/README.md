@@ -1088,16 +1088,26 @@ for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
-for this build. In PowerShell on Windows x64, prepare a local tools
-directory with the following commands.
+for this build. Use Node.js for the same processor as Rust (x64 or Arm64).
+In PowerShell, prepare the tools from the root of the clone.
 
 ```powershell
+$arch = node -p process.arch
 $env:EXACT_TS_TOOLS_DIR = Join-Path $PWD "target/ts-tools"
 $tools = $env:EXACT_TS_TOOLS_DIR
-npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-x64@0.28.2" "@typescript/typescript-win32-x64@7.0.2"
+npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-$arch@0.28.2" "@typescript/typescript-win32-$arch@7.0.2"
 New-Item -ItemType Directory -Force "$tools/bin" | Out-Null
-Copy-Item "$tools/node_modules/@esbuild/win32-x64/esbuild.exe" "$tools/bin/"
-$env:CC_x86_64_pc_windows_msvc = "clang-cl"
+Copy-Item "$tools/node_modules/@esbuild/win32-$arch/esbuild.exe" "$tools/bin/"
+if ($arch -eq "arm64") {
+    $env:CC_aarch64_pc_windows_msvc = "clang-cl"
+} else {
+    $env:CC_x86_64_pc_windows_msvc = "clang-cl"
+}
+```
+
+Build and run Sheet in the same terminal.
+
+```powershell
 cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
@@ -3263,6 +3273,21 @@ checks TSF read locks, deferred write locks and callback order.
 ```powershell
 cargo test -p exact-windows-editor
 ```
+
+The editor library accepts disjoint `Decoration` runs with the `decorations`
+feature. Give `Store::decorate` the string the offsets refer to. For example,
+the comment in `"let x = 1;\n// note"` occupies UTF-16 units `11..18`.
+The [example and pixel test](editor/tests/decorations.rs) applies italic
+green text, types at three positions and undoes each edit. Set `source`
+to `Some(SourceStyle::default())` and leave `rgba` at zero to inherit the
+field colour. Undo restores even a fully deleted run. Run the test alone
+in a signed-in Windows session. It creates a private desktop.
+
+```powershell
+cargo test -p exact-windows-editor --features decorations --test decorations -- --ignored
+```
+
+The packaged Windows app still refuses `decorations` in Contract.
 
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.
