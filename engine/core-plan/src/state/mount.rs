@@ -288,7 +288,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
         #[cfg(not(exact_core_no_std))]
-        layout_reads: LayoutReads::of(used),
+        layout_reads: {
+            let reads = LayoutReads::of(used);
+            if reads.any && !LayoutReads::LINKED {
+                return Err(
+                    "Actions read layout. Regenerate the product links for this plan".into(),
+                );
+            }
+            reads
+        },
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development
@@ -368,9 +376,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
     }
     #[cfg(not(exact_core_no_std))]
-    if DATA && links.data.is_some_and(|d| d.accounts) {
-        if let Some(data) = state.data.as_mut() {
-            let _ = data.enable_accounts();
+    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_mut()) {
+        if link.accounts {
+            let _ = data.enable_accounts(link.public_account);
         }
     }
     let guard_res = match state.routing() {

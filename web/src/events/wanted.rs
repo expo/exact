@@ -106,7 +106,11 @@ pub(crate) fn drag_record(plan: &Plan) -> bool {
 
 /// Whether an action takes the box under the pointer.
 pub(crate) fn hover_record(plan: &Plan) -> bool {
-    plan.takes_event_record(EventKind::Hover, 1)
+    plan.handlers.iter().any(|h| {
+        h.event == EventKind::Hover
+            && !plan.hover_pointer(h)
+            && plan.takes_record(core::iter::once(h), 1, |_| true)
+    })
 }
 
 pub(crate) fn keyboard(kind: EventKind) -> bool {
@@ -154,7 +158,7 @@ pub(crate) fn optional_fields(plan: &Plan, record: &str) -> String {
             // The templates of the pointer payload write these.
             "isPrimary" | "characterRange" => return None,
             "samples" => concat!(
-                ",cancelled||e.type==='contextmenu'?[]:",
+                ",/*hover{*/retired||/*}else{*//*}hover*/cancelled||e.type==='contextmenu'?[]:",
                 "(s=> (s?.length?s:[e]).map(p=>[p.clientX-box.left-node.clientLeft,",
                 "p.clientY-box.top-node.clientTop,p.timeStamp]))",
                 "(e.type==='pointermove'&&e.getCoalescedEvents?.())"
@@ -167,7 +171,9 @@ pub(crate) fn optional_fields(plan: &Plan, record: &str) -> String {
             // Some browsers send a plain `MouseEvent` for a click.
             "pointerType" => format!(",{source}.pointerType??(e.detail?'mouse':'')"),
             "width" | "height" => format!(",e.{field}??1"),
-            "movementX" | "movementY" => format!(",e.{field}"),
+            "movementX" | "movementY" => format!(
+                ",/*hover{{*/e.type==='pointerenter'||e.type==='pointerleave'?0:/*}}else{{*//*}}hover*/e.{field}"
+            ),
             modifier => format!(",{source}.{modifier}"),
         })
     });

@@ -334,15 +334,21 @@ pub fn enable_plan_updates(links: &mut String) {
     }
     for marker in [
         FAMILY_HEADINGS,
+        SWIPE_GROUPS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
         SAFE_ALIGNMENT,
         FIXED_BOXES,
+        OUT_OF_FLOW,
+        DIALOG_ROWS,
+        LAYOUT_READS,
+        LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
         VIEW_TIMELINES,
+        KEYFRAME_WIRE,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -742,6 +748,11 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if host == AdmissionHost::UIKit {
+        sites
+            .calculations
+            .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {

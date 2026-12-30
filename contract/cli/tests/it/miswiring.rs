@@ -291,6 +291,72 @@ fn navigation_keys_that_meet_or_that_the_compiler_cannot_read_are_not_named() {
     }
 }
 
+/// An `outlet` keys its screens by their visits, so its root is keyed by the visit on top whatever
+/// key the author gives it. That key is checked all the same.
+#[test]
+fn an_outlets_root_is_keyed_by_the_visit_on_top() {
+    let app = |key: &str| {
+        format!("routes nav\n  rooms \"/\" Rooms\n    far \"/far\" Far\ncomponent App\n  view\n    main navigationKey={key}\n      outlet\ncomponent Rooms\n  view\n    text \"Rooms\"\ncomponent Far\n  view\n    text \"Far\"\n")
+    };
+    // The plans differ only in whether the author wrote the key.
+    let plan = |key: &str| {
+        format!("{:?}", contract::compile(&app(key)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let by_visit = plan("`${top(nav).id}`");
+    for key in [
+        "top(nav).url",
+        "`${top(nav).url}-${top(nav).name}`",
+        "\"rooms\"",
+    ] {
+        assert_eq!(warned(&app(key)), [], "{key}");
+        assert_eq!(plan(key), by_visit, "{key}");
+    }
+    for (key, message) in [
+        ("nope(3)", "`nope`"),
+        ("true", "takes a string; this expression is `bool`"),
+        ("[\"a\"]", "takes a string; this expression is `string[]`"),
+    ] {
+        let refused = contract::compile(&app(key))
+            .map(|_| ())
+            .expect_err(key)
+            .to_string();
+        assert!(refused.contains(message), "{key}: {refused}");
+    }
+}
+
+/// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
+/// visit too, unless every screen has a key and the root names them.
+#[test]
+fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
+    let app = |root: &str, home: &str, far: &str| {
+        format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
+    };
+    let plan = |root: &str, home: &str, far: &str| {
+        format!("{:?}", contract::compile(&app(root, home, far)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let (id, url) = (
+        " navigationKey=`${top(nav).id}`",
+        " navigationKey=top(nav).url",
+    );
+    let (home, far) = (" navigationKey=\"/\"", " navigationKey=\"/far\"");
+    let by_visit = plan(id, "", "");
+    for (root, home, far) in [
+        (url, home, ""),
+        (url, "", far),
+        (id, home, far),
+        (home, home, ""),
+    ] {
+        assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
+        assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
+    }
+    assert_ne!(plan(url, home, far), by_visit);
+    let refused = contract::compile(&app(url, " navigationKey=true", ""));
+    let refused = refused.map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("this expression is `bool`"), "{refused}");
+}
+
 const SPLIT: &str = "lower-navigation-split";
 
 #[test]
@@ -845,6 +911,68 @@ fn a_computed_id_is_only_a_name_that_its_text_allows() {
     ] {
         assert_eq!(!warned(&app(id, attr)).is_empty(), named, "{id} {attr}");
     }
+}
+
+/// An attribute that acts on another element by its literal id does nothing without one.
+#[test]
+fn an_attribute_that_names_a_missing_element_is_named_with_the_nearest_id() {
+    let app = |attr: &str, id: &str| {
+        format!("component App\n  state n = 1\n  view\n    column\n      button {attr}\n        text \"Act\"\n      if n > 1\n        column {id} popover=\"auto\" role=\"menu\"\n          text \"Body\"\n")
+    };
+    for (attr, so) in [
+        (
+            "command=\"toggle-popover\" commandfor",
+            "so the button's command does nothing",
+        ),
+        ("popovertarget", "so the button controls no popover"),
+        (
+            "contextPopover",
+            "so a long press or a right click opens no menu",
+        ),
+        (
+            "aria-controls",
+            "so the element controls nothing by that id",
+        ),
+    ] {
+        let name = attr.split_whitespace().last().unwrap();
+        let src = app(&format!("{attr}=\"dialgo\""), "id=\"dialog\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 5)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.starts_with(&format!("`{name}=\"dialgo\"` names no element")),
+            "{m}"
+        );
+        assert!(m.contains(so), "{m}");
+        assert!(
+            m.contains(&format!("did you mean `{name}=\"dialog\"`?")),
+            "{m}"
+        );
+        // The popover is in another branch, an id is computed or the name is empty.
+        for (value, id) in [
+            ("\"dialog\"", "id=\"dialog\""),
+            ("`dialgo${n}`", "id=\"dialog\""),
+            ("(n > 1 ? \"dialgo\" : \"dialog\")", "id=\"dialog\""),
+            ("\"dialog-1\"", "id=`dialog-${n}`"),
+            ("\"\"", "id=\"dialog\""),
+        ] {
+            let src = app(&format!("{attr}={value}"), id);
+            let named = warned(&src).into_iter().any(|(id, _)| id == COMMAND);
+            assert!(!named, "{src}");
+        }
+    }
+}
+
+/// `aria-controls` is a list of ids, and each one is looked up.
+#[test]
+fn each_missing_id_of_aria_controls_is_named_once() {
+    let src = "component App\n  view\n    column\n      Pick()\n      Pick()\n      text \"One\" id=\"one\"\ncomponent Pick\n  view\n    button aria-controls=\"one  tow two\" aria-label=\"Pick\" disabled=true\n      text \"Pick\"\n";
+    assert_eq!(
+        warned(src),
+        [(COMMAND.to_string(), 9), (COMMAND.to_string(), 9)]
+    );
+    let found = messages(src);
+    assert!(found[0].contains("`id=\"tow\"`"), "{found:?}");
+    assert!(found[1].contains("`id=\"two\"`"), "{found:?}");
 }
 
 const NAVIGATION_BACK: &str = "lower-navigation-back-id";

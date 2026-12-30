@@ -42,76 +42,13 @@ fn registry<const TIER2: bool, const GRID: bool>(flex: Option<SolverFactory>) ->
     reg
 }
 
-type SpareFlex = Rc<Cell<Option<Box<dyn SolverFrame>>>>;
-
-/// A button can outlive nested buttons. Only the inner solver, once finished,
-/// may lend its scratch to the next question in this driver.
-struct ButtonFlex {
-    frame: Option<Box<dyn SolverFrame>>,
-    spare: SpareFlex,
-}
-
-impl SolverFrame for ButtonFlex {
-    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-        let frame = self.frame.as_mut().unwrap();
-        let step = frame.step(ctx, budget);
-        if matches!(step, FrameStep::Finish(_)) && frame.prepare_for_pool() {
-            self.spare.set(self.frame.take());
-        }
-        step
-    }
-}
-
-fn measured<const GRID: bool, const BUTTONS: bool>(
-    flex: Option<SolverFactory>,
-) -> CoreLayoutDriver {
-    let mut reg = registry::<false, GRID>(flex);
-    if !BUTTONS {
-        return CoreLayoutDriver::new(reg, None);
-    }
-    let buttons: ButtonMap = Rc::default();
-    let button_boxes = buttons.clone();
-    let block = reg.block;
-    let flex_factory = reg.flex;
-    let grid_factory = reg.grid;
-    let buttons_active = buttons.clone();
-    let spare = core::cell::OnceCell::<SpareFlex>::new();
-    reg = reg.with_guarded_configured_factory(
-        move || !buttons_active.borrow().is_empty(),
-        move |q| {
-            let &(fits, inner) = button_boxes.borrow().get(&q.node)?;
-            let node = q.node;
-            let factory: SolverFactory = match inner {
-                Solver::Flex => flex_factory,
-                Solver::Grid => grid_factory,
-                _ => block,
-            };
-            let flex = (inner == Solver::Flex).then(|| spare.get_or_init(Default::default).clone());
-            Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                &q.kind,
-                fits,
-                move |k| {
-                    let Some(spare) = &flex else {
-                        return factory(node, k);
-                    };
-                    let mut frame = spare.take();
-                    if !frame.as_mut().is_some_and(|solver| solver.recycle(node, k)) {
-                        frame = Some(factory(node, k)?);
-                    }
-                    Ok(Box::new(ButtonFlex {
-                        frame,
-                        spare: spare.clone(),
-                    }))
-                },
-            ))))
-        },
-    );
-    CoreLayoutDriver::new(reg, Some(buttons))
+fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
+    CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
 /// The full solver set as its concrete type for inspecting driver tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
-    measured::<true, true>(FlexMode::Full.factory(false))
+    measured::<true>(FlexMode::Full.factory(false))
 }
 
 // The generator needs names only. A table of function pointers would retain every solver.
@@ -120,13 +57,13 @@ macro_rules! drivers {
         $(
             pub fn $plain() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(false) };
-                Box::new(measured::<$grid, $buttons>(flex))
+                Box::new(measured::<$grid>(flex))
             }
 
             pub fn $inline() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(true) };
                 let reg = registry::<true, $grid>(flex);
-                inline::finish_tier2::<$buttons>(reg)
+                inline::finish_tier2(reg)
             }
         )*
 
@@ -155,4 +92,56 @@ drivers! {
     (Off, true, true) => driver_grid_buttons_without_inline, driver_grid_buttons_tier2;
     (Rows, true, true) => driver_grid_rows_buttons_without_inline, driver_grid_rows_buttons_tier2;
     (Full, true, true) => driver_all_without_inline, driver_all_tier2;
+}
+
+#[test]
+fn fixed_reader_layout_edits() {
+    let mut driver = driver_block_without_inline();
+    let id = SlotId::initial(0);
+    let style = ComputedStyle::default();
+    let space = Some(Constraints::new(6400, 6400));
+    driver.begin();
+    driver
+        .mount(id, None, LayoutKind::Container, &style, "", space)
+        .unwrap();
+    if !cfg!(exact_grid_solver) {
+        let invalid = Err(CoreFault::InvalidPlan);
+        assert_eq!(driver.set_kind(id, LayoutKind::Table), invalid);
+        assert_eq!(driver.set_table_span(id, true, Some(2)), invalid);
+    }
+    let child = SlotId::initial(1);
+    let dialog = driver.mount(child, Some(id), LayoutKind::Dialog, &style, "", None);
+    let aside = driver.set_aside(id, true);
+    if OUT_OF_FLOW {
+        assert_eq!(dialog, Ok(true));
+        assert_eq!(aside, Ok(()));
+    } else {
+        let missing = CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver);
+        assert_eq!(dialog, Err(missing));
+        assert_eq!(aside, Err(missing));
+    }
+    driver.set_aside(id, false).unwrap();
+}
+
+#[test]
+fn fixed_reader_positioned_child() {
+    for display in [Display::Block, Display::Flex] {
+        let mut tree = SimpleTree::default();
+        let mut parent = BoxStyle::default();
+        parent.display = display;
+        let root = tree.insert(None, parent);
+        let mut child = BoxStyle::default();
+        child.position = Position::Absolute;
+        tree.insert(Some(root), child);
+        let solvers = registry::<false, false>(Some(exact_layout_flex::general_flex_factory));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        job.start(root, ConstraintSpace::default(), display.child_solver())
+            .unwrap();
+        let result = job.step(&mut Budget::new(u32::MAX));
+        match result {
+            Poll::Done(_) => assert!(OUT_OF_FLOW, "{display:?} accepted an absolute child"),
+            Poll::Refused(LayoutRefusal::UnlinkedSolver("position")) => assert!(!OUT_OF_FLOW),
+            other => panic!("{display:?}: {other:?}"),
+        }
+    }
 }

@@ -177,3 +177,62 @@ fn the_picture_is_where_the_widgets_are() {
         std::process::exit(0);
     });
 }
+
+const STATES: &str = r##"style key:
+  background-color="#5856d6"
+  :hover:
+    background-color="#0a62d6"
+  :focus-visible:
+    background-color="#1c7a3c"
+  :active:
+    background-color="#b4361e"
+style shy:
+  opacity=0
+  :hover:
+    opacity=1
+
+component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      row width=77 height=33 flex-shrink=0 style=shy:
+        box width=60 height=30 background-color="#0f766e"
+"##;
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_widgets_states_change_the_page() {
+    let name = "uniform::tests::a_widgets_states_change_the_page";
+    in_window(name, contract::compile(STATES).unwrap(), async {
+        use gtk4::StateFlags as Flags;
+        let window = window().await;
+        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        first.set_state_flags(Flags::PRELIGHT, false);
+        shows(&window, FIRST, [0x0a, 0x62, 0xd6]).await;
+        first.set_state_flags(Flags::ACTIVE, false);
+        shows(&window, FIRST, [0xb4, 0x36, 0x1e]).await;
+        first.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
+        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+
+        first.add_css_class("exact-keyed");
+        shows(&window, FIRST, [0x1c, 0x7a, 0x3c]).await;
+
+        // What is in a box takes the box's opacity.
+        let shy = sized(&window, LAST).unwrap();
+        shy.set_state_flags(Flags::PRELIGHT, false);
+        let bounds = shy.compute_bounds(&window).unwrap();
+        let shown = || {
+            let (all, across) = pixels(&window)?;
+            let at = (bounds.y() as usize + 9) * across + bounds.x() as usize + 9;
+            Some(all[at * 4..][..3] == TEAL)
+        };
+        while shown() != Some(true) {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        shy.unset_state_flags(Flags::PRELIGHT);
+        while shown() != Some(false) {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        std::process::exit(0);
+    });
+}

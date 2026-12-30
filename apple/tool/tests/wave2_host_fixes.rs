@@ -1050,6 +1050,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = [
         "swift/GroupedLines",
+        "swift/SheetBar",
+        "swift/BarInk",
         "image-pipeline/GroupedSymbol",
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
@@ -1072,14 +1074,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "sheet",
+            "return GroupedLines.pageColour",
             "return .systemGroupedBackground",
-            "return .systemBackground",
         ),
         (
             "ground",
-            "fill = .systemGroupedBackground",
-            "fill = .systemBackground",
+            "? .systemGroupedBackground : GroupedLines.pageColour",
+            "? .systemBackground : GroupedLines.pageColour",
         ),
+        (
+            "page",
+            ": GroupedLines.pageColour",
+            ": .systemGroupedBackground",
+        ),
+        ("bar", "ground != groupedPageColour(host)", "true"),
         (
             "surface",
             "? .secondarySystemGroupedBackground : nil",
@@ -1376,5 +1384,43 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
         fs::write(&method, seeded).unwrap();
         compile_swift(&[&method, &title, &sign, &probe], &[], &bin);
         check("(fr)", "Suivant", "Moins", failure);
+    }
+}
+
+#[test]
+#[ignore = "runs a host-owned navigation controller on an iOS simulator"]
+fn host_visits_commit_back_once() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("HostVisits");
+    let source = dir.path().join("HostVisits.swift");
+    let original = fs::read_to_string(root.join("apple/embedding/HostVisits.swift")).unwrap();
+    let navigation = root.join("apple/tool/tests/navigation");
+    let probe = navigation.join("HostVisitsProbe.swift");
+    let animator = navigation.join("ModalBoundsAnimator.swift");
+    let sim = exact_apple_tool::simulator::Simulator::fresh_named("w2-embedding-ios").unwrap();
+    let run = |swift: &str| {
+        fs::write(&source, swift).unwrap();
+        compile_swift(&[&source, &probe, &animator], &[], &bin);
+        sim.run_probe(&bin).unwrap()
+    };
+    let out = run(&original);
+    assert!(out.status.success(), "{out:?}");
+    for (from, to, failure) in [
+        ("pending === request", "pending != nil", "stale request"),
+        ("pending = nil", "pending = request", "double use"),
+        (
+            "self.transitioning = false",
+            "self.transitioning = true",
+            "lost request after cancel",
+        ),
+    ] {
+        let seeded = original.replacen(from, to, 1);
+        assert_ne!(original, seeded);
+        let out = run(&seeded);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stdout).contains(failure),
+            "{out:?}"
+        );
     }
 }

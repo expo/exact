@@ -726,7 +726,8 @@ pub(super) fn lower_ops(
                         return Ok(Some(field));
                     }
                     let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
-                    let mut list = entry(format!("[{}]", items.join(",")), false);
+                    let js = format!("[{}]", items.join(","));
+                    let mut list = entry(fns::shared_list(plan, scope, ops, at, js), false);
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
                     list.picture = values.iter().find_map(|v| {
@@ -829,8 +830,8 @@ pub(super) fn lower_ops(
                             .push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements
-                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
+                        let args = crate::commands::ordered_send(plan, name, format!("[{args}]"));
+                        statements.push_str(&format!("send({id},{},{args}{keyed});", quote(name)));
                     } else {
                         let source = crate::resource::sources::fetch_index(plan, name)
                             .ok_or("mutation needs a declared source")?;

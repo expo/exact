@@ -181,6 +181,22 @@ An empty select is disabled. The label names both the pop-up and its submenu.
 `mail::header_select_in_the_window_toolbar` checks both controls, a refused
 pick and an external write with each session owner.
 
+A named row of action buttons in a route header occupies one
+[`NSToolbarItemGroup`](https://developer.apple.com/documentation/appkit/nstoolbaritemgroup).
+AppKit switches between momentary segments and a menu as space changes.
+With `toolbarPlacement="menu"` it always shows the menu. The overflow
+submenu uses the same button targets, symbols and enabled states. The
+group takes the highest visibility priority of its members. Disable it when
+every button is disabled. Use the button title as the default tooltip.
+Anchor a popover to the group that contains its button. The group has no
+button view, so its share picker opens at the trailing edge of the toolbar.
+
+A link, a context menu or a visible spinner keeps the buttons separate.
+A compact menu cannot show a spinner or a button’s context menu, so
+`exact check macos` refuses both combinations. `mail::bar::named_header_actions`
+checks the spinner and both anchors, presses Reset in all three forms and
+checks that an old menu cannot press it.
+
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
 handler. In a shared view use
@@ -294,7 +310,7 @@ client writes after the app stops reading.
 
 `host.macos.mcpHttp` lets the store open an
 [HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
-at the URL it names. The build requires a store and adds nothing to the app.
+at the URL it names. The build requires a store. A Mac App Store build grants the listener incoming network access without adding the MCP relay.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
@@ -434,7 +450,7 @@ release window and a virtualized list on the worker.
    - In the navigation exercise, put Pause halfway behind the toolbar. Shift-Tab from Edit must bring Pause to the safe edge within half a point with automatic insets and with document padding. A live scroll keeps its position. Tab back to the visible Edit button must leave the clip still. Moving back to the draft must expose the multiline editor at the same safe edge. In the sheet, start a live scroll in the horizontal strip and then in its enclosing vertical list. In both cases Shift-Tab from the root must focus Done without moving either list. After the gesture ends, repeat Shift-Tab and require Done to be visible in both lists.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
-   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. It is linked when the plan can name one of the two roles. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
+   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of the two roles links this file and its engine entry point, `exact_mac_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
    - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
@@ -1612,8 +1628,10 @@ ends tracking without a drop. A changed position sends one drop to the
 original list generation.
 
 Offer Move up and Move down as `NSAccessibilityCustomAction` entries
-where the adjacent move is available. Command+Option+Up or Down on a
-focused grip makes the same move once per key press. Both require part
+where the adjacent move is available. On a strip offer Move left and
+Move right, reversing key order in right-to-left flow. Command+Option
+with the corresponding arrow on a focused grip makes the same move
+once per key press. Both require part
 of the grip inside its AppKit clip and the window’s content layout
 rectangle when invoked. Preserve the authored button role, name,
 selection and click action.
@@ -2205,6 +2223,8 @@ When a selected local provider has the app’s `signin.apple` grant, or the app 
 
 A selected provider with `device.cloudkit` or `device.icloud-documents` uses the same profile options. Write the selected entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
 
+The Mac App Store release enables App Sandbox and uses the container's Application Support directory. The plan and signature derive client and server network access independently, preserve device grants from selected providers and allow user-selected files for file inputs and document access. The Apple HTTP transport needs both network permissions because it opens a loopback listener for URLSession. Omit the MCP relay and refuse mapped helpers, child processes and direct updates. Check with `cargo test -p exact-macos --lib store_sandbox`.
+
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 
 When a build must publish a plist, check both paths even if the plist is absent. If the existing plist cannot be verified or a non-regular entry blocks the digest path, preserve the previous app and both entries. Report `build.entitlements-conflict` and name each path the developer needs to move aside before rebuilding. These include the plist if present and any entry blocking the digest path. The developer can also choose a fresh output directory.
@@ -2321,7 +2341,9 @@ under its bundle identifier in Application Support. It invokes
 `Store::call(&str, &[u8]) -> Reply` with encoded plan values. With only a
 store, all ordinary app calls go to the store. With both a store and
 `app.ts`, `host.macos.storeSources` must name a nonempty, distinct, proper
-subset of the app's sources. These names are fixed in the archive. All
+subset of the app's sources. When only a widget runs `app.ts` (LLP 1126.001
+WP16), list every app source in `storeSources`. Only the extension needs
+the TypeScript carrier. These names are fixed in the archive. All
 remaining app sources must have exactly one TypeScript export. An error
 never retries through the other provider. Origin collections use a separate
 archive. A standalone app with a live `rust.module.package` can instead link

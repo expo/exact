@@ -843,7 +843,7 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     let applier_src = fs::read_to_string(swift.join("Applier.swift")).unwrap();
 
     let mut hooks = String::new();
-    exact_apple_tool::build::emit_activity_hooks(&mut hooks, true, false, false);
+    exact_apple_tool::build::emit_activity_hooks(&mut hooks, true, false, false, false);
     let harness = DISPOSE_HARNESS_SWIFT.replace("ACTIVITY_HOOKS", &hooks);
     let host = fs::read_to_string(swift.join("WindowHost.swift")).unwrap();
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
@@ -901,7 +901,8 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     };
 
     let tmp = tempfile::tempdir().unwrap();
-    let applier_src = format!("{applier_src}\n{host}");
+    let record = include_str!("../../restoration/SceneRecord.swift");
+    let applier_src = format!("{applier_src}\n{record}\n{host}");
     let bin = compile(tmp.path(), &applier_src, "dispose_fix");
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
@@ -1292,6 +1293,10 @@ mod tab_stacks;
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = include_str!("../../motion/ReorderGesture.swift");
     let tiles = include_str!("../../motion/ReorderTiles.swift");
+    let axis = include_str!("../../motion/AppleReorder.swift")
+        .split_once("@MainActor\nextension GestureSessionHost")
+        .unwrap()
+        .0;
     let geometry = src.split_once("@MainActor\nstruct ReorderState").unwrap().0;
     let resize = include_str!("../../swift/GestureBridge.swift")
         .split_once("@MainActor private func cancelFoldAnimations")
@@ -1305,7 +1310,7 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
         "../../swift/Applier.swift"
     ));
     check_gesture_probe(
-        &format!("{resize}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
+        &format!("{resize}\n{axis}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
         include_str!("gestures/ReorderViewport.swift"),
         "reorder geometry passed",
     );

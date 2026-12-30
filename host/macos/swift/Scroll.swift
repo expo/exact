@@ -635,6 +635,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     return leftward ? range.maxX - x : x - range.minX
   }
 
+  private func placeStrip(_ placed: (shift: CGFloat, end: Bool), from start: CGFloat) {
+    let limit = contentView.scrollRange.width
+    let distance = start + (leftward ? -placed.shift : placed.shift)
+    restoreAcross(placed.end ? limit : min(limit, max(0, distance)))
+  }
+
   private func restoreAcross(_ distance: CGFloat) {
     let range = contentView.scrollRange
     let x = leftward ? range.maxX - distance : range.minX + distance
@@ -1131,7 +1137,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let align =
       scripted || movedGeneration != nil
       || (edited && contentView.bounds.minY < contentView.scrollRange.maxY)
-    if placed.end {
+    if macosHasListStrip, reportAxis == 1, listAnchor != nil {
+      if placed.end || placed.shift != 0 { placeStrip(placed, from: distanceFromStart()) }
+    } else if placed.end {
       moveToMeasuredEnd()
     } else if let original, original.following, shift == 0, !edited,
       original.rows != listRowCount || original.limit != contentView.scrollRange.height
@@ -1163,7 +1171,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   {
     let m = contentView.scrollMetrics()
     let (position, range) = (m.position, m.range)
-    // Safe edges can make an otherwise fitting strip scroll. Keyed lists stay vertical.
+    // Safe edges can make an otherwise fitting strip scroll. A keyed list declares its axis.
     var across = reportAxis == 1
     if reportAxis == 0, listAnchor == nil, range.width > 0 {
       let tolerance = contentView.scrollPixel / 2
@@ -1249,7 +1257,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     } else {
       listAnchor = nil
     }
-    let placed = listAnchor == nil ? (shift: 0.0, end: false) : takePlacement()
+    let horizontal = macosHasListStrip && reportAxis == 1 && listAnchor != nil
+    let request = listAnchor == nil ? (shift: 0.0, end: false) : takePlacement()
+    let placed = horizontal ? (shift: 0.0, end: false) : request
     let retained = previous != nil && previous?.generation == listAnchor?.generation
     if !retained { movementNoticed = false }
     var padding = 0.0
@@ -1362,7 +1372,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       beforeResize?.bottom = false
     }
     let strip = resized ? stripReader.destination(contentView) : nil
-    if leftward || turned {
+    if horizontal, request.end || request.shift != 0 {
+      placeStrip(request, from: across)
+    } else if leftward || turned {
       restoreAcross(across)
     } else if let strip {
       moveClip(to: strip)

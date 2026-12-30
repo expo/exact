@@ -340,7 +340,7 @@ final class MacDialogHost {
       leavePopover(page)
     } else {
       pointedPopover = (page, window.convertPoint(toScreen: event.locationInWindow))
-      host.updatePointerTarget(windowPoint: event.locationInWindow, in: page)
+      host.updatePointerTarget(windowPoint: event.locationInWindow, entry: event, in: page)
     }
   }
 
@@ -358,7 +358,10 @@ final class MacDialogHost {
     stack.removeAll { !isOpenDialog($0.node) }
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
-    MainActor.assumeIsolated { refreshDialogToolbar(host) }
+    MainActor.assumeIsolated {
+      refreshDialogToolbar(host)
+      refreshDialogSections(host)
+    }
     // A revision that opens or closes a dialog compares its own live regions first.
     DispatchQueue.main.async { [weak host] in
       guard let host else { return }
@@ -612,7 +615,7 @@ final class MacDialogHost {
       // A button of the page's header shows as an item in the title bar.
       let item =
         fixed == nil && macosHasNavChrome
-        ? presenter?.toolbar?.items.first { $0.tag != 0 && $0.tag == invoker.map(Int.init) } : nil
+        ? macToolbarAnchor(presenter?.toolbar, invoker, requireEnabled: explicit) : nil
       if let fixed {
         anchor = fixed
       } else if let item, let presenter {
@@ -974,4 +977,5 @@ private final class AlertEscape: NSView {
   }
 }
 
+@inline(__always) private func refreshDialogSections<T>(_: T) {}
 @inline(__always) private func refreshDialogToolbar<T>(_: T) {}

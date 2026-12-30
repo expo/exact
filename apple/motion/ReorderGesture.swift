@@ -1,10 +1,11 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-// Measure travel from the adjusted top, even when a parent obscures it.
+// Measure travel from the adjusted leading edge, even when a parent obscures it.
 @MainActor
 private func reorderViewport(
-  _ v: UIView, in root: UIView, _ out: UnsafeMutablePointer<Double>, credit: UIEdgeInsets = .zero
+  _ v: UIView, in root: UIView, _ out: UnsafeMutablePointer<Double>, credit: UIEdgeInsets = .zero,
+  across: Bool = false, leftward: Bool = false
 )
   -> Bool
 {
@@ -41,6 +42,19 @@ private func reorderViewport(
   out[1] = Double(upper)
   out[2] = Double(max(0, right - left))
   out[3] = Double(max(0, lower - upper))
+  if across {
+    let width = r.width - inset.left - inset.right
+    let extent = scroll?.contentSize.width ?? r.width
+    guard width.isFinite, extent.isFinite else { return false }
+    let maximum = max(0, extent - width)
+    let x = offset.x + inset.left
+    out[4] = leftward ? maximum - x : x
+    out[5] = maximum
+    out[6] = max(extent, r.width)
+    out[7] = r.minY - offset.y
+    out[8] = leftward ? r.maxX - inset.right - right : left - r.minX - inset.left
+    return true
+  }
   out[4] = Double(offset.y + inset.top)
   out[5] = Double(max(0, extent - height))
   out[6] = Double(max(extent, r.height))
@@ -107,7 +121,10 @@ extension SessionView {
     guard let list = views[id] else { return false }
     let root = reorderView(list.layer)
     guard let page = tileScroller(self, id), page !== list else {
-      return reorderViewport(list, in: root, out, credit: reorderCredit(self, id))
+      let axis = reorderAxis(id)
+      return reorderViewport(
+        list, in: root, out, credit: reorderCredit(self, id), across: axis.across,
+        leftward: axis == .left)
     }
     let credit = reorderCredit(self, UInt32(clamping: page.tag))
     guard reorderViewport(page, in: root, out, credit: credit) else { return false }
@@ -130,6 +147,12 @@ extension SessionView {
 
 @MainActor @inline(__always)
 private func tileAction(_: some UIView, _: UInt32?, _: UInt32) -> (String, String)? { nil }
+
+@MainActor
+func isSpokenGrip(_: SessionView, _ view: UIView) -> Bool {
+  view.isAccessibilityElement
+    && view.gestureRecognizers?.contains { $0 is ExactReorderRecognizer } == true
+}
 
 @MainActor
 struct ReorderState {
@@ -183,7 +206,10 @@ extension GestureSessionHost {
     reorder.grips = ctx.enabled
     let seen = Set(ctx.handles.map { UInt64($0.0) })
     for (h64, rec) in reorder.recognizers where !seen.contains(h64) {
-      if let view = rec.view { setElementActions(.reorder, [], on: view) }
+      if let view = rec.view {
+        setElementActions(.reorder, [], on: view)
+        if snap.role(UInt32(h64)) == .none { view.isAccessibilityElement = false }
+      }
       rec.view?.removeGestureRecognizer(rec)
       reorder.recognizers.removeValue(forKey: h64)
     }
@@ -198,10 +224,15 @@ extension GestureSessionHost {
       rec.isEnabled = !disabled
       reorder.recognizers[h64] = rec
       let grip = reorder.grips[hid]
+      if snap.role(hid) == .none {
+        view.isAccessibilityElement = grip != nil
+        let label = snap.name(hid)
+        view.accessibilityLabel = label.isEmpty ? grip.map { "Reorder \($0.key)" } : label
+      }
       let actions: [ElementAction] =
         grip == nil
         ? []
-        : reorderActions(h64) { title, kind, lid, msg in
+        : reorderActions(h64, grip?.axis ?? .vertical) { title, kind, lid, msg in
           let (name, announcement) = tileAction(sv, grip?.list, kind) ?? (title, msg)
           return ElementAction(name: name) { [weak self] _ in
             guard let self, self.reorder.contact.allowsAction, self.reorder.grips[hid] == grip,
@@ -228,15 +259,21 @@ extension GestureSessionHost {
 
   func lostGrip() { reorder.contact.retireIfLost(false)?.interruptReorder() }
 
-  func scrollReorder(_ sv: SessionView, _ id: UInt32?, _ dy: CGFloat, _ now: Double) {
+  func scrollReorder(
+    _ sv: SessionView, _ id: UInt32?, _ delta: CGFloat, _ now: Double, across: Bool = false
+  ) {
     var scrolling: UInt32?
     if let id, let s = tileScroller(sv, id) ?? sv.views[id] as? UIScrollView {
       let inset = s.adjustedContentInset
-      let top = -inset.top
-      let maxOff = max(top, s.contentSize.height + inset.bottom - s.bounds.height)
-      let nextY = min(maxOff, max(top, s.contentOffset.y + dy))
-      if abs(nextY - s.contentOffset.y) > 0.05 {
-        s.contentOffset = CGPoint(x: s.contentOffset.x, y: nextY)
+      let start = across ? -inset.left : -inset.top
+      let end =
+        across
+        ? s.contentSize.width + inset.right - s.bounds.width
+        : s.contentSize.height + inset.bottom - s.bounds.height
+      let at = across ? s.contentOffset.x : s.contentOffset.y
+      let next = max(start, min(end, at + delta))
+      if abs(next - at) > 0.05 {
+        if across { s.contentOffset.x = next } else { s.contentOffset.y = next }
         // UIKit may adjust the requested position as the bar collapses.
         refreshReorder(now: now)
         drainHaptics()

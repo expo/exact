@@ -6,7 +6,7 @@ use crate::{
     property::{Breadth, Extent, Floor, Line, Property as P, Size, Template, Track},
 };
 use exact_layout::{Direction, Display};
-use std::{fmt::Write, num::NonZeroU16};
+use std::{collections::BTreeSet, fmt::Write, num::NonZeroU16};
 
 #[path = "../box_page.rs"]
 mod box_page;
@@ -185,6 +185,24 @@ fn pinned_grid_fractional_tracks_match_capture() {
     }
 }
 
+/// The cases that differ, each with the width of its grid in the browser and here. The pages write
+/// `1fr 1fr 1fr`, and the browser rounds each of these columns up. `repeat(3, 1fr)` is the same list
+/// (CSS Grid 2 §7.2.3), and gives the grid the width of its item there, as either does here.
+const WRITTEN_OUT: [(u16, u16, [u16; 2]); 9] = [
+    (5, 0, [6, 5]),
+    (14, 0, [15, 14]),
+    (63, 1, [65, 63]),
+    (64, 0, [66, 64]),
+    (64, 1, [65, 64]),
+    (65, 0, [66, 65]),
+    (66, 1, [68, 66]),
+    (67, 0, [69, 67]),
+    (67, 1, [68, 67]),
+];
+/// The browser loses a unit between columns without a minimum, and the item is wider than its grid.
+/// The shares add up to the space here (CSS Grid 2 §12.7).
+const LOSES_A_UNIT: [(u16, [u16; 2]); 2] = [(14, [13, 14]), (65, [64, 65])];
+
 #[test]
 fn grid_fractional_tracks_match_browser() {
     let mut differences = String::new();
@@ -199,5 +217,17 @@ fn grid_fractional_tracks_match_browser() {
         )
         .unwrap();
     }
-    assert!(differences.is_empty(), "\n{differences}");
+    let written_out =
+        WRITTEN_OUT.map(|(item, gap, widths)| (format!("inline span {item}u, gap {gap}u"), widths));
+    let loses_a_unit = LOSES_A_UNIT.map(|(item, widths)| {
+        let name = format!("inline span {item}u with fixed zero track minima, gap 0u");
+        (name, widths)
+    });
+    let known: BTreeSet<_> = written_out
+        .into_iter()
+        .chain(loses_a_unit)
+        .map(|(name, [browser, here])| format!("{FAMILY}\t{name}\t1 width {browser} {here}"))
+        .collect();
+    let found: BTreeSet<_> = differences.lines().map(str::to_owned).collect();
+    assert_eq!(found, known);
 }

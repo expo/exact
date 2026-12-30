@@ -7,10 +7,12 @@ use crate::{
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
-use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
+use exact_scene::{
+    Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform, exgl, motion::press_flag,
+};
 use exact_uniform::{
-    Face, Letter, LetterKey, Page, Pictures, RasterKey, Scheme, Texts, Tiles, Vectors, Workers,
-    lower_rest,
+    Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
+    Tiles, Vectors, Workers, hovered, lower_rest,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -99,6 +101,9 @@ pub struct View {
     /// The same, while the GPU still draws their last frames.
     closing: Vec<(Layers, Tiles)>,
     scrollers: HashMap<u32, Scroller>,
+    /// What states change in the scene, and the elements that are in them.
+    looks: Vec<Look>,
+    states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
 }
@@ -126,6 +131,34 @@ impl Surface {
         };
         [to[0] - x, to[1] - y]
     }
+}
+
+/// What states change in a scene, in the order of the nodes. The host says of each node with a press of
+/// its own whether that shows, also where another control is pressed.
+fn looks(scene: &Snapshot) -> Vec<Look> {
+    // The scene has no colours for a role of the system's.
+    let mut looks = hovered(scene, |_| None);
+    for (row, _) in scene.rows::<PressFeedback>().values() {
+        let mut add = |other| {
+            looks.push(Look {
+                node: row.node,
+                state: State::Held,
+                element: row.node,
+                other,
+            });
+        };
+        if row.flags & press_flag::HAS_BG != 0 {
+            add(Other::Background([row.bg_light, row.bg_dark]));
+        }
+        if row.flags & press_flag::HAS_OPACITY != 0 {
+            let rest = scene.row::<Effect>(row.node);
+            let rest = rest.map_or(1., |(row, _)| row.opacity);
+            let whole = row.flags & press_flag::OPACITY_ABSOLUTE != 0;
+            add(Other::Opacity(row.opacity * if whole { 1. } else { rest }));
+        }
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
 }
 
 impl View {
@@ -158,13 +191,16 @@ impl View {
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
+            looks: vec![],
+            states: vec![],
             said: HashSet::new(),
         })
     }
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
-    /// of the part around it. Without a layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) {
+    /// of the part around it. `moves` says whether the platform turns or scales that layer. Without a
+    /// layer, ends that.
+    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>, moves: bool) {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             closed.layers.clear();
             self.closing.push((closed.layers, closed.tiles));
@@ -173,7 +209,7 @@ impl View {
         if let Some(root) = root {
             let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
             let mut surface = Surface::open(tiles, root);
-            surface.layers.moves = self.moving().contains(&top);
+            surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
@@ -210,13 +246,41 @@ impl View {
             surface.changed = true;
         }
         self.letters(revision);
+        let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
         self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
             if revision.header.whole != 0 {
                 eprintln!("The uniform renderer cannot read the scene: {why}");
             }
-        })
+        })?;
+        self.looks = looks(&self.scene);
+        // The host says nothing more of an element that is gone, and another can get its number.
+        let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
+        states.retain(|it| elements.next() == Some(self.element(it.1)));
+        self.states = states;
+        Ok(())
+    }
+
+    /// Which of the elements that have had this number has it now.
+    fn element(&self, node: u32) -> Option<u32> {
+        self.scene.item(node).map(|item| item.node.generation)
+    }
+
+    /// Says whether an element is in a state. Whether that asks for a refresh.
+    pub fn state(&mut self, state: State, element: u32, on: bool) -> bool {
+        let known = self.states.iter().position(|it| *it == (state, element));
+        match known {
+            None if on => self.states.push((state, element)),
+            Some(at) if !on => _ = self.states.swap_remove(at),
+            _ => return false,
+        }
+        let mut looks = self.looks.iter();
+        let changes = looks.any(|look| (look.state, look.element) == (state, element));
+        if changes {
+            self.again();
+        }
+        changes
     }
 
     pub fn fonts(&mut self, fonts: Fonts) {
@@ -376,8 +440,13 @@ impl View {
         exact_uniform::forget_letters();
     }
 
+    /// Draws what the refreshes since the last call asked for.
+    pub fn draw(&mut self) {
+        self.gpu.flush();
+    }
+
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
-    /// a window with the colours of `display`.
+    /// a window with the colours of `display`. What it lacks is there once [`Self::draw`] has drawn it.
     pub fn refresh(
         &mut self,
         top: u32,
@@ -402,9 +471,12 @@ impl View {
         };
         if surface.changed {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
+            let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
+            varied.dedup();
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                varied: &varied,
                 ..Part::default()
             };
             match self.texts.read(&self.scene, part) {
@@ -424,7 +496,7 @@ impl View {
             let read = surface.read.as_ref();
             if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
-                let shown = surface.tiles.show(&page);
+                let shown = surface.tiles.show(&page.while_in(&self.states));
                 refused.into_iter().for_each(|why| self.say(why));
                 if let Err(why) = shown {
                     self.say(why);
@@ -509,9 +581,12 @@ impl View {
             &clippers,
             pictures,
             vectors,
-            scheme,
-            scale,
-            by,
+            Manner {
+                scheme,
+                scale,
+                by,
+                looks: &self.looks,
+            },
         )
     }
 

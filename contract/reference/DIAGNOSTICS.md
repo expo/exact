@@ -1184,6 +1184,30 @@ component Bad:
 6:3 [syntax-no-two-way-binding] `in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead
 ```
 
+### `syntax-outlet-key`
+
+```contract
+routes nav:
+  one "/" One:
+    two "/two" Two
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component One:
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text "One"
+component Two:
+  view:
+    column:
+      text "Two"
+```
+
+```text
+10:12 [syntax-outlet-key] Remove `navigationKey` from this screen. `outlet` gives each screen the ID of its own visit. `top(nav).id` is the ID of the open screen, so every screen would claim to be open, and a tab could show another tab's screen. Write it on the root element alone.
+```
+
 ### `syntax-param-attribute`
 
 ```text
@@ -5924,6 +5948,9 @@ component D:
 ### `route-split-empty`
 
 ```text
+`default=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`default=` on split route `…` must name a component
+`default=` on split route `…` names unknown component `…`
 `empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
 `empty=` on split route `…` must name a component
 `empty=` on split route `…` names unknown component `…`
@@ -6841,8 +6868,9 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on iOS, Android or web
+A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.
 reordering is not built for a virtualized list in another's row
+… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. Where virtualized strips are supported, use `direction="ltr"` to keep virtualization.
 ```
 
 ### `lower-collection-served-write`
@@ -6988,7 +7016,7 @@ component Card:
 ```
 
 ```text
-11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this inherited style cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
 ### `lower-confirm-leave`
@@ -7441,7 +7469,7 @@ component A:
 ```
 
 ```text
-3:30 [lower-frame-capture-path] `captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path, not "/tmp/shot.png"
+3:30 [lower-frame-capture-path] `captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path without `%`, `\` or an empty, `.` or `..` part, not "/tmp/shot.png"
 ```
 
 ### `lower-frame-command`
@@ -8218,7 +8246,7 @@ component App:
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
-`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
+`-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -9548,6 +9576,21 @@ Drawer …: place the call on a canvas with a checked argument signature
 `surface` belongs to `canvas`, not `…`
 ```
 
+### `lower-surface-unknown`
+
+```contract
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
+```
+
+```text
+3:31 warning [lower-surface-unknown] surface `wrold` is not used by a canvas, so this record keeps its default values. The app's canvases are `world`
+```
+
 ### `lower-svg-attr`
 
 ```contract
@@ -10134,6 +10177,10 @@ component A:
 ```text
 `…` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `…` here is keyframes another file's `…` renamed; quote the name (`'…'`) or name the keyframes otherwise
 ```
+
+### `contract-app-code`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-build-entry`
 
@@ -11205,6 +11252,7 @@ Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.
+Remove U+…. The property list of an iOS or macOS app cannot contain this character.
 Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
@@ -11448,6 +11496,7 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 ### `target-secret-header`
 
 ```text
+Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
 ```

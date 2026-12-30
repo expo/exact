@@ -404,9 +404,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, run `exact check ios` or `exact check macos`. A check without a target can miss this conflict. Remove `renderer` to use the platform’s image view.
+If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
 
 ### Layer gradients behind a container
 
@@ -460,6 +460,20 @@ An iOS build reads `styles.ios.contract`, and every other build reads `styles.co
 A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
+
+**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+
+```text
+row flex-direction=direction gap=space:
+  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
+    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+```
+
+Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
 
 ## Publish a value to a web stylesheet
 
@@ -913,7 +927,7 @@ The button is as wide as the longest of these titles and its own, in its current
 
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
-- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
+- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image`, or in an arm of its `?:` or `match`, is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `lower-symbol-platform` warns that a target may leave the image blank. This warning is advisory. The web build checks the artwork separately. If the image has no portable glyph, `exact check web` and the build fail with `web.static-required`.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
@@ -941,6 +955,16 @@ component Filter(icon: string, title: string):
 ```
 
 The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
+
+On iOS and macOS, `-exact-symbol-scale` draws a symbol `small`, `medium` or `large` beside its text. The font size does not change, so the symbol stays centred on the capital letters and follows the reader's text size. Write it on the image. Leave it out for the platform's default. The other hosts refuse the style.
+
+```contract
+component App:
+  view:
+    row gap=8 align-items="center":
+      image "symbol:star" -exact-symbol-scale="large" aria-hidden=true
+      text "Starred"
+```
 
 To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 

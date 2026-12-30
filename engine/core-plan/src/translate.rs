@@ -81,6 +81,15 @@ pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
         && fixed
 }
 
+/// A position can come from a binding or from a menu or page that leaves the flow.
+pub fn out_of_flow_binding(b: &BindingsRow) -> bool {
+    use crate::vocab::{PropId, StyleId};
+    b.is_style(StyleId::PositionType)
+        || b.is_prop(PropId::MenuPlacement)
+        || b.is_prop(PropId::NavigationSplit)
+        || b.is_prop(PropId::NavigationKey)
+}
+
 /// The registry writer inspects plans even when its own host cannot draw fixed boxes.
 pub fn uses_fixed(p: &Plan) -> bool {
     p.bindings.iter().any(|b| fixed_position(p, &b))

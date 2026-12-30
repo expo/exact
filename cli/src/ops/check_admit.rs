@@ -33,6 +33,9 @@ pub(super) fn android_queries(
     pack: bool,
     origin: bool,
 ) -> Result<bool, String> {
+    if exact_android_tool::app_code::present(ctx.map.compiled_app_root()) {
+        return Ok(false);
+    }
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
@@ -79,6 +82,9 @@ pub(super) fn release_inputs(
             message
         }
         "android" if !android_queries => {
+            if exact_android_tool::app_code::present(root) {
+                return None;
+            }
             // The APK stage gets app.ibc only from compiling app.ts.
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
@@ -148,6 +154,10 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
+    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
+        // `app_code::check_android` already reports the malformed export line.
+        return None;
+    }
     let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
@@ -266,6 +276,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
                 }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
@@ -420,13 +433,16 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.content_transition" => "Omit `-exact-content-transition` here. Use `font-variant-numeric=\"tabular-nums\"` for a readout that updates in place.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.symbol_scale" => "Omit `-exact-symbol-scale` here. Only iOS and macOS draw a symbol at another scale of its font.",
+        "value.style.symbol_scale" => "Set `-exact-symbol-scale` on each image, not on a box around it.",
         "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, iOS, macOS, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
         "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
         "value.style.text_underline_offset" => "Give `text-underline-offset` a length such as `4px`, `0.2em` or `1vw`, a percentage of the font size, `auto`, or a `calc()`, `min()`, `max()` or `clamp()` of px, rem, viewport units and percentages. It cannot read `env()`.",
-        "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
+        "value.style.grid_template_columns" | "value.style.grid_template_rows" => "Write at most 4,096 tracks on each axis. A native host sizes a track by a length in px or rem, a percentage, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` or the `min()` of two lengths.",
+        "style.writing_mode" => contract::WRITING_MODE_REPAIR,
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -818,6 +834,29 @@ pub(super) fn refusal_ranges(
             .unwrap_or_default();
     }
     mapped_ranges(ctx, sites)
+}
+
+/// The pictures and media that the plan names and the app does not hold. The web, Linux and
+/// Windows read each file while they check the plan, and need no such list.
+pub(super) fn missing_files(ctx: &AdmissionContext<'_>) -> Vec<Diagnostic> {
+    let mut missing = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
+    for (node, binding, name) in exact_static_web::named_files(ctx.plan) {
+        if !ctx.map.compiled_app_root().join(&name).is_file() {
+            let site = AdmissionSite::NodeBinding(node, binding);
+            missing.entry(name).or_default().insert(site);
+        }
+    }
+    let finding = |(name, sites): (String, _)| {
+        let hint = "Add the file to the app or correct its path.";
+        let message = format!("The app has no file `{name}`. {hint}");
+        host_finding(
+            message,
+            Some(name),
+            Some(hint.into()),
+            mapped_ranges(ctx, &sites),
+        )
+    };
+    missing.into_iter().map(finding).collect()
 }
 
 fn host_style(key: &str) -> Option<(usize, &str)> {

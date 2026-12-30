@@ -540,15 +540,19 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     val axTfScene = SceneState()
     axTfScene.applyDelta(buildInitDelta())
     axTfScene.enableAccessibilityTracking()
-    fun buildExtfDelta(rev: Long, txPct: Float, angle: Float, id: Int = 3): ByteArray {
+    fun buildExtfDelta(rev: Long, txPct: Float, angle: Float, id: Int = 3, shear: Float? = null): ByteArray {
         val buf = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(rev).putInt(1).put(0.toByte())
         buf.putInt(1).putInt(1) // roots=[1]
         buf.putInt(0).putInt(0) // removed, renewed
         buf.putInt(0) // 0 nodes
         repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
-        buf.putInt(0x45585446).put(2.toByte()).putInt(0).putInt(1) // EXTF with angles
+        buf.putInt(0x45585446).put(if (shear == null) 2 else 6).putInt(0).putInt(1) // EXTF with angles
         buf.putInt(id).putFloat(0f).putFloat(0f).putFloat(txPct).putFloat(0f).putFloat(0f).putFloat(angle)
+        if (shear != null) {
+            buf.putInt(1)
+            for (v in floatArrayOf(1f, 0f, shear, 1f, 0f, 0f, 0f, -8f)) buf.putFloat(v)
+        }
         return buf.array().copyOf(buf.position())
     }
     axTfScene.applyDelta(buildExtfDelta(2L, txPct = 50f, angle = 0f))
@@ -562,6 +566,14 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     axTfScene.axTopologyChanged = false
     axTfScene.applyDelta(buildExtfDelta(5L, txPct = 100f, angle = 45f))
     requireHybridTrue(!axTfScene.axTopologyChanged) { "unchanged EXTF row must leave axTopologyChanged false" }
+
+    axTfScene.applyDelta(buildExtfDelta(6L, 0f, 0f, shear = 1f))
+    fun hit(x: Float) = hitTestScene(axTfScene, 0, { null }, x, 22f).pressableId
+    requireHybridEquals(3, hit(18f), "top-pinned shear moves the right corner into reach")
+    requireHybridEquals(3, CanvasAccessibility.hitVirtualAt(axTfScene, 18f, 22f, 200f, 200f), "virtual hit follows the shear")
+    requireHybridEquals(0, hit(4f), "the old left corner misses")
+    axTfScene.applyDelta(buildExtfDelta(7L, 0f, 0f))
+    requireHybridEquals(3, hit(4f), "clearing the list restores the upright hit area")
 
     val native = SceneState().apply {
         trackNativeViews = true

@@ -566,7 +566,8 @@ impl Storage {
         deps: &SubtreeDeps,
         hints: SubtreeHints,
     ) -> SpaceId {
-        self.pack_normalized(&space.normalize_for(deps, hints))
+        SpaceId::of_held(space, deps, hints)
+            .unwrap_or_else(|| self.pack_normalized(&space.normalize_for(deps, hints)))
     }
     #[inline(always)]
     fn pack_normalized(&mut self, space: &ConstraintSpace) -> SpaceId {

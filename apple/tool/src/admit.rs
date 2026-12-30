@@ -419,30 +419,50 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     .chain(selection::canvas_traits(plan).map(|(_, message)| message.to_owned()))
 }
 
+/// The iOS sessions that link no Swift provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unlinked {
+    /// A Canvas session with the drawers of `data/`.
+    Drawers,
+    Collection,
+    /// `check_files` in `build/origin.rs` answers for the calls.
+    AccountCollection,
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
-fn beside_data_drawers(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
+fn unlinked_providers(
+    plan: &Plan,
+    manifest: &contract::Manifest,
+    session: Unlinked,
+) -> Vec<IosAdmissionRefusal> {
     if !local::has_calls(plan) && !local::has_views(plan) {
         return Vec::new();
     }
-    let drawing = "each `canvas` that `data/` draws";
+    let (place, other) = match session {
+        Unlinked::Drawers => (
+            "in the Canvas session that links drawers from `data/`",
+            "each `canvas` that `data/` draws",
+        ),
+        _ => ("in an iOS app with a collection", "the collection"),
+    };
     let refusal = |key: &str, what: String, package| {
         let package = modules::provider_interface(plan.str(package));
         let guidance = if manifest.linked_locals().any(|id| id == package) {
-            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {drawing}.")
+            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {other}.")
         } else {
-            format!("Remove {what} or {drawing}.")
+            format!("Remove {what} or {other}.")
         };
         IosAdmissionRefusal {
             key: Some(key.into()),
-            message: format!(
-                "{what} from `{package}` cannot run in the Canvas session that links drawers from `data/`."
-            ),
+            message: format!("{what} from `{package}` cannot run {place}."),
             guidance: Some(guidance),
             ..Default::default()
         }
     };
-    let calls = local::calls(plan).map(|row| IosAdmissionRefusal {
+    let answered = session == Unlinked::AccountCollection;
+    let calls = local::calls(plan).filter(|_| !answered);
+    let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
         )),
@@ -514,6 +534,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
@@ -539,6 +560,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_start
             || self.poster
             || self.picture
             || self.drives_video()
@@ -603,6 +625,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
@@ -641,6 +664,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
@@ -810,6 +834,15 @@ const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `m
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     refusals.extend(keyboard_context_refusal(plan));
+    if has_world {
+        if let Some((key, message)) = classify::unlinked_template(plan) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(key.into()),
+                message: message.into(),
+                ..Default::default()
+            });
+        }
+    }
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {
@@ -826,6 +859,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let slider = selection::slider(plan, canvas, false);
     let stepper = selection::stepper(plan, canvas, false);
     let switch_control = selection::switch_control(plan, canvas, false);
+    let checkbox = !canvas && exact_core_plan::needs_checkbox(plan);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
@@ -932,6 +966,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                             Kind::Range => slider,
                             Kind::Stepper => stepper,
                             Kind::Switch => switch_control,
+                            Kind::Checkbox => checkbox,
                             Kind::File => file_picker,
                             Kind::Date | Kind::Time | Kind::DateTimeLocal => date_picker,
                             _ => return k.presented(Host::Uikit),
@@ -1107,7 +1142,7 @@ pub(crate) fn check_product(
     app_dir: &Path,
     canvas: bool,
     has_world: bool,
-    drawing: Option<&contract::Manifest>,
+    unlinked: Option<(&contract::Manifest, Unlinked)>,
     other: Vec<String>,
     fix: &[&str],
 ) -> crate::Result<(bool, local::Packages)> {
@@ -1118,8 +1153,9 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
-    if let Some(manifest) = drawing {
-        scene.refusals.extend(beside_data_drawers(plan, manifest));
+    if let Some((manifest, session)) = unlinked {
+        let refusals = unlinked_providers(plan, manifest, session);
+        scene.refusals.extend(refusals);
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {

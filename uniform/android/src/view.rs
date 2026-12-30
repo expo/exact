@@ -2,6 +2,7 @@
 use crate::{
     bitmap::Bitmap,
     letters::{Drawn, Font},
+    pace::Due,
     screen::Screen,
     surface::{Gpu, Look, Surface},
 };
@@ -10,8 +11,9 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
+    lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -342,8 +344,9 @@ impl View {
         self.workers.insert(number, Kept::Bitmap(bitmap));
     }
 
-    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
-    pub fn rest(&mut self) {
+    /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
+    /// a whole frame is on the screen, so that the host's window shows nothing.
+    pub fn rest(&mut self) -> bool {
         match self.wholes {
             0 => self.gpu.end_ring(),
             _ => {
@@ -359,6 +362,7 @@ impl View {
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
+        self.wholes > 0 && self.gpu.is_shown()
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
@@ -455,12 +459,12 @@ impl View {
         scheme: Scheme,
         ground: [u8; 3],
         Acts { moves, pulled }: Acts,
-        due: i64,
+        due: Due,
     ) -> Option<bool> {
         if self.scene.header.revision == 0 || !self.gpu.has_window() {
             return None;
         }
-        if due != 0 && self.gpu.is_behind() {
+        if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
         if self.roots.insert(PAGE, moves).is_none() {
@@ -883,9 +887,12 @@ impl View {
             &clippers,
             pictures,
             vectors,
-            look.scheme,
-            look.scale,
-            look.by,
+            Manner {
+                scheme: look.scheme,
+                scale: look.scale,
+                by: look.by,
+                looks: &[],
+            },
         );
         refused.into_iter().for_each(|why| self.say(why));
         if let Err(why) = surface.tiles.show(&page) {

@@ -276,6 +276,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     // The menu bar would hear a chord before the window of a sheet does.
+    if event.type == .keyDown && macEditorFind(self, event) { return nil }
     if dispatchAppChord(self, event) { return nil }
     // Only AppKit-supplied windows lack our sendEvent override.
     if owner !== routeSheets.front, owner === macInputWindow(self),
@@ -312,7 +313,7 @@ final class SessionView: SessionViewBase {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     editorIdle.activity()
     flushPendingFocusOut()
-    if dispatchAppMenuKeyEquivalent(self, event) { return true }
+    if macEditorFind(self, event) || dispatchAppMenuKeyEquivalent(self, event) { return true }
     // Standard macOS Back shortcut `⌘[` when router is active.
     if macosHasRouter,
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -323,11 +324,14 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
+  @discardableResult
+  func trackPointer(
+    in root: NSView, activity: NSTrackingArea.Options,
+    events: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+    for owner: NSResponder? = nil
+  ) -> NSTrackingArea {
     let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
-      owner: self, userInfo: nil)
+      rect: .zero, options: [events, activity, .inVisibleRect], owner: owner ?? self)
     root.addTrackingArea(area)
     return area
   }
@@ -509,6 +513,8 @@ final class SessionView: SessionViewBase {
     drainMacWorldCommands(self)
     drainAppWindowIntents(self)
     guard !retired else { return }
+    // A turn can change a desktop widget without changing the window.
+    saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
@@ -665,7 +671,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83, 105, 110, 111, 132, 133: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
     case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)

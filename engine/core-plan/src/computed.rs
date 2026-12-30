@@ -1080,7 +1080,7 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
         // A host links the room between lines for a plan that names it. A word that the plan
         // cannot foresee, such as one from a server, gives none.
         let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
-            && !crate::gaps_lines(write.plan, &self.binding);
+            && !crate::gaps_lines(write.plan)(self.binding);
         if self.open_height.is_some()
             && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {

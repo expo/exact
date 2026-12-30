@@ -432,9 +432,11 @@ pub(super) struct SwiftHooks {
     pub icon_items: bool,
     pub local_collection: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub accessibility_actions: bool,
+    pub page_turn: bool,
     pub access_focus: bool,
     /// The plan reads the other element of a focus move.
     pub focus_pairs: bool,
@@ -458,6 +460,7 @@ pub(super) struct SwiftHooks {
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
     pub run_checks: bool,
+    pub tip_checks: bool,
     pub fit_checks: bool,
     pub leaving_checks: bool,
     pub language_checks: bool,
@@ -500,12 +503,15 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
+    pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
+    pub reader_edges: bool,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
     pub native_controllers: bool,
+    pub widget_back: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -530,8 +536,11 @@ pub(super) struct SwiftHooks {
     pub suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
+    pub checkbox: bool,
     pub control_label: bool,
     pub file_picker: bool,
+    pub file_folders: bool,
+    pub file_photos: bool,
     pub picked_files: bool,
     pub file_cancel: bool,
     pub file_error: bool,
@@ -671,10 +680,11 @@ pub(super) struct SwiftHooks {
     pub gesture_commits: bool,
     pub tap_positions: bool,
     pub percent_knees: bool,
-    pub swipe_haptics: bool,
+    pub changes_swipes: bool,
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub state_only_scene: bool,
     pub handoff: bool,
     pub restoration_lookup: bool,
     pub back_history: bool,
@@ -815,6 +825,7 @@ impl SwiftHooks {
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
+            tip_checks, "pointer-tips", "TipChecks";
             fit_checks, "fitting", "FitChecks";
             leaving_checks, "leaving", "LeavingChecks";
             language_checks, "languages", "LanguageChecks";
@@ -1084,6 +1095,7 @@ struct HistoryPop {
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
             methods! { out, "@inline(__always) ";
+                self.owner.list_strip, "reorderStrips() -> Bool" => "true", "false";
                 self.window_host, "reorderView(_ layer: CALayer?) -> UIView" => "modals.reorderView(layer) ?? self", "self";
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }
@@ -1157,10 +1169,13 @@ struct HistoryPop {
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
             self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
-                swift(self.access_options, "accessAdvice(scene, id).hint", r"
+                swift(self.access_options, "accessAdvice(scene, id).hint", swift(self.pointer_titles, r"
+    let row = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
+    return spokenHint(row[...])
+  ", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  "), "nil";
+  ")), "nil";
             self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
                 swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {

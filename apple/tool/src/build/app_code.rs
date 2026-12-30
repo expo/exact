@@ -2,7 +2,7 @@
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
 pub use exact_library_build::{file, sends, sources};
-use exact_library_build::{grants, run, write_changed, Built, CrateType, Package};
+use exact_library_build::{grants, run, write_entry, Built, CrateType, Package};
 use std::{process::Command, result::Result};
 
 /// Its place in a development app for the Mac.
@@ -121,7 +121,7 @@ impl<'a> Build<'a> {
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
         link.args(["-dynamiclib", "-O1"])
-            .arg(self.entry()?)
+            .arg(write_entry(&self.work, self.manifest)?)
             .arg(&built.library)
             .args([
                 "-Wl,-adhoc_codesign",
@@ -149,7 +149,7 @@ impl<'a> Build<'a> {
         let mut compile = self.clang()?;
         compile
             .args(["-c", if release { "-Os" } else { "-O1" }])
-            .arg(self.entry()?);
+            .arg(write_entry(&self.work, self.manifest)?);
         compile.arg("-o").arg(&entry);
         run(compile, "compile the entry of app.rs")?;
         let object = self.work.join("AppCode.o");
@@ -220,25 +220,6 @@ impl<'a> Build<'a> {
             crate_type: CrateType::StaticLib,
             env: &[(self.platform()?.minimum, self.minimum)],
         })
-    }
-
-    /// Names the libraries of this app and its grants, which are fixed when the app is built.
-    fn entry(&self) -> Result<PathBuf, String> {
-        let grants = grants(self.manifest)?;
-        let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
-        let text = format!(
-            "#include <stddef.h>\n#include <stdint.h>\n\
-             typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
-             static const library entries[] = {{exact_library_app}};\n\
-             static const uint8_t grants[] = {{{bytes}0}};\n\
-             static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\
-             libraries = {{entries, 1, grants, {}}};\n\
-             const void *exact_app_libraries(void) {{ return &libraries; }}\n",
-            grants.len()
-        );
-        let file = self.work.join("entry.c");
-        write_changed(&file, &text)?;
-        Ok(file)
     }
 }
 

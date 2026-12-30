@@ -9,10 +9,30 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 
+#[cfg(feature = "picture-cache")]
+mod cache;
+
+#[cfg(feature = "picture-cache")]
+impl super::Reads {
+    pub fn cached(
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<Self, String> {
+        let path = root.display().to_string();
+        let cache = cache::Cache::open(root, policy)
+            .map_err(|e| format!("Cannot open pictureCache in {path}: {e}"))?;
+        let mut reads = Self::open()?;
+        Arc::get_mut(&mut reads.pictures).unwrap().cache = Some(Box::new(cache));
+        Ok(reads)
+    }
+}
+
 const MOST: usize = 16 << 20;
 const WORKERS: usize = 4;
 
 struct Fetch {
+    #[cfg(feature = "picture-cache")]
+    entry: Option<cache::Entry>,
     url: String,
     headers: Vec<(String, String)>,
     answer: HttpAnswer,
@@ -39,17 +59,12 @@ struct Store {
 
 impl Store {
     /// Keep the bytes until the resource lets go of `picture`, and answer with its `Image`.
-    fn keep(self: &Arc<Self>, picture: &Picture, bytes: Vec<u8>) -> Reply {
-        let (width, height) = match self.size(&bytes) {
-            Ok(size) => size,
-            Err(error) => {
-                eprintln!("A source answered no picture that can be shown: {error}");
-                return Reply::Failed {
-                    kind: FailureKind::Decode,
-                    message: "the reply is no picture".into(),
-                };
-            }
-        };
+    fn keep(
+        self: &Arc<Self>,
+        picture: &Picture,
+        bytes: Vec<u8>,
+        (width, height): (u32, u32),
+    ) -> Reply {
         let key = {
             let mut held = self.held.lock().unwrap();
             held.last += 1;
@@ -92,6 +107,8 @@ impl Store {
 
 /// A page of pictures waits in a queue of its own, so it cannot fill the one of the data reads.
 pub struct SourcePictures {
+    #[cfg(feature = "picture-cache")]
+    pub(crate) cache: Option<Box<cache::Cache>>,
     store: Arc<Store>,
     agent: ureq::Agent,
     queue: Mutex<Option<mpsc::Sender<Fetch>>>,
@@ -100,6 +117,8 @@ pub struct SourcePictures {
 impl SourcePictures {
     pub(super) fn new(agent: ureq::Agent) -> Self {
         let pictures = Self {
+            #[cfg(feature = "picture-cache")]
+            cache: None,
             store: Arc::default(),
             agent,
             queue: Mutex::default(),
@@ -130,10 +149,19 @@ impl SourcePictures {
     }
 
     pub(super) fn submit(&self, work: &Work<Capability>, answer: HttpAnswer) {
+        self.submit_source(work, answer, "");
+    }
+
+    pub(crate) fn submit_source(&self, work: &Work<Capability>, answer: HttpAnswer, _source: &str) {
         if !sendable(work) {
             return answer.give(refused("a picture needs a GET to its declared address"));
         }
         let fetch = Fetch {
+            #[cfg(feature = "picture-cache")]
+            entry: self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.entry(_source, &work.url, work.forced)),
             url: work.url.clone(),
             headers: work.headers.clone(),
             answer,
@@ -172,6 +200,15 @@ impl SourcePictures {
 
 impl Store {
     fn fetch(self: &Arc<Self>, agent: &ureq::Agent, fetch: &Fetch) -> Result<Reply, ureq::Error> {
+        let Some(picture) = fetch.answer.picture() else {
+            return Ok(refused("the request wants no picture"));
+        };
+        #[cfg(feature = "picture-cache")]
+        if let Some(bytes) = fetch.entry.as_ref().and_then(cache::Entry::load) {
+            if let Ok(size) = self.size(&bytes) {
+                return Ok(self.keep(picture, bytes, size));
+            }
+        }
         let mut request = allow(agent.get(&fetch.url), fetch.answer.limit);
         for (name, value) in &fetch.headers {
             request = request.header(name, value);
@@ -180,13 +217,26 @@ impl Store {
         if !reply.status().is_success() {
             return response(reply);
         }
-        let Some(picture) = fetch.answer.picture() else {
-            return Ok(refused("the request wants no picture"));
+        #[cfg(feature = "picture-cache")]
+        let save = fetch.entry.as_ref().filter(|_| cache::permitted(&reply));
+        let Some(bytes) = body(reply, &fetch.answer)? else {
+            return Ok(refused("the picture is larger than 16 MiB"));
         };
-        Ok(match body(reply, &fetch.answer)? {
-            Some(bytes) => self.keep(picture, bytes),
-            None => refused("the picture is larger than 16 MiB"),
-        })
+        let size = match self.size(&bytes) {
+            Ok(size) => size,
+            Err(error) => {
+                eprintln!("A source answered no picture that can be shown: {error}");
+                return Ok(Reply::Failed {
+                    kind: FailureKind::Decode,
+                    message: "the reply is no picture".into(),
+                });
+            }
+        };
+        #[cfg(feature = "picture-cache")]
+        if let Some(entry) = save.filter(|_| !fetch.answer.closed()) {
+            entry.save(&bytes);
+        }
+        Ok(self.keep(picture, bytes, size))
     }
 }
 

@@ -196,14 +196,14 @@ pub fn documents(
         if node.node_type != NodeType::WebView as u8 {
             continue;
         }
-        if host != "macOS" {
+        if !matches!(host, "macOS" | "iOS") {
             refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
-        if let Some(event) =
-            heard.find(|e| moves && page.is_none() && FRAME_EVENTS[1..].contains(e))
-        {
+        if let Some(event) = heard.find(|e| {
+            moves && page.is_none() && FRAME_EVENTS[1..].contains(e) && !events.contains(e)
+        }) {
             return Err(refuse(&format!(
                 "reports `{}=` only of a web page. Give the iframe an https:// address, or remove the handler",
                 event.name()
@@ -224,7 +224,7 @@ pub fn documents(
             &refuse,
         )?;
         if setting(plan, &node, PropId::NativeViewProps).is_some() {
-            if host != "macOS" {
+            if !matches!(host, "macOS" | "iOS") {
                 return Err(refuse(FETCH));
             }
             if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {
@@ -486,16 +486,17 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     if veto && (page.sandbox != Some("") || partition.is_some() || origins.is_some()) {
         return Err(refuse(VETO));
     }
-    let mut names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
-    let mut unkept = false;
-    names.any(|b| {
+    let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
+    let unkept = |name: exact_plan::Value| name.as_str().and_then(kept).is_none();
+    if names.into_iter().any(|b| {
+        let mut closed = false;
         binding_closed_values(plan, &b, |name| {
-            unkept |= name.as_str().and_then(kept).is_none();
+            closed |= unkept(name);
             Some(())
         });
-        unkept
-    });
-    if unkept {
+        // The app computes some names. Those written beside them are known here.
+        closed || exact_core_plan::written_results(plan, b.expr).any(unkept)
+    }) {
         return Err(refuse(
             r#"keeps the cookies and storage of a partition across launches. Write its name after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
         ));

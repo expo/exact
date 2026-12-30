@@ -1,0 +1,509 @@
+//! Hostless Android session tests for compiled Rust app code (`app.rs`, LLP 1279).
+//! Covers standalone execution, non-blocking concurrency, session isolation, dropped calls,
+//! shutdown under load, coexistence with `app.ts`, HTTP writes through `app_http::Step`,
+//! grant enforcement, in-flight request cancellation, and panic recovery (`E_UNKNOWN`).
+#![cfg(exact_app_library)]
+
+use exact_android::app_library::{abi, AppLibraries};
+use exact_android::{FixedMeasure, Session};
+use exact_app::{http, Answering, App, Error, Table, Value};
+use exact_engine_api::{SafeAreaInsets, Viewport};
+use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::task::{Poll, Waker};
+use std::time::Duration;
+use wire::Mirror;
+
+mod wire;
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Probe {
+    asked: Cell<u32>,
+    open: Cell<bool>,
+    waiting: RefCell<Vec<Waker>>,
+}
+
+impl App for Probe {
+    fn open(_: bool) -> Self {
+        Self::default()
+    }
+
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("count", [_]) => {
+                    self.asked.set(self.asked.get() + 1);
+                    Ok(Value::Number(self.asked.get().into()))
+                }
+                ("held", [gate]) => {
+                    let turn = |context: &mut std::task::Context<'_>| {
+                        if self.open.get() || *gate != Value::Number(1.) {
+                            return Poll::Ready(());
+                        }
+                        self.waiting.borrow_mut().push(context.waker().clone());
+                        Poll::Pending
+                    };
+                    poll_fn(turn).await;
+                    Ok(gate.clone())
+                }
+                ("release", []) => {
+                    self.open.set(true);
+                    self.waiting.take().into_iter().for_each(Waker::wake);
+                    Ok(Value::Bool(true))
+                }
+                ("add", [Value::Text(url)]) => {
+                    let reply = http::post(url.as_str(), "milk").send().await?;
+                    let text = std::str::from_utf8(&reply.body).unwrap_or("");
+                    Ok(Value::Text(format!("{} {text}", reply.status)))
+                }
+                ("crashAfterWrite", [Value::Text(url)]) => {
+                    let _ = http::post(url.as_str(), "milk").send().await?;
+                    panic!("lost between write and reply");
+                }
+                ("fromRust", []) => Ok(Value::Text("rust-side".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+
+unsafe extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
+    static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        exact_app::library::<Probe>(
+            exact_app::exports(&[
+                "count",
+                "held",
+                "release",
+                "add",
+                "crashAfterWrite",
+                "fromRust",
+            ]),
+            &[],
+        )
+    })
+}
+
+struct Window {
+    session: Session,
+    mirror: Mirror,
+    wakes: mpsc::Receiver<()>,
+}
+
+impl Window {
+    fn open(source: &str) -> Self {
+        Self::open_with(source, "", None)
+    }
+
+    fn open_with(source: &str, grants: &'static str, ibc: Option<Vec<u8>>) -> Self {
+        let plan = contract::compile(source).unwrap().encode();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan,
+            1,
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            ibc,
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = std::sync::Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
+        let app = AppLibraries::linked(entries, grants);
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            session
+                .install_app_libraries(&app, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        let mut mirror = Mirror::default();
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        Self {
+            session,
+            mirror,
+            wakes,
+        }
+    }
+
+    fn press(&mut self, id: &str) {
+        let node = self.mirror.by_test_id(id).unwrap();
+        let generation = self.mirror.nodes[&node].generation;
+        let revision = self.mirror.revision;
+        assert!(self.session.press(revision, node, generation, 1));
+        if let Some(delta) = self.session.take_and_acknowledge_delta() {
+            self.mirror.apply(&delta);
+        }
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.mirror
+            .roots
+            .first()
+            .map(|&root| self.mirror.texts_under(root))
+            .unwrap_or_default()
+    }
+
+    fn wait_text(&mut self, expected: &str) -> Vec<String> {
+        let deadline = std::time::Instant::now() + LIMIT;
+        loop {
+            if let Some(delta) = self.session.take_and_acknowledge_delta() {
+                self.mirror.apply(&delta);
+            }
+            let texts = self.texts();
+            if texts.iter().any(|t| t == expected) {
+                return texts;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for `{expected}`, last texts: {texts:?}"
+            );
+            self.wakes.recv_timeout(remaining).unwrap_or_else(|_| {
+                panic!("never woken while waiting for `{expected}`, last texts: {texts:?}")
+            });
+            let _ = self.session.wake_app_libraries(2);
+        }
+    }
+}
+
+#[test]
+fn a_source_that_waits_holds_no_other_source() {
+    let mut window = Window::open(
+        r#"component App:
+  state open = false
+  resource first = held(1) as shape number
+  resource second = count(1) as shape number
+  resource opened = release() when open as shape bool
+  action go:
+    open = true
+  view:
+    column:
+      button "Go" press=go testId="go"
+      text `second=${second}`
+      text `first=${first}`
+"#,
+    );
+    let texts = window.wait_text("second=1");
+    assert!(!texts.contains(&"first=1".into()), "{texts:?}");
+    window.press("go");
+    window.wait_text("first=1");
+}
+
+#[test]
+fn two_sessions_of_one_library_share_no_state() {
+    let app =
+        "component App:\n  resource n = count(1) as shape number\n  view:\n    text n.toString()\n";
+    let (mut one, mut other) = (Window::open(app), Window::open(app));
+    one.wait_text("1");
+    other.wait_text("1");
+}
+
+#[test]
+fn a_call_that_the_session_dropped_is_no_longer_waited_for() {
+    let mut window = Window::open(
+        r#"component App:
+  state n = 1
+  resource v = held(n) as shape number
+  action next:
+    n = 7
+  view:
+    column:
+      button "Next" press=next testId="next"
+      text v.toString()
+"#,
+    );
+    assert!(!window.session.app_libraries_idle());
+    window.press("next");
+    window.wait_text("7");
+    assert!(window.session.app_libraries_idle());
+}
+
+#[test]
+fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
+    let window = Window::open(
+        r#"component App:
+  resource v = held(1) as shape number
+  view:
+    text v.toString()
+"#,
+    );
+    assert!(!window.session.app_libraries_idle());
+    let wakes = window.wakes;
+    drop(window.session);
+    // Dropping the session disconnects the strong wake owner immediately.
+    while wakes.recv_timeout(LIMIT).is_ok() {}
+    assert_eq!(wakes.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+}
+
+#[cfg(feature = "ibex-carrier")]
+#[test]
+fn app_ts_and_app_rs_coexist_each_answering_its_own_sources() {
+    let source = r#"function fromTs() { return "ts-side"; }
+export { fromTs };"#;
+    let range = source.rfind("export {").unwrap()..source.len();
+    let bindings = vec![("fromTs".to_owned(), "fromTs".to_owned())];
+    let input =
+        exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings).unwrap();
+    let module = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .bytes;
+    let mut window = Window::open_with(
+        r#"component App:
+  resource rustText = fromRust() as shape string
+  resource tsText = fromTs() as shape string
+  view:
+    column:
+      text rustText
+      text tsText
+"#,
+        "",
+        Some(module),
+    );
+    let texts = window.wait_text("rust-side");
+    assert!(
+        texts.iter().any(|t| t == "ts-side"),
+        "expected ts-side in {texts:?}"
+    );
+    assert!(window.session.app_libraries_idle());
+}
+
+#[cfg(exact_app_http)]
+mod network {
+    use super::*;
+    use exact_android::app_http::Step;
+    use exact_android::encode_http_headers;
+    use std::sync::{Condvar, Mutex};
+
+    fn boot_http(
+        source: &str,
+        grants: &'static str,
+        client: impl Fn(Step, u64, &[u8]) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> Window {
+        let plan = contract::compile(source).unwrap().encode();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan,
+            1,
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            None,
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        session.install_app_http(Arc::new(client), wake.clone());
+        let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
+        let app = AppLibraries::linked(entries, grants);
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            session
+                .install_app_libraries(&app, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        let mut mirror = Mirror::default();
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        Window {
+            session,
+            mirror,
+            wakes,
+        }
+    }
+
+    #[test]
+    fn a_source_sends_a_write_and_waits_for_the_reply() {
+        let written = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink = written.clone();
+        let read = AtomicBool::new(false);
+        let mut window = boot_http(
+            r#"component App:
+  mutation saved as shape string
+  action go:
+    send saved = add("http://127.0.0.1:4799/notes")
+  view:
+    column:
+      button "Add" press=go testId="add"
+      text `${saved ?? "idle"}`
+"#,
+            "net.fetch http://127.0.0.1:4799",
+            move |step, _id, data| match step {
+                Step::Open | Step::Close => None,
+                Step::Write => {
+                    sink.lock().unwrap().extend_from_slice(data);
+                    Some(Vec::new())
+                }
+                Step::Head => {
+                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
+                }
+                Step::Read => {
+                    if read.swap(true, Ordering::AcqRel) {
+                        Some(Vec::new())
+                    } else {
+                        Some(b"saved".to_vec())
+                    }
+                }
+                _ => None,
+            },
+        );
+        window.press("add");
+        window.wait_text("201 saved");
+        assert_eq!(written.lock().unwrap().as_slice(), b"milk");
+    }
+
+    #[test]
+    fn a_request_outside_the_grants_is_not_sent() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let seen = opened.clone();
+        let mut window = boot_http(
+            r#"component App:
+  resource added = add("http://127.0.0.1:4799/notes") as shape string
+  derive code = match failure(added) { case some(f) => f.code, case none => "" }
+  view:
+    text code
+"#,
+            "net.fetch https://example.com",
+            move |step, _, _| {
+                if step == Step::Open {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                None
+            },
+        );
+        window.wait_text("E_NETWORK");
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_dropped_call_and_a_closed_session_cancel_in_flight_requests() {
+        /// A server that never answers. Its request ends only as the host closes it.
+        #[derive(Default)]
+        struct Server {
+            seen: Mutex<(usize, usize)>,
+            changed: Condvar,
+        }
+        impl Server {
+            fn wait(&self, done: impl Fn(&(usize, usize)) -> bool) -> bool {
+                let seen = self.seen.lock().unwrap();
+                let waited = self.changed.wait_timeout_while(seen, LIMIT, |s| !done(s));
+                !waited.unwrap().1.timed_out()
+            }
+
+            fn step(&self, step: Step) -> Option<Vec<u8>> {
+                match step {
+                    Step::Open => self.seen.lock().unwrap().0 += 1,
+                    Step::Close => self.seen.lock().unwrap().1 += 1,
+                    Step::Head => {
+                        // Not a failure of the request, which would also close it.
+                        assert!(self.wait(|s| s.1 > 0), "nothing closed the request");
+                        return None;
+                    }
+                    _ => return Some(Vec::new()),
+                }
+                self.changed.notify_all();
+                None
+            }
+        }
+        let client = |server: &Arc<Server>| {
+            let server = server.clone();
+            move |step: Step, _: u64, _: &[u8]| server.step(step)
+        };
+        let app = r#"component App:
+  state shown = true
+  resource added = add("http://127.0.0.1:4799/notes") when shown as shape string
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Hide" press=hide testId="hide"
+      text added
+"#;
+        let grants = "net.fetch http://127.0.0.1:4799";
+        let (hidden, closed) = (Arc::<Server>::default(), Arc::<Server>::default());
+        let mut hides = boot_http(app, grants, client(&hidden));
+        let closes = boot_http(app, grants, client(&closed));
+        assert!(hidden.wait(|s| s.0 == 1) && closed.wait(|s| s.0 == 1));
+        hides.press("hide");
+        assert!(hidden.wait(|s| s.1 == 1), "the dropped call");
+        drop(closes);
+        assert!(closed.wait(|s| s.1 == 1), "the closed session");
+    }
+
+    #[test]
+    fn panic_between_write_and_reply_gives_e_unknown_one_write_and_working_next_call() {
+        let writes = Arc::new(AtomicUsize::new(0));
+        let reads = Arc::new(Mutex::new(std::collections::BTreeSet::<u64>::new()));
+        let w = writes.clone();
+        let r = reads.clone();
+        let mut window = boot_http(
+            r#"component App:
+  mutation failedWrite as shape string
+  mutation nextWrite as shape string
+  derive outcome = match failedWrite { case none => "idle", case some(v) => v }
+  derive errCode = match failure(failedWrite) { case some(f) => f.code, case none => "none" }
+  derive second = match nextWrite { case none => "idle", case some(v) => v }
+  action doCrash:
+    send failedWrite = crashAfterWrite("http://127.0.0.1:4799/notes")
+  action doNext:
+    send nextWrite = add("http://127.0.0.1:4799/notes")
+  view:
+    column:
+      button "Crash" press=doCrash testId="crash"
+      button "Next" press=doNext testId="next"
+      text errCode
+      text second
+"#,
+            "net.fetch http://127.0.0.1:4799",
+            move |step, id, _data| match step {
+                Step::Open | Step::Close => None,
+                Step::Write => {
+                    w.fetch_add(1, Ordering::SeqCst);
+                    Some(Vec::new())
+                }
+                Step::Head => {
+                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
+                }
+                Step::Read => {
+                    if r.lock().unwrap().insert(id) {
+                        Some(b"ok".to_vec())
+                    } else {
+                        Some(Vec::new())
+                    }
+                }
+                _ => None,
+            },
+        );
+        window.press("crash");
+        window.wait_text("E_UNKNOWN");
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+        // Next call reopens cleanly and completes.
+        window.press("next");
+        window.wait_text("201 ok");
+        assert_eq!(writes.load(Ordering::SeqCst), 2);
+    }
+}

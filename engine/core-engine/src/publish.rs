@@ -327,7 +327,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
                                     || built.stage_nav(last, pushed, scene))
-                                && (!sites.dialogs || built.stage_menus(last, scene))
+                                && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
                             let pairs = if const { SELECT & exact_core_plan::WINDOWS != 0 } {

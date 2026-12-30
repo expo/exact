@@ -112,6 +112,8 @@ pub(crate) struct Sources {
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
     pub(crate) declaration_opens: usize,
+    #[cfg(test)]
+    pub(crate) resolve_misses: usize,
     /// The app's selected design, by source id.
     pub(crate) app_design_source: Option<usize>,
     /// The literals a motion token was written into, or that a component's
@@ -753,6 +755,10 @@ struct Loader<'a, 'b> {
     active: Vec<PathBuf>,
     units: Vec<Unit>,
     cache: HashMap<PathBuf, usize>,
+    /// What each specifier leads to, by the using file's directory, the
+    /// specifier, the file's origin and whether resolution is bounded. The
+    /// paths a resolution consulted are in `sources` since it ran.
+    resolved_uses: HashMap<(PathBuf, String, Origin, bool), crate::resolve::Resolved>,
     /// What `scope` found each file lacks, when it refused for that.
     fixes: Vec<uses::UseFix>,
     /// Every `use` edge §21's fixes would add, `(from, to)`: a cycle may be
@@ -835,6 +841,8 @@ impl<'a, 'b> Loader<'a, 'b> {
                 views: Default::default(),
                 #[cfg(test)]
                 declaration_opens: 0,
+                #[cfg(test)]
+                resolve_misses: 0,
                 app_design_source: None,
                 imports: Vec::new(),
                 member_owners: Vec::new(),
@@ -846,6 +854,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             active: vec![root_key.to_path_buf()],
             units: Vec::new(),
             cache: HashMap::new(),
+            resolved_uses: HashMap::new(),
             fixes: Vec::new(),
             proposed: Vec::new(),
             declared: Vec::new(),

@@ -157,6 +157,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_value => [
         include_str!("../../../apple/image-pipeline/SymbolValue.swift")
     ]);
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_scale => [
+        include_str!("../../../apple/image-pipeline/SymbolScale.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
@@ -381,6 +384,16 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
     ] else include_str!("../swift/NoAccessSets.swift"));
+    if selected.archive_plan.mac_key_groups {
+        header.push_str(
+            r#"typedef struct {
+    uint32_t row, count;
+    double left, right;
+} ExactFocusCell;
+size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
+"#,
+        );
+    }
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
         r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.
@@ -504,6 +517,11 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     }
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
+        if selected.archive_plan.mac_sidebar_sections {
+            include_str!("../swift/SidebarSections.swift")
+        } else {
+            "typealias WindowSidebar = MacTabSidebar\n"
+        },
         optional(!selected.archive_plan.bar_placement, r#"
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
   updateMacSidebar(host, snapshot, revision)
@@ -963,10 +981,23 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
              @inline(__always) func macToolbarSegments(_: SessionView, _: Snapshot, _: NSObject, _: [Any]) -> [NSToolbarItem] { [] }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
+    let tokens = selected.search_tokens();
+    swift_sources!(swift; search || tokens => [include_str!("../swift/ToolbarSearch.swift")]);
+    swift_sources!(swift; tokens => [
+        &include_str!("../../../apple/scene/SearchFilters.swift").replace("SceneState.checked", "macFormCheckedMask"),
+        include_str!("../swift/SearchTokens.swift"),
+        "@MainActor func applySearchTokens(_ field: MacHeaderSearch, _ scene: Snapshot) { (field as? MacTokenSearch)?.applyTokens(scene) }\n"
+    ] else "@inline(__always) func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }\n\
+             @inline(__always) func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }\n");
+    swift_sources!(swift; search => [
+        optional(!tokens, "@MainActor func makeMacSearch(_ host: SessionView, _ node: ExactSceneNode, _: Snapshot) -> MacHeaderSearch { MacHeaderSearch(host, node) }\n\
+             @inline(__always) func matchesMacSearch(_: MacHeaderSearch, _: Snapshot, _: UInt32) -> Bool { true }\n\
+             @inline(__always) func applySearchTokens(_: MacHeaderSearch, _: Snapshot) {}\n"),
+        include_str!("../swift/ToolbarSearchItem.swift")
+    ]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
-    if search && selected.archive_plan.field_length {
+    if (search || tokens) && selected.archive_plan.field_length {
         swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
     }
     swift_sources!(swift; selected.nav_chrome && selected.native_hints || selected.tab_sidebar => [
@@ -1066,7 +1097,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
-    if isMacSearchCommand(snapshot, id) { return nil }
+    if isMacSearchCommand(snapshot, id) || projectsSearchTokens(snapshot, id) { return nil }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
 "#,
         optional(selected.archive_plan.bar_placement, r#"
@@ -1109,7 +1140,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   // Labels and title images can change without any change to the actions.
 "#,
-        "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }",
+        "  let titleChanged = named",
+        optional(selected.archive_plan.bar_groups, " || !revision.roles.isEmpty || revision.removals.contains { $0.table == SceneTable.authored.rawValue }"),
+        optional(!selected.archive_plan.bar_groups, " && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }"),
         optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
         optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
         "\n",
@@ -1161,7 +1194,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       return !action.field && onPage(action)
     }.sorted {
       $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
-    }.map(\.item)
+    }.map(\.item)"#,
+        optional(selected.archive_plan.bar_groups, ".grouped(in: snapshot)"),
+        r#"
     if let route = backRoute, route != 0,
       let chrome: ExactSceneChrome = snapshot.row(route, .chrome),
       chrome.header != 0, chrome.bar != 2, chrome.back != 0 {

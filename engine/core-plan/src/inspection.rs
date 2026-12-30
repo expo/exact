@@ -270,6 +270,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
             emit("transitions.unlinked");
         }
+        if !cfg!(exact_out_of_flow) && out_of_flow_binding(&b) {
+            emit("layout.position.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
@@ -776,28 +779,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // The core sizes controls from schema metrics (LLP 1069.001).
-        let (measured, button_box) = match name {
-            Some("Control") => {
-                let button = sites::button(p, &n);
-                let form = sites::form_control(p, &n);
-                if !button && sites::progress(p, &n).is_none() && form.is_none() && !controls() {
-                    a.count_str("layout.control-metrics", 1, true);
-                }
-                use exact_core::layout_seam::LayoutKind;
-                let fitted = uikit
-                    && match form {
-                        Some(LayoutKind::Switch) => true,
-                        Some(LayoutKind::Date) => {
-                            !node_bindings(p, &n).any(|b| b.is_prop(PropId::Multiple))
-                        }
-                        _ => false,
-                    };
-                (button || fitted, false)
-            }
-            Some("Pressable") => (false, sites::button_box(p, &n)),
-            _ => (false, false),
-        };
+        let button_box = name == Some("Pressable") && sites::button_box(p, &n);
+        if name == Some("Control")
+            && !controls()
+            && !sites::button(p, &n)
+            && sites::progress(p, &n).is_none()
+            && sites::form_control(p, &n).is_none()
+        {
+            a.count_str("layout.control-metrics", 1, true);
+        }
         #[cfg(not(exact_core_product))]
         if keeps_no_drags {
             if let Some(id) = native_tables::private_item(p, &n) {
@@ -836,6 +826,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && paragraph_menu_veto(p, &n).is_none() =>
                 {
                     Some("handlers.contextmenu-conditional")
+                }
+                E::Hover if host != AppKit && p.hover_pointer(p.handler(id)) => {
+                    Some("handlers.hover-pointer")
                 }
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
@@ -1008,7 +1001,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         let kind = BoxKind {
             text,
-            unmeasured_control: name == Some("Control") && !measured,
             field: name == Some("TextInput"),
             image: name == Some("Image"),
             metadata: name == Some("Head"),
@@ -1270,6 +1262,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         StyleId::SymbolRendering
                             | StyleId::SymbolPalette
                             | StyleId::SymbolEffect
+                            | StyleId::SymbolScale
                             | StyleId::SymbolValue
                     )
                 )
@@ -1412,9 +1405,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     a.count_str("nodes.arm", arm_nodes, true);
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if host == AdmissionHost::Gtk {
-        events::swipe_haptics(p, &mut a, &mut site);
-    }
+    events::swipe_haptics(p, host, &mut a, &mut site);
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1430,16 +1421,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
-    // The rank of a fixed box among the children of the box that holds it is always published.
-    #[cfg(not(exact_core_no_std))]
-    let missing_stacking = missing_stacking || fixed;
-    if missing_stacking {
-        a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
-    }
-    #[cfg(exact_fixed_boxes)]
-    if fixed && crate::fixed::in_window(p) {
-        a.count_str("list.window-fixed", 1, true);
-    }
+    #[cfg(exact_core_no_std)]
+    let fixed = false;
+    unlinked::paint_order::<SELECT>(p, links, missing_stacking, fixed, &mut a);
     style_selection::solver_gaps(
         |i| choices.get(i).copied().flatten().map(|c| c.mask),
         p,

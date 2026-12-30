@@ -1,4 +1,6 @@
-//! Create the smallest callable app-local package (LLP 1172.008.003 D1).
+//! Create, inspect and test app-local packages (LLP 1172.008.003).
+mod swift;
+
 use exact_diag::{ids, Diagnostic};
 use exact_module_schema::local::{install, slug};
 use exact_op::{Outcome, Request};
@@ -18,6 +20,40 @@ pub fn run(request: &Request) -> Outcome {
     } else {
         format!("local/{name}")
     };
+    if request.target.as_deref() == Some("test") {
+        if request.string("receipt").is_some() {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_ARGUMENT_MALFORMED,
+                "Only exact module inspect accepts --receipt.",
+            )
+            .lost("No tests ran.")
+            .fix(super::help::step(
+                "module",
+                "Run module test without --receipt",
+            ))]);
+        }
+        if !cfg!(target_os = "macos") {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_HOST_UNSUPPORTED,
+                "Swift module tests require macOS and Xcode.",
+            )
+            .lost("No tests ran.")
+            .fix(exact_diag::Fix::command(
+                "Run the tests on a Mac with Xcode",
+                exact_diag::Applicability::None,
+                &request.argv,
+            ))]);
+        }
+        let app = app.canonicalize().unwrap_or(app);
+        return swift::test(&app, &package).unwrap_or_else(|reason| {
+            let finding = crate::module_error(&app, &reason, &request.argv).unwrap_or_else(|| {
+                Diagnostic::new(ids::SESSION_REFUSED, reason)
+                    .lost(format!("Swift tests for {package} did not pass."))
+                    .fix(super::help::step("module", "Check module test arguments"))
+            });
+            Outcome::refused(vec![finding])
+        });
+    }
     if request.target.as_deref() == Some("inspect") {
         return inspect(&app, name, request).unwrap_or_else(|reason| {
             if let Some(findings) = contract::module_findings(&app, name) {
@@ -41,7 +77,7 @@ pub fn run(request: &Request) -> Outcome {
             }
         }),
         _ => {
-            Err("Use module new <slug>, module install <provider> or module inspect <host>.".into())
+            Err("Use module new <slug>, module install <provider>, module test <slug> or module inspect <host>.".into())
         }
     };
     match result {

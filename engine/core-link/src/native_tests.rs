@@ -5,6 +5,98 @@ mod native_frame_tests;
 mod timeline_tests;
 
 #[test]
+fn actions_that_read_layout_select_published_frames() {
+    use exact_plan::code_links::LAYOUT_READS;
+    for (value, reads) in [
+        ("1", false),
+        (r#"frame("item").y"#, true),
+        (r#"measure("item").width"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state top = 0
+  action read:
+    top = {value}
+  view:
+    button "Read" press=read id="item"
+"#
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LAYOUT_READS), reads, "{value}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LAYOUT_READS).count(), 1);
+        assert!(crate::archive_code(&plan).links(LAYOUT_READS));
+    }
+}
+
+#[test]
+fn only_refreshable_keyed_leaves_select_the_shortcut() {
+    use exact_plan::code_links::LEAF_REFRESH;
+    for (element, refresh) in [
+        ("view width=8", false),
+        ("view width=(size + i)", true),
+        (r#"text "static""#, false),
+        (r#"text "static" opacity=(size / 10)"#, true),
+        ("text `row ${i}`", true),
+        ("if i == 1:\n          view width=(size + i)", true),
+        (
+            r#"image (i == 1 ? "a.png" : "b.png") width=(size + i)"#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state size = 5\n  view:\n    column:\n      for i in [1, 2] key=i:\n        {element}\n"
+        )).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LEAF_REFRESH), refresh, "{element}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LEAF_REFRESH).count(), 1);
+    }
+}
+
+#[test]
+fn positioned_children_and_dialog_rows_follow_the_plan_and_its_replacements() {
+    use exact_plan::code_links::{DIALOG_ROWS, OUT_OF_FLOW};
+    for (element, positioned, dialogs) in [
+        ("view", false, false),
+        (r#"view position="absolute""#, true, false),
+        (
+            r#"view position=(raised ? "absolute" : "relative")"#,
+            true,
+            false,
+        ),
+        (r#"dialog id="sheet""#, true, true),
+        (r#"view popover="auto""#, true, true),
+        (
+            r#"column role="group" a11y-merge=true aria-details="info":
+      text "Label"
+      dl id="info":
+        dt:
+          text "Count"
+        dd:
+          text "Two""#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state raised = false\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(OUT_OF_FLOW), positioned, "{element}");
+            assert_eq!(links.contains(DIALOG_ROWS), dialogs, "{element}");
+            enable_plan_updates(&mut links);
+            for marker in [OUT_OF_FLOW, DIALOG_ROWS] {
+                assert_eq!(links.matches(marker).count(), 1, "{element}");
+            }
+        }
+    }
+}
+
+#[test]
 fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
     let src = r#"component App:
   view:
@@ -1370,6 +1462,36 @@ component App:
                 &mut ProductGaps::default(),
             );
             assert!(result.unwrap().0.contains("with_session_restart"));
+        }
+    }
+}
+
+#[test]
+fn only_authored_swipe_groups_move_cell_insets() {
+    use exact_plan::code_links::SWIPE_GROUPS;
+    let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
+    for (attrs, linked) in [("", false), (group, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state saved = ""
+  action save(key: string):
+    saved = key
+  view:
+    list virtualized=true height=120:
+      for item in ["A", "B"] key=item:
+        scroll height=56 {attrs}:
+          row id="body" width="100%" flex-shrink=0:
+            text item
+          button "Save" id="save" press=save(item)
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(SWIPE_GROUPS), linked);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(SWIPE_GROUPS), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(SWIPE_GROUPS).count(), 1);
         }
     }
 }

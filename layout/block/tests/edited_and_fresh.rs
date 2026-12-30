@@ -16,6 +16,8 @@ mod asked_widths;
 mod baseline_rows;
 #[path = "edited_and_fresh/begins_to_count.rs"]
 mod begins_to_count;
+#[path = "edited_and_fresh/buttons.rs"]
+mod buttons;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
@@ -26,10 +28,16 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/empty_containers.rs"]
 mod empty_containers;
+#[path = "edited_and_fresh/environments.rs"]
+mod environments;
+#[path = "edited_and_fresh/filled_columns.rs"]
+mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
 mod fitted_positioned;
+#[path = "edited_and_fresh/grid_edits.rs"]
+mod grid_edits;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/grids_in_rows.rs"]
@@ -42,6 +50,8 @@ mod heights_in_grids;
 mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
+#[path = "edited_and_fresh/held_widths.rs"]
+mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]
@@ -730,7 +740,6 @@ fn padding_inside_a_flex_basis_changes_how_far_the_item_shrinks() {
 }
 
 /// An item without a size fills its area whatever its margins were before, as in Chromium.
-/// The dense flow keeps the grid from solving the edited row alone.
 #[test]
 fn a_stretched_item_fills_its_area_with_another_margin() {
     let mut tall = style(Display::Block);

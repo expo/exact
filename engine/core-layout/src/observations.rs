@@ -93,7 +93,7 @@ impl CoreLayoutDriver {
             let id = node.parent.filter(|_| !node.kind.is_top_layer())?;
             node = self.nodes.find(&slot_key(id))?;
             let sideways = node.style.overflow[1] == 1;
-            if node.kind == LayoutKind::Scroll && !sideways {
+            if node.kind.is_scroll() && !sideways {
                 return Some(id);
             }
         }
@@ -233,7 +233,7 @@ impl CoreLayoutDriver {
                         if first && declared.is_none() {
                             first = self.first_content_child(node);
                         }
-                        if node.kind == LayoutKind::Scroll {
+                        if node.kind.is_scroll() {
                             // Repeated sections share a style. Only the first one in layout
                             // can take the opening gap, even after a keyed insertion.
                             opening = None;
@@ -273,9 +273,7 @@ impl CoreLayoutDriver {
             }
             // The list contributes to the opening only when the first card
             // takes compact padding. An authored margin replaces both parts.
-            if let Some(list) =
-                node.filter(|n| n.kind == LayoutKind::Scroll && Self::compact_padding(n))
-            {
+            if let Some(list) = node.filter(|n| n.kind.is_scroll() && Self::compact_padding(n)) {
                 let tree = self.job.tree();
                 let key = list.key.ok_or(CoreFault::StaleSlot)?;
                 for &child in tree.children(key) {
