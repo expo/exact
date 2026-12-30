@@ -604,21 +604,27 @@ impl<
         let mut nodes: Vec<u32> = self.stops(true).iter().map(|stop| stop.0).collect();
         #[cfg(feature = "focus-groups")]
         let members = self.group_stops(&order, &mut nodes);
-        let place = |node: u32| {
-            let rank = self.tab_index(node).filter(|&index| index > 0);
-            #[cfg(feature = "focus-groups")]
-            let rank = rank.filter(|_| !members.contains(&node));
-            let at = order.iter().position(|&other| other == node)?;
-            Some((rank.unwrap_or(i64::MAX), at))
-        };
-        let mut stops: Vec<((i64, usize), u32)> = nodes
-            .into_iter()
-            .filter_map(|node| Some((place(node)?, node)))
-            .collect();
+        let targets: super::focus::NodeSet = nodes.into_iter().collect();
+        let mut stops = Vec::with_capacity(targets.len());
+        let mut from = None;
+        for (at, node) in order.into_iter().enumerate() {
+            let stop = targets.contains(&node);
+            if stop || self.focus == Some(node) {
+                let rank = self.tab_index(node).filter(|&index| index > 0);
+                #[cfg(feature = "focus-groups")]
+                let rank = rank.filter(|_| !members.contains(&node));
+                let place = (rank.unwrap_or(i64::MAX), at);
+                if stop {
+                    stops.push((place, node));
+                }
+                if self.focus == Some(node) {
+                    from = Some(place);
+                }
+            }
+        }
         stops.sort_unstable();
         #[cfg(feature = "toggles")]
         self.radio_stops(&mut stops, back);
-        let from = self.focus.and_then(place);
         let next = match (from, back) {
             (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
             (Some(from), true) => stops.iter().rfind(|stop| stop.0 < from).or(stops.last()),
