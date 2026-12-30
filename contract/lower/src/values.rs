@@ -178,6 +178,13 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
             vocab::authored_names(*style).iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontWeight } => "a weight is a whole number from 1 to 1000".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels".into(),
+        StyleValueError::OutOfRange {
+            style: StyleId::RowGap | StyleId::ColumnGap | StyleId::LineHeight
+                | StyleId::BorderWidthTop | StyleId::BorderWidthRight
+                | StyleId::BorderWidthBottom | StyleId::BorderWidthLeft,
+        } => "this length is at most 33,554,430 pixels".into(),
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
@@ -605,6 +612,9 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
+            Expr::EnumMatch { arms, .. } => {
+                pending.extend(arms.iter().rev().map(|arm| (&arm.body, arm.body.span())));
+            }
             Expr::Let { body, .. } => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
@@ -884,10 +894,13 @@ fn style_value(
                         );
                     }
                     if let Err(e) = cache.check(*row, &v) {
-                        let span = match a.name.as_str() {
-                            "border-width" | "z-index" => value.span(),
-                            _ => span,
-                        };
+                        let ranged = matches!(e, StyleValueError::OutOfRange { .. });
+                        let span =
+                            if ranged || matches!(a.name.as_str(), "border-width" | "z-index") {
+                                value.span()
+                            } else {
+                                span
+                            };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);

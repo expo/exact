@@ -1,6 +1,7 @@
 use super::segment::{Segment, LOOKAHEAD, REFILL};
 use super::*;
 
+#[derive(Clone)]
 pub(super) enum Transport {
     Playing(Box<Playing>),
     /// Its inputs were refused, or the app went to the background. It stays silent until its
@@ -8,6 +9,7 @@ pub(super) enum Transport {
     Stopped,
 }
 
+#[derive(Clone)]
 pub(super) struct Playing {
     pattern: Pattern,
     anchor: Segment,
@@ -17,7 +19,7 @@ pub(super) struct Playing {
 
 /// The committed inputs without the plan's values, so that a host may share its voices between
 /// threads.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Pattern {
     bpm: f64,
     start: f64,
@@ -26,8 +28,9 @@ struct Pattern {
     tracks: Vec<(f64, Vec<Step>)>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Step {
+    impact: Option<&'static str>,
     beat: f64,
     src: String,
     gain: f64,
@@ -44,6 +47,9 @@ struct Edit {
 type Hit<'a> = (f64, f64, &'a Step);
 
 type Failure = &'static str;
+
+/// Why hits are dropped when a refill comes too late for them.
+pub(crate) const STALLED: Failure = "Sequence fell behind its clock";
 
 fn number(v: &Value) -> Result<f64, Failure> {
     v.as_number()
@@ -67,7 +73,11 @@ fn fields(v: &Value) -> Result<&[Value], Failure> {
 
 impl Pattern {
     /// Reads every step, so that one that cannot be played is refused before the count-in.
-    fn read(plan: &Plan, [tracks, bpm, start, intro]: &[Value; 4]) -> Result<Self, Failure> {
+    fn read(
+        plan: &Plan,
+        [tracks, bpm, start, intro]: &[Value; 4],
+        record_impacts: bool,
+    ) -> Result<Self, Failure> {
         let bpm = number(bpm)?;
         let start = number(start)?;
         if !(30. ..=300.).contains(&bpm) || !(-4. ..=0.).contains(&start) {
@@ -85,11 +95,14 @@ impl Pattern {
                 };
                 let beat = number(beat)?;
                 let src = src.as_str().ok_or("Unsupported sequence step")?;
-                if beat < 0.
-                    || beat >= span
-                    || group.as_str() != Some("")
-                    || haptic.as_str() != Some("")
-                {
+                let impact = match haptic.as_str() {
+                    Some("") => None,
+                    Some("impact-light") if record_impacts => Some("impact-light"),
+                    Some("impact-medium") if record_impacts => Some("impact-medium"),
+                    Some("impact-heavy") if record_impacts => Some("impact-heavy"),
+                    _ => return Err("Unsupported sequence haptic"),
+                };
+                if beat < 0. || beat >= span || group.as_str() != Some("") {
                     return Err("Unsupported sequence step");
                 }
                 let gain = number(gain)?;
@@ -100,6 +113,7 @@ impl Pattern {
                     return Err("Undeclared sound");
                 }
                 result.push(Step {
+                    impact,
                     beat,
                     src: src.to_owned(),
                     gain,
@@ -181,6 +195,31 @@ impl Playing {
 }
 
 impl Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) fn position(&self, now: f64) -> Option<exact_core_plan::host_facts::Transport> {
+        let Transport::Playing(t) = self.transport.as_ref()? else {
+            return None;
+        };
+        let anchor = t.anchor;
+        Some(exact_core_plan::host_facts::Transport {
+            playing: true,
+            counting: self.count_in_end().is_some_and(|end| now < end),
+            background: false,
+            bpm: anchor.bpm,
+            anchor_at: anchor.at,
+            anchor_beat: anchor.beat,
+        })
+    }
+
+    /// When beat 0 falls, for a tempo that began before it.
+    #[cfg(exact_engine_development)]
+    pub(crate) fn count_in_end(&self) -> Option<f64> {
+        let Transport::Playing(t) = self.transport.as_ref()? else {
+            return None;
+        };
+        (t.anchor.beat < 0.).then(|| t.anchor.time(0.))
+    }
+
     /// Says whether the app is in the background, where a sequence stops. It starts again only
     /// after its gate has closed.
     pub fn set_sequence_hidden(&mut self, hidden: bool) {
@@ -208,6 +247,10 @@ impl Voices {
                     id: voice.id,
                     at: now,
                 });
+                #[cfg(exact_engine_development)]
+                if let Some(notes) = self.notes.as_mut().filter(|_| !stop) {
+                    notes.edited.push(voice.id);
+                }
             }
             false
         });
@@ -251,7 +294,11 @@ impl Voices {
         inputs: [Value; 4],
         ops: &mut Vec<Op>,
     ) -> Result<(), Failure> {
-        let pattern = Pattern::read(plan, &inputs)?;
+        #[cfg(exact_engine_development)]
+        let impacts = self.notes.is_some();
+        #[cfg(not(exact_engine_development))]
+        let impacts = false;
+        let pattern = Pattern::read(plan, &inputs, impacts)?;
         let bpm = pattern.bpm;
         let mut edit = None;
         let mut playing = match self.transport.take() {
@@ -289,7 +336,7 @@ impl Voices {
             let edited = edit.is_some();
             let hits = playing.hits(from, end, edit)?;
             if from > playing.until {
-                ops.push(Op::Dropped("Sequence fell behind its clock"));
+                ops.push(Op::Dropped(STALLED));
             }
             if edited {
                 self.retract(now, false, ops);
@@ -303,7 +350,12 @@ impl Voices {
                 let prior = self.next;
                 self.apply(plan, now, None, "playSound", &args, ops);
                 if self.next != prior {
-                    self.voices.last_mut().unwrap().beat = Some(beat);
+                    let voice = self.voices.last_mut().unwrap();
+                    voice.beat = Some(beat);
+                    #[cfg(exact_engine_development)]
+                    if let (Some(notes), Some(impact)) = (&mut self.notes, step.impact) {
+                        notes.impacts.push((voice.id, impact));
+                    }
                 }
             }
             playing.until = end;

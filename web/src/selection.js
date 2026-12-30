@@ -34,7 +34,8 @@ function attachSelection(n,type,run){
     let range=readerDrag(n);
     if(down.blocked||down.source!==n._markdown||(down.touch&&range))return e.stopPropagation();
     if(!range||Math.hypot(e.clientX-down.x,e.clientY-down.y)<=3){
-      const pos=document.caretPositionFromPoint?.(e.clientX,e.clientY);
+      /*hosted{*/const root=n.getRootNode();
+      /*}else{*//*}hosted*/const pos=document.caretPositionFromPoint?.(e.clientX,e.clientY/*hosted{*/,{shadowRoots:root.host?[root]:[]}/*}else{*//*}hosted*/);
       if(pos){
         range=document.createRange();
         range.setStart(pos.offsetNode,pos.offset);range.collapse(true);
@@ -54,21 +55,12 @@ let fieldReports=false;
 r.addEventListener('selectionchange',e=>{fieldReports||=e.isTrusted;},true);
 /*}else{*//*}hosted*/document.addEventListener('selectionchange',e=>{
   if(e.target!==document)return;
-  const sel=document.getSelection();
-  /*hosted{*/let/*}else{*/const/*}hosted*/ range=sel?.rangeCount?sel.getRangeAt(0):null;/*hosted{*/
-  const root=r.getRootNode();
-  if(root.host){
+  /*hosted{*/if(r.getRootNode().host){
     const field=document.activeElement;
     if(!fieldReports&&r.contains(field)&&field.matches('input,textarea'))
       field.dispatchEvent(new Event('selectionchange',{bubbles:true}));
-    // `getRangeAt` reports the tree's host in place of the selected text.
-    const [part]=sel?.getComposedRanges?.({shadowRoots:[root]})??[];
-    if(part){
-      range=document.createRange();
-      range.setStart(part.startContainer,part.startOffset);
-      range.setEnd(part.endContainer,part.endOffset);
-    }
-  }/*}else{*//*}hosted*/
+  }
+  /*}else{*//*}hosted*/const range=selectedRange();
   for(const node of r.querySelectorAll('[data-exact-selection]')){
     if(node.dataset.markdownSourceSelection==='true')continue;
     let value=['',0,0,[]];
@@ -88,9 +80,21 @@ r.addEventListener('selectionchange',e=>{fieldReports||=e.isTrusted;},true);
   }
 });
 
+function selectedRange(){
+  const sel=document.getSelection();/*hosted{*/
+  const root=r.getRootNode();
+  // `getRangeAt` reports the tree's host in place of the selected text.
+  const [part]=root.host&&sel?.getComposedRanges?.({shadowRoots:[root]})||[];
+  if(part){
+    const range=document.createRange();
+    range.setStart(part.startContainer,part.startOffset);
+    range.setEnd(part.endContainer,part.endOffset);
+    return range;
+  }/*}else{*//*}hosted*/
+  return sel?.rangeCount?sel.getRangeAt(0):null;
+}
+
 function readerDrag(node){
-  const sel=document.getSelection();
-  if(!sel?.rangeCount||sel.isCollapsed)return;
-  const range=sel.getRangeAt(0);
-  if(range.intersectsNode(node))return range;
+  const range=selectedRange();
+  if(range&&!range.collapsed&&range.intersectsNode(node))return range;
 }
