@@ -528,6 +528,7 @@ open class ExactActivity : SourcePictureActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            hideLateSplash(window) { splashExit.hasPage }
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
                 splashExit.handoff(separateWindow) {

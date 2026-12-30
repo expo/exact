@@ -95,13 +95,18 @@ impl Stage {
             Target::Windows => format!("Some({host}::window)"),
             _ => "None".into(),
         };
+        let file = format!("{:?}", library.file());
+        let file = if target == Target::Windows {
+            format!("&crate::library({file})?")
+        } else {
+            file
+        };
         let package = format!(
             r#"use {host}::Package;
 pub fn package() -> Result<Package, String> {{
-    Package::library(include_bytes!("schema.json"), {:?}, {}, {window})
+    Package::library(include_bytes!("schema.json"), {file}, {}, {window})
 }}
 "#,
-            library.file(),
             library.build
         );
         self.place(schema, vec![("mod.rs", package.into_bytes())])?;

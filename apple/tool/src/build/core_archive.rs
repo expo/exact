@@ -209,6 +209,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
         (plan.uikit.app_intents, "exact_app_intents"),
+        (plan.glass_availability, "exact_glass_availability"),
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page || counter, "exact_page"),
@@ -370,6 +371,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_apple_backdrop"),
         (true, "exact_resource_usage"),
+        (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
@@ -772,6 +774,7 @@ pub struct CoreArchivePlan {
     /// Whether a column or a row stands its boxes apart as SwiftUI does.
     pub system_spacing: bool,
     pub localized: bool,
+    pub glass_availability: bool,
     pub screen_turn: bool,
     pub wall_clock: bool,
     pub frame_counts: bool,

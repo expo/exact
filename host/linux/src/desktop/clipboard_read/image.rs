@@ -61,12 +61,13 @@ impl Pictures {
     }
 
     fn copy(&self, turn: u64, png: Vec<u8>, clipboard: &Clipboard) -> Result<(), String> {
-        if self.copied.get() < turn {
-            let content = ContentProvider::for_bytes("image/png", &Bytes::from_owned(png));
-            let written = clipboard.set_content(Some(&content));
-            written.map_err(|e| format!("Cannot write the clipboard: {e}"))?;
-            self.copied.set(turn);
+        if self.copied.get() >= turn {
+            return Err("A newer copy replaced this picture".into());
         }
+        let content = ContentProvider::for_bytes("image/png", &Bytes::from_owned(png));
+        let written = clipboard.set_content(Some(&content));
+        written.map_err(|e| format!("Cannot write the clipboard: {e}"))?;
+        self.copied.set(turn);
         Ok(())
     }
 
@@ -134,7 +135,7 @@ pub(super) mod tests {
         clipboard.set_text("Tea");
         pictures.supersede();
         for turn in [first, second] {
-            pictures.copy(turn, vec![1], &clipboard).unwrap();
+            assert!(pictures.copy(turn, vec![1], &clipboard).is_err());
             assert!(!holds("image/png"));
         }
         pictures.copy(pictures.take(), vec![3], &clipboard).unwrap();
