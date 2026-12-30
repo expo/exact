@@ -498,8 +498,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || (links.carries_visibility() && visibility::declaration(&b))
-                                || theme::contextual(links)
-                                || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
+                                || theme::contextual(links)))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
                         && exact_core_eval::supported_opcode(op)
                     {

@@ -1222,9 +1222,15 @@ Offsets, box dimensions, flex basis, flex factors and scale can also read
 continuous numbers. Each number must be finite. Offsets and scale allow
 negative values. Sizes and flex factors must be nonnegative.
 
+A component that a page calls more than once can also use a numeric prop in
+any other style that takes a number, such as `opacity`, `letter-spacing` or
+`border-top-width`. The page writes the number as it writes the literal, and
+keeps the last valid style at a number that the literal refuses, such as a
+fraction for `z-index`.
+
 A line height must be nonnegative. Use `line-height=n` to multiply the font
-size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
-for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write
+`aspect-ratio=n` for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
 be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
@@ -1238,7 +1244,8 @@ function that returns `` `${round(progress)}%` ``. The page checks the number
 before applying the unit.
 
 In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies a complete
-number before `px` or `%`, or a unitless factor or divisor. For example,
+number before `%` or a length unit such as `px`, `rem` or `vw`, or a unitless
+factor or divisor. For example,
 `` width=`calc(${span} * (100% - ${gap}px) / ${columns})` `` sizes a grid
 item and `` left=`calc(${at}% - 2px)` `` positions a slider thumb.
 

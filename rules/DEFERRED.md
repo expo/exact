@@ -217,7 +217,9 @@ than the beta still needs that reason answered.
   The panel granted this beta waiver on 2026-12-19, pending owner
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
-  profile. Shop’s native modules are the beta consumer. Physical iPhone
+  profile. The owner waiver of 2026-12-23 releases one development profile
+  per bundle for apps with WidgetKit and share extensions.
+  Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 

@@ -1,14 +1,24 @@
-diff --git a/engine/core-plan/src/state/rows.rs b/engine/core-plan/src/state/rows.rs
-index 71229e28b..001f0b83a 100644
---- a/engine/core-plan/src/state/rows.rs
-+++ b/engine/core-plan/src/state/rows.rs
-@@ -498,7 +498,8 @@ impl Rows {
-                 }
-                 for (i, identity) in order.into_iter().enumerate() {
-                     match self.at.get_mut(&identity) {
--                        Some(at) => *at = i,
+# test: exact-core-engine lib kept_tests::kept_rows_equal_a_cold_build_on_everything_a_host_sees
+# expect: at Some(0) | cold 1 s:a key Str("a")
+--- a/engine/core-plan/src/state/rows/install.rs
++++ b/engine/core-plan/src/state/rows/install.rs
+@@ -195,7 +195,8 @@
+             let mut at = PositionMap::default();
+             let mut sources = Vec::with_capacity(order.len());
+             for (i, id) in order.iter().enumerate() {
+-                at.insert(id.clone(), i);
++                // Seed: an occurrence that stays keeps its old position.
++                at.insert(id.clone(), self.at.get(id).map_or(i, |&old| old.min(i)));
+                 sources
+                     .push(find(id).map_or_else(|| Source::Kept(self.position(id)), Source::Patch));
+             }
+@@ -249,7 +250,8 @@
+                     let id = &self.kept[o + k].identity;
+                     sources[n + k] = find(id).map_or(Source::Kept(o + k), Source::Patch);
+                     if o != n {
+-                        at.insert(id.clone(), n + k);
 +                        // Seed: an occurrence that stays keeps its old position.
-+                        Some(at) => *at = (*at).min(i),
-                         None => {
-                             self.at.insert(identity, i);
-                         }
++                        at.insert(id.clone(), (o + k).min(n + k));
+                     }
+                 }
+             }
