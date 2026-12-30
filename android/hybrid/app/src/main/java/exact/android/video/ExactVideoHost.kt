@@ -375,6 +375,7 @@ internal class ExactVideoHost(
         binding.userPausedOverride = null
         if (PLAYER_REPORTS) reports?.ends(binding.nodeId, end)
         binding.controls?.onPlaybackCompleted()
+        if (VIDEO_PICTURE) playbackChanged(binding)
     }
 
     private fun arrive(binding: VideoBinding, mp: MediaPlayer) {
@@ -408,6 +409,23 @@ internal class ExactVideoHost(
         }
         ancestors.clear()
         ancestors.addAll(next)
+    }
+
+    fun automaticFilm(): Int? = paintOrder.lastOrNull { id ->
+        val b = bindings[id]
+        b != null && b.started && b.spec.flags and (1 shl 12) != 0 &&
+            scene.nodes[id]?.inert == false && film(id) != null
+    }
+
+    val filmPlaying get() = floating?.started == true
+
+    fun playFilm(play: Boolean) {
+        val b = floating ?: return
+        if (b.started != play) handleControlTogglePlayPause(b)
+    }
+
+    private fun playbackChanged(binding: VideoBinding) {
+        if (binding === floating) filmOf(binding)?.let { onFilm?.invoke(it) }
     }
 
     fun film(nodeId: Int): Film? =
@@ -959,6 +977,7 @@ internal class ExactVideoHost(
         applyRate(binding, mp)
         watchEnd(binding)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
+        if (VIDEO_PICTURE) playbackChanged(binding)
     }
 
     private fun pause(binding: VideoBinding) {
@@ -967,6 +986,7 @@ internal class ExactVideoHost(
         if (!binding.rewinds) player.pause()
         if (PLAYER_REPORTS) reportState(binding.nodeId)
         if (BACKGROUND_PLAYBACK && owns(player)) syncStory(binding, player)
+        if (VIDEO_PICTURE) playbackChanged(binding)
     }
 
     private fun reportState(id: Int) {
@@ -1025,8 +1045,8 @@ internal class ExactVideoHost(
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
         binding.spec = spec
         if (forceRebuild) spec.positionMs?.let { holdRequestedTime(binding.nodeId, spec, it) }
-        if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED) && prev !== spec) {
-            if (forceRebuild && (spec.background || spec.controls)) {
+        if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED || VIDEO_PICTURE) && prev !== spec) {
+            if (forceRebuild && (spec.background || spec.controls || VIDEO_PICTURE)) {
                 val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
                 binding.userPausedOverride = saved?.userPausedOverride
                 binding.userMutedOverride = saved?.userMutedOverride
@@ -1298,7 +1318,7 @@ internal class ExactVideoHost(
         } else {
             binding.view.setTransform(Matrix().apply { setScale(sx, sy, tw * 0.5f, th * 0.5f) })
         }
-        if (VIDEO_PICTURE && binding === floating) filmOf(binding)?.let { onFilm?.invoke(it) }
+        if (VIDEO_PICTURE) playbackChanged(binding)
     }
 
     private fun releasePlayer(binding: VideoBinding) {

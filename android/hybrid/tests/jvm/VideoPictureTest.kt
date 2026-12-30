@@ -118,6 +118,15 @@ internal object VideoPictureTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        val manual = Room()
+        manual.float()
+        check(manual.activity.picture!!.actions.singleOrNull()?.title == "Pause") { "No Pause in a playing window" }
+        manual.clip.player.complete()
+        check(manual.activity.picture!!.actions.single().title == "Play")
+        manual.activity.onDestroy()
+        check(manual.activity.receiver == null)
+        manual.clip.host.onDestroy()
+        homeAndControls()
         expands()
         closes()
         landsUnderAnotherPage()
@@ -152,6 +161,40 @@ internal object VideoPictureTest {
             check(filmShows() == play) { "the page returned with the wrong poster state" }
         }
         clip.host.onDestroy()
+    }
+
+    private fun homeAndControls() {
+        val auto = 1 shl 12
+        for (flags in listOf(PLAYING, auto or PAUSED, auto or STAYS)) {
+            val room = Room(flags)
+            room.activity.onUserLeaveHint()
+            check(room.activity.picture == null)
+        }
+        val room = Room(auto)
+        val activity = room.activity
+        activity.onUserLeaveHint()
+        check(activity.picture != null) { "Home left a playing video behind" }
+        room.pause()
+        room.mode(true)
+        room.draw()
+        room.hears("1.0 enter", "Home")
+        fun press(label: String, times: Int = 1) {
+            val action = activity.picture!!.actions.single()
+            check(action.title == label)
+            repeat(times) { activity.receiver!!.onReceive(activity, action.press.intent) }
+        }
+        press("Pause", 2)
+        room.clip.told("pause", "a repeated pause")
+        press("Play")
+        room.clip.told("start", "Play in the window")
+        room.clip.row(PAUSED)
+        check(activity.picture!!.actions.single().title == "Play")
+        room.stop()
+        room.mode(false)
+        room.hears("1.0 leave", "close after Home")
+        check(activity.receiver == null)
+        room.comeBack()
+        room.looksSmall(false)
     }
 
     private fun expands() {
@@ -274,12 +317,15 @@ internal object VideoPictureTest {
         second.take()
         val own = room.float()
         check(second.take() == "pause") { "the other video plays behind other apps" }
+        val stale = room.activity.picture!!.actions.single().press.intent
         val small = first.surface
         room.command(2)
         room.hears("1.0 leave, 2.0 enter", "another video in the window")
         check(first.surface === own && second.surface === small) { "the window shows the last video" }
         clip.told("pause", "the last video")
         check(second.take().endsWith("start")) { "the video in the window waits" }
+        room.activity.receiver!!.onReceive(room.activity, stale)
+        check(second.take().isEmpty()) { "a press for the first video paused its replacement" }
         clip.host.onDestroy()
     }
 

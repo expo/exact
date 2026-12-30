@@ -12,6 +12,17 @@ import android.widget.FrameLayout
 open class HapticActivity : Context() {
     private val features = PackageManager()
     override fun getPackageManager() = features
+    open fun onUserLeaveHint() {}
+    var receiver: android.content.BroadcastReceiver? = null
+    fun registerReceiver(value: android.content.BroadcastReceiver, filter: android.content.IntentFilter, flags: Int) {
+        check(receiver == null)
+        check(flags == Context.RECEIVER_NOT_EXPORTED && filter.actions.size == 2)
+        receiver = value
+    }
+    fun unregisterReceiver(value: android.content.BroadcastReceiver) {
+        check(receiver === value)
+        receiver = null
+    }
     open fun onStart() {}
     open fun onResume() {}
     open fun onPause() {}
