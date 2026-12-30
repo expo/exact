@@ -138,3 +138,39 @@ test("only a successful start supersedes another pending resume", async () => {
   resumes[4]();
   await assert.rejects(waiting, /cancelled/);
 });
+
+test("a loop keeps its first output timestamp across passes", async () => {
+  let audio, source, frames;
+  class AudioContext {
+    currentTime = 0;
+    async resume() { audio = this; }
+    close() {}
+    createBufferSource() {
+      return source = {connect() {}, start(t) { this.startAt = t; }, stop() { this.stopped = true; }};
+    }
+    createBuffer(_, count) {
+      frames = new Float32Array(count);
+      return {getChannelData: () => frames};
+    }
+    getOutputTimestamp() { return {contextTime: this.currentTime, performanceTime: this.now}; }
+  }
+  const player = implementation({}, {AudioContext});
+  const args = {durationMs: 100, samples: ["AEA="], cues: [{sample: 0, atMs: 0, gain: 1}]};
+  const take = await player.loopSounds(args);
+  assert.ok(source.loop && frames.length === 4800 && frames[0] === 0.5);
+  audio.currentTime = source.startAt;
+  audio.now = 1000;
+  assert.deepEqual(player.transportTime(), {take, timeMs: 0, startClockMs: 1000});
+  audio.currentTime += 0.25;
+  audio.now = 1251;
+  assert.deepEqual(player.transportTime(), {take, timeMs: 250, startClockMs: 1000});
+  await assert.rejects(player.scheduleSounds({...args, durationMs: 60001}));
+  assert.ok(!source.stopped);
+  player.stopTransport();
+  assert.ok(source.stopped);
+  assert.deepEqual(player.transportTime(), {take: 0, timeMs: 0, startClockMs: null});
+  await player.scheduleSounds({...args, durationMs: 60000});
+  assert.equal(frames.length, 2880000);
+  assert.ok(!source.loop);
+  player.destroy();
+});

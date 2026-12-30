@@ -17,6 +17,11 @@ struct SoundCue {
   let atMs: Double
   let gain: Double
 }
+struct LocalAudio_LoopSoundsArgs {
+  let durationMs: Int64
+  let samples: [String]
+  let cues: [SoundCue]
+}
 struct LocalAudio_ScheduleSoundsArgs {
   let durationMs: Int64 = 100
   let cues: [SoundCue]
@@ -269,14 +274,24 @@ extension MicrophoneModule {
   var clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100))
   var lastRenderTime: AVAudioTime? { playing ? clock : nil }
   func playerTime(forNodeTime: AVAudioTime) -> AVAudioPlayerNode? { self }
+  var loops = false
+  func frame(_ i: Int) -> Float {
+    let count = Int(sound.frameLength)
+    return sound.floatChannelData![0][loops ? i % count : i]
+  }
   func scheduleBuffer(
-    _ buffer: AVAudioPCMBuffer, completionCallbackType: AVAudioPlayerNodeCompletionCallbackType,
+    _ buffer: AVAudioPCMBuffer, at: AVAudioTime? = nil,
+    options: AVAudioPlayerNodeBufferOptions = [],
+    completionCallbackType: AVAudioPlayerNodeCompletionCallbackType,
     completionHandler: @escaping (AVAudioPlayerNodeCompletionCallbackType) -> Void
   ) {
     sound = buffer
     completed = { completionHandler(.dataPlayedBack) }
     let frames = buffer.floatChannelData![0]
-    precondition(buffer.frameLength == 4800 && completionCallbackType == .dataPlayedBack)
+    precondition(completionCallbackType == .dataPlayedBack)
+    loops = options.contains(.loops)
+    if loops { return }
+    precondition(buffer.frameLength == 4800)
     precondition(frames[0] == 0 && frames[1] == 0.119027704)
     precondition(frames[59] == 0 && frames[60] == 0.75 && frames[61] == -0.75)
   }
@@ -354,6 +369,24 @@ extension AudioModule {
       try await expect(
         interrupted ? 0 : next, interrupted ? 0 : 100, start: interrupted ? nil : 99957.5)
     }
+
+    func repeatCue(_ duration: Int64) async throws -> Double {
+      try await module.loopSounds(
+        context: context,
+        args: .init(durationMs: duration, samples: ["AEA="], cues: [SoundCue(atMs: 0, gain: 1)]))
+    }
+    _ = try await repeatCue(60000)
+    precondition(module.engine!.player.sound.frameLength == 2_880_000)
+    let loop = try await repeatCue(100)
+    let bar = module.engine!.player!
+    precondition(bar.playing && bar.loops && bar.frame(4799) == 0 && bar.frame(4800) == 0.5)
+    try await expect(loop, 62.5, start: 99957.5)
+    let tooLong = try? await repeatCue(60001)
+    precondition(tooLong == nil)
+    bar.sampleTime = 12000
+    try await expect(loop, 250, start: 99957.5)
+    try await module.stopTransport(context: context, args: .init())
+    try await expect(0, 0)
 
     for destroy in [false, true] {
       _ = try await start()
