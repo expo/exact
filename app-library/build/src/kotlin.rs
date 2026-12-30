@@ -515,10 +515,17 @@ impl Package<'_> {
             .arg(&entry_path);
         run(compile, "compile app.kt")?;
 
-        // Link `app-klib/` + cached `exact_app_wasm` klib into browser Wasm-GC artifacts.
+        // Link `app-klib/` + cached `exact_app_wasm` klib into browser Wasm-GC artifacts using
+        // standardized exception handling (works in Chrome and WebKit without LEGACY_EXCEPTIONS).
         let mut link = Command::new(&tools.kotlinc_js);
         link.env("JAVA_HOME", &tools.java_home)
-            .args(["-Xwasm", "-Xwasm-target=wasm-js", "-libraries", &libs])
+            .args([
+                "-Xwasm",
+                "-Xwasm-target=wasm-js",
+                "-Xwasm-use-new-exception-proposal",
+                "-libraries",
+                &libs,
+            ])
             .arg(format!("-Xinclude={}", app_klib_dir.display()))
             .arg("-ir-output-dir")
             .arg(&out_dir)

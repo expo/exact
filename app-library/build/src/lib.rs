@@ -6,6 +6,7 @@ mod swift;
 #[cfg(test)]
 mod tests;
 
+pub use c::c_watch_files;
 pub use kotlin::{check_kotlin_tools, kotlin_entry_class, KotlinDevCompiler};
 
 use oxc_allocator::Allocator;
@@ -436,6 +437,31 @@ pub fn check_sources(
     contract_sources: &[String],
 ) -> Result<Vec<String>, String> {
     let file = lang.file_name();
+    if matches!(lang, Language::Swift | Language::Kotlin) {
+        let ext = if lang == Language::Swift {
+            "swift"
+        } else {
+            "kt"
+        };
+        if let Ok(entries) = fs::read_dir(app) {
+            let mut extras: Vec<String> = entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_str()?.to_owned();
+                    (name != file
+                        && Path::new(&name).extension().and_then(|s| s.to_str()) == Some(ext))
+                    .then_some(name)
+                })
+                .collect();
+            extras.sort();
+            if let Some(extra) = extras.first() {
+                return Err(format!(
+                    "Exact compiles only {file} and does not compile {extra}; move its code into {file} or remove {extra}."
+                ));
+            }
+        }
+    }
     let path = app.join(file);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let exported = lang.sources_in(&text)?;

@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator, WasmFeatures};
+use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
 const CARRIER_JS: &[u8] = include_bytes!("../../app-library/web/carrier.mjs");
 const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
@@ -496,24 +496,90 @@ fn check_plain_wasm(module: &[u8], lang: Language) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a Kotlin/Wasm browser-kind WebAssembly module (Wasm-GC + JS string builtins).
+/// Validates a Kotlin/Wasm browser-kind WebAssembly module (Wasm-GC + JS string builtins +
+/// standardized exception handling). Accepts only the imports Exact and the Kotlin standard
+/// library need, refusing author `js(...)`, `external`, and `@WasmImport` declarations.
 pub(crate) fn check_kotlin_wasm(module: &[u8]) -> Result<(), String> {
-    Validator::new_with_features(WasmFeatures::default() | WasmFeatures::LEGACY_EXCEPTIONS)
+    Validator::new()
         .validate_all(module)
         .map_err(|e| format!("app.kt built an invalid WebAssembly module: {e}"))?;
     let mut exports = BTreeMap::new();
     for payload in WasmParser::new(0).parse_all(module) {
-        if let Payload::ExportSection(section) = payload.map_err(|e| e.to_string())? {
-            for export in section {
-                let export = export.map_err(|e| e.to_string())?;
-                exports.insert(export.name.to_owned(), export.kind);
+        match payload.map_err(|e| e.to_string())? {
+            Payload::ImportSection(section) => {
+                for import in section {
+                    let import = import.map_err(|e| e.to_string())?;
+                    let allowed = match import.module {
+                        "./exact-host.mjs" => {
+                            matches!(import.name, "wake" | "read" | "grow")
+                                && matches!(import.ty, wasmparser::TypeRef::Func(_))
+                        }
+                        "wasm:js-string" => matches!(import.ty, wasmparser::TypeRef::Func(_)),
+                        "'" => matches!(import.ty, wasmparser::TypeRef::Global(_)),
+                        "intrinsics" => {
+                            (import.name == "memory"
+                                && matches!(
+                                    import.ty,
+                                    wasmparser::TypeRef::Memory(_) | wasmparser::TypeRef::Global(_)
+                                ))
+                                || (import.name == "tag"
+                                    && matches!(import.ty, wasmparser::TypeRef::Tag(_)))
+                        }
+                        "js_code" => {
+                            let stdlib_js = import.name == "kotlin.createJsError"
+                                || import.name.starts_with("kotlin.wasm.")
+                                || import.name.starts_with("kotlin.js.")
+                                || import.name.starts_with("kotlin.random.")
+                                || import.name.starts_with("kotlin.io.")
+                                || import.name.starts_with("kotlin.time.");
+                            if !stdlib_js || !matches!(import.ty, wasmparser::TypeRef::Func(_)) {
+                                return Err(format!(
+                                    "app.kt uses `{}` via JavaScript interop (`js(...)` or `external`), which Exact does not allow on the web; keep app logic in portable Kotlin.",
+                                    import.name
+                                ));
+                            }
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !allowed {
+                        return Err(format!(
+                            "app.kt imports `{}.{}`, which Exact does not allow on the web; remove the `@WasmImport` declaration.",
+                            import.module, import.name
+                        ));
+                    }
+                }
             }
+            Payload::ExportSection(section) => {
+                for export in section {
+                    let export = export.map_err(|e| e.to_string())?;
+                    exports.insert(export.name.to_owned(), export.kind);
+                }
+            }
+            _ => {}
         }
     }
     for &(name, kind) in REQUIRED_KOTLIN_EXPORTS {
         if exports.get(name) != Some(&kind) {
             return Err(format!(
                 "app.kt WebAssembly module does not export `{name}`; check exactExport in app.kt."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_kotlin_js(source: &str, allowed_imports: &[&str], label: &str) -> Result<(), String> {
+    let alloc = Allocator::default();
+    let parsed = OxcParser::new(&alloc, source, SourceType::mjs()).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("app.kt generated invalid {label}: {error}"));
+    }
+    for specifier in parsed.module_record.requested_modules.keys() {
+        let spec = specifier.as_str();
+        if !allowed_imports.contains(&spec) {
+            return Err(format!(
+                "app.kt imports `{spec}`, which Exact does not allow on the web; remove the `@WasmImport` declaration."
             ));
         }
     }
@@ -570,12 +636,22 @@ pub(crate) fn build_code_module(
 
             let raw_imports = String::from_utf8(import_object)
                 .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
+            let host_spec = format!("./{host_file}");
+            let builtins_spec = format!("./{builtins_file}");
             let rewritten_imports = raw_imports
-                .replace("from './exact-host.mjs'", &format!("from './{host_file}'"))
+                .replace("from './exact-host.mjs'", &format!("from '{host_spec}'"))
                 .replace(
                     "from './exact_app_code.js-builtins.mjs'",
-                    &format!("from './{builtins_file}'"),
+                    &format!("from '{builtins_spec}'"),
                 );
+            verify_kotlin_js(
+                &rewritten_imports,
+                &[host_spec.as_str(), builtins_spec.as_str()],
+                "import object",
+            )?;
+            let builtins_str = std::str::from_utf8(&js_builtins)
+                .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
+            verify_kotlin_js(builtins_str, &[], "js-builtins")?;
             let imports_bytes = rewritten_imports.into_bytes();
             let imports_hash = hash12(&imports_bytes);
             let imports_file = format!("app-imports.{imports_hash}.mjs");

@@ -6,7 +6,7 @@ use exact_library_build::{
     apple_target, apple_triple, grants, run, write_entry, xcrun_sdk_path, Built, CrateType, Package,
 };
 pub use exact_library_build::{
-    check_sources, detect, detect_for, file, sends, sources, Host, Language,
+    c_watch_files, check_sources, detect, detect_for, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 

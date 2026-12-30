@@ -251,6 +251,61 @@ fn check_sources_refuses_undeclared_or_overlapping_sources() {
         check_sources(dir.path(), Language::C, &declared).unwrap(),
         ["greeting"]
     );
+
+    // Sibling `.swift` or `.kt` file directly beside `app.swift` / `app.kt` is refused in one sentence.
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+    fs::remove_file(dir.path().join("app.ts")).unwrap();
+    fs::write(
+        dir.path().join("app.swift"),
+        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
+    let sw_sib = check_sources(dir.path(), Language::Swift, &declared).unwrap_err();
+    assert!(
+        sw_sib.contains("app.swift") && sw_sib.contains("Helper.swift"),
+        "{sw_sib}"
+    );
+    fs::remove_file(dir.path().join("Helper.swift")).unwrap();
+    assert_eq!(
+        check_sources(dir.path(), Language::Swift, &declared).unwrap(),
+        ["greeting"]
+    );
+
+    fs::remove_file(dir.path().join("app.swift")).unwrap();
+    fs::write(
+        dir.path().join("app.kt"),
+        "val exactApp = exactExport(::Notes, \"greeting\")\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("Extra.kt"), "class Extra\n").unwrap();
+    let kt_sib = check_sources(dir.path(), Language::Kotlin, &declared).unwrap_err();
+    assert!(
+        kt_sib.contains("app.kt") && kt_sib.contains("Extra.kt"),
+        "{kt_sib}"
+    );
+    fs::remove_file(dir.path().join("Extra.kt")).unwrap();
+    assert_eq!(
+        check_sources(dir.path(), Language::Kotlin, &declared).unwrap(),
+        ["greeting"]
+    );
+
+    // `c_watch_files` finds external `#include "../shared/h.h"` even without compiling.
+    let outer = tempfile::tempdir().unwrap();
+    let shared = outer.path().join("shared");
+    let app_dir = outer.path().join("app");
+    fs::create_dir_all(&shared).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+    let header = shared.join("h.h");
+    fs::write(&header, "SYNTAX ERROR\n").unwrap();
+    fs::write(
+        app_dir.join("app.c"),
+        "#include \"../shared/h.h\"\nEXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+    )
+    .unwrap();
+    let watched = c_watch_files(&app_dir);
+    let canon_header = header.canonicalize().unwrap();
+    assert!(watched.contains(&canon_header), "{watched:?}");
 }
 
 #[test]

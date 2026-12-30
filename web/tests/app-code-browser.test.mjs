@@ -582,12 +582,15 @@ component App:
   resource greeting = greeting() as shape string
   resource fromTs = tsDouble(count) as shape number
   mutation added as shape Added
+  mutation crashed as shape string
   action edit(v: string):
     draft = v
   action bump:
     count = count + 1
   action add:
     send added = addNote(draft)
+  action end:
+    send crashed = crash()
   view:
     column gap=8 padding=16:
       text greeting testId="greeting"
@@ -595,6 +598,7 @@ component App:
       button "Bump" press=bump testId="bump"
       input value=draft input=edit aria-label="Title" testId="title"
       button "Add" press=add testId="add"
+      button "End" press=end testId="end"
       text match added { case some(a) => \`\${a.status} \${a.body}\`, case none => "nothing sent" } testId="reply"
 `;
 
@@ -863,6 +867,33 @@ async function runLanguageWebLifecycle(fileName, makeSource, brokenSource, expec
         await page.getByTestId('title').fill('bread');
         await page.getByTestId('add').click();
         await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 bread');
+
+        // Mid-write crash: exactly 1 write, E_UNKNOWN, and clean recovery on next write.
+        if (mode === 'dev') {
+          const writesBefore = api.notes.length;
+          api.setHoldNotes(true);
+          await page.getByTestId('title').fill('crashed-write');
+          await page.getByTestId('add').click();
+          await api.waitForNoteCount(writesBefore + 1);
+          await page.getByTestId('end').click();
+          await page.waitForFunction(() => document.querySelector('[data-testid="said"]')?.textContent?.includes('E_UNKNOWN'));
+          api.setHoldNotes(false);
+          expect(api.notes.slice(writesBefore)).toEqual(['crashed-write']);
+          await page.getByTestId('title').fill('after-crash');
+          await page.getByTestId('add').click();
+          await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 after-crash');
+
+          // Reload while a write is in flight: still only 1 write, clean session after reload.
+          const writesBeforeReload = api.notes.length;
+          api.setHoldNotes(true);
+          await page.getByTestId('title').fill('reloaded-write');
+          await page.getByTestId('add').click();
+          await api.waitForNoteCount(writesBeforeReload + 1);
+          await page.reload();
+          api.setHoldNotes(false);
+          await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+          expect(api.notes.slice(writesBeforeReload)).toEqual(['reloaded-write']);
+        }
         expect(errors).toEqual([]);
       } finally {
         await page.context().close();

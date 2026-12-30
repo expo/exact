@@ -204,3 +204,55 @@ pub(crate) fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
             .to_owned()
     })
 }
+
+/// Returns `app.c` and every existing local header reached through `#include "..."` directives
+/// (including headers outside the app folder) so dev watchers observe them even after a failed
+/// first compile that produced no `.d` depfile.
+pub fn c_watch_files(app: &Path) -> Vec<PathBuf> {
+    let entry = app.join("app.c");
+    if !entry.is_file() {
+        return Vec::new();
+    }
+    let mut visited = std::collections::BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let start = entry.canonicalize().unwrap_or(entry);
+    visited.insert(start.clone());
+    queue.push_back((start, 0usize));
+    while let Some((file, depth)) = queue.pop_front() {
+        if depth >= 32 {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let Some(dir) = file.parent() else {
+            continue;
+        };
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed.strip_prefix('#') else {
+                continue;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix("include") else {
+                continue;
+            };
+            let Some(quoted) = rest.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let Some((rel, _)) = quoted.split_once('"') else {
+                continue;
+            };
+            if rel.is_empty() {
+                continue;
+            }
+            let candidate = dir.join(rel);
+            if candidate.is_file() {
+                let canon = candidate.canonicalize().unwrap_or(candidate);
+                if visited.insert(canon.clone()) {
+                    queue.push_back((canon, depth + 1));
+                }
+            }
+        }
+    }
+    visited.into_iter().collect()
+}

@@ -146,3 +146,68 @@ fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sourc
         .unwrap()
         .is_some());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn external_c_header_is_watched_by_macos_dev_even_after_a_failed_first_build() {
+    let outer = tempfile::tempdir().unwrap();
+    let shared = outer.path().join("shared");
+    let app_dir = outer.path().join("app");
+    let work_dir = outer.path().join("work");
+    let bundle = outer.path().join("Dev.app");
+    fs::create_dir_all(&shared).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::create_dir_all(&work_dir).unwrap();
+    let header = shared.join("h.h");
+    fs::write(&header, "#define BROKEN syntax_error_here(\n").unwrap();
+    fs::write(
+        app_dir.join("app.c"),
+        r#"#include "exact_app.h"
+#include "../shared/h.h"
+static void *app_open(const exact_host *h) { (void)h; return (void *)1; }
+static int32_t app_turn(void *a, const exact_batch *e, exact_batch *w) {
+    (void)a; (void)e;
+    int x = BROKEN; (void)x;
+    w->records.data = NULL; w->records.length = 0; w->views = NULL; w->view_count = 0;
+    return 0;
+}
+static void app_release(void *a) { (void)a; }
+static void app_close(void *a) { (void)a; }
+EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+"#,
+    )
+    .unwrap();
+
+    let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let make_code = || app_code::Build {
+        app: &app_dir,
+        manifest: &serde_json::Value::Null,
+        work: work_dir.clone(),
+        target: &target,
+        minimum: "14.0",
+    };
+
+    // 1. Broken external header fails the first build, yet `inputs` already records it.
+    let mut inputs = Vec::new();
+    let first =
+        crate::build::bundle_app_code(Some(make_code()), &app_dir, &bundle, Some(&mut inputs));
+    assert!(
+        first.is_err(),
+        "broken external header must fail first build"
+    );
+    let canon_header = header.canonicalize().unwrap();
+    assert!(
+        inputs.iter().any(|p| p == &canon_header),
+        "external header must be watched even after failed first build: {inputs:?}"
+    );
+
+    // 2. Fixing the external header lets the next build succeed and continues watching it.
+    fs::write(&header, "#define BROKEN 42\n").unwrap();
+    inputs.clear();
+    crate::build::bundle_app_code(Some(make_code()), &app_dir, &bundle, Some(&mut inputs)).unwrap();
+    assert!(bundle.join(app_code::BUNDLED).is_file());
+    assert!(
+        inputs.iter().any(|p| p == &canon_header),
+        "external header must remain watched after successful build: {inputs:?}"
+    );
+}

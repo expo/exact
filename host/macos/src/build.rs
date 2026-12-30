@@ -205,6 +205,25 @@ fn code_of<'a>(
     }))
 }
 
+pub(crate) fn bundle_app_code(
+    code: Option<app_code::Build<'_>>,
+    app_dir: &Path,
+    bundle: &Path,
+    mut inputs: Option<&mut Vec<PathBuf>>,
+) -> Result<(), String> {
+    let Some(code) = code else {
+        return Ok(());
+    };
+    if let Some(inputs) = inputs.as_deref_mut() {
+        inputs.extend(app_code::c_watch_files(app_dir));
+    }
+    let files = code.bundle(bundle)?;
+    if let Some(inputs) = inputs {
+        inputs.extend(files);
+    }
+    Ok(())
+}
+
 fn swift_driver(triple: &str, sdk: &str) -> Vec<String> {
     strings(&["--sdk", "macosx", "swiftc", "-target", triple, "-sdk", sdk])
 }
@@ -519,6 +538,7 @@ pub fn build_with_notary_defaults(
         release,
         Product::App,
         None,
+        None,
     )
 }
 
@@ -549,6 +569,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
         &release,
         Product::Update,
         None,
+        None,
     )?;
     Ok((temp, product.bundle.join("Contents/Resources")))
 }
@@ -576,6 +597,7 @@ fn build_compiled(
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let mut compiled = compiled;
     let plan = &compiled.plan;
@@ -1056,8 +1078,8 @@ fn build_compiled(
             |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
     }
-    if let Some(code) = code.filter(|_| !options.release) {
-        code.bundle(&stage_bundle)?;
+    if !options.release {
+        bundle_app_code(code, app_dir, &stage_bundle, inputs.as_deref_mut())?;
     }
     if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
@@ -1235,6 +1257,11 @@ pub fn build_dev_selection(
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
+    if config.app_code {
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.extend(app_code::c_watch_files(&app_dir));
+        }
+    }
     config.check_containers(&app_dir)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     let manifest = mapped_manifest(&app_dir, Some(&compiled.map))?;
@@ -1264,6 +1291,7 @@ pub fn build_dev_selection(
             &ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
+            inputs.as_deref_mut(),
         )?;
         return Ok(product);
     }

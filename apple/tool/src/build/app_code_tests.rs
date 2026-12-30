@@ -543,12 +543,13 @@ fn resident_preflight_accepts_app_swift_as_compiled_app_code_not_loose_swift() {
         preview.host
     );
 
-    // Another loose .swift file beside app.contract is still rejected by the resident host.
+    // A second `.swift` file directly beside `app.swift` is refused with one sentence.
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let preview = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    let err = Resident::preflight_interactive("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
     assert!(
-        matches!(preview.host, InteractiveHost::Standalone(_)),
-        "loose Helper.swift should not use Resident host: {:?}",
-        preview.host
+        err.contains("app.swift") && err.contains("Helper.swift"),
+        "expected refusal naming app.swift and Helper.swift, got: {err}"
     );
 }
