@@ -529,6 +529,7 @@ pub(crate) fn script(
         modules: !plan.modules.is_empty(),
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
+        permissions: commands.permission_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
         split_reads: &split_reads,
@@ -619,6 +620,9 @@ pub(crate) fn script(
         }
         if transport.ranges {
             runtime.push_str(&crate::text_ranges::script(plan));
+        }
+        if transport.permissions {
+            runtime.push_str(&crate::world::permission::script(plan));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };

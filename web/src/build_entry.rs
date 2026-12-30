@@ -298,6 +298,9 @@ fn publish(
                     if let Some(policies) = prepared.head_policies {
                         outcome.result["head_policies"] = policies;
                     }
+                    if let Some(policy) = prepared.permissions_policy {
+                        outcome.result["permissions_policy"] = policy.into();
+                    }
                     if prepared.local_workers {
                         outcome.result["local_workers"] = true.into();
                     }

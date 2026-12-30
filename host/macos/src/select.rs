@@ -327,7 +327,7 @@ selection_flags! {
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
-        app_code: true from config.app_code,
+        app_code: true from config.app_code && exact_core_plan::has_app_sources(plan),
         app_http: true,
         app_upload: true,
         app_download: true,

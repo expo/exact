@@ -939,6 +939,12 @@ component App:
     let fields = inputs(&plan, body, &reader).unwrap();
     assert!(frame.contains(&"items[4]".into()));
     assert!(fields.contains(&"items[4]?.[1]?.[0]".into()));
+    // Both callers expand price without walking it first to classify its effects.
+    assert!(!plan
+        .facts
+        .effects
+        .borrow()
+        .contains_key(&plan.derives[0].body));
     // Both callers decode amount. They share the projections of price.
     assert_eq!(plan.facts.publication_work.input_body_decodes.get(), 3);
     let read = call(&plan, 1, &scope).unwrap();
@@ -1102,4 +1108,39 @@ check("A");
         runtime(false, false, false)
     );
     crate::tests::run_js(&script);
+}
+
+#[test]
+fn row_labels_use_their_local_slots_without_storing_the_result() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for n in [1, 2] key=n:
+        Card()
+component Card:
+  state selected = 0
+  state pending = 1
+  derive label = selected==0 || pending==0 ? "Open" : "Closed"
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const values={{a:[0,1],b:[1,1]}},seen=[];
+function routeLocal(i,k){{seen.push(k+i);return {{value:values[k][i]}};}}
+if(d0("a")!=="Open"||d0("b")!=="Closed")throw Error("wrong row");
+values.b[1]=0;
+if(d0("b")!=="Open")throw Error("stale label");
+if(seen.join()!=="a0,a1,b0,b1,b0,b1")throw Error("lost local");
+if(deriveCache.size)throw Error("cached label");"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
 }

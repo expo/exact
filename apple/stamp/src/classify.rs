@@ -982,11 +982,19 @@ fn scan_dir(
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
             }
         } else if meta.is_file() {
-            if s == "app.rs" {
+            if s == "app.kt" {
+                refuse(
+                    "kotlin_app_code_unsupported",
+                    "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS.".into(),
+                );
+                continue;
+            }
+            if matches!(s, "app.rs" | "app.c" | "app.swift") {
                 refuse(
                     "rust_app_code_unsupported",
-                    "An app with app.rs needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release.".into(),
+                    format!("An app with {s} needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release."),
                 );
+                continue;
             }
             if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(

@@ -22,6 +22,7 @@ pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
             None => session.compile_path_ported_for_target(&entry, "ios"),
         });
     paths.extend_from_slice(&ios.code_files);
+    paths.extend(app_code::c_headers_ios(&ios.app));
     if let Ok(product) = &built {
         let plan = match product {
             contract::PortCompiled::Ordinary(plan, _) => plan,

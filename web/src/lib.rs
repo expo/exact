@@ -228,6 +228,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -484,6 +485,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
+                file_name,
                 app_rs,
                 module,
             }) => {
@@ -492,7 +494,7 @@ fn prepare_inner(
                         app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(exact_library_build::FILE.into(), app_rs);
+                inputs.insert(file_name.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -1267,6 +1269,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1375,6 +1378,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
+        permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,
         regions: census.regions.clone(),
         reader_policies,

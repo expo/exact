@@ -207,6 +207,10 @@ export function staticPublication(dist) {
       throw Error('Invalid recorded status for ' + file);
     }
   }
+  const permissions = result.permissions_policy;
+  if (permissions !== undefined && !/^accelerometer=\((self)?\), gyroscope=\(\1\)(?![\s\S])/.test(permissions)) {
+    throw Error('Invalid recorded permissions policy');
+  }
   const reader = result.reader_policies;
   // A split client shell with a reader records the same policy under both names.
   const split = result.regions, splitReader = !!reader && split?.client_shell === true;
@@ -516,6 +520,6 @@ export function staticPublication(dist) {
     if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
     const body = await readFile(localPath);
     if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file)}};
+    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file), permissions: HTML.test(file) ? permissions : undefined}};
   };
 }
