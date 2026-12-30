@@ -410,8 +410,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let mut offset = travel;
         // Such a scroller starts at its right end, and a browser counts down from there.
-        let left =
-            core.is_scroller(id) && style.scrolls_left() && Self::scrolls_across(&style, &port);
+        let left = core.is_scroller(id)
+            && style.scrolls_left()
+            && style.report_across((port.horizontal_maximum, port.maximum));
         if left {
             offset[0] = port.horizontal_maximum - offset[0];
         }
@@ -980,7 +981,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
     pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
-        self.calls.refusals.get(&ticket).map(String::as_str)
+        self.calls
+            .replies
+            .as_ref()?
+            .refusals
+            .get(&ticket)
+            .map(String::as_str)
     }
 
     /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).

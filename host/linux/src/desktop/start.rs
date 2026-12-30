@@ -145,7 +145,8 @@ pub struct Embedded<'a> {
     pub packages: Vec<crate::providers::Package>,
     pub factories: &'a [views::Bindings],
     pub entry: LaunchUrl,
-    /// The folder that the paths of the application's font files start from.
+    /// The folder of the query worker, `app.queries`, if the application has one. The paths of
+    /// its font files start from here.
     pub folder: &'a std::path::Path,
     /// The first width and height of the window in logical pixels, or the usual ones.
     pub size: Option<(i32, i32)>,
@@ -190,7 +191,7 @@ pub(super) struct Launch<'a> {
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
-    /// Where the fonts are, unless they are beside the program.
+    /// Where the fonts and the query worker are, unless they are beside the program.
     folder: Option<&'a std::path::Path>,
     size: Option<(i32, i32)>,
 }
@@ -270,8 +271,18 @@ pub(super) fn show_providers(
         return Err("wrong Linux module launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
+    #[cfg(feature = "queries")]
+    let worker = {
+        let file = match folder {
+            Some(folder) => folder.join(api::live::FILE),
+            None => std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(api::live::FILE),
+        };
+        api::live::beside_modules(&app, &plan, &file)?.then_some(file)
+    };
     #[cfg_attr(
-        not(all(feature = "notifications", feature = "tray")),
+        not(any(feature = "queries", all(feature = "notifications", feature = "tray"))),
         allow(unused_mut)
     )]
     let Connected {
@@ -404,7 +415,9 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Default::default()
     };
-    match transport {
+    #[cfg(feature = "queries")]
+    let supervisor = worker.map(|file| calls.run_queries(file)).transpose()?;
+    let result = match transport {
         Transport::Offline => {
             let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
@@ -423,7 +436,14 @@ pub(super) fn show_providers(
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),
         #[cfg(not(feature = "sends"))]
         _ => unreachable!("refused above"),
+    };
+    #[cfg(feature = "queries")]
+    if let Some(supervisor) = supervisor {
+        supervisor
+            .join()
+            .map_err(|_| "Linux query supervisor failed")?;
     }
+    result
 }
 
 pub fn run<const MOTION: bool, H: Http + 'static>(

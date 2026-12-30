@@ -56,7 +56,10 @@ export function implementation(context, host = globalThis) {
     return voice.paused === pause;
   }
 
-  function speak({text, lang, rate, queue, voice: uri}) {
+  function speak({text, lang, rate, queue, voice: uri, audioSession}) {
+    if (audioSession != null) {
+      throw Object.assign(Error("Omit audioSession outside iOS."), {code: "invalidArgument"});
+    }
     if (!voice || !text || !lang) throw Error(unavailable);
     if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
     const u = new host.SpeechSynthesisUtterance(text);
