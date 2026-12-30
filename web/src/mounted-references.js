@@ -2,10 +2,10 @@ const refNames=['aria-actions','aria-details','aria-controls','aria-describedby'
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
 const refSelector=refAttrs.map(name=>'['+name+']').join(',');
 
-function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*/){
+function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/){
   const group=focusTargets.get(id);
   if(!group||!r.isConnected)return;
-  /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
+  /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/group.nodes.size===1?group.nodes:focusRowTargets(group.rows,key)??/*covered{*/fallback(group.nodes)/*}else{*/group.nodes/*}covered*/;
   /*copies{*/// Each copy of a component names its own dialog. The number is the dialog's place in the app.
   if(copy!=null)targets=new Set([...targets].filter(node=>/^n\d+/.exec(node.dataset.k)?.[0]==='n'+copy));
   /*}else{*//*}copies*/if(targets.size!==1)return;
@@ -47,21 +47,30 @@ function mountedReferences(records){
     [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1)))return;
   refreshFocusRecords(focusObserver.takeRecords());
   mountedIds();
-  for(const node of r.querySelectorAll(refSelector)){
+  /*covered{*/// A keyed match still takes precedence. Only the fallback is shared for this pass.
+  let visible;
+  function fallback(nodes){
+    visible??=new Map();
+    if(!visible.has(nodes))visible.set(nodes,liveTargets(nodes));
+    return visible.get(nodes);
+  }
+  /*}else{*//*}covered*/for(const node of r.querySelectorAll(refSelector)){
     for(const [i,attr] of refAttrs.entries()){
       const raw=node.getAttribute(attr);
       if(raw===null)continue;
       const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
       const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
       for(const id of ids){
-        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*/);
+        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,''),false/*copies{*/,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/);
         if(!target){if(i>1)break;continue;}
         names.push(target.id);
       }
       const name=refNames[i];
       if(!names.length||i>1&&(names.length!==ids.length||i>=5&&ids.length>1))node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
-    }
+      /*covered{*/// A custom element can change pane coverage while it reflects a reference.
+      if(visible&&'attributeChangedCallback' in node)visible.clear();
+    /*}else{*//*}covered*/}
   }
   for(const {target,attributeName} of records){
     const index=refAttrs.indexOf(attributeName);
