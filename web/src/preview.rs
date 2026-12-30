@@ -11,6 +11,7 @@ use url::Url;
 
 /// The source of a local document in `frame-src` and in `web_previews`.
 const LOCAL: &str = "data:";
+const SELF: &str = "'self'";
 
 pub struct Previews {
     origins: BTreeSet<String>,
@@ -200,18 +201,22 @@ pub(crate) fn marker(plan: &Plan, node: &NodesRow) -> &'static str {
     }
 }
 
+fn retains_origin(plan: &Plan, node: &NodesRow) -> bool {
+    value(plan, node, PropId::Sandbox)
+        .is_some_and(|s| s.split_ascii_whitespace().any(|w| w == "allow-same-origin"))
+}
+
 pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == NodeType::WebView as u8
         && (node.handlers.len != 0
             || value(plan, node, PropId::Src).is_none()
-            || value(plan, node, PropId::Sandbox)
-                .is_some_and(|s| s.split_ascii_whitespace().any(|w| w == "allow-same-origin")))
+            || retains_origin(plan, node))
 }
 
 fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
-    const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, or \"data:\" for local documents.";
+    const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, \"'self'\" for root-relative paths, or \"data:\" for local documents.";
     let entries = match (policy.get("origin"), policy.get("origins")) {
         (Some(origin), None) => std::slice::from_ref(origin),
         (None, Some(serde_json::Value::Array(origins))) if !origins.is_empty() => {
@@ -223,8 +228,8 @@ fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'st
         .iter()
         .map(|entry| {
             let text = entry.as_str().ok_or(CANONICAL)?;
-            (text == LOCAL)
-                .then(|| LOCAL.to_string())
+            matches!(text, LOCAL | SELF)
+                .then(|| text.to_string())
                 .or_else(|| url_origin(text).filter(|origin| origin == text))
                 .ok_or(CANONICAL)
         })
@@ -298,8 +303,11 @@ fn frame_origin(
     }
     let literal = source
         .map(|s| {
+            if s.starts_with('/') && !s.starts_with("//") && !s.contains(['\\', '\t', '\r', '\n']) {
+                return Ok(SELF.to_owned());
+            }
             url_origin(s).ok_or(
-                "A preview src must be an absolute HTTPS or loopback HTTP URL without credentials, or a data:text/html document.",
+                "A preview src must be a root-relative path, an absolute HTTPS or loopback HTTP URL without credentials, or a data:text/html document.",
             )
         })
         .transpose()?;
@@ -307,9 +315,10 @@ fn frame_origin(
         Some(origins) if literal.as_ref().is_some_and(|s| !origins.contains(s)) => {
             Err("The preview src must use an origin declared in web_previews.")
         }
-        None if literal.is_none() || tokens.contains("allow-same-origin") => {
-            Err("Set web_previews.origin or web_previews.origins in app.json for bound URLs and allow-same-origin frames. For bound data:text/html documents, set web_previews.origin to \"data:\".")
-        }
+        None if literal.as_deref() == Some(SELF) => Ok(literal),
+        None if literal.is_none() || tokens.contains("allow-same-origin") => Err(
+            "Set web_previews.origin or web_previews.origins in app.json for bound URLs and allow-same-origin frames. For bound data:text/html documents, set web_previews.origin to \"data:\".",
+        ),
         _ => Ok(literal),
     }
 }
@@ -339,6 +348,7 @@ impl Previews {
                 }
                 Box::new(error)
             })?;
+        let mut retained_origin = None;
         let mut has_bound_src = false;
         let mut frames = Self {
             origins: BTreeSet::new(),
@@ -361,6 +371,9 @@ impl Previews {
                 error.range = crate::provenance::range(map, site, app).ok();
                 Box::new(error)
             })?;
+            if retains_origin(plan, &node) {
+                retained_origin = Some(site);
+            }
             frames.local_literal |= origin.as_deref() == Some(LOCAL) && managed(plan, &node);
             match origin {
                 Some(origin) => {
@@ -375,6 +388,16 @@ impl Previews {
             let declared = declared.unwrap_or_default();
             frames.local_binding = declared.contains(LOCAL);
             frames.origins.extend(declared);
+        }
+        // Every frame can navigate to any origin in the document's frame-src.
+        if let Some(site) = retained_origin.filter(|_| frames.origins.contains(SELF)) {
+            let mut error = crate::diagnostic::refusal(
+                crate::diagnostic::STATIC,
+                "Remove allow-same-origin from all frames when using root-relative previews.",
+                "To retain a frame's origin, serve previews on separate origins and omit 'self'.",
+            );
+            error.range = crate::provenance::range(map, site, app).ok();
+            return Err(Box::new(error));
         }
         Ok(frames)
     }
@@ -417,6 +440,11 @@ impl Previews {
             };
             let source = include_str!("preview.js");
             let module = crate::routes::select_template(source, "preview.keep", self.messages);
+            let module = crate::routes::select_template(
+                &module,
+                "preview.relative",
+                self.origins.contains(SELF),
+            );
             let local = self.local_literal || self.local_binding;
             let module = crate::routes::select_template(&module, "preview.document", local)
                 .replace("/*preview.part*/", part)

@@ -152,9 +152,13 @@ pub fn shows_definitions(plan: &Plan) -> bool {
 }
 
 pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
-    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
-        .into_iter()
-        .any(|call| local::sanitizes_clipboard(plan, call))
+    [
+        local::clipboard::WRITE_HTML,
+        local::clipboard::WRITE_PNG,
+        local::clipboard::READ_IMAGE,
+    ]
+    .into_iter()
+    .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
