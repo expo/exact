@@ -21,6 +21,7 @@ const val KIND_FRAME = 11
 const val KIND_CHECKBOX = 12
 const val KIND_SWITCH = 13
 const val KIND_RANGE = 14
+const val KIND_SURFACE = 15
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
