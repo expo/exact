@@ -1,14 +1,26 @@
 import UIKit
 
-class SurfaceView: UIView {
+// The Catalyst executable has no application. Model the window and responder chain here.
+class SurfaceView: UIResponder {
+  final class UIWindow: NSObject {
+    static let didResignKeyNotification = UIKit.UIWindow.didResignKeyNotification
+    var windowScene: NSObject?
+  }
+
+  var window: UIWindow?
   var edits = [String]()
   var wantsText = true
   var acceptsInput = true
+  var reloads = 0
   override var isFirstResponder: Bool { acceptsInput }
   override func resignFirstResponder() -> Bool {
     acceptsInput = false
     return true
   }
+  override func reloadInputViews() { reloads += 1 }
+  func addGestureRecognizer(_ tap: UIGestureRecognizer) {}
+  func removeGestureRecognizer(_ tap: UIGestureRecognizer) {}
+  func willMove(toWindow next: UIWindow?) { window = next }
   func turned() {}
   func drainWorldOutputs() {}
   func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool {
@@ -18,8 +30,9 @@ class SurfaceView: UIView {
 
 private final class LetterKey: UIKey {
   var held: UIKeyModifierFlags = []
-  override var keyCode: UIKeyboardHIDUsage { .keyboardC }
-  override var characters: String { "c" }
+  var usage = UIKeyboardHIDUsage.keyboardC
+  override var keyCode: UIKeyboardHIDUsage { usage }
+  override var characters: String { usage == .keyboardC ? "c" : "" }
   override var modifierFlags: UIKeyModifierFlags { held }
 }
 
@@ -28,20 +41,53 @@ private final class LetterPress: UIPress {
   override var key: UIKey? { letter }
 }
 
-@MainActor func hearEdits() {
-  let view = WritingSurface()
+private final class Observer: NSObject, UITextInputDelegate {
+  var marked = [Bool]()
+  var positions = [CGFloat]()
+  func textWillChange(_ input: UITextInput?) { marked.append(input?.markedTextRange != nil) }
+  func textDidChange(_ input: UITextInput?) { marked.append(input?.markedTextRange != nil) }
+  func selectionWillChange(_ input: UITextInput?) {
+    if let input { positions.append(input.caretRect(for: input.endOfDocument).minX) }
+  }
+  func selectionDidChange(_ input: UITextInput?) {
+    if let input { positions.append(input.caretRect(for: input.endOfDocument).minX) }
+  }
+}
+
+@MainActor func hearEdits(_ view: SurfaceView & UITextInput) -> [String] {
+  var failures = [String]()
+  func check(_ ok: Bool, _ name: String) {
+    if !ok { failures.append(name) }
+  }
+  let observer = Observer()
+  view.inputDelegate = observer
+  let window = SurfaceView.UIWindow()
+  view.willMove(toWindow: window)
   view.turned()
   let client: UITextInput = view
   let press = LetterPress()
-  precondition(!view.forwardPresses([press], down: true, timestamp: 0))
+  func physical(_ usage: UIKeyboardHIDUsage) -> Bool {
+    press.letter.usage = usage
+    return view.forwardPresses([press], down: true, timestamp: 0)
+  }
+  check(!physical(.keyboardC), "letter")
   press.letter.held = .control
-  precondition(view.forwardPresses([press], down: true, timestamp: 0))
+  check(physical(.keyboardC), "shortcut")
   press.letter.held = []
-  precondition(view.forwardPresses([press], down: false, timestamp: 0))
+  check(view.forwardPresses([press], down: false, timestamp: 0), "release")
+  for usage in [
+    UIKeyboardHIDUsage.keyboardNonUSBackslash, .keyboardInternational1, .keyboardInternational3,
+  ] {
+    check(!physical(usage), "dead key \(usage.rawValue)")
+  }
+  check(physical(.keyboardLeftArrow), "navigation")
   client.setMarkedText("に", selectedRange: NSRange(1..<1))
+  check(!physical(.keyboardLeftArrow), "candidate selection")
   client.setMarkedText("にほん", selectedRange: NSRange(3..<3))
   precondition(client.text(in: client.markedTextRange!) == "にほん")
   view.drainWorldOutputs()
+  view.drainWorldOutputs()
+  check(observer.positions == [0, 20], "caret change")
   let rect = CGRect(x: 20, y: 40, width: 1, height: 18)
   precondition(client.firstRect(for: client.markedTextRange!) == rect)
   precondition(client.caretRect(for: client.endOfDocument) == rect)
@@ -57,9 +103,45 @@ private final class LetterPress: UIPress {
   client.unmarkText()
   client.setMarkedText("中文", selectedRange: NSRange(1..<2))
   client.replace(client.selectedTextRange!, withText: "国")
+  check(view.edits == ["~に", "~にほん", "+日本", "back", "~é𐐀", "~é", "+é", "~中文", "+中国"], "edits")
+  client.setMarkedText("にほん", selectedRange: NSRange(2..<2))
+  client.deleteBackward()
+  check(client.offset(from: start, to: client.selectedTextRange!.start) == 1, "middle caret")
+  client.deleteBackward()
+  check(view.edits.suffix(2) == ["~にん", "~ん"], "second backspace")
+  let center = NotificationCenter.default
+  let scene = NSObject()
+  center.post(name: UIScene.willDeactivateNotification, object: scene)
+  check(client.markedTextRange != nil, "unrelated scene")
+  window.windowScene = scene
+  center.post(name: UIScene.willDeactivateNotification, object: scene)
+  check(client.markedTextRange == nil, "late scene")
+  view.willMove(toWindow: nil)
+  let next = SurfaceView.UIWindow()
+  next.windowScene = NSObject()
+  view.willMove(toWindow: next)
+  client.setMarkedText("か", selectedRange: NSRange(1..<1))
+  center.post(name: UIScene.willDeactivateNotification, object: scene)
+  check(client.markedTextRange != nil, "old scene")
+  observer.marked = []
+  center.post(name: UIScene.willDeactivateNotification, object: next.windowScene)
+  check(observer.marked == [true, false] && view.edits.suffix(2) == ["~か", "+"], "scene blur")
   client.setMarkedText("拼", selectedRange: NSRange(1..<1))
+  observer.marked = []
+  center.post(name: UIWindow.didResignKeyNotification, object: next)
+  check(observer.marked == [true, false] && view.edits.suffix(2) == ["~拼", "+"], "window blur")
+  client.setMarkedText("文", selectedRange: NSRange(1..<1))
+  view.wantsText = false
+  view.turned()
+  check(view.edits.suffix(2) == ["~文", "+"] && client.markedTextRange == nil, "mode cancellation")
+  check(
+    view.isFirstResponder && view.reloads == 2 && view.inputView != nil && physical(.keyboardC),
+    "key focus")
+  view.wantsText = true
+  view.turned()
+  client.setMarkedText("未", selectedRange: NSRange(1..<1))
   precondition(view.resignFirstResponder())
   client.insertText("stale")
-  precondition(
-    view.edits == ["~に", "~にほん", "+日本", "back", "~é𐐀", "~é", "+é", "~中文", "+中国", "~拼", "+"])
+  check(view.edits.suffix(2) == ["~未", "+"], "resign")
+  return failures
 }

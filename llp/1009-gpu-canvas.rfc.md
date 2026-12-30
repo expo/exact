@@ -218,7 +218,10 @@ On macOS the focused text surface gives the key to `NSTextInputContext` first. I
 a `UITextInput`. Both leave shortcuts to the physical key path. A key that yields an edit
 produces no second character. `Waker::set_text_cursor` gives the top of the caret and the
 line height in canvas points. AppKit needs the rectangle in screen coordinates and UIKit
-in the view's coordinates. Only the latest position matters.
+in the view's coordinates. Only the latest position matters. When the drawer moves the
+caret, the focused surface invalidates AppKit's coordinates or tells UIKit's input
+delegate that the selection moved. UIKit also hears when the host cancels marked text.
+Switching to `inputmode="none"` on iOS leaves the surface with physical key focus.
 
 On all three hosts the drawer owns the document and cursor. The input method owns only a
 draft. Each `Input::Edit` replaces the draft and its marked range, commits text once or

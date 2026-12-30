@@ -20,11 +20,14 @@ class EditingSurface: SurfaceView {
     guard editing, let handle else { return }
     withUnsafeTemporaryAllocation(of: Float.self, capacity: 3) { place in
       if exact_world_surface_cursor(handle, place.baseAddress!) {
-        cursor = CGRect(
+        let next = CGRect(
           x: CGFloat(place[0]), y: CGFloat(place[1]), width: 1, height: CGFloat(place[2]))
+        if next != cursor { moveCursor(to: next) }
       }
     }
   }
+
+  func moveCursor(to next: CGRect) { cursor = next }
 
   @objc func lostFocus(_ notification: Notification) { cancelDraft() }
 
@@ -96,6 +99,6 @@ class EditingSurface: SurfaceView {
       guard (0..<draft.length).contains(index) else { return }
       range = draft.rangeOfComposedCharacterSequence(at: index)
     }
-    write("", replacing: range, marked: NSRange(location: range.location, length: 0))
+    write("", replacing: range, marked: NSRange(0..<0))
   }
 }

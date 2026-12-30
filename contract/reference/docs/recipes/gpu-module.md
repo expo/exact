@@ -453,12 +453,15 @@ canvas surface=terminal() inputmode="text" aria-label="Shell" width="100%" flex-
 
 Handle both `Input::Key` and `Input::Edit` in `Surface::input`. They arrive in order.
 When the input method takes a key, only its edits reach the drawer. For example, to
-enter `日本`, a keyboard can send the drafts `に` and `にほん`, then commit `日本` once.
+enter `日本`, a keyboard can send several drafts ending in `にほん` and `日本`,
+then commit `日本` once. Show each draft in place of the previous one. Even if
+it matches the final text, only the commit goes into the document.
 
 - `Edit::Compose { text, marked: [start, end] }` replaces the draft. Underline the
   marked part of `text`. The offsets count UTF-16 units and exclude the end.
 - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
   cancels the draft. Losing focus or setting `inputmode="none"` cancels a pending draft.
+  On iOS, switching to `none` hides the software keyboard and keeps hardware key focus.
 - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
   or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
 

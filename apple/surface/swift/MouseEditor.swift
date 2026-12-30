@@ -23,10 +23,9 @@ final class WritingSurface: EditingSurface, NSTextInputClient {
     if marked { inputContext?.discardMarkedText() }
   }
 
-  override func drainWorldOutputs() {
-    let previous = cursor
-    super.drainWorldOutputs()
-    if active && previous != cursor { inputContext?.invalidateCharacterCoordinates() }
+  override func moveCursor(to next: CGRect) {
+    super.moveCursor(to: next)
+    if active { inputContext?.invalidateCharacterCoordinates() }
   }
 
   override func keyDown(with event: NSEvent) {

@@ -39,9 +39,30 @@ final class WritingSurface: EditingSurface, UITextInput {
       addGestureRecognizer(tap)
     } else {
       removeGestureRecognizer(tap)
-      if isFirstResponder { _ = resignFirstResponder() }
     }
     if isFirstResponder { reloadInputViews() }
+  }
+
+  override func cancelDraft() {
+    guard draft.length > 0 else { return }
+    let delegate = inputDelegate
+    delegate?.textWillChange(self)
+    super.cancelDraft()
+    delegate?.textDidChange(self)
+  }
+
+  override func moveCursor(to next: CGRect) {
+    let delegate = active ? inputDelegate : nil
+    delegate?.selectionWillChange(self)
+    super.moveCursor(to: next)
+    delegate?.selectionDidChange(self)
+  }
+
+  // A window can join a scene after the canvas moves into it.
+  @objc private func deactivating(_ notification: Notification) {
+    if let scene = window?.windowScene, notification.object as AnyObject? === scene {
+      cancelDraft()
+    }
   }
 
   override func willMove(toWindow next: UIWindow?) {
@@ -49,16 +70,15 @@ final class WritingSurface: EditingSurface, UITextInput {
     if let window {
       cancelDraft()
       center.removeObserver(self, name: UIWindow.didResignKeyNotification, object: window)
-      center.removeObserver(
-        self, name: UIScene.willDeactivateNotification, object: window.windowScene)
+      center.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
     }
     if let next {
       center.addObserver(
         self, selector: #selector(lostFocus(_:)), name: UIWindow.didResignKeyNotification,
         object: next)
       center.addObserver(
-        self, selector: #selector(lostFocus(_:)), name: UIScene.willDeactivateNotification,
-        object: next.windowScene)
+        self, selector: #selector(deactivating(_:)), name: UIScene.willDeactivateNotification,
+        object: nil)
     }
     super.willMove(toWindow: next)
   }
@@ -80,7 +100,10 @@ final class WritingSurface: EditingSurface, UITextInput {
       if draft.length > 0 { return false }
       switch key.keyCode.rawValue {
       case UIKeyboardHIDUsage.keyboardA.rawValue...UIKeyboardHIDUsage.keyboard0.rawValue,
-        UIKeyboardHIDUsage.keyboardSpacebar.rawValue...UIKeyboardHIDUsage.keyboardSlash.rawValue:
+        UIKeyboardHIDUsage.keyboardSpacebar.rawValue...UIKeyboardHIDUsage.keyboardSlash.rawValue,
+        UIKeyboardHIDUsage.keyboardNonUSBackslash.rawValue,
+        UIKeyboardHIDUsage.keyboardInternational1.rawValue,
+        UIKeyboardHIDUsage.keyboardInternational3.rawValue:
         return false
       default: break
       }

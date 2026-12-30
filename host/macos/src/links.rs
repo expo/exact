@@ -534,6 +534,25 @@ extension SessionView {
     (header, swift)
 }
 
+pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
+    swift.push_str(
+        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
+    );
+    if selected.surfaces {
+        let view = if selected.surface_editor {
+            "WritingSurface"
+        } else {
+            "SurfaceView"
+        };
+        writeln!(
+            swift,
+            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
+        )
+        .unwrap();
+    }
+    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
+}
+
 pub(crate) fn href_schemes() -> String {
     use contract_types::url::{allowed_schemes, UrlSink};
     allowed_schemes(UrlSink::Href, &[]).join(r#"", ""#)

@@ -374,6 +374,37 @@ mod tests {
     }
 
     #[test]
+    fn typing_after_scrolling_places_the_caret_in_canvas_points() {
+        let link = Link::new(Arc::new(|| {}));
+        let mut terminal = Runner::<Terminal>::new(|| {}, link.clone(), || Box::new(Boxes))
+            .unwrap()
+            .surface;
+        let view = View {
+            size: [120, 95],
+            scale: 3.0,
+            time: SECOND,
+            focused: true,
+            read: false,
+        };
+        for _ in 0..10 {
+            terminal.source.log.lock().unwrap().add("x".into());
+        }
+        terminal.fill(&view, [12, 24]);
+        terminal.scroll(-12.);
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 12.);
+        terminal.edit(&Edit::Compose {
+            text: "にほん".into(),
+            marked: [0, 3],
+        });
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 0.);
+        assert_eq!(link.text_cursor(), Some([20., 16., 8.]));
+        terminal.fill(&view, [30, 42]);
+        assert_eq!(link.text_cursor(), Some([119. / 3., 14., 14.]));
+    }
+
+    #[test]
     fn a_draft_replaces_its_preview_and_commits_once() {
         let mut stage = stage("rest");
         let input = |stage: &mut Stage<Terminal>, edit| stage.input(Input::Edit(&edit));
