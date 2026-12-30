@@ -479,7 +479,8 @@ impl Frame {
     }
 
     /// The distance back that a sequence's offset value stands for: 1 to 3 name
-    /// one of the last three distances, or the next one where no literals come first.
+    /// one of the last three distances. In a sequence without literals they name
+    /// the second, the third, and one less than the first.
     fn offset(&mut self, value: u32, no_literals: bool) -> Result<usize> {
         let [first, second, third] = self.offsets;
         let (offset, kept) = match (value, no_literals) {
