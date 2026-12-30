@@ -437,6 +437,8 @@ pub struct Host<
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
     pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -609,6 +611,11 @@ impl<
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
+    }
+
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
     }
 
     #[cfg(feature = "app-surfaces")]
@@ -1034,10 +1041,10 @@ impl<
             }
         }
         self.apply_aims();
-        #[cfg(feature = "commands")]
+        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
-            self.open_pickers(commands);
+            self.resolved_commands(commands);
         }
         Ok(())
     }

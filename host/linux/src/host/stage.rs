@@ -617,9 +617,17 @@ impl<
     }
 
     /// `command` hears the other commands by name.
-    #[cfg(feature = "commands")]
-    pub(super) fn open_pickers(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+    #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+    pub(super) fn resolved_commands(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
         for command in commands {
+            #[cfg(feature = "surface-snapshots")]
+            if let exact_core_engine::HostCommand::CaptureCanvas(node, capture) = command {
+                if let Some(generation) = self.engine.node_generation(node) {
+                    self.captures.push((node, generation, capture));
+                }
+                continue;
+            }
+            #[cfg(feature = "commands")]
             if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
                 if let Some(requests) = &mut self.native_aim {
                     requests.push((id, Aimed::Picker));
@@ -1150,10 +1158,10 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
-                self.open_pickers(commands);
+                self.resolved_commands(commands);
             }
         }
         if held || revision.is_some() {
