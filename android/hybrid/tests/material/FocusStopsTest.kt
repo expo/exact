@@ -608,9 +608,16 @@ abstract class FocusStopCases {
     @Test fun hidingTheFocusedButtonMovesFocusToItsNeighbour() {
         toolbar()
         assertEquals(3, move(View.FOCUS_FORWARD))
-        scene.nodes.getValue(3).flags = FLAG_PRESSABLE or FLAG_COVERED
-        update()
+        fun hide(id: Int) {
+            val node = scene.nodes.getValue(id)
+            node.flags = node.flags or FLAG_COVERED
+            node.inert = true
+            update()
+        }
+        hide(3)
         assertEquals(4, focused())
+        hide(11)
+        assertEquals(null, focused())
     }
 
     @Test fun aHiddenButtonUsesThePreviousOrderEvenIfTheOthersMove() {
