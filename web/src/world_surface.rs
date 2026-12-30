@@ -180,6 +180,7 @@ impl super::Worlds {
                     worker: true,
                     mixer: false,
                     shake: false,
+                    models: false,
                 });
             worlds.names.insert(name);
         }
