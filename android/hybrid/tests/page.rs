@@ -285,3 +285,25 @@ component App:
         assert_eq!(width(&mirror), 1024. - left, "hidden {hidden}");
     }
 }
+
+#[cfg(not(exact_key_routes))]
+#[test]
+fn a_toolbar_listener_requires_key_routes() {
+    let plan = contract::compile(
+        r#"component App:
+  state label = "Cut"
+  action hear(k: string):
+    label = k
+  view:
+    column keydown=hear:
+      row role="toolbar" aria-label="Format":
+        button label press=hear("Cut")
+"#,
+    )
+    .unwrap()
+    .encode();
+    let error = Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure)
+        .err()
+        .unwrap();
+    assert!(error.contains("exact_key_routes"), "{error}");
+}
