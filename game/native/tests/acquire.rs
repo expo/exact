@@ -38,7 +38,10 @@ struct Run {
     acquires: Vec<Presented>,
     script: Vec<(Duration, Event)>,
     at_wait: Option<u64>,
-    capped: bool,
+    cap: Option<fn(&exact_game_core::Sim, bool) -> u32>,
+    period: Duration,
+    unknown: bool,
+    late: Duration,
 }
 
 impl Run {
@@ -49,18 +52,22 @@ impl Run {
             acquires,
             script,
             at_wait: None,
-            capped: false,
+            cap: None,
+            period: PERIOD,
+            unknown: false,
+            late: Duration::ZERO,
         }
     }
 }
 
 /// A world on a window's display over a panel whose acquire moves the time to
-/// the next refresh, 50 a second, for a second. The panel's board, the world's
+/// the next refresh, by default 50 Hz, for a second. The panel's board, the world's
 /// summary and the surfaces asked for.
 fn on_panel(run: Run, seed: Option<Seed>) -> Result<(Board, Summary, u64), String> {
     let (gpu, board, notes, surfaces) = panel(0u32, seed);
-    let time = Simulated::new(Duration::from_secs(1), run.script);
-    board.lock().unwrap().vsync = Some((time.now.clone(), PERIOD));
+    let mut time = Simulated::new(Duration::from_secs(1), run.script);
+    time.late = run.late;
+    board.lock().unwrap().vsync = Some((time.now.clone(), run.period));
     board.lock().unwrap().acquires.extend(run.acquires);
     let mut main = Main::new(time, (notes, surfaces), || 1);
     main.at_wait = run.at_wait;
@@ -72,9 +79,11 @@ fn on_panel(run: Run, seed: Option<Seed>) -> Result<(Board, Summary, u64), Strin
     let mut session = options.start.session(seed)?;
     session.attach(VIEW, [544.0, 544.0], 1.0)?;
     let mut world = World::new(session, options.bindings, Box::new(gpu))?.seeded(seed);
-    world.apply(Event::Period(PERIOD))?;
-    if run.capped {
-        world.max_fps(|_, _| 5);
+    if !run.unknown {
+        world.apply(Event::Period(run.period))?;
+    }
+    if let Some(rate) = run.cap {
+        world.max_fps(rate);
     }
     world.timing = true;
     world.session.advance(1)?;
@@ -374,14 +383,33 @@ fn seeded_a_device_lost_at_the_acquire_recovered_without_a_rebuild_is_refused() 
 
 #[test]
 fn frame_limit_does_not_delay_device_recovery() -> Check {
-    let mut run = Run::new(false, &[Presented::Device]);
-    run.capped = true;
+    let mut run = Run::new(false, &[Presented::Shown, Presented::Device]);
+    run.cap = Some(|_, _| 5);
     let (board, summary, _) = on_panel(run, None)?;
     assert_eq!(board.restores, 1);
-    assert!(
-        summary.times[0].read <= PERIOD * 2,
-        "{:?}",
-        summary.times[0].read
-    );
+    assert_eq!(skipped(&summary, "device lost"), 1);
+    assert_eq!(summary.times[1].read - summary.times[0].read, PERIOD * 11);
+    Ok(())
+}
+
+#[test]
+fn frame_limit_leaves_refresh_timing_to_the_panel() -> Check {
+    let mut frames = vec![];
+    for fps in [60, 120, 30] {
+        let mut run = Run::new(false, &[]);
+        run.period = Duration::from_nanos(1_000_000_000 / fps.max(60));
+        run.unknown = fps == 120;
+        run.late = Duration::from_millis(1);
+        run.cap = Some(match fps {
+            60 => |_, _| 60,
+            120 => |_, _| 120,
+            _ => |_, _| 30,
+        });
+        let period = run.period;
+        let (_, summary, _) = on_panel(run, None)?;
+        let gap = summary.times[1].read - summary.times[0].read;
+        frames.push((summary.frames, gap.as_nanos() / period.as_nanos()));
+    }
+    assert_eq!(frames, [(60, 1), (120, 1), (30, 2)]);
     Ok(())
 }

@@ -425,6 +425,7 @@ fn capped(
     let mut world = world_of(options, None, Box::new(count.clone()))?;
     world.apply(Event::Period(period))?;
     world.session.advance(1)?;
+    world.timing = true;
     world.max_fps(rate);
     Ok((count, simulate(world, time)?))
 }
@@ -473,7 +474,8 @@ fn frame_limit_keeps_the_schedule_when_timers_run_late() -> Check {
         assert_eq!(count.presented(), 30);
         assert_eq!(
             count.at.lock().unwrap()[29],
-            TICK * 58 + Duration::from_millis(1)
+            Duration::from_nanos(if mailbox { 33_333_334 } else { 33_333_333 }) * 29
+                + Duration::from_millis(1)
         );
     }
     Ok(())
@@ -510,10 +512,10 @@ fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check
         assert_eq!(summary.ticks, 20);
         assert_eq!(frames, [4, 1, 3, 60], "mailbox={mailbox}");
         assert_eq!(count.unheld.load(Ordering::SeqCst), 0);
-        // The FIFO wait acquires one more texture as the window closes.
+        // FIFO releases an early texture on focus loss and one at close.
         assert_eq!(
             count.acquires.load(Ordering::SeqCst),
-            summary.frames + u64::from(!mailbox)
+            summary.frames + 2 * u64::from(!mailbox)
         );
     }
     Ok(())
@@ -1306,4 +1308,28 @@ fn suspension_forgets_held_buttons_like_focus_loss() {
         Event::Close,
     ];
     assert_eq!(got, want);
+}
+
+#[test]
+fn frame_limit_suspend_interrupts_the_wait() -> Check {
+    let ms = Duration::from_millis;
+    let time = Simulated::new(ms(30), vec![(ms(10), Event::Suspend(true))]);
+    let (_, summary) = capped(time, false, TICK, |_, _| 5)?;
+    assert_eq!(skipped(&summary, "suspended"), 1);
+    Ok(())
+}
+
+#[test]
+fn frame_limit_resume_keeps_window_focus() -> Check {
+    let ms = Duration::from_millis;
+    let time = Simulated::new(
+        ms(130),
+        vec![
+            (ms(10), Event::Suspend(true)),
+            (ms(80), Event::Suspend(false)),
+        ],
+    );
+    let (count, _) = capped(time, false, TICK, |_, focused| if focused { 10 } else { 1 })?;
+    assert_eq!(count.presented(), 2);
+    Ok(())
 }

@@ -90,8 +90,9 @@ impl<G: Game> Start<G> {
         }
     }
 
-    /// Limits live window draws per second without changing the tick rate.
+    /// Limits live draws per second without changing the tick rate.
     /// The function reads the simulation and whether the window has focus.
+    /// Live runs without a window count as focused.
     /// Return zero for display pacing. For example, to draw at most 60 frames
     /// per second in play and 30 while unfocused, use
     /// `start.max_fps(|_, focused| if focused { 60 } else { 30 })`.
