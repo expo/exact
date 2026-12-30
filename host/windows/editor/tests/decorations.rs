@@ -2,11 +2,13 @@
 
 #[path = "../../tests/field/window.rs"]
 mod desktop;
+#[path = "../../tests/field/layout.rs"]
+mod layout;
 #[path = "../../tests/field/readback.rs"]
 mod readback;
 
 use exact_windows_editor::{
-    tsf::{Line, Store},
+    tsf::{Contrast, Line, Store, Typeface},
     Decoration, Document, Field, SourceStyle,
 };
 use windows::{
@@ -43,6 +45,20 @@ fn comment_runs_follow_typing_and_undo() -> Result<()> {
         readback::pixels_across(hwnd, area, 200)
     };
     let plain = pixels()?;
+    let run = Decoration {
+        range: 11..18,
+        source: Some(SourceStyle::default()),
+        ..Default::default()
+    };
+    store.decorate(text, vec![run.clone()])?;
+    let inherited = pixels()?;
+    store.decorate(text, vec![Decoration { rgba: 0xff, ..run }])?;
+    assert!(
+        pixels()? == inherited,
+        "a run without a colour must inherit the field ink"
+    );
+    check_typeface_and_contrast(hwnd, field, area)?;
+    check_deferred_underline(hwnd, field, area)?;
     let mut comment = Decoration {
         range: 11..18,
         rgba: 0x15803dff,
@@ -71,6 +87,15 @@ fn comment_runs_follow_typing_and_undo() -> Result<()> {
         assert_eq!(store.selection(), at..at);
         assert!(!store.decorate(text, vec![comment.clone()])?);
         assert!(pixels()? == original);
+    }
+    for range in [11..14, 11..18] {
+        store.select_span(range)?;
+        store.insert("")?;
+        assert!(store.undo()?);
+        assert_eq!(store.value()?, text);
+        store.select_span(11..11)?;
+        assert!(pixels()? == original);
+        assert!(!store.decorate(text, vec![comment.clone()])?);
     }
     let mut marked = Document::new(field, 2, text).unwrap();
     marked.decorate(text, vec![comment.clone()]).unwrap();
@@ -119,5 +144,86 @@ fn comment_runs_follow_typing_and_undo() -> Result<()> {
     assert!(input.decorate("// note", vec![])?);
     line.paint(&input, area, 96)?;
     assert!(!readback::pixels_across(hwnd, area, 200)?.contains(&0x22eeff));
+    Ok(())
+}
+
+fn check_typeface_and_contrast(hwnd: HWND, field: Field, area: RECT) -> Result<()> {
+    let line = Line::new()?;
+    let mut face = Typeface {
+        family: windows_core::w!("Segoe UI"),
+        list: None,
+        size: 16.,
+        weight: 400,
+        italic: false,
+        rtl: false,
+        spacing: 0.,
+        tabular: false,
+        height: 22.,
+        baseline: 17.,
+        wrap: None,
+    };
+    let sample = "// note";
+    let styled = Store::multiline(hwnd, Document::new(field, 1, sample).unwrap());
+    let render = || -> Result<_> {
+        line.paint(&styled, area, 96)?;
+        readback::pixels_across(hwnd, area, 200)
+    };
+    styled.set_typeface(Some(face.clone()))?;
+    let upright = render()?;
+    face.italic = true;
+    styled.set_typeface(Some(face))?;
+    assert!(render()? != upright);
+    let mut run = Decoration {
+        range: 0..7,
+        rgba: 0x000000ff,
+        source: Some(SourceStyle {
+            normal: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    styled.decorate(sample, vec![run.clone()])?;
+    assert!(render()? == upright);
+    run.source.as_mut().unwrap().background = 0xffee22ff;
+    styled.decorate(sample, vec![run.clone()])?;
+    line.keep_hint_color();
+    line.set_contrast(Some(Contrast {
+        paper: COLORREF(0),
+        text: COLORREF(0xffffff),
+    }));
+    let contrast = render()?;
+    assert!(!contrast.contains(&0x22eeff));
+    assert!(contrast.contains(&0xffffff));
+    line.set_contrast(None);
+    assert!(render()?.contains(&0x22eeff));
+
+    Ok(())
+}
+
+fn check_deferred_underline(hwnd: HWND, field: Field, area: RECT) -> Result<()> {
+    let line = Line::new()?;
+    let long = "abc אבג ".repeat(600);
+    let wrapped = Store::multiline(hwnd, Document::new(field, 1, &long).unwrap());
+    let mut run = Decoration {
+        range: 0..long.encode_utf16().count(),
+        rgba: 0x000000ff,
+        source: Some(SourceStyle {
+            underline: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    wrapped.decorate(&long, vec![run.clone()])?;
+    let interactive = Line::interactive(hwnd)?;
+    layout::draw_at(hwnd, &interactive, &wrapped, area, 96)?;
+    let clipped = readback::pixels_across(hwnd, area, 200)?;
+    line.paint(&wrapped, area, 96)?;
+    let direct = readback::pixels_across(hwnd, area, 200)?;
+    assert!(direct == clipped, "clipping changed the underline");
+    run.source.as_mut().unwrap().underline = false;
+    wrapped.decorate(&long, vec![run])?;
+    line.paint(&wrapped, area, 96)?;
+    let whole = readback::pixels_across(hwnd, area, 200)?;
+    assert!(whole != direct);
     Ok(())
 }

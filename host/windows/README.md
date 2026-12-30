@@ -3261,7 +3261,9 @@ The editor library accepts disjoint `Decoration` runs with the `decorations`
 feature. Give `Store::decorate` the string the offsets refer to. For example,
 the comment in `"let x = 1;\n// note"` occupies UTF-16 units `11..18`.
 The [example and pixel test](editor/tests/decorations.rs) applies italic
-green text, types at three positions and undoes each edit. Run it alone
+green text, types at three positions and undoes each edit. Set `source`
+to `Some(SourceStyle::default())` and leave `rgba` at zero to inherit the
+field colour. Undo restores even a fully deleted run. Run the test alone
 in a signed-in Windows session. It creates a private desktop.
 
 ```powershell

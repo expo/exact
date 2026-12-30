@@ -1677,7 +1677,11 @@ string in UTF-16 units. Apply weight and slant to a multiline field before
 DirectWrite measures it. Both kinds of field use the same layout for colour,
 lines, background rectangles, hit testing and text services. Shift ranges
 with the local edit until the app publishes runs for the current string.
-Ignore a publication during composition. [Check typing and Undo at both
+Undo and Redo restore the runs saved with the text, including a run deleted
+in full. Ignore a publication during composition. A source run without a
+colour inherits the field ink. Selection and system contrast colours take
+precedence over the run's foreground and background. Use a multithreaded
+factory when the shaping worker can hold a brush. [Check typing and Undo at both
 edges and inside a comment](../host/windows/editor/tests/decorations.rs).
 The packaged runner must also paint the unfocused field before admitting
 `decorations`.

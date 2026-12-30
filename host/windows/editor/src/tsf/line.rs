@@ -226,7 +226,7 @@ impl Line {
         }
     }
 
-    /// Keep the placeholder and source colours when a form supplies its own palette.
+    /// Keep the placeholder colour when a form supplies its own palette.
     pub fn keep_hint_color(&self) {
         self.own_colors.set(true);
     }
@@ -302,8 +302,18 @@ impl Line {
             let bitmap = factory
                 .GetGdiInterop()?
                 .CreateBitmapRenderTarget(None, 1, 1)?;
-            let shared = cfg!(feature = "markdown") && prepare.is_some();
+            let shared =
+                cfg!(any(feature = "markdown", feature = "decorations")) && prepare.is_some();
             let target = Self::software(shared)?;
+            #[cfg(all(debug_assertions, feature = "decorations"))]
+            if prepare.is_some() {
+                use windows_core::Interface;
+                debug_assert!(target
+                    .GetFactory()?
+                    .cast::<ID2D1Multithread>()?
+                    .GetMultithreadProtected()
+                    .as_bool());
+            }
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
                 contrast: Cell::default(),
@@ -510,10 +520,14 @@ impl Line {
                         visit = visit || span.strike || target != &self.target;
                         #[cfg(feature = "decorations")]
                         if let Some(style) = &span.source {
-                            let override_ink =
-                                tint.filter(|_| selected.is_some() || !self.own_colors.get());
-                            brush.SetColor(&override_ink.unwrap_or_else(|| rgba(span.rgba)));
-                            if override_ink.is_none() && style.background as u8 != 0 {
+                            visit |= style.underline;
+                            let foreground = if span.rgba == 0 {
+                                ink.GetColor()
+                            } else {
+                                rgba(span.rgba)
+                            };
+                            brush.SetColor(&tint.unwrap_or(foreground));
+                            if tint.is_none() && style.background as u8 != 0 {
                                 let hits = match row.background(span, view) {
                                     Ok(hits) => hits,
                                     Err(error) => {
