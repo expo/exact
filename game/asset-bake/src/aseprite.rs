@@ -1,6 +1,6 @@
 //! Read named, trimmed rectangles in Aseprite export order. Duplicate pixels retain distinct frames.
-use crate::gltf_json::{self, Json};
 use crate::{Fault, Seeds};
+use exact_game_glb::gltf_json::{self, Json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod timing;

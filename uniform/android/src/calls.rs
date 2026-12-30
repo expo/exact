@@ -326,6 +326,24 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
+/// Drops the pixels of a picture that the host has no room for.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_drop(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    source: JString,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        unsafe { held(view) }.drop(&source.try_to_string(env)?);
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
 /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether a
 /// whole frame is on the screen, so that the host's window shows nothing.
 ///

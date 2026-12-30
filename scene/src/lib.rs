@@ -55,6 +55,12 @@ pub mod shadow {
 ))]
 pub mod motion {
     include!(concat!(env!("OUT_DIR"), "/motion.rs"));
+
+    /// Host tests can exercise the list wire without rebuilding the workspace with product flags.
+    #[cfg(all(not(exact_core_product), not(exact_box_transforms)))]
+    pub mod with_lists {
+        include!(concat!(env!("OUT_DIR"), "/list_motion.rs"));
+    }
 }
 
 #[cfg(feature = "native_headers")]

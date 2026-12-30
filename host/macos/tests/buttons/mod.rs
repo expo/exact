@@ -954,6 +954,45 @@ fn a_title_shrinks_to_its_limit_and_grows_back() {
 }
 
 #[test]
+#[ignore = "checks glass content and hits in an AppKit window"]
+fn grouped_glass_keeps_children_above_the_effect() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GroupedGlass","id":"org.example.grouped-glass"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r##"component App:
+  state plain = false
+  action toggle:
+    plain = !plain
+  view:
+    column padding=24:
+      column testId="group" glassGroup=8 gap=8 accent-color=(plain ? "#ff0000" : "#0000ff"):
+        button testId="save" press=toggle appearance="auto" buttonStyle="prominent-glass" width=160 height=44:
+          image "symbol:sf/star.fill"
+          text "Save"
+        column testId="first" border-style="solid" border-width=2 border-color="red" overflow="hidden" background-color="-exact-fill" backgroundMaterial=(plain ? "none" : "glass") border-radius=16 padding=16:
+          text "Inside the first box" testId="label"
+        column:
+          column testId="second" backgroundMaterial=(plain ? "sidebar" : "glass") border-radius=16 padding=16:
+            button testId="action" press=toggle:
+              text "Inside the second box"
+"##,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-grouped-glass"),
+        "GroupedGlass",
+        include_str!("GroupedGlass.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "presses a glass pair in an AppKit window"]
 fn glass_pair_keeps_separate_actions() {
     let app = tempfile::tempdir().unwrap();

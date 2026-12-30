@@ -312,7 +312,7 @@ call fails or the user declines.
   `android.permission.RECORD_AUDIO` in `android.permissions`. On Apple
   hosts explain both permissions from the table in `apple.permissions`.
 
-  In the [commands example](schema/src/local/install/speech/commands.contract),
+  In the [commands example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/commands.contract),
   press **Listen**, say “play again” and press **Stop**. Call
   `startListening(locale="en-US")` from a press. A refusal of microphone
   access returns `false`. Apple requires on-device recognition for the

@@ -563,7 +563,9 @@ pub struct BoxStyle {
     pub absolute_clearance: LayoutSides,
     /// Bitmask (top=1, right=2, bottom=4, left=8) of positioned insets that
     /// already reference the cleared safe area and should credit clearance once.
-    pub inset_credit: u8,
+    /// In a row or cell of a table, also what the parts around it contain
+    /// ([`BoxStyle::ROW_CONTAINS`]).
+    pub positioned_flags: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
 }
@@ -616,7 +618,7 @@ impl Default for BoxStyle {
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
             absolute_clearance: LayoutSides::default(),
-            inset_credit: 0,
+            positioned_flags: 0,
             resolved_deps: SubtreeDeps::default(),
         }
     }
@@ -1199,6 +1201,9 @@ struct TreeNode {
     deps: SubtreeDeps,
     hints: SubtreeHints,
     has_leaf: bool,
+    /// Whether an edit once stopped at a box in it whose baseline moved and that nobody read. The
+    /// layout of this box can then have baselines of before the edit.
+    has_old_baselines: core::cell::Cell<bool>,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -1263,8 +1268,12 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// The boxes with old baselines that an edit makes readable. The turn lays them out anew.
+    pub(crate) read_anew: Vec<NodeKey>,
     /// Never taken back.
     holds_row_pictures: bool,
+    /// Whether any box has `has_old_baselines`, or one removed had.
+    any_old_baselines: core::cell::Cell<bool>,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.

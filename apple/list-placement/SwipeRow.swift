@@ -64,3 +64,8 @@ struct SwipeRow: Equatable {
     return (target, nil)
   }
 }
+
+/// The buttons outside the scroll's content speak as actions of its contents.
+func listActionContent(_ scene: Snapshot, _ row: UInt32) -> UInt32 {
+  SwipeRow(scene, row)?.content ?? row
+}

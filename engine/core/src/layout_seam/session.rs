@@ -578,6 +578,9 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
+    pub fn is_top_layer(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind.is_top_layer())
+    }
     /// Whether a host scrolls this node.
     pub fn is_scroller(&self, id: SlotId) -> bool {
         matches!(self.layout.row(id), Ok(row) if row.kind.is_scroll())
@@ -1333,7 +1336,7 @@ impl Turn<'_> {
 
     /// Bound declarations are validated and journaled in order. Only the
     /// resulting cascade can be observed by the following field or child.
-    pub(crate) fn with_style_run(
+    pub fn with_style_run(
         &mut self,
         id: SlotId,
         peer: Option<SlotId>,
