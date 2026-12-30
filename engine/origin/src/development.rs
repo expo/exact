@@ -117,6 +117,17 @@ impl Collecting {
         }
     }
 
+    /// Run a root event of a package, as [`CoreEngine::module_activation`] does.
+    #[cfg(feature = "app-modules")]
+    pub fn module_activation(
+        &mut self,
+        package: &str,
+        name: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        self.dispatch(|engine| engine.module_activation(package, name, decode))
+    }
+
     /// Close a presented dialog on a host that admits no Cancel or Close handlers.
     pub fn close_terminal_modal_silently(&mut self, id: &str) -> bool {
         let closed = self.engine.close_terminal_modal_silently(id);

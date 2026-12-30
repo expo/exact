@@ -572,14 +572,24 @@ component Yielding(title: string):
 To center a question between unequal groups of buttons, let each outer column grow from the full width of its buttons. Keep the right row in place when Listen disappears. Only the button goes inside the condition.
 
 ```contract
-view width=320 display="grid" grid-template-columns="minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr)" align-items="center" gap=4:
-  row:
-    button "Archive" press=next
-  text question white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-  row justify-content="flex-end" gap=4:
-    if showListen:
-      button "Listen" press=replay
-    button "More" press=toggle
+component App:
+  state question = "Which of these did you mean?"
+  state showListen = true
+  view:
+    view width=320 display="grid" grid-template-columns="minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr)" align-items="center" gap=4:
+      row:
+        button "Archive" press=archive
+      text question white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      row justify-content="flex-end" gap=4:
+        if showListen:
+          button "Listen" press=listen
+        button "More" press=more
+  action archive:
+    question = "Archived"
+  action listen:
+    question = "Playing"
+  action more:
+    showListen = !showListen
 ```
 
 The two `1fr` columns take equal widths while both groups fit. When one group needs more room, the question shifts toward the smaller group. Only when both groups reach their minimum widths does the middle column shrink.

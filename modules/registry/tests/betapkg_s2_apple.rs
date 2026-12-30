@@ -793,7 +793,7 @@ fn photo_provider() {
 #[test]
 #[ignore = "needs the iOS Simulator"]
 fn photo_library() {
-    let device = Device::create();
+    let device = Device::create_on(harness::PHOTO_RUNTIME);
     for (tag, answer, checks, edits, failure) in [
         ("pass", "grant", 28, ("\0", ""), ""),
         ("limited", "grant", 3, ("\0", ""), ""),

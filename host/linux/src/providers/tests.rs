@@ -18,6 +18,13 @@ const BUS: &str = r#"<busconfig>
 
 #[cfg(any(feature = "notifications", feature = "nearby"))]
 pub(crate) fn private_session() -> bool {
+    private_log().is_none()
+}
+
+/// Run this test again on a private bus and return what that process logged. In that process,
+/// return nothing.
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+pub(crate) fn private_log() -> Option<String> {
     // The test owns the name of a service. Never request it on the developer's bus.
     if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
         // Without service folders, the bus cannot start a portal installed on this machine.
@@ -26,21 +33,30 @@ pub(crate) fn private_session() -> bool {
         fs::write(&config, BUS).unwrap();
         // A provider that asks for the system bus gets this one too.
         let run = "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"";
-        let status = std::process::Command::new("dbus-run-session")
+        let child = std::process::Command::new("dbus-run-session")
             .arg("--config-file")
             .arg(&config)
             .args(["--", "sh", "-c", run, "sh"])
             .arg(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
+            .args([
+                "--include-ignored",
+                "--nocapture",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
             .env("EXACT_PRIVATE_REMINDER_BUS", "1")
             .env("XDG_RUNTIME_DIR", dir.path())
             .env("XDG_DATA_HOME", dir.path())
-            .status()
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
-        assert!(status.success());
-        return false;
+        let output = child.wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        eprint!("{log}");
+        assert!(output.status.success());
+        return Some(log);
     }
-    true
+    None
 }
 
 fn fixture() -> (Plan, ModuleSchema) {
