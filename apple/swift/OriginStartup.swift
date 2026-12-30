@@ -73,7 +73,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
 
   func startCall() {
     if pendingReadySession != nil {
-      pump(attempt)
+      self.pump(attempt)
     } else if attempt == 0 {
       begin(viewport: (UIScreen.main.bounds.size, bodyFont))
     }

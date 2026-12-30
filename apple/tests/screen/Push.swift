@@ -35,7 +35,7 @@ final class SessionView: NSObject {
   let identity: UInt64 = 1
   var frame = CGRect.zero
   var viewport = CGSize.zero
-  let font: Float = 17
+  var font: Float = 17
   var transport: TransportOwner?
   var bodies = [String]()
   var pending = Set<UInt64>()

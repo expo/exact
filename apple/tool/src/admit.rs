@@ -462,11 +462,15 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
+    // Resolving ExactCalls always selects a transport. Until then we cannot
+    // distinguish its operations from other local providers.
+    let unresolved = transport.is_none() && links_incoming_calls(plan);
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
             Unlinked::AccountCollection => false,
             Unlinked::Drawers => true,
+            Unlinked::Collection if unresolved => false,
             Unlinked::Collection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }

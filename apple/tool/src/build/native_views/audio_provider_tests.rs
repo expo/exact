@@ -360,10 +360,16 @@ fn collection_call_transport_admission() -> crate::Result<()> {
         advice.unused.is_empty() && missing.is_err() && duplicate.is_err(),
         "{advice:?} missing={missing:?} duplicate={duplicate:?}"
     );
+    let missing = missing.unwrap_err();
     assert!(missing
-        .unwrap_err()
         .iter()
         .any(|e| e.message.contains("NSMicrophoneUsageDescription")));
+    assert!(
+        !missing.iter().any(|e| e
+            .message
+            .contains("cannot run in an iOS app with a collection")),
+        "{missing:?}"
+    );
     assert!(duplicate
         .unwrap_err()
         .iter()
