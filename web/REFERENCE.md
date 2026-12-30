@@ -176,7 +176,7 @@ Builds without `--dev` are already release builds, so `--release` is refused.
 | `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
 | `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
 | `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
-| `--closure` | Off | With `--json`, adds `result.closure`, which says for each handler, binding and property where the build settled it: `build`, `markup` or `script`. |
+| `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
 | `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
 | `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
 | `--fragment <id>` | Incompatible with `--embed`, `--agent-manifest`, `--test-hooks` | Emits an HTML fragment for an existing element with `id="<id>"`, omitting the document shell. |

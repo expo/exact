@@ -74,7 +74,7 @@ Add a stdio server to your MCP client that runs it on your app's directory:
 }
 ```
 
-You can also start it with `exact dev-preflight [workspace_root]`, where the directory is the current one by default. The command runs the file that `EXACT_AGENT_MCP` names. Without it, the command looks for `exact-agent-mcp` beside `exact`, in `target/release` and `target/debug` of the current directory, and on `PATH`.
+You can also start it with `exact dev-preflight [workspace_root]`, where the directory is the current one by default. The command runs the file that `EXACT_AGENT_MCP` names. If the variable is not set or names no file, the command looks for `exact-agent-mcp` beside `exact`, in `target/release` and `target/debug` of the current directory, and on `PATH`.
 
 The server offers three read-only tools:
 

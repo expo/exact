@@ -134,10 +134,10 @@ A terminal can also keep a key for itself, such as Command+S for its own menu. G
 | Flag | What it does |
 | --- | --- |
 | `--mode inline` | Draws below the prompt instead of filling the screen |
-| `--profile <auto\|cli\|crypto\|net>` | Selects the runner by what it supports. `auto`, the default, means `net` here, so you can add network calls without a restart |
+| `--profile <auto\|cli\|crypto\|net>` | Selects the runner by what it supports. `auto`, the default, means `net` here, so you can add network calls without a restart. `net` looks for `exact-tui-stub-dev-net` first and the others for `exact-tui-stub-dev`; each falls back to the other, then to the runners of [`exact tui build`](#package-files-and-types) |
 | `--target <name>` | Looks for the runner in the folder of this name, such as `linux-x64` or `macos-arm64` |
 | `--bundler <auto\|native\|bun>` | Selects the TypeScript bundler (`auto` uses the built-in one, also for `node_modules`, and falls back to Bun for imports it cannot resolve and for cyclic imports; `native` never runs Bun; `bun` always uses `Bun.build`) |
-| `--stub <path>` | Uses this copy of `exact-tui-stub` as the runner |
+| `--stub <path>` | Uses this copy of `exact-tui-stub` as the runner. Without `--no-watch`, it must be built with the `dev-reload` feature, as `cargo install` does |
 | `--reload manual` | Holds each edit until you press Ctrl+Alt+R |
 | `--debounce-ms <ms>` | Waits this many milliseconds after a file change before recompiling (default `80`) |
 | `--overlay errors-only` | Hides normal reload messages while still showing error and rollback banners |
@@ -185,6 +185,6 @@ export function readNote(): string {
 
 | Variable | What it sets |
 | --- | --- |
-| `EXACT_TUI_BUILD` | The `exact-tui-build` that `exact tui` runs. Without it, `exact tui` looks beside `exact`, in the build folders of an Exact checkout and on `PATH` |
-| `EXACT_TUI_STUB` | The runner to use when `--stub` is not given |
+| `EXACT_TUI_BUILD` | The `exact-tui-build` that `exact tui` runs. If it is not set or names no file, `exact tui` looks beside `exact`, in the build folders of an Exact checkout and on `PATH` |
+| `EXACT_TUI_STUB` | The runner to use when `--stub` is not given. If it names no file, `exact tui` searches as if it were not set |
 | `EXACT_TUI_STUBS_DIR` | The first folder to search for a runner: its `<name>` folder with `--target <name>`, then the folder itself. `IBEX_STUBS_DIR` is used when this is not set |
