@@ -236,3 +236,27 @@ fn a_widgets_states_change_the_page() {
         std::process::exit(0);
     });
 }
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_dialog_gives_its_first_focus_to_a_link() {
+    let source = r##"component App:
+  view:
+    column width="100%":
+      button aria-label="First" command="show-modal" commandfor="ask" appearance="none" width=101 height=51
+      dialog id="ask" aria-label="Question" width=200 height=100:
+        text "[Read](https://example.test)" markup="markdown"
+        button aria-label="Inside" commandfor="ask" command="close" appearance="none" width=60 height=30
+"##;
+    let name = "uniform::tests::a_dialog_gives_its_first_focus_to_a_link";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let window = window().await;
+        sized(&window, FIRST).unwrap().activate();
+        while sized(&window, (60, 30)).is_none() {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        let focus = gtk4::prelude::GtkWindowExt::focus(&window).unwrap();
+        assert!(focus.parent().is_some_and(|w| w.is::<Words>()), "{focus:?}");
+        std::process::exit(0);
+    });
+}

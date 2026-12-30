@@ -263,7 +263,7 @@ source-line = ( "url" STRING
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
 | `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
-| `origin serving` | Lets `url` be a path on the server that serves the app. |
+| `origin serving` | Lets `url` be a path on the server that serves the web page. A build for another host refuses it unless only the web uses the source. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
 | `body json` | Sends the parameters as one JSON object, without any that only a `header` line names. Set a method other than `GET`, except with `socket`, which takes no `method`. |
@@ -389,7 +389,7 @@ color-profile = "color-profile" "--" NAME row ;
   The prebuilt hosts that `exact build ios` stamps lack a sound player. `exact dev ios` plays sounds. An app that also uses a Swift or Rust provider needs a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). On a Mac with Xcode, that CLI [links the whole app](platforms/ios.md#build-the-app) with its sounds. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`.
   Installed Android toolchains refuse sounds too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`.
-  - On iOS, use [`animation-timeline="view()"`](motion.md#follow-one-scroller-or-one-element) to follow the animated view through its nearest scroller. To animate a child as its card moves through the scroller, set `view-timeline="--card y"` on the card and `animation-timeline="--card"` on the child. To follow the scroller’s offset, give it a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
+  - On iOS and macOS, use [`animation-timeline="view()"`](motion.md#follow-one-scroller-or-one-element) to follow the animated view through its nearest scroller. To animate a child as its card moves through the scroller, set `view-timeline="--card y"` on the card and `animation-timeline="--card"` on the child. To follow the scroller’s offset, give it a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
   - To [follow a drag](motion.md#follow-a-drag) on the web, iOS, Android, macOS and Linux, put `-exact-drag-timeline="--grade x"` on an element that its own `gesture` moves along that axis. Then set `animation-timeline="--grade"` and an `animation-range` of two lengths, such as `"0px 64px"`, on another element.
 - `decoration` [colours a range](#decorations) of the text in a field on the web, Android, iOS and macOS.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a plain `textarea` or a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
@@ -1430,7 +1430,7 @@ A screen reader also uses `lang` to choose its voice. See [Name the language of 
 
 An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
-#### Vertical text on the web and macOS
+#### Vertical text on the web, iOS and macOS
 
 Use `writing-mode="vertical-rl"` on a `text` block to read down each column, starting at the right. Japanese characters stand upright, punctuation takes its vertical form and Latin words and half-width digits run sideways. Inline text follows the block. The controls around it stay horizontal.
 
@@ -1439,15 +1439,15 @@ component App:
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
-      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start" user-select="text"
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start"
       text "Font size"
 ```
 
 Each column of text is 130 px tall. The first block stretches to the width of its parent. With `align-self="flex-start"`, the second takes only the width of its columns. Without `height`, the available height can limit the line length. Use `max-height` to set a limit even when the parent grows with its contents.
 
-Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Add `user-select="text"` to the block, as in the second preview, to select across columns. Copy keeps the original reading order. On macOS, `selectionchange` reports UTF-16 offsets into the string and rectangles in the window. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width.
+Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. On the web and macOS, add `user-select="text"` to the block to select across columns. Copy keeps the original reading order. On macOS, `selectionchange` reports UTF-16 offsets into the string and rectangles in the window. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width.
 
-On macOS, keep `user-select="text"` off the runs and ancestors and omit `text-decoration` throughout the vertical paragraph and its ancestors. On other native hosts and in terminal entries, omit `writing-mode`.
+On iPhone and iPad, vertical text supports display only. Omit `user-select="text"` on the block, its runs and its ancestors. On macOS, keep it off the runs and ancestors. On both platforms, omit `text-decoration` throughout the vertical paragraph and its ancestors. On other native hosts and in terminal entries, omit `writing-mode`.
 
 On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 
@@ -1754,7 +1754,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | State | Hosts |
 | --- | --- |
 | `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and `background-color`, with [limits on colour roles](styles.md#states). Android and Linux draw every row but `box-shadow` and `outline`. |
-| `:focus-visible` | Web, Linux. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
+| `:focus-visible` | Web, macOS and Linux. macOS draws the same rows as `:hover` on a keyboard stop. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
@@ -2126,7 +2126,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS and macOS on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS, macOS and Windows on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2356,7 +2356,9 @@ Give the frame a `height`. The document scrolls to each match and stays there wh
 
 `captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
 
-On iOS and macOS, use a standalone app without a `collection`. Name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+On iOS and macOS, use a standalone app without a `collection`. On these hosts and Windows, name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+
+On Windows, the app creates the `app:/tmp` and `app:/cache` folders when it saves. To save in a subfolder, use one that already exists. If the canvas goes away before the write finishes, its replacement receives no event.
 
 On Android, draw with elements inside the canvas.
 
@@ -2384,7 +2386,7 @@ component App
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. A path cannot contain `%` or `\`. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
 
 - The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
@@ -2407,7 +2409,7 @@ On Android, the picture holds only the elements inside the canvas. `exact check 
 
 When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
 
-Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
+Linux and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 
@@ -2817,7 +2819,7 @@ one press opens one picker:
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
 | `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS and macOS for a `canvas` |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS, macOS and Windows for a `canvas` |
 | `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI

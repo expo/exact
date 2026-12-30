@@ -57,11 +57,12 @@ impl Entries {
         {
             return;
         }
-        let last = self.rows[&search.visit].0.order;
+        let last = self.rows[&search.visit].0.stack_order();
         for page in &pages[1..=end] {
             self.rows.get_mut(&page.id).unwrap().0.order -= 1;
         }
-        self.rows.get_mut(&search.source).unwrap().0.order = last;
+        let source = &mut self.rows.get_mut(&search.source).unwrap().0;
+        source.order = source.order - source.stack_order() + last;
     }
 
     fn interaction(&mut self, visit: u64, slot: SlotId, live: bool) {
@@ -274,11 +275,12 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
+    let panes = session.split_panes(routes);
     let projected = exact_route::project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
-        session.split_panes(routes),
+        panes,
         geom,
         |visit| session.presentation_request(visit),
     );
@@ -323,6 +325,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 *count += 1;
             }
         }
+        #[cfg(any(exact_host_appkit, test))]
+        if panes.asked(item.visit_id).is_some() {
+            row = row.with_pane_width_requested();
+        }
         entries.rows.insert(item.visit_id, (row, visit.url.clone()));
     }
     let pair = (!plan.route_inspectors.is_empty())
@@ -340,7 +346,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
-                session.split_panes(routes),
+                panes,
                 geom,
                 outlet_x,
                 outlet_w,

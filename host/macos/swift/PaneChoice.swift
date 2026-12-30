@@ -25,11 +25,24 @@ func macPaneSuccessor(
 @MainActor final class AppPaneChoice {
   private var waiting: [UInt32: Bool] = [:]
 
+  func restore(_ host: SessionView) {
+    for (route, split) in macSplits where split.choice {
+      if let key = host.splitKey(route), UserDefaults.standard.bool(forKey: key + ".hidden") {
+        waiting[route] = true
+      }
+    }
+    _ = send(host)
+  }
+
   /// The scene does not show a waiting choice yet. A second press takes it back.
   func hides(_ pane: ExactSceneEntry) -> Bool { waiting[pane.route] ?? pane.paneHidden }
 
   func toggle(_ host: SessionView, _ pane: ExactSceneEntry) {
-    waiting[pane.route] = !hides(pane)
+    let hidden = !hides(pane)
+    waiting[pane.route] = hidden
+    if let key = host.splitKey(pane.route) {
+      UserDefaults.standard.set(hidden, forKey: key + ".hidden")
+    }
     if send(host) { host.take() }
   }
 

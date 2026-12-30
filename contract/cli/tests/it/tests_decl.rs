@@ -554,6 +554,7 @@ fn fail_fetch_leads_as_a_launch_line_or_is_a_step_and_inherits_by_prefix() {
 fn authored_fetch_responses_preserve_http_fields_and_json_numbers() {
     let source = r#"answer fetch "/items" method GET with 200 header "X-Hint" "one" header "x-hint" "two" {"id":9007199254740993}
 answer fetch "/items" with 204
+answer fetch "/items" body {"part":9007199254740993} with 200 "part"
 test "read":
   tap "retry"
   answer fetch "/items" with 422 header "Content-Type" "text/custom" "try again"
@@ -571,8 +572,9 @@ test "read":
     );
     assert_eq!(steps[1]["response"]["body"], "");
     assert!(steps[1].get("method").is_none());
+    assert_eq!(steps[2]["request"], r#"{"part":9007199254740993}"#);
     assert_eq!(
-        steps[3]["response"],
+        steps[4]["response"],
         serde_json::json!({
             "status": 422, "body": "try again", "headers": [["content-type", "text/custom"]]
         })
@@ -586,6 +588,7 @@ test "read":
         r#"answer fetch "/items" with 204 "body""#,
         r#"answer fetch "/items" with 200 header "bad name" "v""#,
         r#"answer fetch "/items" with 200 [null,]"#,
+        r#"answer fetch "/items" body with 200"#,
     ] {
         assert!(
             contract::tests(&format!("{line}\ntest \"read\":\n  tap \"retry\"\n")).is_err(),

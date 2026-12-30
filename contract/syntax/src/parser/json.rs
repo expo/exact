@@ -197,6 +197,8 @@ impl Parser<'_> {
         }
         self.expect_word("fetch")?;
         let (prefix, method) = self.fetch_filter("answer fetch")?;
+        let body = self.at_ident("body").then(|| self.next());
+        let request = body.map(|_| self.json_value(true)).transpose()?;
         self.expect_word("with")?;
         let status = self.step_number("a final HTTP response status")?;
         if status.fract() != 0.0
@@ -238,6 +240,7 @@ impl Parser<'_> {
         Ok(Step::AnswerFetch {
             prefix,
             method,
+            request,
             status,
             headers,
             body,
