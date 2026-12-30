@@ -43,7 +43,7 @@ impl Mesh {
         let count = self.positions.len();
         let floats = |v: Vec<f32>| v.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
         let shorts = |v: Vec<u16>| v.into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
-        // A colour that differs at each vertex shows which vertex was read.
+        // The colour and the texture coordinate number each vertex.
         let colours = (0..count).flat_map(|i| [i as f32 / 16.0, 0.5, 1.0]);
         let mut attributes = vec![
             (
@@ -71,10 +71,6 @@ impl Mesh {
             attributes.push(("WEIGHTS_0", add(FLOAT, "VEC4", count, weights)));
             (skins, skin) = (r#""skins":[{"joints":[1,2]}],"#, r#","skin":0"#);
         }
-        let attributes: Vec<_> = attributes
-            .iter()
-            .map(|(name, index)| format!(r#""{name}":{index}"#))
-            .collect();
         let mut rest = String::new();
         if let Some(indices) = &self.indices {
             let index = add(SHORT, "SCALAR", indices.len(), shorts(indices.clone()));
@@ -83,6 +79,12 @@ impl Mesh {
         if let Some(mode) = self.mode {
             rest += &format!(r#","mode":{mode}"#);
         }
+        let uv = (0..count).flat_map(|i| [i as f32, 0.5]).collect();
+        attributes.push(("TEXCOORD_0", add(FLOAT, "VEC2", count, floats(uv))));
+        let attributes: Vec<_> = attributes
+            .iter()
+            .map(|(name, index)| format!(r#""{name}":{index}"#))
+            .collect();
         let json = format!(
             r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}],
             "meshes":[{{"primitives":[{{"attributes":{{{}}}{rest}}}]}}],{skins}
@@ -122,11 +124,11 @@ fn geometry(record: &[u8]) -> ModelRecord<'_> {
     AnimatedModel::read(record).unwrap().geometry
 }
 
-/// Vertex rows without their colours, which `written_out` numbers afresh.
-fn uncoloured(record: &[u8]) -> Vec<Vec<u8>> {
+/// The positions and normals: `written_out` numbers its vertices afresh.
+fn surface(record: &[u8]) -> Vec<Vec<u8>> {
     let rows = geometry(record).vertices();
     let rows = rows.as_chunks::<36>().0;
-    rows.iter().map(|r| [&r[..24], &r[28..]].concat()).collect()
+    rows.iter().map(|r| r[..24].to_vec()).collect()
 }
 
 fn indices(record: &[u8]) -> Vec<u32> {
@@ -135,11 +137,17 @@ fn indices(record: &[u8]) -> Vec<u32> {
     words.iter().map(|w| u32::from_le_bytes(*w)).collect()
 }
 
-fn red(record: &[u8]) -> Vec<usize> {
+/// The number of the source vertex, which colour and texture coordinate share.
+fn sources(record: &[u8]) -> Vec<usize> {
     let rows = geometry(record).vertices();
     let rows = rows.as_chunks::<36>().0;
     rows.iter()
-        .map(|r| (f32::from(r[24]) / 255.0 * 16.0).round() as usize)
+        .map(|r| {
+            let colour = (f32::from(r[24]) / 255.0 * 16.0).round();
+            let uv = f32::from_le_bytes(r[28..32].try_into().unwrap());
+            assert_eq!(colour, uv);
+            uv as usize
+        })
         .collect()
 }
 
@@ -195,8 +203,8 @@ fn shared_corners_part_for_flat_normals_and_keep_their_joints() {
     let record = shared.record();
     let written = shared.written_out(&corners, &[[0.0, 0.0, 1.0], slope]);
     let written = written.record();
-    assert_eq!(red(&record), corners);
-    assert_eq!(uncoloured(&record), uncoloured(&written));
+    assert_eq!(sources(&record), corners);
+    assert_eq!(surface(&record), surface(&written));
     let of = |bytes| AnimatedModel::read(bytes).unwrap();
     for v in 0..6 {
         assert_eq!(of(&record).weights(v), of(&written).weights(v));
@@ -237,7 +245,7 @@ fn strips_and_fans_become_the_triangles_gltf_names() {
                 ..flat.clone()
             };
             assert_eq!(flat.record(), list.record(), "mode {mode}");
-            assert_eq!(red(&flat.record()), source, "mode {mode}");
+            assert_eq!(sources(&flat.record()), source, "mode {mode}");
         }
     }
 }
@@ -249,14 +257,14 @@ fn a_face_without_area_keeps_a_unit_normal() {
         ..Mesh::default()
     };
     let written = seam.written_out(&[0, 1, 2], &[[0.0, 0.0, 1.0]]);
-    assert_eq!(uncoloured(&seam.record()), uncoloured(&written.record()));
+    assert_eq!(surface(&seam.record()), surface(&written.record()));
     // Its squared area is below the smallest f32.
     let tiny = Mesh {
         positions: vec![[0.0; 3], [0.0, 1e-15, 0.0], [0.0, 0.0, 1e-15]],
         ..Mesh::default()
     };
     let written = tiny.written_out(&[0, 1, 2], &[[1.0, 0.0, 0.0]]);
-    assert_eq!(uncoloured(&tiny.record()), uncoloured(&written.record()));
+    assert_eq!(surface(&tiny.record()), surface(&written.record()));
 }
 
 #[test]

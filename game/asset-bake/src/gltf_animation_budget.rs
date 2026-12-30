@@ -76,20 +76,23 @@ impl Budget {
                     .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
                 self.charge(input.count, 56, &location)?;
             }
-            for marker in animation
+            for (m, marker) in animation
                 .get("extras")
                 .get("exact")
                 .get("markers")
                 .optional_list()
                 .within(format_args!("{location}.extras.exact.markers"))
                 .map_err(model_fault)?
+                .iter()
+                .enumerate()
             {
+                let location = format!("{location}.extras.exact.markers[{m}]");
                 self.charge(1, 24, &location)?;
                 self.charge(
                     marker
                         .get("name")
                         .text()
-                        .map_err(|w| no("A-model-marker", &location, w))?
+                        .map_err(|w| no("A-model-marker", &format!("{location}.name"), w))?
                         .len(),
                     1,
                     &location,

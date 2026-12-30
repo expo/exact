@@ -279,7 +279,7 @@ pub(crate) fn read(
                 .ok_or_else(|| {
                     no(
                         "A-model-root",
-                        &format!("{context}.rootMotion nodes[{source}]"),
+                        &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                         "root is outside the selected model",
                     )
                 })?;
@@ -294,14 +294,14 @@ pub(crate) fn read(
             if root.parent != NONE || keys.first().is_none_or(|k| k.tick != 0 || k.value != rest) {
                 return Err(no(
                     "A-model-root",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "root motion needs a scene root translation starting at rest at tick zero",
                 ));
             }
             if node as u32 != common_root {
                 return Err(no(
                     "A-model-root-scope",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "place every drawable node and influencing joint under one common root before extracting motion",
                 ));
             }
@@ -326,7 +326,7 @@ pub(crate) fn read(
             .iter()
             .enumerate()
         {
-            let location = format!("{context}.markers[{m}]");
+            let location = format!("{context}.extras.exact.markers[{m}]");
             let time = marker
                 .get("time")
                 .float()

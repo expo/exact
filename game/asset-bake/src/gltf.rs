@@ -163,25 +163,24 @@ pub(crate) fn geometry<'a>(
         meshes.push(primitives);
     }
     let (nodes, worlds, sources) = nodes(json, animated)?;
-    let (mut vertex_count, mut index_count) = (0u64, 0u64);
+    let limit = "flattened model exceeds 128 MiB or has no geometry";
+    let fixed = materials.len() * 144 + nodes.len() * 80 + pictures.len() * 8 + 40;
+    let mut bound = fixed as u64;
     for (n, source) in nodes.iter().zip(&sources) {
         if n.mesh == NONE {
             continue;
         }
         let mesh = (meshes.get(n.mesh as usize)).ok_or("node names a missing mesh");
         for p in mesh.within(format_args!("nodes[{source}].mesh"))? {
-            vertex_count += p.vertices() as u64;
-            index_count += p.triangles() as u64 * 3;
+            bound += p.vertices() as u64 * 36 + p.triangles() as u64 * 12;
+            // Refusing here keeps the sum and the loop short however often a mesh is named.
+            if bound > model::MAX_BYTES as u64 {
+                return Err(limit.into());
+            }
         }
     }
-    let bound = vertex_count * 36
-        + index_count * 4
-        + materials.len() as u64 * 144
-        + nodes.len() as u64 * 80
-        + pictures.len() as u64 * 8
-        + 40;
-    if bound > model::MAX_BYTES as u64 || vertex_count == 0 {
-        return Err("flattened model exceeds 128 MiB or has no geometry".into());
+    if bound == fixed as u64 {
+        return Err(limit.into());
     }
     let mut geometry: Vec<(Vec<u8>, Vec<u32>)> = (0..materials.len())
         .map(|_| (Vec::new(), Vec::new()))
@@ -526,9 +525,8 @@ pub(crate) fn nodes(json: &Json, animated: bool) -> Located<Hierarchy> {
     }
     let scene = json.get("scene").index_or(0).within("scene")?;
     let place = format!("scenes[{scene}]");
-    let roots = (json.get("scenes").at(scene))
-        .and_then(|s| s.get("nodes").list())
-        .within(format_args!("{place}.nodes"))?;
+    let roots = json.get("scenes").at(scene).within(&place)?.get("nodes");
+    let roots = roots.list().within(format_args!("{place}.nodes"))?;
     let mut stack = Vec::new();
     for n in roots.iter().rev() {
         let n = n.index().within(format_args!("{place}.nodes"))?;
