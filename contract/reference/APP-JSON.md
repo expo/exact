@@ -514,7 +514,19 @@ To include a keyboard written in Swift, compile the extension for each SDK and p
 
 Give the keyboard a unique bundle ID such as `org.example.editor.keyboard`. Keep its dictionary in `Keyboard.appex` and set `NSExtension.NSExtensionPointIdentifier` to `com.apple.keyboard-service` in its `Info.plist`. Use regular files and folders throughout the product. The keyboard runs independently of the app and needs no Exact session.
 
-Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. For a device, run `exact build ios --sdk device --unsigned`. Add `--release` for a release build. Compiled extensions require the direct profile. Prebuilt hosts and App Store builds cannot embed them. Supply the keyboard's own profile and entitlements when you sign it, then sign the containing app. Rebuild the app to ship changes to the keyboard or its dictionary.
+Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. Compiled extensions require the direct profile. Prebuilt hosts and App Store builds cannot embed them.
+
+For a [development build on your phone](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone), supply an unsigned device product without an embedded profile. Pass one profile per bundle. For example, if the editor also has a WidgetKit extension, run this from the app directory.
+
+```sh
+exact build ios --sdk device --profile direct \
+  --sign-identity "$IDENTITY" --device "$UDID" \
+  --provisioning-profile app.mobileprovision \
+  --provisioning-profile widgets.mobileprovision \
+  --provisioning-profile keyboard.mobileprovision
+```
+
+Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier and `get-task-allow`. If the keyboard needs additional entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
 
 ### Your own WidgetKit extension
 
@@ -1037,7 +1049,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://api.example.com` | An `http` or `https` origin: scheme, host and optional port, no path | `fetch` to that origin. |
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
-| `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). |
+| `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). For [compiled code](../../docs/site/pages/rust.md#send-a-request) such as `app.rs`, write it under `grants` in `app.json`. On Android, it then opens plain HTTP for the whole app. |
 | `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. In `app.ts`, allows the [`WebSocket` of a session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls). Use `ws:` only for loopback in a development build, and not on Android. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
@@ -1255,7 +1267,7 @@ Before you request profiles, run `exact check ios --sdk device --json` or `exact
 }
 ```
 
-The empty list means Exact requests no groups for the keyboard. Check the entitlements you use to sign that product separately. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
+The empty list means Exact requests no groups for the keyboard. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 

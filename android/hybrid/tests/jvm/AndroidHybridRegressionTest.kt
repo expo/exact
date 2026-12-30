@@ -182,6 +182,7 @@ object AndroidHybridRegressionTest {
         testDrawPaintsStayBounded()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testReadingRowAfterResize()
+        testReadingRowArrival()
         testReadingRowInColumns()
         testReadingRowPlacedList()
         testReadingRowReparented()

@@ -282,6 +282,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_exits(plan)
     {
         "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
+    } else if !cfg!(exact_list_transitions)
+        && link::plan_uses_box_lists(plan)
+        && exact_core_plan::presentation::uses_list_transition(plan)
+    {
+        "Android transform transitions require --cfg exact_list_transitions"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !cfg!(exact_box_transforms) && link::plan_uses_box_lists(plan) {
