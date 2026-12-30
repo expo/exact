@@ -3,6 +3,7 @@ import UIKit
 /// Scale the enclosing view so a wide example keeps its logical viewport and hit targets.
 @MainActor private final class PreviewFrame: UIView {
   var display: PreviewDisplay
+  var listener: AnyObject?
   init(_ display: PreviewDisplay) {
     self.display = display
     super.init(frame: .zero)
@@ -31,11 +32,16 @@ import UIKit
   }
 }
 
+private func previewListener(_: String, _: some UIView) throws -> AnyObject? { nil }
+
 @MainActor func mountPreview(_ parent: UIView, _ host: SessionView) {
   let url = Bundle.main.bundleURL.appendingPathComponent("preview.json")
   do {
     let display = try JSONDecoder().decode(PreviewDisplay.self, from: Data(contentsOf: url))
     let frame = PreviewFrame(display)
+    if let path = argument("--edit-socket") {
+      frame.listener = try previewListener(path, host)
+    }
     parent.addSubview(frame)
     frame.addSubview(host)
     frame.apply(host)
@@ -86,7 +92,7 @@ func previewRequest(_ view: SessionView, _ data: Data) -> [String: Any]? {
     }
     return [
       "applied": true, "width": view.bounds.width, "height": view.bounds.height,
-      "scale": frame.transform.a,
+      "scale": frame.transform.a, "reducedMotion": viewportPreferences(view) & 1 != 0,
       "dark": view.traitCollection.userInterfaceStyle == .dark, "font": view.font,
       "labels": view.views.values.compactMap { ($0 as? UILabel)?.font.pointSize }.sorted(),
     ]

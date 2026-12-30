@@ -5,7 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `services/authority/`, `services/http/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
+**Governs:** `app-library/`, `services/authority/`, `services/http/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `host/linux/src/app_code.rs`, `host/linux/src/library_http.rs`, `host/linux/src/library_http/`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
 
 ## Properties
 
@@ -84,6 +84,7 @@ typedef struct {
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
+    void (*drop_view)(uint64_t handle); /* any thread, also after close. May be NULL */
 } exact_library;
 
 typedef struct {
@@ -94,7 +95,7 @@ typedef struct {
 
 - **`records` is the batch,** in the plan's encoding. A record names a table or bytes by its place in `views`.
 - **What lives how long.** `open` copies `host`, and returns `NULL` if it cannot start. The events are valid until `turn` returns. The work is valid until `release`, which Exact calls once after
-  each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release.
+  each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release. A view in work with a nonzero `handle` is library-owned memory that Exact borrows past `release` until it calls `drop_view(handle)` once, from any thread, including after `close`; the library's code is never unloaded, so that memory outlives the opening. Handle 0 in work is copied by Exact before `release`.
 - **One thread.** Exact makes all of these calls on one thread, which it keeps for this library in this session. It is not the main one, so slow app code never holds a frame.
 - **`close` waits for the threads that the app's code started** before it returns. Exact frees what the library kept only after that. A thread that never ends keeps its library from closing, and so from opening again, but it does not hold the session.
 - **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The turn that follows sees what the thread wrote before its call. The `context` leads to the session, so that Exact needs no table of
@@ -109,9 +110,9 @@ typedef struct {
   Exact does not open one from which nothing is taken.
 
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
-views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
+views. It returns a value of fixed size, a borrowed `exact_view` for a `Table<T>` (released once through `drop_view` when the JavaScript handle is collected), or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
-On macOS, iOS, Android, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` borrowed for the call so the Rust compiler refuses keeping a view, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
+On macOS, iOS, Android, Linux, Windows, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` (borrowed for the call) or owned `Table<R>` (reusing the reference count in O(1) when passed back from the same library) and returning scalars, fixed-size records, or `Table<R>`, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
 The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
@@ -163,6 +164,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
   The new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin is loaded as a DEX file, which has had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14). A release build with `app.kt` adds keep rules so R8 does not rename or strip the JNI bridge (`exact.app.JniBridge`, `exact.app.JniSession`) or the generated `ExactAppEntry` class.
+- **On Linux and Windows** the prebuilt presenter or runner loads `libexact_app_code.so` or `exact_app_code.dll` beside `app.exact` after verifying the SHA-256 digest sealed in `app.exact` (on Windows via `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` against a statically linked MSVC CRT). `exact dev` rebuilds only the shared library and `app.exact`, restarts the prebuilt presenter or runner, and restores `persist` state and routed navigation snapshots. On Windows, 10 edits of `app.rs` through `exact dev windows` took 0.71 s median and 0.73 s at the 95th percentile from save to a request from the new process; on a heavily loaded shared Linux host (load 56–72 on 24 cores), 10 edits of `app.rs` through `exact dev linux` took 4.00 s median (1.93 s minimum, 24.80 s p95 under shared load).
 - **On an iPhone** an app cannot load new machine code in the ordinary way. LLP 1229 D2 allows only a WebAssembly file here.
   An iPhone app cannot restart itself either, so it opens a new session in the same process, and the installed native library stays unused. The interpreter
   is part of the development app and never of a release. It has limits on memory and on instructions. `exact dev` builds the WebAssembly form when it installs the app, so that code
@@ -213,7 +215,7 @@ grants say. A manifest cannot prevent it, and Exact does not slow the code down 
 | Compiled, browser WebAssembly | Nothing. Its script can use whatever its worker can | The same as for native code |
 
 - **What the code asks of Exact is still checked,** by the policy in `grants/` through the engine-free crates `services/authority/` and `services/http/` (LLP 1279.000 D4).
-- **No per-request loopback relay for compiled code.** Untrusted `app.ts` routes each hop through a loopback or SOCKS5 relay pinned to a resolved IP so a hostile script cannot reach a private or link-local address by DNS rebinding between check and connect; that relay costs a fresh client and a fresh TCP and TLS handshake on every hop. Native compiled code is trusted and can open any socket directly, so Exact omits the relay and sends compiled code's requests through one pooled platform client per opened library (`URLSession` on Apple; `android.net.http.HttpEngine` on Android API 34+ or API 31–33 with S-extension 7+, falling back to `HttpURLConnection` on API 29–30). Grants (`net.fetch`), manual redirects (platform clients never follow redirects), cross-origin credential stripping, non-local plain-HTTP refusal, and literal private, loopback, and cloud-metadata IP refusal still run in `services/http` on every hop without giving up connection pooling or HTTP/2. Pinned-IP DNS-rebinding defense stays on `app.ts`'s blocking sender and is omitted where a host would otherwise lose connection reuse.
+- **No per-request loopback relay for compiled code.** Untrusted `app.ts` routes each hop through a loopback or SOCKS5 relay pinned to a resolved IP so a hostile script cannot reach a private or link-local address by DNS rebinding between check and connect; that relay costs a fresh client and a fresh TCP and TLS handshake on every hop. Native compiled code is trusted and can open any socket directly, so Exact omits the relay and sends compiled code's requests through one pooled platform client per opened library (`URLSession` on Apple; `android.net.http.HttpEngine` on Android API 34+ or API 31–33 with S-extension 7+, falling back to `HttpURLConnection` on API 29–30; dynamically loaded `libsoup-3.0` on Linux; asynchronous WinHTTP on Windows). Grants (`net.fetch`), manual redirects (platform clients never follow redirects), cross-origin credential stripping, non-local plain-HTTP refusal, and literal private, loopback, and cloud-metadata IP refusal still run in `services/http` on every hop without giving up connection pooling or HTTP/2. Pinned-IP DNS-rebinding defense stays on `app.ts`'s blocking sender and is omitted where a host would otherwise lose connection reuse.
 - **A library is one caller.** Its crates share its grants. TypeScript packages can differ, because the compiler
   binds a capability to each one, and a native library has no such step.
 - **Exact copies a batch of work before it checks it,** and treats every length, id and handle in it as
@@ -235,17 +237,16 @@ shared data outside all of them.
 | Tables of rows | A handle. Reading a row makes one object | Read in place | A copy of the range it asks for |
 | Images, files and long replies | A handle, or a read-only array | Read in place | A copy of the range it asks for |
 
-- **Sealing copies once.** A library fills rows in its own memory and returns them. Exact copies them once and gives back a handle. From then on
-  nobody can change the table and everyone can read it.
+- **Zero-copy handoff on native hosts.** A native library fills rows in its own memory on any thread, seals the buffer into a reference-counted immutable table, and returns it with a nonzero `view.handle` (`EXACT_ANSWER_VIEW` for a source answer, or `exact_view` from a direct function). Exact borrows that memory directly without copying until it calls `drop_view(handle)` once from any thread, including after `close`. A view with `handle` 0 is copied once by Exact before `release`. On the web, the bytes are copied out of WebAssembly memory once. A library that received an Exact-owned table handle can pass it straight back through `EXACT_ANSWER_HANDLE` without a copy.
 - **Viewing.** A view holds the handle, the address and the length. The address is good until the turn or the direct call ends.
 - **Keeping.** Code that needs the data for longer asks to keep it in the work of a turn. The next turn says whether Exact did. From then until the release, the
   address that the view had is good in native code on any thread of the library. Exact keeps a handle once, however often a turn asks, and one release ends it, so a language's package counts its own holders. Closing the library releases everything it kept.
-- **Limits.** In WebAssembly, kept bytes count toward one limit for each session. Native code keeps what memory allows. Until step 3, a native library can keep 256 MB.
-- **The format** is version 1 of Ibex's table, as in `js/value/src/slab.rs`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
+- **Limits.** On native hosts Exact adds no size limit of its own on batches, tables, or kept bytes: a table is bounded only by IBSL v1's 32-bit offsets (4 GiB) and host memory (JVM `ByteBuffer` caps a single direct view at 2 GiB). On the web, WebAssembly linear memory caps one batch at 16 MiB and 4,096 records and total kept bytes per open library at 256 MiB, failing with a `WebAssembly memory limit` error.
+- **The format** is version 1 of Ibex's table, as in `app-library/slab/`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
 - **Ordinary JavaScript objects and strings are not shared.** Ibex moves them, so they are converted. Put large data
   in a table or in bytes.
-- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list that contains a non-finite number fails that call through the same error reply as any other library failure, and until step 3 so does a list over 16 MiB.
+- **Screen lists.** A call carries its arguments in the plan's bytes, and the library session (and its web carrier) turns a flat-record list parameter straight into an IBSL v1 table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. When a source answers a Contract resource with a table (`EXACT_ANSWER_VIEW` or `EXACT_ANSWER_HANDLE`), the engine decodes the IBSL v1 table directly into `exact_plan::Value` in one pass without intermediate plan encoding or a second conformance walk. Non-finite numbers or malformed tables fail that call through the same error reply as any other library failure.
 
 **A trial shows that native code in each language can read a table in place.** Ibex held 4,096 rows. TypeScript passed the table in a direct
 call to the same function in seven languages, each built by its own compiler. The function added price times quantity over the active rows. The test
@@ -270,8 +271,22 @@ The other languages read the same rows when called from C, on the same Mac and w
 Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
 a finished table of 4,096 messages and reading 15 took 12.9 µs with Kotlin and 11.5 µs with Rust.
 
-*Settled by:* a table of 4,096 messages made in Rust, of which TypeScript shows 15, on both phones. Count the bytes
-copied and the objects made. Give the format up if the plan's encoding is as fast.
+**D4 readings on a Mac** (`--release`, 5-field `Message` record, 125 B/row in IBSL v1, `uptime` load 16.70; median of 7 runs at 4,096 rows, 3 at 1,000,000, 1 at 10,000,000, `capsec_direct::tests::bench_d4_tables_vs_plan_vs_arc`):
+
+| Size | Path | Build | Handoff + read 15 | Total | Bytes copied | JS objects made |
+|---|---|---|---|---|---|---|
+| 4,096 rows (512 KiB) | IBSL v1 `Table<Message>` → TS 15 rows | 0.327 ms | 3.92 µs | 0.331 ms | 0 B (+915 B 15-row strings) | 15 (2,504 B JS heap) |
+| 4,096 rows | Plain Rust `Arc<[Message]>` across threads | 0.333 ms | 6.50 µs | 0.340 ms | 0 B | — |
+| 4,096 rows | Plan encoding → JS array → TS 15 rows | 0.483 ms | 0.335 ms dec + 0.888 ms JS | 1.706 ms | 377 KB wire | 4,096 (849 KB JS heap) |
+| 1,000,000 rows (125 MB) | IBSL v1 `Table<Message>` → TS 15 rows | 79.02 ms | 22.96 µs | 79.04 ms | 0 B (+915 B 15-row strings) | 15 (2,504 B JS heap) |
+| 1,000,000 rows | Plain Rust `Arc<[Message]>` across threads | 88.25 ms | 15.67 µs | 88.27 ms | 0 B | — |
+| 1,000,000 rows | Plan encoding → JS array → TS 15 rows | 130.49 ms | 90.59 ms dec + 288.52 ms JS | 509.60 ms | 92.0 MB wire | 1,000,000 (228.8 MB JS heap) |
+| 10,000,000 rows (1.25 GB) | IBSL v1 `Table<Message>` → TS 15 rows | 973.43 ms | 34.83 µs | 973.47 ms | 0 B (+915 B 15-row strings) | 15 (2,870 B JS heap) |
+| 10,000,000 rows | Plain Rust `Arc<[Message]>` across threads | 929.25 ms | 22.46 µs | 929.27 ms | 0 B | — |
+
+**Resource answer decode and 15-of-100,000 screen cost** (same Mac, `--release`, load 16.70, `table_decode::tests::bench_goal4_decode_and_100k_screen`): one-pass IBSL decoding into `exact_plan::Value` takes 0.181 ms for 4,096 rows (against 0.286 ms for `Value::from_bytes` + `conforms`, and 0.573 ms with intermediate plan encoding) and 4.456 ms for 100,000 rows (against 6.770 ms and 14.190 ms). Delivering a 100,000-row table to a virtualized Contract screen showing 15 rows takes 11.26 ms total (3.93 ms decode, 7.27 ms keying and `SizeIndex`, 0.06 ms frame) for ordered numeric keys and 13.81 ms total for shuffled keys, without adding a second list representation to `exact_plan::Value`.
+
+*Settled by:* the readings above on Mac and the same release app on both phones. Plan encoding is 5.2× to 6.5× slower and allocates up to 91,000× more JS heap than IBSL v1 tables, so IBSL v1 stays.
 
 ### D5. An edit compiles the app's code, and disk use has a limit
 
@@ -300,15 +315,16 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 
 | Language | Built here as a native library | Web | An edit on an iPhone |
 |---|---|---|---|
-| Rust, C, C++ | macOS, iPhone, Android | Plain | Interpreted |
+| Rust, C | macOS, iPhone, Android, Linux (`app.rs`, `app.c`), Windows (`app.rs`, `app.c`) | Plain | Interpreted |
+| C++ | macOS, iPhone, Android | Plain | Interpreted |
 | Zig 0.15 | macOS, iPhone, Android | Plain | Interpreted |
 | [Blood](https://github.com/anomalyco/blood) 0.0.26 | macOS, iPhone, Android | Plain, from its documentation | Interpreted, not tried |
 | Laser S | macOS. Its C compiled for the phones | Plain | Interpreted, not tried |
 | [Alien](https://github.com/alienlang/alien) 0.1.1 | macOS, iPhone, Android, without its collector | From its documentation | Not tried |
-| Swift | macOS 15+, iPhone iOS 18+ (`app.swift`) | Refused | Interpreted, not tried |
+| Swift | macOS 15+, iPhone iOS 18+ (`app.swift`); refused on Android, Linux and Windows | Refused | Interpreted, not tried |
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
-| Kotlin | Android (`app.kt`), on the platform's runtime | [Browser](https://kotlinlang.org/docs/wasm-faq.html) (`app.kt`) | An install |
+| Kotlin | Android (`app.kt`), on the platform's runtime; refused on macOS, iPhone, Linux and Windows | [Browser](https://kotlinlang.org/docs/wasm-faq.html) (`app.kt`) | An install |
 
 - **Go and C# wait until someone wants to write an app in them.** Each needs a package, the suite on every host and upkeep, and brings a large runtime.
 - **Swift and Kotlin are for every host,** and not only for their own.

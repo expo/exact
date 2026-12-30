@@ -41,7 +41,7 @@ pub(super) fn solve_wrappers(
     }
     // What an edit held below a wrapper is put in its answers before it runs again.
     if let Some(id) = cold.lookup_cached(ctx, first, sp) {
-        return Some((arena.read_child(id, first.1.style)).map(|child| (id, 0, child)));
+        return Some((arena.read_open_child(id, first.1.style)).map(|child| (id, 0, child)));
     }
     let mut chain = [(first.0, *first.1); CHAIN];
     let mut len = 1;
@@ -58,7 +58,11 @@ pub(super) fn solve_wrappers(
         len += 1;
     };
     let cs = cinfo.style;
-    if cs.display == Display::None || cs.inset != [LengthValue::Auto; 4] || cs.uses_stretch(1) {
+    if cs.display == Display::None
+        || !in_flow(cs)
+        || cs.inset != [LengthValue::Auto; 4]
+        || cs.uses_stretch(1)
+    {
         return None;
     }
     if crate::button_fits(cs) {
@@ -84,7 +88,7 @@ pub(super) fn solve_wrappers(
             arena.release(id);
             None
         }
-        Ok((id, _)) => arena.read_child(id, cs).map(|child| (id, 0, child)),
+        Ok((id, _)) => (arena.read_open_child(id, cs)).map(|child| (id, 0, child)),
         Err(earlier) => match simple_child(tree, ch, &cinfo, cold) {
             Some(source) => {
                 let child = (ch, &cinfo, source);
@@ -115,6 +119,19 @@ pub(super) fn solve_wrappers(
         own.unwrap_or(sum(strut))
     };
     let mut offset = point(margin_start(cs, m, width, answer.size.width), Z);
+    let mut handed_up = OutOfFlows::default();
+    if answer.hands_up {
+        let child = PlacedChild {
+            fragment: child,
+            offset,
+        };
+        let mut list = Vec::new();
+        if arena.take_handed_up(tree, child, &mut list).is_none() {
+            arena.release(child.fragment);
+            return Some(None);
+        }
+        handed_up = list.into();
+    }
     let mut content = ScrollContent::default();
     content.include(answer.overflow, offset);
     let size = LayoutSize { width, height };
@@ -150,6 +167,7 @@ pub(super) fn solve_wrappers(
             baselines,
             overflow,
             bfc_block_offset: Some(lead),
+            out_of_flow: handed_up.clone(),
             proof: HeightProof::Definite,
             ..Default::default()
         };
@@ -170,6 +188,7 @@ pub(super) fn solve_wrappers(
         end_margin_strut: MarginStrut::default(),
         bfc_block_offset: Some(lead),
         proof: HeightProof::Definite,
+        hands_up: answer.hands_up,
     };
     Some(Some((child, run, answer)))
 }

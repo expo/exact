@@ -28,6 +28,8 @@ impl Viewport {
         // A press stays good while every control is where the person saw it.
         #[cfg(feature = "shell")]
         let stale = message.version < self.placed_since;
+        #[cfg(feature = "motion")]
+        let stale = stale || (self.motion.as_ref()).is_some_and(|m| message.frame < m.known_since);
         #[cfg(not(feature = "shell"))]
         let stale = message.version != current;
         #[cfg(feature = "button-access")]
@@ -126,6 +128,8 @@ impl Targets {
             hold: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
+            #[cfg(feature = "motion")]
+            frame: self.frame.load(Ordering::Acquire),
         }
     }
 }

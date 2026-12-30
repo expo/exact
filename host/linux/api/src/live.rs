@@ -88,9 +88,12 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
     Some((r.drawing.as_deref()?, r.page.is_some()))
 }
 
+/// A context menu alone is an optional part of the smaller presenters.
 pub(super) fn provider(_plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
-    if services::needs_clock(_plan) {
+    if presenter::needs_commands(_plan) || cfg!(feature = "tray") && status_item(_plan) {
+        return Provider::QueryCommands;
+    } else if services::needs_clock(_plan) {
         return Provider::TimedQueries;
     }
     Provider::Queries
@@ -134,7 +137,7 @@ pub(super) fn check_services(
     p: &Plan,
     drawers: Drawers,
     bundled_page: bool,
-    activities: bool,
+    #[cfg_attr(not(feature = "activity-queries"), allow(unused_variables))] activities: bool,
     identity: Option<&delivery::Identity>,
     live_drawing: bool,
 ) -> Result<(), String> {
@@ -144,6 +147,12 @@ pub(super) fn check_services(
     } else {
         delivery::unavailable(p, identity, clock)?
     };
+    // The window with commands reports its page.
+    let page = !activities
+        && match &drawers {
+            Drawers::Linked(providers) => providers.is_empty(),
+            Drawers::Library => true,
+        };
     for row in &p.sources {
         let name = p.str(row.name);
         #[cfg(feature = "activity-queries")]
@@ -153,6 +162,7 @@ pub(super) fn check_services(
         if exact_plan::host_owned_source(name)
             && !matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
+            && !(name == "exactPage" && page)
             && !delivery::status(name, clock)
         {
             missing.insert(name);
@@ -193,22 +203,16 @@ pub(super) fn check_services(
     if !p.modules.is_empty() {
         missing.insert("module calls");
     }
-    if !activities && !p.mutations.is_empty() {
-        missing.insert("mutations");
-    }
     if !missing.is_empty() {
         return Err(format!(
             "Linux live Rust queries also need support for {}",
             missing.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
-    let queries = exact_core_plan::app_sources(p);
-    if queries.is_empty()
-        || queries
-            .iter()
-            .any(|name| !p.resources.iter().any(|row| p.str(row.source) == name))
-    {
-        return Err("Linux live Rust expects declared resource queries".into());
+    if !exact_core_plan::has_app_sources(p) {
+        return Err(
+            "Linux live Rust expects a resource or a mutation that the data crate answers".into(),
+        );
     }
     Ok(())
 }
@@ -307,8 +311,8 @@ impl Receipt {
         }
     }
 
-    pub(super) fn write(&self, out: &mut Vec<u8>) -> Result<(), String> {
-        if self.digest.is_none() && !self.linked() {
+    pub(super) fn write(&self, out: &mut Vec<u8>, allow_unbound: bool) -> Result<(), String> {
+        if !allow_unbound && self.digest.is_none() && !self.linked() {
             return Err("unbound Linux query worker".into());
         }
         #[cfg(feature = "page-activities")]
@@ -418,7 +422,7 @@ pub fn beside_modules(app: &App, plan: &Plan, file: &Path) -> Result<bool, Strin
 }
 
 pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), String> {
-    r.write(out)?;
+    r.write(out, false)?;
     out.extend(p.encode());
     Ok(())
 }

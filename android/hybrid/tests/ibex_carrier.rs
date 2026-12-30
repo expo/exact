@@ -1150,6 +1150,63 @@ export function greet(seed: string): { value: string } {
 
     #[cfg(exact_rust_sources)]
     #[test]
+    fn a_mutation_changes_the_source_that_answers_the_queries() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  resource line = line() as shape string
+  mutation sent as shape bool refreshes line
+  action send:
+    send sent = write("hello")
+  view:
+    column:
+      text line
+      button "Send" press=send
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = open_linked(&plan, &["line", "write"]).unwrap();
+        let (notify, wakes) = std::sync::mpsc::channel();
+        let mut pump =
+            exact_android::query_worker(std::sync::Arc::new(move || drop(notify.send(()))), |_| {
+                let mut line = Value::str("empty");
+                move |source, args, _| {
+                    let value = match (source, Value::from_bytes(args).unwrap()) {
+                        ("line", _) => line.clone(),
+                        ("write", Value::List(args)) => {
+                            line = args[0].clone();
+                            Value::Bool(true)
+                        }
+                        other => panic!("unexpected call {other:?}"),
+                    };
+                    Reply::Called(Ok(value.to_bytes()))
+                }
+            });
+        let mut now = 1;
+        for expected in ["empty", "hello"] {
+            if expected == "hello" {
+                let (button, generation) = button_id_and_gen(session.snapshot());
+                let revision = session.snapshot().header.revision;
+                assert!(session.press(revision, button, generation, now));
+            }
+            loop {
+                pump(&mut session, now);
+                now += 1;
+                session.take_and_acknowledge_delta();
+                if scene_texts(session.snapshot()).contains(&expected.into()) {
+                    break;
+                }
+                wakes
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("an answer");
+            }
+        }
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
     fn a_source_streams_to_the_view_from_a_thread_of_its_own() {
         use exact_engine_api::Reply;
         use exact_plan::Value;

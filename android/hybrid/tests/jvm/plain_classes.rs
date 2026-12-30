@@ -25,6 +25,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "DisplayCornerStubKt.class",
         "ScreenTurnStubKt.class",
         "PointersStubKt.class",
+        "ReminderClicksStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
@@ -39,6 +40,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FileDropsStubKt.class",
         "FilePickerStubKt.class",
         "FocusGroupsStubKt.class",
         "FocusPairsStubKt.class",
@@ -121,6 +123,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("ReminderClicks.class").exists());
     assert!(!android.join("BoxListEntry.class").exists());
     assert!(!android.join("RippleMatrices.class").exists());
     assert!(!android.join("MotionResults.class").exists());
@@ -247,6 +250,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",
+                "ReminderClicks",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",

@@ -396,23 +396,24 @@ describe('covered collection membership', () => {
   }
 
   test('release request chunks fall back to cold Home without the local name table', async () => {
-    const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';
-    let removed = 0;
+    const declaration = /const (routeMemberTable\d+)=\{__proto__:null,\["detail"\]:0,\["home"\]:0\};/;
+    let removed;
     await page('release', 0, async evaluate => {
       await evaluate("globalThis.initialPage=true;click('increment');click('home')");
       await fixtureReady({ evaluate }, 'cold Home fallback', "!globalThis.initialPage && location.pathname==='/home' && get('route')?.textContent==='home'");
-      expect(await evaluate('sessionStorage.coldReason')).toBe('ReferenceError: routeMemberTable0 is not defined');
+      expect(await evaluate('sessionStorage.coldReason')).toBe(`ReferenceError: ${removed} is not defined`);
       expect(await evaluate("get('count').textContent")).toBe('0');
     }, {
       fixture: 'member-request-group',
       requestSeed: js => {
-        if (!js.includes(declaration)) return js.replace('if(loaded||travel)regionFallback(e,error);',
+        const table = js.match(declaration);
+        if (!table) return js.replace('if(loaded||travel)regionFallback(e,error);',
           'sessionStorage.coldReason=String(error);$&');
-        removed++;
-        return once(js, declaration, '');
+        removed = table[1];
+        return once(js, table[0], '');
       },
     });
-    expect(removed).toBeGreaterThan(0);
+    expect(removed).toBeDefined();
   }, 30000);
 
   for (const mode of modes) {

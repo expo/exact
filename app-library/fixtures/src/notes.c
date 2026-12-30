@@ -135,11 +135,32 @@ static void *realloc(void *p, size_t size) {
     free(p);
     return q;
 }
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
+typedef volatile LONG exact_atomic_bool;
+static inline void exact_atomic_store(exact_atomic_bool *p, bool v) {
+    InterlockedExchange(p, v ? 1 : 0);
+}
+static inline bool exact_atomic_load(exact_atomic_bool *p) {
+    return InterlockedCompareExchange(p, 0, 0) != 0;
+}
 #else
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+typedef atomic_bool exact_atomic_bool;
+static inline void exact_atomic_store(exact_atomic_bool *p, bool v) {
+    atomic_store(p, v);
+}
+static inline bool exact_atomic_load(exact_atomic_bool *p) {
+    return atomic_load(p);
+}
 #endif
 
 #define NOTES "https://notes.test/notes"
@@ -206,7 +227,7 @@ static void take(in_t *in, void *to, size_t length) {
 static void expect(in_t *in, uint8_t tag) {
     uint8_t found;
     take(in, &found, 1);
-    in->wrong |= found != tag;
+    in->wrong = in->wrong || found != tag;
 }
 
 static uint32_t take_count(in_t *in, uint8_t tag) {
@@ -257,7 +278,12 @@ static bool eq_ascii_ci(exact_bytes text, const char *name) {
     return true;
 }
 
-static exact_bytes str_bytes(const char *s) { return (exact_bytes){(const uint8_t *)s, strlen(s)}; }
+static exact_bytes str_bytes(const char *s) {
+    exact_bytes b;
+    b.data = (const uint8_t *)s;
+    b.length = strlen(s);
+    return b;
+}
 
 typedef struct {
     exact_bytes name, value;
@@ -281,10 +307,13 @@ typedef struct waiting {
     uint64_t handle;
     exact_bytes table;
     uint32_t rounds;
-    bool crash, started, dropped, with_headers, fanout, session;
-#ifndef __wasm__
+    bool crash, started, dropped, with_headers, fanout, session, echo;
+#ifdef _WIN32
+    HANDLE thread;
+    exact_atomic_bool done;
+#elif !defined(__wasm__)
     pthread_t thread;
-    atomic_bool done;
+    exact_atomic_bool done;
 #endif
     double total;
 } waiting_t;
@@ -299,13 +328,53 @@ struct app {
     bool closing;
     bool reading; /* whether `sum` has read its table once */
 #else
-    atomic_bool closing;
-    atomic_bool reading; /* whether `sum` has read its table once */
+    exact_atomic_bool closing;
+    exact_atomic_bool reading; /* whether `sum` has read its table once */
 #endif
     out_t records, body;
     uint32_t record_count;
-    exact_view view;
+    exact_view *views;
+    size_t view_count, view_cap;
+    void **owned_turn_bufs;
+    size_t owned_turn_count, owned_turn_cap;
 };
+
+static size_t push_view(app_t *app, uint64_t handle, const uint8_t *data, size_t length) {
+    if (app->view_count == app->view_cap) {
+        size_t next = app->view_cap ? app->view_cap * 2 : 4;
+        app->views = realloc(app->views, next * sizeof *app->views);
+        if (!app->views) abort();
+        app->view_cap = next;
+    }
+    size_t index = app->view_count++;
+    app->views[index].handle = handle;
+    app->views[index].bytes = (exact_bytes){data, length};
+    return index;
+}
+
+#ifdef __wasm__
+static void track_turn_buf(app_t *app, void *buf) {
+    if (!buf) return;
+    if (app->owned_turn_count == app->owned_turn_cap) {
+        size_t next = app->owned_turn_cap ? app->owned_turn_cap * 2 : 4;
+        app->owned_turn_bufs = realloc(app->owned_turn_bufs, next * sizeof *app->owned_turn_bufs);
+        if (!app->owned_turn_bufs) abort();
+        app->owned_turn_cap = next;
+    }
+    app->owned_turn_bufs[app->owned_turn_count++] = buf;
+}
+#endif
+
+static void free_turn_bufs(app_t *app) {
+    for (size_t i = 0; i < app->owned_turn_count; i++) free(app->owned_turn_bufs[i]);
+    app->owned_turn_count = 0;
+}
+
+#ifndef __wasm__
+static void app_drop_view(uint64_t handle) {
+    free((void *)(uintptr_t)handle);
+}
+#endif
 
 static uint32_t u32_at(const uint8_t *at) {
     uint32_t value;
@@ -399,10 +468,9 @@ static waiting_t *request_to(app_t *app, double call, const char *method, const 
     if (body) {
         app->body.length = 0;
         put(&app->body, body->data, body->length);
-        app->view.handle = 0;
-        app->view.bytes = (exact_bytes){app->body.data, app->body.length};
+        size_t place = push_view(app, 0, app->body.data, app->body.length);
         put_tag(out, EXACT_SOME);
-        put_number(out, 0);
+        put_number(out, (double)place);
     } else {
         put_tag(out, EXACT_NONE);
     }
@@ -421,19 +489,28 @@ static waiting_t *request(app_t *app, double call, const char *method, const hea
 }
 
 #ifndef __wasm__
-static void *sum(void *argument) {
-    waiting_t *waiting = argument;
+static void run_sum(waiting_t *waiting) {
     app_t *app = waiting->app;
     for (uint32_t round = 1;; round++) {
         waiting->total = best_of(waiting->table.data).total;
-        atomic_store(&app->reading, true);
-        if (round == waiting->rounds || atomic_load(&app->closing)) break;
+        exact_atomic_store(&app->reading, true);
+        if (round == waiting->rounds || exact_atomic_load(&app->closing)) break;
         app->host.wake(app->host.context, app->host.opening);
     }
-    atomic_store(&waiting->done, true);
+    exact_atomic_store(&waiting->done, true);
     app->host.wake(app->host.context, app->host.opening);
+}
+#ifdef _WIN32
+static DWORD WINAPI sum_win(LPVOID argument) {
+    run_sum((waiting_t *)argument);
+    return 0;
+}
+#else
+static void *sum(void *argument) {
+    run_sum((waiting_t *)argument);
     return NULL;
 }
+#endif
 #endif
 
 static void misbehave(app_t *app, double call, uint32_t how) {
@@ -583,15 +660,19 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
     if (is(source, "addNote") || is(source, "addThenCrash")) {
         if (text.length == 0) fail(app, call, "E_EMPTY", "A title is required");
         else {
-            header_t ct = {str_bytes("Content-Type"), str_bytes("text/plain")};
+            header_t ct;
+            ct.name = str_bytes("Content-Type");
+            ct.value = str_bytes("text/plain");
             request(app, call, "POST", &ct, 1, &text)->crash = is(source, "addThenCrash");
         }
     } else if (is(source, "putNote") && count == 2) {
-        header_t headers[3] = {
-            {str_bytes("Authorization"), second},
-            {str_bytes("X-Tag"), str_bytes("a")},
-            {str_bytes("X-Tag"), str_bytes("b")},
-        };
+        header_t headers[3];
+        headers[0].name = str_bytes("Authorization");
+        headers[0].value = second;
+        headers[1].name = str_bytes("X-Tag");
+        headers[1].value = str_bytes("a");
+        headers[2].name = str_bytes("X-Tag");
+        headers[2].value = str_bytes("b");
         request(app, call, "PUT", headers, 3, &text)->with_headers = true;
     } else if (is(source, "readNotes")) {
         request(app, call, "GET", NULL, 0, NULL);
@@ -615,7 +696,7 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
 #ifdef __wasm__
         put_bool(answer(app, call), app->reading);
 #else
-        put_bool(answer(app, call), atomic_load(&app->reading));
+        put_bool(answer(app, call), exact_atomic_load(&app->reading));
 #endif
     } else if (is(source, "fanOut")) {
         uint32_t n = (uint32_t)number;
@@ -632,6 +713,32 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
         waiting_t *bg = request_to(app, EXACT_SESSION, "GET", "https://notes.test/bg", NULL, 0, NULL, true, 0);
         bg->session = true;
         request_to(app, call, "GET", "https://notes.test/fg", NULL, 0, NULL, false, 0);
+    } else if (is(source, "makeTable")) {
+        size_t len = (size_t)number;
+        uint8_t *buf = malloc(len ? len : 1);
+        if (!buf) return false;
+        for (size_t i = 0; i < len; i++) buf[i] = (uint8_t)(i % 251u);
+#ifdef __wasm__
+        track_turn_buf(app, buf);
+        size_t place = push_view(app, 0, buf, len);
+#else
+        size_t place = push_view(app, (uint64_t)(uintptr_t)buf, buf, len);
+#endif
+        out_t *out = work(app, EXACT_ANSWER_VIEW, 2);
+        put_number(out, call);
+        put_number(out, (double)place);
+    } else if (is(source, "echoTable")) {
+        if (number == 0.0) {
+            out_t *out = work(app, EXACT_ANSWER_HANDLE, 2);
+            put_number(out, call);
+            put_number(out, (double)table.handle);
+        } else {
+            waiting_t *waiting = wait_for(app, call);
+            waiting->handle = table.handle;
+            waiting->table = table.bytes;
+            waiting->echo = true;
+            put_number(work(app, EXACT_KEEP, 1), (double)table.handle);
+        }
     } else if (is(source, "misbehave")) {
         misbehave(app, call, (uint32_t)number);
     } else {
@@ -671,6 +778,23 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
     while (waiting && waiting->request != number) waiting = waiting->next;
     if (!waiting) return true;
     if (waiting->session) {
+        forget(app, waiting);
+        return true;
+    }
+    if (waiting->echo) {
+        if (!waiting->dropped) {
+            if (ok) {
+                out_t *out = work(app, EXACT_ANSWER_HANDLE, 2);
+                put_number(out, waiting->call);
+                put_number(out, (double)waiting->handle);
+            } else {
+                out_t *out = work(app, EXACT_FAIL, 3);
+                put_number(out, waiting->call);
+                put_string(out, "E_NETWORK");
+                put_text(out, reason.data, reason.length);
+            }
+        }
+        put_number(work(app, EXACT_RELEASE, 1), (double)waiting->handle);
         forget(app, waiting);
         return true;
     }
@@ -743,6 +867,16 @@ static bool kept(app_t *app, in_t *in) {
     if (!ok) {
         if (!waiting->dropped) fail(app, waiting->call, "E_MEMORY", "Exact cannot keep another table");
         forget(app, waiting);
+    } else if (waiting->echo) {
+        waiting->request = ++app->requests;
+        out_t *out = work(app, EXACT_SEND, 7);
+        put_number(out, waiting->call);
+        put_number(out, waiting->request);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 0);
+        put_tag(out, EXACT_NONE);
+        put_tag(out, EXACT_NONE);
     } else {
 #ifdef __wasm__
         size_t len = waiting->table.length;
@@ -760,8 +894,14 @@ static bool kept(app_t *app, in_t *in) {
         if (!waiting->dropped) put_number(answer(app, waiting->call), total);
         forget(app, waiting);
 #else
+#ifdef _WIN32
+        waiting->thread = CreateThread(NULL, 0, sum_win, waiting, 0, NULL);
+        if (!waiting->thread) return false;
+        waiting->started = true;
+#else
         if (pthread_create(&waiting->thread, NULL, sum, waiting) != 0) return false;
         waiting->started = true;
+#endif
 #endif
     }
     return true;
@@ -807,10 +947,13 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
     app_t *app = open;
     app->records.length = 0;
     app->record_count = 0;
-    app->view.bytes.data = NULL;
+    app->view_count = 0;
     put_count(&app->records, EXACT_LIST, 0);
 
-    in_t in = {events->records.data, events->records.data + events->records.length, false};
+    in_t in;
+    in.at = events->records.data;
+    in.end = events->records.data + events->records.length;
+    in.wrong = false;
     uint32_t count = take_count(&in, EXACT_LIST);
     for (uint32_t i = 0; i < count; i++) {
         if (!hear(app, &in, events)) return 3;
@@ -818,8 +961,13 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
 #ifndef __wasm__
     for (waiting_t *waiting = app->waiting, *next; waiting; waiting = next) {
         next = waiting->next;
-        if (!waiting->started || !atomic_load(&waiting->done)) continue;
+        if (!waiting->started || !exact_atomic_load(&waiting->done)) continue;
+#ifdef _WIN32
+        WaitForSingleObject(waiting->thread, INFINITE);
+        CloseHandle(waiting->thread);
+#else
         pthread_join(waiting->thread, NULL);
+#endif
         put_number(work(app, EXACT_RELEASE, 1), (double)waiting->handle);
         if (!waiting->dropped) put_number(answer(app, waiting->call), waiting->total);
         forget(app, waiting);
@@ -827,13 +975,17 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
 #endif
 
     memcpy(app->records.data + 1, &app->record_count, 4);
-    out->records = (exact_bytes){app->records.data, app->records.length};
-    out->views = &app->view;
-    out->view_count = app->view.bytes.data ? 1 : 0;
+    out->records.data = app->records.data;
+    out->records.length = app->records.length;
+    out->views = app->view_count ? app->views : NULL;
+    out->view_count = app->view_count;
     return 0;
 }
 
-static void app_release(void *app) { (void)app; }
+static void app_release(void *open) {
+    app_t *app = open;
+    free_turn_bufs(app);
+}
 
 static void app_close(void *open) {
     app_t *app = open;
@@ -841,27 +993,45 @@ static void app_close(void *open) {
     app->closing = true;
     while (app->waiting) forget(app, app->waiting);
 #else
-    atomic_store(&app->closing, true);
+    exact_atomic_store(&app->closing, true);
     while (app->waiting) {
-        if (app->waiting->started) pthread_join(app->waiting->thread, NULL);
+        if (app->waiting->started) {
+#ifdef _WIN32
+            WaitForSingleObject(app->waiting->thread, INFINITE);
+            CloseHandle(app->waiting->thread);
+#else
+            pthread_join(app->waiting->thread, NULL);
+#endif
+        }
         forget(app, app->waiting);
     }
 #endif
+    free_turn_bufs(app);
+    free(app->owned_turn_bufs);
+    free(app->views);
     free(app->records.data);
     free(app->body.data);
     free(app);
 }
 
 static uint8_t exports[1024];
-static exact_library library = {EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL, 0,
-                                app_open, app_turn, app_release, app_close};
+static exact_library library = {
+    EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL, 0,
+    app_open, app_turn, app_release, app_close,
+#ifdef __wasm__
+    NULL,
+#else
+    app_drop_view,
+#endif
+};
 static const void *const functions[] = {(const void *)best};
 
 /* The build writes the exports as constant bytes. This fixture writes them at the first use. */
 static void write_exports(void) {
-    static const char *const names[] = {"addNote", "putNote", "readNotes",    "count",   "sum",
-                                        "crash",   "addThenCrash", "signOut", "reading", "fanOut",
-                                        "spawnWork", "misbehave", "best"};
+    static const char *const names[] = {"addNote",    "putNote",   "readNotes",    "count",
+                                        "sum",        "crash",     "addThenCrash", "signOut",
+                                        "reading",    "fanOut",    "spawnWork",    "makeTable",
+                                        "echoTable",  "misbehave", "best"};
     uint32_t count = sizeof names / sizeof *names;
     out_t out = {NULL, 0, 0};
     put_count(&out, EXACT_LIST, count);
@@ -926,10 +1096,25 @@ int32_t exact_wasm_best(const exact_view *table, best_t *out) {
     return best(table, out);
 }
 #else
+#ifdef _WIN32
+static BOOL CALLBACK write_exports_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    write_exports();
+    return TRUE;
+}
+#endif
+
 const exact_library *exact_library_notes_c(const exact_platform *platform) {
     (void)platform;
+#ifdef _WIN32
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, write_exports_once, NULL, NULL);
+#else
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, write_exports);
+#endif
     return &library;
 }
 
@@ -953,10 +1138,9 @@ size_t notes_layout(size_t *out) {
         offsetof(exact_library, turn),
         offsetof(exact_library, release),
         offsetof(exact_library, close),
+        offsetof(exact_library, drop_view),
         sizeof(exact_platform),
         offsetof(exact_platform, class_loader),
-        EXACT_RECORDS,
-        EXACT_BYTES,
     };
     memcpy(out, layout, sizeof layout);
     return sizeof layout / sizeof *layout;

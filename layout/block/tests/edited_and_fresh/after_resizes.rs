@@ -945,3 +945,32 @@ fn a_resize_lays_out_a_row_again_around_an_item_higher_than_its_ratio() {
     let widths = [150., 320.].map(|width| Edit::Style(0, sized(px(width), LengthValue::Auto)));
     assert_fresh(page, &widths);
 }
+
+/// A row lays out its column twice, first to measure it. That run keeps the item's first layout, and
+/// the next run lays the item out again at a definite height, for the box in it that reads one. An
+/// edit in the item stops there, as the records of both layouts are joined.
+#[test]
+fn an_edit_after_a_resize_stops_in_an_item_that_two_runs_of_its_column_laid_out() {
+    let words = |n| text(style(Display::Block), n);
+    let rigid = || BoxStyle {
+        flex_shrink: 0.,
+        ..flex(FlexDirection::Column)
+    };
+    let half = node(sized(LengthValue::Auto, LengthValue::Percent(0.5)), vec![]);
+    let item = node(rigid(), vec![words(9), half]);
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        ..rigid()
+    };
+    let rows = (0..20).map(|_| words(4));
+    let feed = node(growing, [item].into_iter().chain(rows).collect());
+    let page = node(wide_column(480.), vec![row(vec![feed])]);
+    let edits = [
+        Edit::Style(0, wide_column(300.)),
+        Edit::Text(4, 1),
+        Edit::Text(4, 3),
+    ];
+    let [work, _] = assert_fresh(page, &edits);
+    assert!(work[3] * 4 < work[0], "{work:?}");
+}
