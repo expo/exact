@@ -52,6 +52,12 @@ extension ExactMacAppDelegate {
     precondition(buttons.map(\.frame) == frames && buttons[1].isEnabled)
     precondition(buttons[0].cell?.isAccessibilityEnabled() == false)
     precondition(!buttons[0].canBecomeKeyView)
+    precondition(window.firstResponder === buttons[1])
+    tab(next)
+    precondition(host.traverseContent(from: next, forward: true))
+    precondition(window.firstResponder === buttons[1])
+    tab(next, back: true)
+    tab(buttons[1], back: true)
     for width in [slot, slot - 1, slot + 10] {
       window.setContentSize(NSSize(width: width * 2 + 8, height: 300))
       let expected = width < slot ? compact : full
@@ -73,6 +79,7 @@ extension ExactMacAppDelegate {
         let picked = host.testIds.first { $0.value == "picked" }!.key
         buttons[0].performClick(nil)
         _ = buttons[0].cell?.accessibilityPerformPress()
+        _ = buttons[0].target?.perform(buttons[0].action!, with: buttons[0])
         precondition(host.performAccessiblePress(nextID))
         wait("First action still disabled") { buttons[0].isEnabled }
         precondition(window.firstResponder === buttons[1] && controls() == buttons)
@@ -124,7 +131,23 @@ extension ExactMacAppDelegate {
       try! instance.setProps(["items": "[" + records.joined(separator: ",") + "]", "spacing": "8"])
       host.rebuildKeyViewLoopIfNeeded()
     }
+    let disabledA = a.replacingOccurrences(of: "false", with: "true")
+    let disabledB = b.replacingOccurrences(of: "false", with: "true")
+    for (records, enabled) in [([disabledA, b], last), ([a, disabledB], buttons[0])] {
+      replace(records)
+      precondition(host.firstContentStop === enabled && macModuleExit(enabled) === enabled)
+      for back in [false, true] {
+        precondition(window.makeFirstResponder(host))
+        tab(enabled, back: back)
+      }
+    }
+    replace([disabledA, disabledB])
+    precondition(host.firstContentStop == nil && host.lastContentStop == nil)
+    for forward in [true, false] {
+      precondition(!host.traverseContent(from: host, forward: forward))
+    }
     replace([b, a])
+    precondition(window.makeFirstResponder(last))
     precondition(last.nextKeyView === buttons[0] && buttons[0].nextKeyView === last)
     tab(buttons[0])
     tab(last)

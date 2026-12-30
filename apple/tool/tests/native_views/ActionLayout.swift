@@ -47,8 +47,10 @@ import UIKit
     // This simulator executable has no application to dispatch target-action.
     let action = buttons[1].actions(forTarget: row, forControlEvent: .primaryActionTriggered)!
       .first!
+    buttons[0].accessibilityTraits.insert(.selected)
     let frames = buttons.map(\.frame)
     try instance.update(.init(items: grades(disabled: true), spacing: 8))
+    precondition(buttons[0].accessibilityTraits.contains(.selected))
     for button in buttons {
       precondition(!button.isEnabled)
       precondition(button.accessibilityTraits.contains(.notEnabled))
@@ -58,6 +60,7 @@ import UIKit
     try instance.update(.init(items: items, spacing: 8))
     precondition(
       buttons.allSatisfy { $0.isEnabled && !$0.accessibilityTraits.contains(.notEnabled) })
+    precondition(buttons[0].accessibilityTraits.contains(.selected))
     _ = row.perform(NSSelectorFromString(action), with: buttons[1])
     precondition(events.count == 1 && events[0].contains("activated") && events[0].contains("easy"))
     precondition(check(600, 0) == initial)

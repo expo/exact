@@ -28,7 +28,7 @@ final class Actions: LocalFitActions_FitActions {
   private let row = ActionRow()
   override var view: ExactNativeView { row }
   #if os(macOS)
-    override var keyView: NSView? { row.buttons.first }
+    override var keyView: NSView? { row.buttons.first(where: \.isEnabled) }
   #endif
 
   override func update(_ props: Props) throws {
@@ -64,7 +64,7 @@ private final class ActionRow: ExactNativeView {
 
   func update(_ next: [FitAction], gap: CGFloat) {
     guard items != next || self.gap != gap else { return }
-    // Availability changes leave the measured titles and key loop intact.
+    // Availability changes leave the measured titles intact.
     if self.gap == gap,
       items.elementsEqual(
         next,
@@ -73,18 +73,13 @@ private final class ActionRow: ExactNativeView {
         })
     {
       items = next
-      updateAvailability()
+      setButtons(buttons)
       return
     }
     self.gap = gap
     var previous = Dictionary(uniqueKeysWithValues: zip(items.map(\.id), buttons))
-    #if os(macOS)
-      let successor = buttons.last?.nextKeyView
-      let wraps = buttons.contains { $0 === successor }
-      for button in buttons { button.nextKeyView = nil }
-    #endif
     items = next
-    buttons = items.map { item in
+    let nextButtons = items.map { item in
       if let button = previous.removeValue(forKey: item.id) { return button }
       let button = ActionButton(frame: .zero)
       #if os(macOS)
@@ -96,11 +91,9 @@ private final class ActionRow: ExactNativeView {
       addSubview(button)
       return button
     }
-    updateAvailability()
+    setButtons(nextButtons)
     for button in previous.values { button.removeFromSuperview() }
     #if os(macOS)
-      for (a, b) in zip(buttons, buttons.dropFirst()) { a.nextKeyView = b }
-      buttons.last?.nextKeyView = wraps ? (buttons.count > 1 ? buttons.first : nil) : successor
       let children = buttons.compactMap(\.cell)
       setAccessibilityChildren(children)
       setAccessibilityChildrenInNavigationOrder(children)
@@ -111,13 +104,29 @@ private final class ActionRow: ExactNativeView {
     fit()
   }
 
-  private func updateAvailability() {
+  private func setButtons(_ next: [ActionButton]) {
+    #if os(macOS)
+      // Preserve the host's successor even when the row's exit changes.
+      let successor = buttons.last(where: \.isEnabled)?.nextKeyView
+      let wraps = buttons.contains { $0 === successor }
+      for button in buttons { button.nextKeyView = nil }
+    #endif
+    buttons = next
     for (item, button) in zip(items, buttons) {
       button.isEnabled = !item.disabled
       #if os(iOS)
-        button.accessibilityTraits = item.disabled ? [.button, .notEnabled] : .button
+        if item.disabled {
+          button.accessibilityTraits.insert(.notEnabled)
+        } else {
+          button.accessibilityTraits.remove(.notEnabled)
+        }
       #endif
     }
+    #if os(macOS)
+      let enabled = buttons.filter(\.isEnabled)
+      for (a, b) in zip(enabled, enabled.dropFirst()) { a.nextKeyView = b }
+      enabled.last?.nextKeyView = wraps ? (enabled.count > 1 ? enabled.first : nil) : successor
+    #endif
   }
 
   @objc private func press(_ sender: ActionButton) {
