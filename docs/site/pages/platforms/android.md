@@ -180,11 +180,30 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The menu that a `select` opens (`PopupMenu`, or `ListPopupWindow` when an option has a second line)
 - The calendar of a date input (`DatePickerDialog`)
 - The clock of a time input (`TimePickerDialog`), in 12 or 24 hours as the phone is set. A date with a time opens the calendar and then the clock
-- The document picker of a file input (`ACTION_OPEN_DOCUMENT`), which needs no permission. [Set `accept` from state](../contract-grammar.md#records-and-lists) to change the filter between picks.
+- The system picker for files (`ACTION_OPEN_DOCUMENT`) and folders (`ACTION_OPEN_DOCUMENT_TREE`). [Set `accept` from state](../contract-grammar.md#records-and-lists) to change the filter between picks.
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - The share sheet, and the app that `showFile` opens
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
+
+Use `webkitdirectory=true` to import a folder. Try creating a folder called `Album` inside Downloads, then put pictures in it and in a subfolder. Choose `Album` in the system picker. This example lists the first 100 matching paths, such as `Album/2026/a.jpg`.
+
+```contract
+component Album:
+  state status = "Choose an album"
+  action picked(files: Picked[]):
+    status = files.length == 0 ? "No pictures" : files.slice(0, 100).map(f => f.relativePath).join(", ")
+  action failed(message: string):
+    status = message
+  view:
+    column:
+      input type="file" webkitdirectory=true accept="image/*" change=picked error=failed aria-label="Choose album"
+      text status
+```
+
+If a cloud provider is still loading the folder, the picker sends `copy-failed` to `error` without importing a partial list. Wait for the folder to finish loading in the provider’s app and choose it again.
+
+The app gets copies and keeps no permission to reopen the folder. To edit a document in place, save one or keep access to a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 
 A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.
 
@@ -210,7 +229,6 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 
 `exact check android` refuses these, which other platforms accept:
 
-- `webkitdirectory` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
 - A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.

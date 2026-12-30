@@ -188,7 +188,7 @@ internal final class SharedState: @unchecked Sendable {
 /// `SharedState` schedules one `EXACT_RELEASE`.
 internal final class Hold: @unchecked Sendable {
   private let shared: SharedState
-  let handle: UInt64
+  private let handle: UInt64
   let data: UnsafePointer<UInt8>?
   let length: Int
 

@@ -183,14 +183,7 @@ fn emit_active_source_arm(
     row: &SourcesRow,
 ) -> Result<(), String> {
     let method = field_name(source_name);
-    let returns_table = flat_list_layout(plan, row.ty).is_some();
-    let ret_ty = if returns_table {
-        let elem = plan.type_(row.ty).elem.ok_or("flat list missing elem")?;
-        let rec_ty = rust_type_expr(plan, enums, elem, "$crate::")?;
-        format!("::exact_app::Table<{rec_ty}>")
-    } else {
-        rust_type_expr(plan, enums, row.ty, "$crate::")?
-    };
+    let ret_ty = rust_type_expr(plan, enums, row.ty, "$crate::")?;
     let mut scalar_count = 0usize;
     let mut table_count = 0usize;
     let mut params = Vec::new();
@@ -321,12 +314,6 @@ fn emit_active_source_arm(
         }
     };
 
-    let answer_expr = if returns_table {
-        "::exact_app::__private::Answer::Table(__ans.into_answer())"
-    } else {
-        "::exact_app::__private::Answer::Value(::exact_app::__private::ContractValue::to_value(&__ans))"
-    };
-
     writeln!(
         out,
         "                #[allow(non_snake_case)]\n                \
@@ -336,7 +323,7 @@ fn emit_active_source_arm(
              let __app = ::std::rc::Rc::clone($this);\n                \
              ::core::option::Option::Some(::std::boxed::Box::pin(async move {{\n                    \
                  let __ans = __call(&__app.0{call_args}).await?;\n                    \
-                 ::core::result::Result::Ok({answer_expr})\n                \
+                 ::core::result::Result::Ok(::exact_app::__private::ContractValue::to_value(&__ans))\n                \
              }}) as ::exact_app::__private::Answering)\n            \
          }}\n        \
      }} else {{\n            \
@@ -362,37 +349,12 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
     let mut wrappers = String::new();
     let mut fn_ptrs = String::new();
     let mut digests = String::new();
-    for ((func, &is_fallible), owned_params) in surface
-        .functions
-        .iter()
-        .zip(&surface.fallible)
-        .zip(&surface.owned_table_params)
-    {
+    for (func, &is_fallible) in surface.functions.iter().zip(&surface.fallible) {
         let name = &func.name;
-        let (ret_ty, write_out) = match &func.ret {
-            DirectReturn::Number => (
-                "::core::primitive::f64".to_owned(),
-                "unsafe { out.cast::<::core::primitive::f64>().write(v) }".to_owned(),
-            ),
-            DirectReturn::Bool => (
-                "::core::primitive::bool".to_owned(),
-                "unsafe { out.cast::<::core::primitive::bool>().write(v) }".to_owned(),
-            ),
-            DirectReturn::Record { name, .. } => {
-                let ty = format!("$crate::{}", type_name(name));
-                (
-                    ty.clone(),
-                    format!("unsafe {{ out.cast::<{ty}>().write(v) }}"),
-                )
-            }
-            DirectReturn::Table(s) => {
-                let ty = format!("::exact_app::Table<$crate::{}>", type_name(&s.name));
-                (
-                    ty,
-                    "unsafe { out.cast::<::exact_app::abi::View>().write(v.into_direct_view()) }"
-                        .to_owned(),
-                )
-            }
+        let ret_ty = match &func.ret {
+            DirectReturn::Number => "::core::primitive::f64".to_owned(),
+            DirectReturn::Bool => "::core::primitive::bool".to_owned(),
+            DirectReturn::Record { name, .. } => format!("$crate::{}", type_name(name)),
         };
         let fn_ret = if is_fallible {
             format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
@@ -403,24 +365,15 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
         for (i, p) in func.params.iter().enumerate() {
             match p {
                 DirectParam::Table(s) => {
+                    let lt = format!("'a{}", lts.len());
                     let rname = type_name(&s.name);
-                    if owned_params.get(i).copied().unwrap_or(false) {
-                        param_tys.push(format!("::exact_app::Table<$crate::{rname}>"));
-                        writeln!(
-                            reads,
-                            "                let a{i} = unsafe {{ ::exact_app::Table::<$crate::{rname}>::from_direct(&(*args.add({i})).view) }}?;"
-                        )
-                        .unwrap();
-                    } else {
-                        let lt = format!("'a{}", lts.len());
-                        param_tys.push(format!("::exact_app::Rows<{lt}, $crate::{rname}>"));
-                        lts.push(lt);
-                        writeln!(
-                            reads,
-                            "                let a{i} = unsafe {{ ::exact_app::Rows::<$crate::{rname}>::open_direct(&(*args.add({i})).view) }}?;"
-                        )
-                        .unwrap();
-                    }
+                    param_tys.push(format!("::exact_app::Rows<{lt}, $crate::{rname}>"));
+                    lts.push(lt);
+                    writeln!(
+                        reads,
+                        "                let a{i} = unsafe {{ ::exact_app::Rows::<$crate::{rname}>::open_direct(&(*args.add({i})).view) }}?;"
+                    )
+                    .unwrap();
                 }
                 DirectParam::Number => {
                     param_tys.push("::core::primitive::f64".into());
@@ -475,7 +428,7 @@ fn emit_direct_macro(out: &mut String, surface: &AppDirectSurface) -> Result<(),
                  let _sig: {for_lt}fn({}) -> {fn_ret} = {name};\n            \
                  if {null_check} {{ return ::exact_app::slab::ERR_INVALID; }}\n            \
                  match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| -> ::core::result::Result<{ret_ty}, ::core::primitive::i32> {{\n{reads}                {call}\n            }})) {{\n                \
-                     ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ {write_out}; 0 }}\n                \
+                     ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ unsafe {{ out.cast::<{ret_ty}>().write(v) }}; 0 }}\n                \
                      ::core::result::Result::Ok(::core::result::Result::Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n                \
                      ::core::result::Result::Err(payload) => {{ ::core::mem::forget(payload); ::exact_app::slab::ERR_PANIC }}\n            \
                  }}\n        \

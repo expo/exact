@@ -3,8 +3,7 @@
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::{native_tables::NativeTables, StyleColumn};
 use exact_engine_api::{
-    Acknowledgement, Answered, Engine, Event, Measurement, Metrics, Question, StyledPlatform,
-    Verdict, Viewport,
+    Acknowledgement, Answered, Engine, Event, Measurement, Metrics, Question, StyledPlatform, Verdict, Viewport,
 };
 use exact_scene::{Kind, Snapshot};
 use std::{fmt::Write, fs, path::Path};
@@ -30,8 +29,7 @@ DOTS            MARK
           line x1=2 y1=50 x2=(s.width * 9) y2=50 stroke=INK stroke-dasharray="3 2"
 "##;
 const MARK: &str = "rect x=28 y=22 width=14 height=8 fill=INK";
-const DOTS: &str =
-    "            for p in s.dots key=p.id:\n              circle cx=p.x cy=p.y r=p.r\n";
+const DOTS: &str = "            for p in s.dots key=p.id:\n              circle cx=p.x cy=p.y r=p.r\n";
 const TICKS: &str = "        line x1=0 y1=58 x2=(s.width * 8) y2=58 stroke=INK\n";
 
 /// The picture, with loops or with the shapes of `series`. The host reads only the group when the
@@ -52,9 +50,7 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
     let each = |body: &str| match series {
         None => {
             let indent = body.len() - body.trim_start().len();
-            let ink = (0..4)
-                .map(|i| format!("s.ink == {i} ? {:?} : ", INKS[i]))
-                .collect::<String>();
+            let ink = (0..4).map(|i| format!("s.ink == {i} ? {:?} : ", INKS[i])).collect::<String>();
             let body = body
                 .replace("MARK", &format!("if s.visible:\n              {mark}"))
                 .replace("DOTS", DOTS)
@@ -62,10 +58,7 @@ fn drawing(series: Option<&[Series]>, clip: bool, ticks: bool) -> String {
             let body: String = body.lines().map(|line| format!("  {line}\n")).collect();
             format!("{:indent$}for s in series key=s.id:\n{body}", "")
         }
-        Some(series) => series
-            .iter()
-            .map(|s| still(body, s, clip && ticks))
-            .collect(),
+        Some(series) => series.iter().map(|s| still(body, s, clip && ticks)).collect(),
     };
     let (window, clipped) = if clip {
         (
@@ -123,20 +116,10 @@ fn app(steps: &[Vec<Series>], clip: bool, ticks: bool) -> String {
         let dot = |&(id, x, y, r): &_| format!("Dot(id={id:?}, x={x}, y={y}, r={r})");
         let one = |s: &Series| {
             let dots = s.dots.iter().map(dot).collect::<Vec<_>>().join(", ");
-            let Series {
-                id,
-                d,
-                ink,
-                visible,
-                width,
-                ..
-            } = s;
+            let Series { id, d, ink, visible, width, .. } = s;
             format!("Series(id={id:?}, d={d:?}, ink={ink}, visible={visible}, width={width}, dots=[{dots}])")
         };
-        format!(
-            "[{}]",
-            series.iter().map(one).collect::<Vec<_>>().join(", ")
-        )
+        format!("[{}]", series.iter().map(one).collect::<Vec<_>>().join(", "))
     };
     let mut source = format!(
         "type Dot = {{ id: string, x: number, y: number, r: number }}\n\
@@ -147,18 +130,9 @@ fn app(steps: &[Vec<Series>], clip: bool, ticks: bool) -> String {
     for (i, step) in steps.iter().enumerate().skip(1) {
         writeln!(source, "  action show{i}():\n    series = {}", list(step)).unwrap();
     }
-    write!(
-        source,
-        "  view:\n    column:\n      {}",
-        drawing(None, clip, ticks)
-    )
-    .unwrap();
+    write!(source, "  view:\n    column:\n      {}", drawing(None, clip, ticks)).unwrap();
     for i in 1..steps.len() {
-        writeln!(
-            source,
-            "      button \"{i}\" press=show{i} testId=\"show{i}\""
-        )
-        .unwrap();
+        writeln!(source, "      button \"{i}\" press=show{i} testId=\"show{i}\"").unwrap();
     }
     source
 }
@@ -172,52 +146,18 @@ fn steps() -> Vec<Vec<Series>> {
         width,
         dots: dots.to_vec(),
     };
-    let a = || {
-        series(
-            "a",
-            "M6 50L30 14L54 44L74 10",
-            0,
-            5,
-            &[("p", 30, 10, 4), ("q", 54, 36, 4)],
-        )
-    };
-    let b = || {
-        series(
-            "b",
-            "M6 12L74 46",
-            1,
-            7,
-            &[("p", 20, 14, 5), ("q", 24, 16, 5), ("r", 28, 18, 5)],
-        )
-    };
+    let a = || series("a", "M6 50L30 14L54 44L74 10", 0, 5, &[("p", 30, 10, 4), ("q", 54, 36, 4)]);
+    let b = || series("b", "M6 12L74 46", 1, 7, &[("p", 20, 14, 5), ("q", 24, 16, 5), ("r", 28, 18, 5)]);
     let c = || series("c", "M6 30C30 0 50 60 74 30", 2, 3, &[]);
-    let moved = || {
-        series(
-            "b",
-            "M6 46L40 8L74 46",
-            3,
-            7,
-            &[("r", 24, 18, 6), ("s", 60, 30, 3), ("p", 20, 14, 5)],
-        )
-    };
+    let moved = || series("b", "M6 46L40 8L74 46", 3, 7, &[("r", 24, 18, 6), ("s", 60, 30, 3), ("p", 20, 14, 5)]);
     vec![
         vec![a(), b()],
-        vec![
-            a(),
-            Series {
-                visible: false,
-                ..b()
-            },
-        ],
+        vec![a(), Series { visible: false, ..b() }],
         vec![a(), b()],
         vec![a(), b(), c()],
         vec![b(), c(), a()],
         vec![moved(), c(), a()],
-        vec![
-            series("d", "M40 4V52", 4, 9, &[("p", 40, 20, 8)]),
-            moved(),
-            a(),
-        ],
+        vec![series("d", "M40 4V52", 4, 9, &[("p", 40, 20, 8)]), moved(), a()],
         vec![],
         vec![c()],
         vec![],
@@ -243,23 +183,14 @@ fn wide() -> Vec<Vec<Series>> {
         };
         ids.into_iter().enumerate().map(one).collect()
     };
-    vec![
-        all(0),
-        all(9),
-        all(9).into_iter().rev().collect(),
-        all(9).into_iter().rev().skip(1).collect(),
-    ]
+    vec![all(0), all(9), all(9).into_iter().rev().collect(), all(9).into_iter().rev().skip(1).collect()]
 }
 
 struct Text;
 impl StyledPlatform for Text {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         let size = r.runs[0].style.font_size;
-        Metrics {
-            width: 40.,
-            height: size,
-            baseline: size,
-        }
+        Metrics { width: 40., height: size, baseline: size }
     }
 }
 
@@ -273,36 +204,24 @@ pub fn write(dir: &Path, uikit: bool) -> String {
 fn play(dir: &Path, name: &str, uikit: bool, ticks: bool, steps: &[Vec<Series>]) -> String {
     let bake = |source: &str| {
         let plan = contract::compile(source).unwrap();
-        if uikit {
-            exact_vector::bake_uikit(&plan)
-        } else {
-            exact_vector::bake_appkit(&plan)
-        }
-        .unwrap()
+        if uikit { exact_vector::bake_uikit(&plan) } else { exact_vector::bake_appkit(&plan) }.unwrap()
     };
     let source = app(steps, uikit, ticks);
     fs::write(dir.join(name), bake(&source)).unwrap();
     let inputs = HostInputs {
-        viewport: Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
-        },
+        viewport: Viewport { width: 390., height: 844., font: 17. },
         platform: Box::new(Text),
         column: StyleColumn::Ios,
     };
     let mut links = exact_core_link::dynamic_images(inputs.column);
     links.native = Some(&NativeTables::UIKIT_TEST);
-    let mut engine =
-        CoreEngine::selected(contract::compile(&source).unwrap(), 1, inputs, links).unwrap();
+    let mut engine = CoreEngine::selected(contract::compile(&source).unwrap(), 1, inputs, links).unwrap();
     engine.open("/").unwrap();
     let mut snapshot = Snapshot::default();
     let mut before = Vec::new();
     for (i, series) in steps.iter().enumerate() {
         if i > 0 {
-            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
-                test_id: format!("show{i}"),
-            }) else {
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: format!("show{i}") }) else {
                 panic!("no button {i}")
             };
             assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
@@ -316,29 +235,17 @@ fn play(dir: &Path, name: &str, uikit: bool, ticks: bool, steps: &[Vec<Series>])
             let seen = Acknowledgement::new(header.session, header.revision, header.generation);
             assert_eq!(engine.acknowledge(seen), Verdict::Accepted);
             for n in &revision.nodes {
-                writeln!(
-                    changes,
-                    "{} part={}",
-                    n.node,
-                    n.kind == Kind::SvgPart as u32
-                )
-                .unwrap();
+                writeln!(changes, "{} part={}", n.node, n.kind == Kind::SvgPart as u32).unwrap();
             }
         }
         let tables = snapshot.tables();
         let nodes = || tables.items.iter().map(|item| item.node);
         let chart = nodes().find(|n| n.kind == Kind::Svg as u32).unwrap();
-        assert_eq!(
-            (chart.width, chart.height),
-            (240., 180.),
-            "the box of the chart"
-        );
+        assert_eq!((chart.width, chart.height), (240., 180.), "the box of the chart");
         let rows = engine.image_and_vector_rows().unwrap().1;
         let mut text = String::new();
         for id in nodes().map(|n| n.node) {
-            let Some(row) = rows.iter().find(|row| row.node == id) else {
-                continue;
-            };
+            let Some(row) = rows.iter().find(|row| row.node == id) else { continue };
             let parent = snapshot.parent(id).map_or(-1, i64::from);
             write!(text, "{id} {parent} {}", row.site).unwrap();
             for (set, light, dark) in [row.current, row.fill, row.stroke] {
@@ -348,10 +255,7 @@ fn play(dir: &Path, name: &str, uikit: bool, ticks: bool, steps: &[Vec<Series>])
                 write!(text, " {}", f32::from_bits(metric)).unwrap();
             }
             text.push(' ');
-            row.shape
-                .outline
-                .iter()
-                .for_each(|byte| write!(text, "{byte:02x}").unwrap());
+            row.shape.outline.iter().for_each(|byte| write!(text, "{byte:02x}").unwrap());
             text.push('\n');
         }
         fs::write(dir.join(format!("{name}-scene{i}")), text).unwrap();
@@ -360,10 +264,7 @@ fn play(dir: &Path, name: &str, uikit: bool, ticks: bool, steps: &[Vec<Series>])
         }
         fs::write(dir.join(format!("{name}-changes{i}")), changes).unwrap();
         before = rows;
-        let picture = format!(
-            "component App:\n  view:\n    column:\n      {}",
-            drawing(Some(series), uikit, ticks)
-        );
+        let picture = format!("component App:\n  view:\n    column:\n      {}", drawing(Some(series), uikit, ticks));
         fs::write(dir.join(format!("{name}-still{i}")), bake(&picture)).unwrap();
     }
     source
