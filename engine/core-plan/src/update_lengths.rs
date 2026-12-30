@@ -111,5 +111,9 @@ fn calculation(sum: &str) -> Option<V> {
             basis_points: units(percent, 100.)?,
         }));
     }
+    // A zero pixel term beside env() stays in the linker's math table.
+    if length == 0 {
+        return None;
+    }
     inset(base, length)
 }

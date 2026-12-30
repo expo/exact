@@ -254,7 +254,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
-        if own.config.any_expression && hooks.scroll {
+        let scroll = reloadable || selection::native(&plan, "Scroll");
+        if own.config.any_expression && scroll {
             owner.insets.padding = true;
             owner.insets.scroll_credit = true;
             owner.insets.dynamic_padding = true;
@@ -586,7 +587,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             links.requests.is_some() || links.transport.is_some()
         };
         let reports = enabled(selection::reports);
-        let scroll = reloadable || selection::native(&plan, "Scroll");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }

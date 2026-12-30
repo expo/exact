@@ -89,12 +89,28 @@ fn the_length_reader_matches_the_linker_for_each_edge_and_leaves_other_math_clos
         ("max-height", "1.5rem", true),
         ("padding-top", "2em", true),
         ("margin-left", "-10%", true),
+        ("width", "calc(-50% - 10px)", true),
+        ("padding-top", "calc(-50% + 8px)", true),
+        ("padding-top", "calc(0% - 10px)", true),
+        ("padding-top", "calc(50% + 0px)", true),
+        ("padding-top", "calc(50% - 0px)", true),
+        ("padding-top", "calc(50% + -5px)", true),
+        ("padding-top", "calc(env(safe-area-inset-top) + 0px)", false),
+        ("top", "calc(0px + env(safe-area-inset-top))", false),
         ("height", "calc(25vh + 8px)", false),
     ] {
         let source = format!(
             "component App:\n  view:\n    column {property}=\"{value}\":\n      text \"Today\"\n"
         );
         let plan = contract::compile(&source).unwrap();
+        let row = plan
+            .bindings
+            .iter()
+            .find(|b| b.kind == exact_plan::BindingKind::Style && b.written)
+            .unwrap();
+        let literal = exact_core_plan::literal_value(&plan, &row).unwrap();
+        let read = exact_core_plan::update_lengths::parse(&plan, &row, &literal);
+        assert_eq!(read.is_some(), covered, "{source} {read:?}");
         let mut missing = Vec::new();
         record
             .each_missing_style(&plan, |name, _| missing.push(name))

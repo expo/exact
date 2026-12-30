@@ -121,9 +121,12 @@ in both versions, the padding moves the text below the top inset.
 
 For padding, margins, offsets and box sizes, the reader accepts literal numbers,
 `px`, `em`, `rem`, percentages and all four `env(safe-area-inset-*)` values.
-It also reads sums the layout engine can store directly, such as
-`calc(50% - 5px)` and `calc(env(safe-area-inset-bottom) + 8px)`.
-Other calculations can require a table built into the app.
+Use lowercase units and function names. In `calc()`, put a space on each
+side of `+` or `-`. The reader accepts a percentage or inset adjusted by
+a fixed pixel length when the sum fits the layout engine’s compact form,
+as in `calc(50% - 5px)` and `calc(env(safe-area-inset-bottom) + 8px)`.
+For an inset with no adjustment, use `env()` alone. Adding `0px` to an
+inset needs a calculation table built into the app.
 
 You still need a new binary in these cases.
 
