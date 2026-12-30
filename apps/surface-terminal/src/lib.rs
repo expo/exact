@@ -3,7 +3,7 @@
 
 mod source;
 
-use exact_gpu_cells::{Cell, Grid, PIPELINES};
+use exact_gpu_cells::{Cell, Grid, PIPELINES, Selection};
 use exact_gpu_surface::*;
 use source::Source;
 use std::time::Duration;
@@ -32,6 +32,8 @@ pub struct Terminal {
     page: Option<(f64, usize)>,
     /// Where the finger that scrolls was last.
     held: Option<f32>,
+    /// The anchor and moving end, in log lines and columns.
+    selection: Option<[[usize; 2]; 2]>,
     /// The times of a measurement's frames.
     measure: Option<Vec<Duration>>,
 }
@@ -46,6 +48,30 @@ impl Terminal {
         let end = log.count.saturating_sub(shown) as f64;
         let top = self.top.unwrap_or(end) + f64::from(points) / height;
         self.top = (top < end).then(|| top.max(log.first() as f64));
+    }
+
+    fn select(&mut self, pointer: Pointer) {
+        let (Some((height, _)), Some([w, h])) = (self.page, self.grid.cell()) else {
+            return;
+        };
+        let scale = h as f64 / height;
+        let [x, y] = pointer.at.map(|v| f64::from(v) * scale);
+        let row = ((y + f64::from(self.grid.offset)) / f64::from(h)) as usize;
+        let column = (x / f64::from(w)).round() as usize;
+        let at = [
+            self.first + row.min(self.grid.rows()),
+            column.min(self.grid.columns()),
+        ];
+        match pointer.phase {
+            Phase::Down => self.selection = Some([at, at]),
+            Phase::Move | Phase::Up => {
+                if let Some([_, end]) = &mut self.selection {
+                    *end = at;
+                }
+            }
+            Phase::Cancel => self.selection = None,
+            _ => {}
+        }
     }
 
     /// Puts the lines that the canvas shows in the grid.
@@ -64,6 +90,20 @@ impl Terminal {
         // Rows that only move are not uploaded again.
         self.grid.scroll(first as isize - self.first as isize);
         self.first = first;
+        self.grid.selection = self.selection.map(|ends| {
+            let [a, b] = ends.map(|[line, column]| {
+                if line < first {
+                    [0, 0]
+                } else {
+                    [line - first, column]
+                }
+            });
+            Selection {
+                start: a.min(b),
+                end: a.max(b),
+                color: [55, 95, 170, 255],
+            }
+        });
         self.grid.offset = (top.fract() * f64::from(height)).round() as f32;
         for row in 0..rows {
             let line = log.line(first + row).unwrap_or_default();
@@ -239,6 +279,7 @@ impl Surface for Terminal {
             first: 0,
             page: None,
             held: None,
+            selection: None,
             measure: None,
         })
     }
@@ -263,6 +304,13 @@ impl Surface for Terminal {
             Input::Wheel(wheel) => self.scroll(wheel.delta[1]),
             Input::Pinch(pinch) => self.zoom(pinch.scale),
             Input::Key(key) => self.key(key),
+            Input::Pointer(p)
+                if p.contact == 0 && matches!(p.kind, PointerKind::Mouse | PointerKind::Pen) =>
+            {
+                if p.button == 0 {
+                    self.select(p);
+                }
+            }
             Input::Pointer(finger) if finger.contact == 0 => {
                 let at = finger.at[1];
                 if let (Phase::Move, Some(last)) = (finger.phase, self.held) {
@@ -510,13 +558,35 @@ mod tests {
     }
 
     #[test]
+    fn a_mouse_or_pen_selects_in_reading_order_without_scrolling() {
+        for kind in [PointerKind::Mouse, PointerKind::Pen] {
+            let mut stage = written(100);
+            let last = stage.surface().first;
+            let height = stage.surface().page.unwrap().0 as f32;
+            for (phase, row) in [(Phase::Down, 4.), (Phase::Move, 2.), (Phase::Up, 1.)] {
+                stage.input(Input::Pointer(Pointer {
+                    kind,
+                    ..Pointer::new(phase, [0., row * height])
+                }));
+            }
+            stage.run(SECOND).unwrap();
+            let selection = stage.surface().grid.selection.unwrap();
+            assert_eq!((selection.start, selection.end), ([1, 0], [4, 0]));
+            assert_eq!(stage.surface().first, last);
+        }
+    }
+
+    #[test]
     fn a_finger_scrolls_and_a_pinch_sets_the_size() {
         let mut stage = written(100);
         let (columns, last) = (stage.surface().grid.columns(), stage.surface().first);
         let (height, _) = stage.surface().page.unwrap();
         for (phase, at) in [(Phase::Down, 0.0), (Phase::Move, 4.0), (Phase::Up, 4.0)] {
             let at = [1.0, at * height as f32];
-            stage.input(Input::Pointer(Pointer::new(phase, at)));
+            stage.input(Input::Pointer(Pointer {
+                kind: PointerKind::Touch,
+                ..Pointer::new(phase, at)
+            }));
         }
         stage.run(SECOND).unwrap();
         assert_eq!(stage.surface().first, last - 4);

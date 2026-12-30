@@ -475,7 +475,7 @@ pixels, divide all three values by `view.scale`, as in
 [the terminal](../../../../apps/surface-terminal/src/lib.rs).
 
 For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
-both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
+both have `p.contact == 0`. Handle `Unknown` when the device cannot identify the tool.
 Control and the wheel can zoom even if a plain scroll arrives in the same frame.
 
 ```rust
@@ -483,7 +483,7 @@ use exact_gpu_surface::{Input, Phase, PointerKind};
 
 fn action(input: Input<'_>) -> &'static str {
     match input {
-        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+        Input::Pointer(p) if p.phase == Phase::Move && p.button == 0 => match p.kind {
             PointerKind::Touch => "scroll",
             PointerKind::Pen | PointerKind::Mouse => "select",
             PointerKind::Unknown => "drag",
@@ -678,10 +678,17 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- In [the terminal](../../../../apps/surface-terminal), drag with a finger to scroll or with
+  the main mouse button or a pen tip to select text. Both ends of a stylus give `PointerKind::Pen`.
+  Its primary and secondary barrel buttons give `p.button` values of 2 and 1, like the right
+  and middle mouse buttons. A right drag with Shift starts with `p.button == 2 && p.modifiers.shift`.
+  The button stays the same through release. Hover and leave carry zero.
+  The modifiers follow each event.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
   with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
-  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
+  character has the accent, such as `é`. A chord in between leaves the accent waiting.
+  Backspace, Escape and Enter clear it. When AltGr chose a character, `k.modifiers.alt` is false.
 - Tap a canvas with `inputmode="text"` to open the software keyboard. A drag or pinch
   leaves it closed. Enter and the editor action commit `"\n"`. A hardware keyboard
   sends `Input::Key`. See [Hear fingers, the mouse and keys](#hear-fingers-the-mouse-and-keys).
