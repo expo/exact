@@ -503,6 +503,10 @@ pub(super) fn engine<C: crate::Sources>(
                 .as_ref()
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
+            #[cfg(feature = "motion")]
+            let motion = display.motion_due(appearance::frame_time);
+            #[cfg(feature = "motion")]
+            let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
             input = if let Some(event) = pending.take() {
