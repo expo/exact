@@ -196,5 +196,7 @@ fn reminder_taps_are_queued_after_boot_and_omitted_from_plain_hosts() {
         .any(|name| name == "ReminderClicksStubKt.class"));
     let (_, after_boot) = activity.split_once("sessionHandle = h").unwrap();
     assert!(after_boot.contains("queueReminder(intent, savedInstanceState != null)"));
-    assert!(activity.contains("queueReminder(intent, false)"));
+    let (_, reused) = activity.split_once("override fun onNewIntent").unwrap();
+    let (_, updated) = reused.split_once("setIntent(intent)").unwrap();
+    assert!(updated.contains("queueReminder(intent, false)"));
 }

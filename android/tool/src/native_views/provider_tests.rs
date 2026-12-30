@@ -910,6 +910,14 @@ fn only_the_private_reminder_alias_belongs_to_the_host() {
             A: http://schemas.android.com/apk/res/android:targetActivity(0x01010202)="exact.android.ExactActivity"
 "#;
     assert!(component_tree(alias).0.is_none());
+    assert_eq!(component_tree(alias).2, 1);
+    let metadata = alias
+        .split_once("            A: http://schemas.android.com/apk/res/android:exported")
+        .unwrap()
+        .0
+        .replace("activity-alias", "meta-data");
+    assert_eq!(component_tree(&metadata).2, 0);
+    assert_eq!(component_tree(&alias.repeat(2)).2, 2);
     for changed in [
         alias.replace("false", "true"),
         alias.replace("ExactActivity", "AnotherActivity"),
@@ -917,5 +925,25 @@ fn only_the_private_reminder_alias_belongs_to_the_host() {
         format!("{alias}              E: intent-filter (line=4)\n"),
     ] {
         assert!(component_tree(&changed).0.is_some());
+    }
+}
+
+#[test]
+fn explicit_empty_reminder_actions_use_the_plain_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let clicks = std::path::Path::new("../../modules/packages/notifications/tests/clicks");
+    std::fs::copy(clicks.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = std::fs::read_to_string(clicks.join("app.contract")).unwrap();
+    for value in ["none", "[]"] {
+        let app = source.replace("requestPermission=true", &format!("actions={value}"));
+        assert_ne!(app, source);
+        std::fs::write(dir.path().join("app.contract"), app).unwrap();
+        let plan = android_plan(dir.path());
+        let options = plan
+            .types
+            .iter()
+            .find(|ty| plan.str(ty.name) == "scheduleLocal__options")
+            .unwrap();
+        assert_eq!(options.fields.len, 10, "{value}");
     }
 }

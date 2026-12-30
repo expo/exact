@@ -784,8 +784,8 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (REMINDER_CLICKS && queueReminder(intent, false)) return
         setIntent(intent)
+        if (REMINDER_CLICKS && queueReminder(intent, false)) return
         val appHost = application as? ExactAppHost
         val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)

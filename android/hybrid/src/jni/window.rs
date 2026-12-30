@@ -457,6 +457,7 @@ session_jni!(Java_exact_android_ReminderClicks_activate(
         let shape = exact_js_value::Shape::from_plan(plan, ty).ok()?;
         exact_js_value::from_json_text(&text, &shape).ok()
     });
+    #[cfg(exact_local_calls)]
     session.activate_input(verdict);
     session.pump_loader(now_ms.max(0) as u64);
     u8::from(verdict == exact_engine_api::Verdict::Accepted)

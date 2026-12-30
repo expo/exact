@@ -2,7 +2,10 @@
 
 package exact.android
 
+import android.app.Activity
+import android.app.Application.ActivityLifecycleCallbacks
 import android.content.Intent
+import android.os.Bundle
 import org.json.JSONObject
 
 internal const val REMINDER_CLICKS = true
@@ -21,6 +24,26 @@ internal fun takeReminder(intent: Intent, restored: Boolean): String? {
 
 internal fun ExactActivity.queueReminder(intent: Intent, restored: Boolean): Boolean {
     val event = takeReminder(intent, restored) ?: return false
+    if (activityResumed) deliverReminder(event)
+    else registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+        // super.onResume runs before the host opens its presentation gate.
+        override fun onActivityPostResumed(activity: Activity) {
+            unregisterActivityLifecycleCallbacks(this)
+            deliverReminder(event)
+        }
+
+        override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    })
+    return true
+}
+
+private fun ExactActivity.deliverReminder(event: String) {
     owner.execute {
         val h = sessionHandle
         if (h != 0L) {
@@ -28,7 +51,6 @@ internal fun ExactActivity.queueReminder(intent: Intent, restored: Boolean): Boo
             drainOwner()
         }
     }
-    return true
 }
 
 private external fun activate(handle: Long, event: String, now: Long): Boolean

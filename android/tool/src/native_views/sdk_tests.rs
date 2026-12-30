@@ -494,7 +494,7 @@ component App:
         )
     };
     let with_provider = format!("{tree}          E: provider (line=40)\n");
-    let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
+    let (digest, host, _) = crate::hybrid_verify::component_tree(&with_provider);
     assert!(digest.is_some());
     check(&host).unwrap();
     assert!(check(&host.replace("orders+payment", "undeclared")).is_err());
@@ -657,7 +657,7 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
     assert!(component_tree(&device_library("sdk.scanner")).0.is_some());
     let host = component_tree(&device_library("androidx.window.extensions"));
     assert!(host.0.is_none());
-    let (digest, host) = component_tree(tree);
+    let (digest, host, _) = component_tree(tree);
     assert!(
         host.contains("example.store")
             && !host.contains("example.sync")
@@ -768,7 +768,7 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     assert_eq!(manifest.matches(&format!("{package}.PRIVATE")).count(), 2);
     assert!(manifest.contains(r#"android:appComponentFactory="sdk.Init""#));
     let tree = linked_manifest(&out, &package);
-    let (digest, _) = component_tree(&tree);
+    let (digest, _, _) = component_tree(&tree);
     assert!(digest.is_some());
     let release = fs::read(out.join("ExactModules.json")).unwrap();
     let receipt = fs::read(out.join("ExactKeep.json")).unwrap();
@@ -1200,7 +1200,7 @@ fn playback_permissions_have_one_owner() {
         let out = tmp.path().join(name);
         stage_android_native_views(plan, &root, &out).unwrap();
         let tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
-        let (digest, _) = component_tree(&tree);
+        let (digest, _, _) = component_tree(&tree);
         let release = fs::read(out.join("ExactModules.json")).unwrap();
         let expected =
             super::release_class(&release, None, None, digest, &Default::default(), None);

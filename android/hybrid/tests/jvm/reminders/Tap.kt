@@ -5,11 +5,27 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class ExactActivity {
+class ExactActivity : android.app.Activity() {
+    var activityResumed = false
+    val callbacks = mutableListOf<android.app.Application.ActivityLifecycleCallbacks>()
+    fun registerActivityLifecycleCallbacks(callback: android.app.Application.ActivityLifecycleCallbacks) {
+        callbacks.add(callback)
+    }
+    fun unregisterActivityLifecycleCallbacks(callback: android.app.Application.ActivityLifecycleCallbacks) {
+        callbacks.remove(callback)
+    }
+    fun resume() {
+        activityResumed = true
+        callbacks.toList().forEach { it.onActivityPostResumed(this) }
+        check(callbacks.isEmpty())
+    }
     var sessionHandle = 0L
     val owner = this
     lateinit var queued: Runnable
-    fun execute(task: Runnable) { queued = task }
+    fun execute(task: Runnable) {
+        check(activityResumed) { "Tap queued before presentation was available" }
+        queued = task
+    }
     fun nowMs() = 10L
     fun drainOwner() = Unit
 }
@@ -41,6 +57,7 @@ fun main(args: Array<String>) {
         check(h != 0L)
         val activity = ExactActivity()
         check(activity.queueReminder(Intent(alias, fields), false))
+        activity.resume()
         activity.sessionHandle = h
         activity.queued.run()
         val bytes = checkNotNull(LocalCalls.take(h))
