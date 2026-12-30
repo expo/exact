@@ -159,8 +159,11 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
         .output()
         .unwrap();
     assert!(session.status.success(), "{session:?}");
-    if String::from_utf8_lossy(&session.stdout).contains(r#""CGSSessionScreenIsLocked"=Yes"#) {
-        eprintln!("skipped: unlock the Mac to read the window through accessibility");
+    let session = String::from_utf8_lossy(&session.stdout);
+    if !session.contains(r#""kCGSSessionOnConsoleKey"=Yes"#)
+        || session.contains(r#""CGSSessionScreenIsLocked"=Yes"#)
+    {
+        eprintln!("skipped: log in and unlock the Mac to read the window through accessibility");
         return;
     }
     let page = r#"component Page:
@@ -185,7 +188,7 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let manifest = json!({"name": "Texts", "app": id, "renderer": "uniform"});
     std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(app.path().join("app.contract"), page).unwrap();
-    let out = workspace_root().join("target/macos-drawn-texts");
+    let out = snapshot_target().join("macos-drawn-texts");
     let exercise = include_str!("UniformTexts.swift");
     crate::exercise_window(app.path(), &out, "Texts", exercise, false);
 }

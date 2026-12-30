@@ -1,7 +1,7 @@
 use super::package::Control;
 use super::workspace_root;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod dials;
@@ -113,6 +113,12 @@ fn run_snapshot_probe(source: String) {
     assert!(run.success());
 }
 
+fn snapshot_target() -> PathBuf {
+    std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root().join("target"))
+}
+
 #[test]
 #[ignore = "captures an AppKit toolbar on an unlocked display"]
 fn window_snapshot_includes_toolbar_search_and_first_row() {
@@ -123,7 +129,7 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
         include_str!("toolbar.contract").replace("SERVER", "127.0.0.1"),
     )
     .unwrap();
-    let cache = workspace_root().join("target/macos-control");
+    let cache = snapshot_target().join("macos-control");
     let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
     let window = Control::visible(&host.executable);
     let layout = window.send(r#"{"op":"layout"}"#);
