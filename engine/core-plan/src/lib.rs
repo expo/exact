@@ -47,7 +47,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, external_slot,
     fixed_template, has_press_action, literal_numbers, literal_values, optional_displays,
-    plain_list_border, result_has, result_literals,
+    plain_list_border, result_has, result_literals, written_results,
 };
 mod computed;
 pub mod paint;
@@ -189,11 +189,11 @@ pub use queries::{
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
     hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
-    needs_dialogs, never_wakes, open_url_required, opens_find, paste_html_required, reads_points,
-    root_font_command_required, route_sheets, routes_keys, secret_header_names,
-    share_html_required, share_preview_required, share_required, share_results_required,
-    shares_stream, shares_streams, show_file_required, shows_time, sounds_required,
-    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
+    music_without_host, needs_dialogs, never_wakes, open_url_required, opens_find,
+    paste_html_required, reads_points, root_font_command_required, route_sheets, routes_keys,
+    secret_header_names, share_html_required, share_preview_required, share_required,
+    share_results_required, shares_stream, shares_streams, show_file_required, shows_time,
+    sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
     uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
     uses_show_picker, FRAME_EVENTS,
 };
