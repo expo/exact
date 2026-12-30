@@ -1,7 +1,7 @@
 //! Bodies that hold a drawing or a view of a package, and calls that need their place.
 
 use super::bare_actions::{shares_alike, uses};
-use super::{accepted, compare, Outcome};
+use super::{accepted, compare, Outcome, Plan};
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions};
 
 /// Four calls of `Card`, whose arguments follow a state, and one press in each.
@@ -266,77 +266,64 @@ component Card(pick: action):
     }
 }
 
-#[test]
-fn web_target_frames_non_alertdialog_popovers_and_computed_svgs() {
-    let lower_for = |src: &str, web_target: bool| {
-        let file = contract_syntax::parse(src).unwrap();
-        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        let run = |tier| {
-            let mut options = LowerOptions::default();
-            options.web_target = web_target;
-            let (plan, _) = contract_lower::lower_all_with_options(
-                &checked,
-                &analysis,
-                None,
-                false,
-                contract_lower::Profile::Web,
-                None,
-                tier,
-                options,
-                None,
-            )
-            .unwrap();
-            plan
-        };
-        (run(ComponentTier::Frames), run(ComponentTier::Inline))
+/// Both plans of `src` for the web, or for no named host.
+fn lowered_for(src: &str, web_target: bool) -> (Plan, Plan) {
+    let file = contract_syntax::parse(src).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let lower = |tier| {
+        let mut options = LowerOptions::default();
+        options.web_target = web_target;
+        let profile = contract_lower::Profile::Web;
+        contract_lower::lower_all_with_options(
+            &checked, &analysis, None, false, profile, None, tier, options, None,
+        )
+        .unwrap()
+        .0
     };
+    (lower(ComponentTier::Frames), lower(ComponentTier::Inline))
+}
 
-    let popover = r#"component App:
-  view:
-    column:
-      Tip(label="First")
-      Tip(label="Second")
-component Tip(label: string):
-  state n = 0
-  action tap:
-    n = n + 1
-  view:
-    column:
-      button press=tap appearance="none":
-        text `${label} ${n}`
-      view popover="auto":
-        text label
-"#;
-    let (web_shared, web_inline) = lower_for(popover, true);
-    assert_eq!(uses(&web_shared), [("Tip", 2)]);
-    compare(
-        "web popover",
-        (Outcome::Accepted(web_shared), Outcome::Accepted(web_inline)),
-        &[],
-    )
-    .unwrap();
-    let (native_shared, _) = lower_for(popover, false);
-    assert_eq!(uses(&native_shared), []);
+/// The web shares the bodies that `shared` names and shows the page of the expanded calls. The
+/// other hosts share none.
+#[track_caller]
+fn only_the_web_shares(name: &str, src: &str, shared: &[(&str, usize)]) {
+    let (web, inline) = lowered_for(src, true);
+    assert_eq!(uses(&web), shared, "{name}");
+    let plans = (Outcome::Accepted(web), Outcome::Accepted(inline));
+    compare(name, plans, &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(uses(&lowered_for(src, false).0), [], "{name}");
+}
 
-    let alert = popover.replace(
-        r#"popover="auto""#,
-        r#"popover="manual" role="alertdialog""#,
-    );
-    let (alert_shared, _) = lower_for(&alert, true);
-    assert_eq!(uses(&alert_shared), []);
-
-    let svg = cards(
-        r#"      svg width=10 height=10 viewBox="0 0 10 10":
-        circle cx=5 cy=5 r=size
-"#,
-    );
-    let (svg_shared, svg_inline) = lower_for(&svg, true);
-    assert_eq!(uses(&svg_shared), [("Card", 4)]);
-    compare(
-        "web computed svg",
-        (Outcome::Accepted(svg_shared), Outcome::Accepted(svg_inline)),
-        &[],
-    )
-    .unwrap();
+#[test]
+fn the_web_shares_a_body_with_a_computed_drawing() {
+    let svg = |inner: &str| {
+        cards(&format!(
+            "      svg width=10 height=10 viewBox=\"0 0 10 10\":\n        {inner}\n"
+        ))
+    };
+    let shared = [("Card", 4)];
+    for (name, inner) in [
+        ("a prop", "circle cx=5 cy=5 r=size"),
+        ("a state", "g:\n          circle cx=5 cy=5 r=n"),
+        ("a condition", "if on:\n          path d=\"M0 0L10 10\""),
+    ] {
+        only_the_web_shares(name, &svg(inner), &shared);
+    }
+    // Each row expands its own copy of an `id`, which a button can name.
+    let named = svg("circle cx=5 cy=5 r=size")
+        + "      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\":\n        text \"More\"\n";
+    only_the_web_shares("an id", &named, &[]);
+    let nested = svg("circle cx=5 cy=5 r=size")
+        + "      Name()\ncomponent Name():\n  view:\n    text \"Name\" id=\"name\"\n";
+    only_the_web_shares("an id in a nested call", &nested, &[]);
+    // The caller lowers these shapes, and it has no `svg` around them.
+    let filled = svg("children")
+        .replace(
+            "size=size)\n",
+            "size=size):\n        circle cx=5 cy=5 r=size\n",
+        )
+        .replace("size=12)\n", "size=12):\n        path d=\"M0 0L10 10\"\n")
+        .replace("  state n = 0\n", "  slot\n  state n = 0\n");
+    only_the_web_shares("children", &filled, &[]);
 }

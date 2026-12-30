@@ -123,9 +123,7 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
-    if let Some(Some(t)) = publication {
-        sources.allow_web_options = t == "web";
-    }
+    sources.allow_web_options = publication.flatten() == Some("web");
     let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,

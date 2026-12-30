@@ -271,7 +271,6 @@ fn use_contexts<'a>(
                 } else if (at.plain || at.in_text)
                     && !at.bad
                     && !reads_place
-                    && !(at.popover && around.root_uses.contains(name.as_str()))
                     && !(at.boxed && boxed(name))
                     && (!at.cell || task_frames.contains_key(name))
                 {
@@ -364,13 +363,11 @@ struct Around<'a> {
     tied: BTreeSet<&'a str>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
+    /// Those with an `id`.
+    ids: BTreeSet<&'a str>,
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
     /// that the plan has directly in their paragraph.
     runs: bool,
-    /// Components with a `Node::Use` before any enclosing `Node::Element` in their view.
-    /// Such a body cannot be shared directly under a `popover` because `inline_non_compiled_body_uses`
-    /// expands bodies with `popover_child = false` while `$pop` lowering starts with `popover = true`.
-    root_uses: BTreeSet<&'a str>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -403,21 +400,8 @@ impl<'a> Around<'a> {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            ids: holding(components, ids),
             runs,
-            root_uses: {
-                fn has_root_use(nodes: &[Node]) -> bool {
-                    nodes.iter().any(|n| match n {
-                        Node::Element { .. } => false,
-                        Node::Use { .. } => true,
-                        _ => n.child_lists().any(has_root_use),
-                    })
-                }
-                components
-                    .iter()
-                    .filter(|c| has_root_use(&c.view))
-                    .map(|c| c.name.as_str())
-                    .collect()
-            },
         }
     }
 
@@ -811,6 +795,9 @@ pub(crate) fn prepare_with_expanded_tier(
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
+    // A browser draws the elements of an `svg`. An `id` in a shared body has no row of its own on
+    // the web, so a drawing does not bring a body that holds one into a frame.
+    let draws = |name: &str| options.web_target && !around.ids.contains(name);
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
@@ -878,7 +865,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict, options.web_target),
+                (keyed.contains(c.name.as_str()), strict, draws(&c.name)),
                 &around.tied,
                 &options.declared_views,
             )
