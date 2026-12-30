@@ -1,0 +1,17 @@
+{
+  "app": { "name": "Save", "id": "org.exact.save" },
+  "host": {
+    "macos": {
+      "store": true,
+      "workspace": {
+        "panes": ["sidebar", "editor"],
+        "dividers": ["width"],
+        "documentField": "body",
+        "documentTitle": "title",
+        "rows": "rows",
+        "saveButton": "write",
+        "unsavedIndicator": "dirty"
+      }
+    }
+  }
+}
