@@ -149,6 +149,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_some() {
             self.drain();
         }
+        if let Some(session) = &mut self.session {
+            session.settle_layout();
+        }
         let previous = self.host.text_scale.replace(scale);
         if let Some(session) = &mut self.session {
             if session.remeasure_text().is_err() {

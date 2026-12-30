@@ -307,7 +307,8 @@ struct MacPickerFocus {
             include_str!("../swift/SelectionReplacement.swift")
         } else {
             include_str!("../swift/PlainReplacement.swift")
-        }
+        },
+        optional(!selected.markdown_format, "extension SessionView {\n  @inline(__always) func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }\n}\n")
     ] else "struct MacTextReplacement {\n  init(_ host: SessionView, _ ids: @autoclosure () -> [UInt32]) {}\n  func owns(_ id: UInt32, _ generation: UInt32) -> Bool { false }\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }\n}\n");
     swift_sources!(swift; selected.archive_plan.text_ranges => [
         include_str!("../../../apple/selection/EditorText.swift"),
@@ -633,9 +634,38 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
   @inline(__always) func swiped(_ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> CGRect { frame }
 }
 "#);
-    if selected.archive_plan.hover_look {
-        exact_apple_tool::build::hover_look::emit(false, header, swift);
+    if selected.archive_plan.hover_look || selected.archive_plan.focus_look {
+        use exact_apple_tool::build::hover_look;
+        if selected.archive_plan.hover_look {
+            hover_look::emit(false, header, swift);
+        } else {
+            hover_look::emit_paint(header, swift);
+            swift.push_str(
+                "func hoverLook(_: Snapshot, _: UInt32) -> ExactSceneHoverFeedback? { nil }\n",
+            );
+        }
         swift.push_str(include_str!("../swift/HoverLook.swift"));
+        hooks! { swift, selected.hover;
+            @MainActor "macLookPath(_ host: SessionView) -> [ExactSceneTarget]" => ["{ host.hoverPath }"], "[]";
+        }
+    }
+    if selected.archive_plan.focus_look {
+        header.push_str("uint32_t exact_snapshot_focus_look(const void *, uint32_t, ExactSceneHoverFeedback *);\n");
+        swift.push_str(include_str!("../swift/FocusLook.swift"));
+        swift_sources!(swift; true => [
+            "@MainActor func eachMacPresentationWindow(_ host: SessionView, _ visit: (NSWindow?) -> Void) {\n",
+            optional(selected.route_sheets && selected.captured.is_some() && !selected.origin,
+                "  for sheet in host.routeSheets.windows { visit(sheet) }\n"),
+            optional(selected.dialogs && selected.native_hints, r#"  if let dialogs = host.dialogHostStorage as? MacDialogHost {
+    for opening in dialogs.stack {
+      if let window = host.views[opening.node]?.window, window !== host.window { visit(window) }
+    }
+  }
+"#),
+            "}\n"
+        ]);
+    } else if selected.archive_plan.hover_look || selected.archive_plan.mac_key_groups {
+        swift.push_str("@inline(__always) func hasKeyboardLook(_ view: @autoclosure () -> NSView?) -> Bool { false }\n");
     }
     swift_sources!(swift; selected.hover => [
         include_str!("../swift/Hover.swift"),

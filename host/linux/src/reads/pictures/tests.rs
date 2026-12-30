@@ -374,3 +374,26 @@ fn a_second_copy_reads_without_the_store_and_still_empties_it() {
     second.press("leave");
     assert_eq!(pictures(), 0);
 }
+
+#[test]
+fn pictures_answered_during_submission_join_the_first_revision() {
+    struct Immediate;
+    impl crate::Http for Immediate {
+        fn submit(
+            &mut self,
+            work: &exact_engine_api::Work<exact_core_engine::Capability>,
+            answer: crate::HttpAnswer,
+        ) {
+            answer.give(exact_engine_api::Reply::Response {
+                status: 200,
+                headers: Vec::new(),
+                body: format!(r#"{{"src":"{}","width":3,"height":2}}"#, work.url).into_bytes(),
+            });
+        }
+    }
+    let plan = contract::compile(&GRID.replace("ORIGIN", "https://images.example")).unwrap();
+    let mut host: Host<(), Immediate> = Host::boot(plan, "/", (), Immediate, (256, 144)).unwrap();
+    assert_eq!(host.text("there").as_deref(), Some("10 of page 0"));
+    host.frame().unwrap();
+    assert!(!host.stale());
+}

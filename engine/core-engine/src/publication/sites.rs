@@ -45,6 +45,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) slider_text: bool,
     #[cfg(any(
         exact_hover_look,
+        exact_focus_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
     pub(super) hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
@@ -223,6 +224,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(any(
                 exact_hover_look,
+                exact_focus_look,
                 not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
             ))]
             hovers: links
