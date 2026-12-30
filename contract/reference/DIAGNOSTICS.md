@@ -11511,7 +11511,7 @@ does not answer `requestPermission("accelerometer", …)`, which a browser needs
 ### `surface-color-target`
 
 ```text
-`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
+`…=color("…")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For …, name a token whose colours the design writes, or a colour role
 `…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS and Linux do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 

@@ -59,7 +59,7 @@ a host that cannot link these providers.
 - Standalone iOS and macOS apps without collections can read labels and find
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
-  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
+  macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -90,7 +90,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 package.
 
 On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
+with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
+and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -504,8 +505,8 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-four calls. The web supports `cropImage`. Android supports `detectFaces` and bundles the offline
-ML Kit detector only when you call it.
+four calls. The web supports `cropImage`. Android supports `cropImage` and
+`detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
 On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
@@ -657,9 +658,11 @@ component Portrait(src: string, box: VisionBox, width: number, height: number):
 ```
 
 Use the same rectangle for the preview and `cropImage`. The call includes
-every pixel the rectangle touches. It rejects an empty rectangle or one
-outside the upright picture with `invalidArgument`. The original stays
-unchanged. Pass the temporary path to `exactBodyFrom` while the session
+every pixel the rectangle touches. An empty rectangle or one entirely
+outside the upright picture fails with `invalidArgument`. Android clips a
+partly visible rectangle to the picture. Keep the entire rectangle inside
+the picture on iOS, macOS and the web. The original stays unchanged.
+Pass the temporary path to `exactBodyFrom` while the session
 is open. Only the path passes through app code.
 
 In `app.ts`, replace the upload origin in both places with your own.
@@ -685,6 +688,25 @@ On Android, grant `fs.read app:/tmp` to check a photo from `pickMedia`
 or the path from `takeStillPhoto` before discarding it.
 For a saved photo under `app:/data`, grant `fs.read app:/data` and use
 [the visitor example](packages/vision/tests/visitor/app.contract).
+After the checks pass, use the face box directly for a tight portrait.
+Import `cropImage` from `@exact/vision`, use `sendPhoto` from the example
+above and show `Portrait(src=photo, box=face.boundingBox)` in the accepted
+branch. The PNG contains no EXIF location or other EXIF data.
+
+```contract
+component Portrait(src: string, box: VisionBox):
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=box)
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
+  view:
+    button "Send portrait" press=prepare
+```
+
 To catch a blink, ask for another photo when either available eye probability
 is below 0.3. ML Kit returns points for the eyes and nose and up to three for
 the mouth. It reports no capture quality. The detector works on a copy with
