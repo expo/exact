@@ -88,6 +88,13 @@ required-features = ["sockets"]
 bench = false
 test = false
 
+[[bin]]
+name = "exact-windows-video"
+path = "src/video.rs"
+required-features = ["video"]
+bench = false
+test = false
+
 [features]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 query-files = ["queries", "exact-engine-carrier/files"]
@@ -120,6 +127,8 @@ sockets-only = ["streams-only", "exact-windows/socket-streams"]
 web = ["script", "web-only"]
 streams = ["script", "streams-only"]
 sockets = ["script", "sockets-only"]
+# Play a bundled video on the window’s media worker (LLP 1042).
+video = ["sockets", "exact-windows-api/video", "exact-windows/player"]
 standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]

@@ -53,7 +53,7 @@ configuration = ["default", "exact_typography", "exact_native", "exact_typograph
 id = "q-call"
 family = "Q"
 kind = "one-shot reply"
-protocol = ["exact_engine_api::Reply::Called", "exact_engine_api::Calls::take_calls"]
+protocol = ["exact_engine_api::Reply::Called", "exact_engine_api::Reply::CalledTable", "exact_engine_api::Calls::take_calls"]
 via = ["exact_engine_api::Engine::deliver"]
 compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"

@@ -56,10 +56,15 @@ function file(path) {
 }
 
 async function readFile(path) {
-  const value = await storedFile(path);
-  const bytes = value instanceof Blob ? await value.arrayBuffer() : value;
+  const bytes = await (await storedFile(path)).arrayBuffer();
   /*login*/__exactLogin.signal.throwIfAborted();/*login*/
   return bytes;
+}
+
+// The store holds a Blob, or the parts of one that the engine refused. Databases from before Blob
+// support hold ArrayBuffers.
+function blobOf(value) {
+  return value instanceof Blob ? value : new Blob(value.parts ?? [value], {type: value.type});
 }
 
 async function storedFile(path) {
@@ -68,7 +73,7 @@ async function storedFile(path) {
     const request = store.get(key);
     return () => {
       if (request.result === undefined) throw new DOMException('File does not exist', 'NotFoundError');
-      return request.result;
+      return blobOf(request.result);
     };
   });
 }
@@ -99,7 +104,7 @@ async function keep(data, write) {
     return await write(blob);
   } catch (error) {
     if (error?.name !== 'UnknownError') throw error;
-    return write(await blob.arrayBuffer());
+    return write({parts: [await blob.arrayBuffer()], type: blob.type});
   }
 }
 
@@ -108,13 +113,10 @@ async function writeFile(path, data) {
   return keep(data, bytes => transact('readwrite', store => { store.put(bytes, key); }));
 }
 
+// The transaction would end while a Blob is read, so a Blob stays one of the parts.
 function join(head, tail) {
-  // A transaction ends before a Blob can be read.
-  if (head instanceof Blob || tail instanceof Blob) return new Blob([head, tail]);
-  const bytes = new Uint8Array(head.byteLength + tail.byteLength);
-  bytes.set(new Uint8Array(head));
-  bytes.set(new Uint8Array(tail), head.byteLength);
-  return bytes.buffer;
+  const parts = [head, tail].flatMap(value => value.parts ?? value);
+  return tail instanceof Blob ? new Blob(parts) : {parts};
 }
 
 async function appendFile(path, data) {
