@@ -153,9 +153,10 @@ impl TableGroup {
 
 /// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
 /// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
+/// Spacing separates cells (CSS 2 §17.6.1), so rows in a table without one have none.
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
-    out.gap = spacing.map(LengthValue::Px);
+    out.gap = spacing.map(|px| LengthValue::Px(if columns == 0 { 0. } else { px }));
     out.align_items = AlignItems::Stretch;
     out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;

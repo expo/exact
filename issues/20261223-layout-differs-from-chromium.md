@@ -460,8 +460,6 @@ Here Exact follows Chromium and not the specification. This is not settled.
 
 - A box that is narrower than the caption around it stands at the caption's start. Chromium centers it,
   and Firefox does not.
-- A table that its row stretches to its maximum height has its caption within that height: with
-  `max-height: 40px` and a caption 10px high it is 40px high in a row 100px high, and 50px in Chromium and Firefox.
 - In a column, a table with a ratio and a caption is as high as the ratio gives and the caption, as in a block:
   at 300px wide with `aspect-ratio: 4` and a caption 10px high it is 85px high, in Firefox too. Chromium counts the
   caption in the ratio's height, 75px. Where the table is not stretched, its width follows from that whole height
@@ -471,6 +469,11 @@ Here Exact follows Chromium and not the specification. This is not settled.
   definite least height. In a column with `align-items: flex-start`, a table with `min-width: min-content;
   max-width: 50px; aspect-ratio: 2/1` around two words is 52 by 26px here, 50 by 26px in Firefox and 50 by 25px in
   Chromium.
+- In a column, a table with a ratio, a maximum width and a cell over several rows gives other rows the height that
+  the cell lacks, although Chromium and Firefox both leave them alone. With `aspect-ratio: 2; max-width: 50px`, a
+  row 20px high, and in a second `tbody` a cell 12px high over two empty rows, the first row is 29px high here. The
+  browsers have different reasons: the table is 25px high in Chromium, which has no height to share out, and Firefox
+  counts the cell first (LLP 1186.000 S12.3 has both rules). The table is 38px high in Firefox and here.
 
 ## Out of an app's reach
 
