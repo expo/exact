@@ -108,6 +108,18 @@ pub fn simulator(module_link: bool) -> Result<Box<SignBundle>, StampError> {
     }))
 }
 
+pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
+    let destination = if request.string("sign-identity").is_some() {
+        "device-signed"
+    } else {
+        sdk.as_str()
+    };
+    request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination))
+}
+
 pub type Extensions = BTreeMap<PathBuf, Entitlements>;
 
 pub fn prepare(

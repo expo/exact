@@ -1,6 +1,28 @@
 //! Features that need a link of their own instead of the shared host.
 use super::*;
 
+fn check_source_signing(dir: &Path, mac_error: &str) {
+    let refused = mobile(
+        dir,
+        "build ios --sdk device --sign-identity me --provisioning-profile missing",
+        false,
+    );
+    let expected = if cfg!(target_os = "macos") {
+        mac_error
+    } else if cfg!(windows) {
+        "macOS"
+    } else {
+        "codesign"
+    };
+    assert!(
+        refused["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected),
+        "{refused}"
+    );
+}
+
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
         dir.join("app.contract"),
@@ -13,6 +35,30 @@ fn frame_health_app(dir: &Path, mode: &str) {
         "frame_health": {"mode": mode}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+}
+
+#[test]
+fn standalone_refusal_redacts_signing_inputs() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    frame_health_app(dir, "core");
+    let out = mobile(
+        dir,
+        "build ios --sdk device --bundle-id org.example.other --sign-identity private-id \
+         --provisioning-profile private.mobileprovision --device private-device",
+        false,
+    );
+    let json = out.to_string();
+    for value in ["private-id", "private.mobileprovision", "private-device"] {
+        assert!(!json.contains(value), "{out}");
+    }
+    let finding = &out["findings"][0];
+    assert_eq!(finding["id"], "check.finding", "{out}");
+    assert_eq!(
+        finding["fixes"][0]["action"]["argv"],
+        out["receipt"]["argv"]
+    );
+    assert_eq!(out["next"][0]["argv"], out["receipt"]["argv"]);
 }
 
 #[cfg(windows)]
@@ -62,10 +108,11 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
                 "check ios --release --profile app-store",
                 "build ios --release --profile app-store --plan",
                 "build ios --release --profile app-drop --plan",
-                #[cfg(not(windows))]
-                "build ios --sdk device --sign-identity test --provisioning-profile test.mobileprovision",
             ] {
-                let args = command.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+                let args = command
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
                 let out = exact_cli::run(&args, dir);
                 assert!(
                     out.findings
@@ -77,6 +124,7 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
                     out.findings
                 );
             }
+            check_source_signing(dir, "profile file");
             let err =
                 exact_apple_tool::build::resident::Resident::preflight("health", dir).unwrap_err();
             assert!(err.outcome().findings[0].message.contains("frame_health"));
@@ -668,6 +716,8 @@ void read"#;
         assert_eq!(build["exit_code"], 0, "{build}");
         assert_eq!(build["result"]["build_mode"], "local-xcode");
     }
+    // This fixture has no TypeScript tools. The link needs them before it can derive the grants.
+    check_source_signing(dir, "contract-ts-tools-missing");
     let expected = "exact:secrets needs a standalone iOS";
     for command in [
         "check ios --host-pack pack --sdk simulator",
@@ -677,8 +727,6 @@ void read"#;
         "build ios --host-pack pack --sdk simulator --plan",
         "build ios --allow-unpinned-host-pack --sdk simulator",
         "build ios --profile app-drop --sdk device --unsigned",
-        #[cfg(not(windows))]
-        "build ios --sdk device --sign-identity test --provisioning-profile test.mobileprovision",
     ] {
         let refused = mobile(dir, command, false);
         assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
@@ -788,6 +836,17 @@ fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
     for (args, stamps) in [
         (&["--sdk", "simulator"][..], false),
         (&["--sdk", "device", "--unsigned"], false),
+        (
+            &[
+                "--sdk",
+                "device",
+                "--sign-identity",
+                "me",
+                "--provisioning-profile",
+                "missing",
+            ],
+            false,
+        ),
         (&["--profile", "app-drop", "--unsigned"], true),
         (&["--sdk", "simulator", "--host-pack", "missing"], true),
     ] {
@@ -879,11 +938,11 @@ component App:
 "#,
     )
     .unwrap();
+    check_source_signing(dir, "profile file");
     for command in [
         "build ios --plan --sdk simulator --host-pack pack",
         "check ios --sdk simulator --host-pack pack",
         "build ios --sdk simulator --host-pack pack",
-        "build ios --sdk device --sign-identity me --provisioning-profile phone",
     ] {
         let plan = mobile(dir, command, false);
         assert_eq!(plan["exit_code"], 1, "{plan}");
@@ -892,7 +951,8 @@ component App:
             why.contains("standalone iOS")
                 && why.contains("Swift")
                 && why.contains("surfaces")
-                && why.contains("--sdk device --unsigned"),
+                && why.contains("--sdk device --unsigned")
+                && why.contains("--sign-identity"),
             "{why}"
         );
     }
@@ -1149,6 +1209,10 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     for (args, why) in [
         ("check ios", "sim/Keyboard.appex"),
+        (
+            "build ios --sdk device --sign-identity me --provisioning-profile app",
+            "sign compiled extensions separately",
+        ),
         ("build ios --sdk device", "For a standalone build use"),
         (
             "build ios --sdk simulator --unsigned --plan",

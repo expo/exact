@@ -403,7 +403,9 @@ fn build_ios(
         let own = links_whole_apps()
             && profile == DistributionProfile::Direct
             && request.string("host-pack").is_none();
-        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+        if own
+            && classify::standalone_sdk(request.string("sdk"), unsigned || device_signing).is_ok()
+        {
             return link_whole(request);
         }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
@@ -439,15 +441,7 @@ fn build_ios(
             Err(e) => return refuse(e, pack_help, &help),
         };
 
-    let destination = if device_signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out_dir = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out_dir = sign::ios_output(request, sdk);
     let prepare = |entitlements: &_| {
         sign::prepare(
             request,
@@ -573,11 +567,18 @@ pub fn build(request: &Request) -> Outcome {
     let mut outcome = build_admitted(request);
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
-    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
-    let out = request.cwd.join(request.string("out").unwrap_or(&default));
+    if !refused {
+        return outcome;
+    }
+    let out = if request.host == Some("ios") && request.string("sign-identity").is_some() {
+        sign::ios_output(request, SdkTarget::Device)
+    } else {
+        let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+        request.cwd.join(request.string("out").unwrap_or(&default))
+    };
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
     let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
     outcome.findings.extend(warning);
