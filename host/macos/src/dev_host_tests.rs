@@ -416,10 +416,23 @@ fn only_lists_with_rotors_link_the_appkit_search_delegate() {
         r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
         "",
     );
-    for (source, expected) in [(source, true), (plain.as_str(), false)] {
+    let large = include_str!("../../../apple/tool/tests/accessibility/a-rotor-window.contract");
+    let mixed = large.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, expected, window) in [
+        (source, true, false),
+        (plain.as_str(), false, false),
+        (large, true, true),
+        (mixed.as_str(), true, false),
+    ] {
         let plan = contract::compile(source).unwrap();
         let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("trial"), true);
         assert_eq!(app.archive_plan.list_rotors, expected);
+        let flags = app.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_window_rotors"), window);
+        assert_eq!(emit_links(&app).1.contains("struct RotorWindow"), window);
         assert_eq!(
             emit_links(&app)
                 .1

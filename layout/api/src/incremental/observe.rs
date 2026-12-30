@@ -701,9 +701,16 @@ fn last_layout(asked: &[ObservedEntry]) -> Option<FragmentId> {
     })
 }
 
-/// Every fragment field a parent solver can observe from a child's layout or measure answer.
-pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) -> bool {
-    if a.size != b.size || a.index != b.index || a.baselines != b.baselines {
+/// Every fragment field a parent solver can observe from a child's layout or measure answer. Some
+/// solvers ask first whether there is a baseline, so one may be old but not come or go.
+pub(crate) fn parent_summary_eq(
+    style: &BoxStyle,
+    a: &Fragment,
+    b: &Fragment,
+    keeps_old_baseline: impl FnOnce() -> bool,
+) -> bool {
+    let has = |f: &Fragment| [f.baselines.first, f.baselines.last].map(|b| b.is_some());
+    if a.size != b.size || a.index != b.index || has(a) != has(b) {
         return false;
     }
     // A table without a shared baseline has it at the content edge of a cell.
@@ -732,6 +739,7 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
         && a.out_of_flow == b.out_of_flow
         && a.proof == b.proof
         && a.provisional == b.provisional
+        && (a.baselines == b.baselines || keeps_old_baseline())
 }
 
 impl crate::job::JobState {
