@@ -363,7 +363,11 @@ impl Package<'_> {
             (_, false) => "-ODebug",
         };
         let pic = !is_wasm && (self.target.contains("android") || self.target.contains("linux"));
-        let link_libc = !is_wasm && self.crate_type == CrateType::Cdylib;
+        // Link libc on Linux static libraries as well as cdylibs so Zig's `std.Thread.spawn` uses
+        // the host process's pthread runtime instead of raw `clone()` + Zig CRT0 TLS.
+        let link_libc = !is_wasm
+            && (self.crate_type == CrateType::Cdylib
+                || (self.target.contains("-linux-") && !self.target.contains("android")));
         let mut cmd = self.configure_zig_cmd(
             &zig,
             subcmd,
@@ -446,13 +450,10 @@ impl Package<'_> {
                                 })
                                 .collect();
                             ms.sort();
+                            #[cfg(unix)]
                             for m in &ms {
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::PermissionsExt;
-                                    let _ =
-                                        fs::set_permissions(m, fs::Permissions::from_mode(0o644));
-                                }
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = fs::set_permissions(m, fs::Permissions::from_mode(0o644));
                             }
                             members.extend(ms);
                         }
