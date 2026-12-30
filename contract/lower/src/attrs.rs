@@ -1119,10 +1119,10 @@ impl Lowerer<'_> {
                     }
                 }
                 if prop == PropId::ListRotor {
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_rotors.get_or_insert(a.span);
+                    }
                     if let Expr::Call(_, fields, _) = &a.value {
-                        if let Some(sites) = &mut self.sites {
-                            sites.window_rotors.get_or_insert(a.span);
-                        }
                         let (mut asm, mut depth) = (Asm::new(), locals);
                         expr::compile(self, &mut asm, &fields[0], scope, &mut depth)?;
                         asm.call(exact_plan::Stdlib::EncodeURIComponent);
@@ -1134,9 +1134,6 @@ impl Lowerer<'_> {
                         // The list owns this declaration. A membership test on a row is inherited.
                         bindings.push(prop_row(prop, self.b.code(asm), true));
                         return Ok(());
-                    }
-                    if let Some(sites) = &mut self.sites {
-                        sites.list_rotors.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::AccessibilityInputLabels {

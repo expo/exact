@@ -428,7 +428,19 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
     text "Read" user-select="text" contextmenu=aim
 "#;
     let dir = tempfile::tempdir().unwrap();
+    let inherited = source.replace(
+        r#"text "Read" user-select="text" contextmenu=aim"#,
+        "column user-select=\"text\":\n      text \"Read\" contextmenu=aim",
+    );
     for (app, paired) in [
+        (inherited.clone(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column contextPopover=\"actions\":\n      row user-select=\"text\":\n        text \"Read\"",
+            ),
+            true,
+        ),
         (source.to_owned(), true),
         (
             source.replace(
@@ -484,16 +496,41 @@ component Reader:
             "{extra}"
         );
     }
-    let conditional = source.replace("marked = true", "if marked:\n      preventDefault()");
-    let plan = contract::compile(&conditional).unwrap();
-    let refusals = exact_macos::admit_plan(&plan, dir.path(), true).unwrap_err();
-    assert!(refusals.iter().any(|r| {
-        r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
-    }));
-    let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
-    assert!(report
-        .missing
-        .contains_key("handlers.contextmenu-conditional"));
+    for app in [source, &inherited] {
+        let conditional = app.replace("marked = true", "if marked:\n      preventDefault()");
+        let plan = contract::compile(&conditional).unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        assert!(report
+            .missing
+            .contains_key("handlers.contextmenu-conditional"));
+        let refusals = exact_macos::admit_plan(&plan, dir.path(), true).expect_err(&conditional);
+        assert!(refusals.iter().any(|r| {
+            r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
+        }));
+    }
+}
+
+#[test]
+fn inherited_reader_handles_its_own_text_menu() {
+    for (style, needs_hit_test) in [(r#"user-select="text""#, false), ("", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = false
+  action inspect:
+    seen = true
+  view:
+    column {style}:
+      text "Read" contextmenu=inspect
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reader"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            swift.contains("return appContextText(host, text) != nil"),
+            needs_hit_test
+        );
+    }
 }
 
 #[test]

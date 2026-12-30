@@ -180,7 +180,21 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
-    Ok(binding_inputs(plan, code, scope, false)?.values)
+    Ok(printed_inputs(plan, code, scope, false)?.values)
+}
+
+/// The page prints these inputs, so it also defines the field reader they call.
+pub(crate) fn printed_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+    value_binding: bool,
+) -> Result<BindingInputs, String> {
+    let inputs = binding_inputs(plan, code, scope, value_binding)?;
+    if inputs.values.iter().any(|s| s.starts_with("$rf(")) {
+        crate::expr::Helper::ResourceField.require(plan);
+    }
+    Ok(inputs)
 }
 
 #[derive(PartialEq)]
@@ -353,7 +367,6 @@ pub(crate) fn binding_inputs(
             .nth(3)
             .is_some()
     {
-        crate::expr::Helper::ResourceField.require(plan);
         for input in &mut values {
             if let Some((id, field, rest)) = resource_field(input) {
                 *input = format!("$rf({id},{field}){rest}");

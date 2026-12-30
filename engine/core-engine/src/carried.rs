@@ -515,6 +515,17 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
     }
 }
 
+#[cfg(all(exact_native, exact_box_transforms))]
+fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[f32; 6]> {
+    p.matrix.or_else(|| {
+        p.animations
+            .iter()
+            .flat_map(|entries| entries.iter())
+            .any(|a| !a.transforms.is_empty())
+            .then_some([1., 0., 0., 1., 0., 0.])
+    })
+}
+
 /// An identity transform still needs a row when it carries a presentation policy.
 #[cfg(exact_native)]
 pub(super) fn transform_row(
@@ -553,15 +564,7 @@ pub(super) fn transform_row(
     }
     let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     #[cfg(exact_box_transforms)]
-    let list = paint.and_then(|p| {
-        p.matrix.or_else(|| {
-            p.animations
-                .iter()
-                .flat_map(|entries| entries.iter())
-                .any(|a| !a.transforms.is_empty())
-                .then_some([1., 0., 0., 1., 0., 0.])
-        })
-    });
+    let list = paint.and_then(box_list);
     let pivot = paint.and_then(|p| p.scale_origin);
     #[cfg(exact_box_transforms)]
     let pivot = pivot.filter(|_| list.is_none());
@@ -781,6 +784,10 @@ pub(super) fn keyframe_anim_row(
                 .collect(),
         ),
     };
+    #[cfg(exact_android_canvas)]
+    let pivot = paint.scale_origin;
+    #[cfg(all(exact_android_canvas, exact_box_transforms))]
+    let pivot = pivot.filter(|_| box_list(paint).is_none());
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
             .iter()
@@ -809,10 +816,9 @@ pub(super) fn keyframe_anim_row(
                         offset: f32::from_bits(s.offset),
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
-                        // The offset is linear in the scale, so it keeps the pivot still between
-                        // two stops too. Admission refuses a pivot beside a `translate` track.
+                        // A list already carries the pivot. Only a standalone scale needs the offset.
                         #[cfg(exact_android_canvas)]
-                        translate: match (paint.scale_origin, s.scale) {
+                        translate: match (pivot, s.scale) {
                             (Some(pivot), Some(factors)) => {
                                 Some(pivot_offset(pivot, factors.map(f32::from_bits)))
                             }
