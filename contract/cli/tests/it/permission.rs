@@ -1,4 +1,5 @@
 //! `send answer = requestPermission("accelerometer", "world")` (LLP 1183.000 F5).
+use crate::folder::Folder;
 use std::path::Path;
 
 const APP: &str = r#"type Page = { platform: string }
@@ -94,8 +95,7 @@ fn a_build_for_another_host_leaves_out_a_guarded_send() {
         press,
         &format!("if page.platform == \"web\":\n        {press}"),
     );
-    let dir = std::env::temp_dir().join(format!("contract-permission-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     for source in [action, view] {
         std::fs::write(&path, source).unwrap();
@@ -116,5 +116,4 @@ fn a_build_for_another_host_leaves_out_a_guarded_send() {
             assert_eq!(holds, held, "{host}");
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

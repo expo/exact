@@ -5578,7 +5578,8 @@ Its result, when it passes:
     },
     "signing": {
       "enum": [
-        "local-test"
+        "local-test",
+        "keystore"
       ]
     },
     "stampable": {

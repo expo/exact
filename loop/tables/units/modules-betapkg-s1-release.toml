@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-registry --test betapkg_s1_release -- --ignored --test-threads=1"
+check = "cargo test -p exact-module-registry --test all betapkg_s1_release:: -- --ignored --test-threads=1"
 builds = "Link the release modules for the host and the Android clipboard for aarch64."
 exclusive = ["build-directory"]
 
