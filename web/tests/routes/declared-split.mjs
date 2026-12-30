@@ -375,7 +375,9 @@ export function declaredSplitTests({ test, afterAll }) {
       await press(page, button);
       await resizeAndPaint(page, 900);
       assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
-      assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
+      // A sheet leaves the primary on screen.
+      const shown = button === 'Open';
+      assert.equal(await reading.textContent(), String(!shown), 'a covered primary keeps its last text');
       await (button === 'Open' ? page.goBack() : press(page, button === 'Two' ? 'One' : 'Back'));
       await frames(page);
       assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');

@@ -126,7 +126,7 @@ fn shows(engine: &CoreEngine) -> String {
 
 /// The hits that nothing took back.
 fn played(engine: &CoreEngine) -> Vec<f64> {
-    let hits = engine.sequence_hits().unwrap().iter();
+    let hits = engine.sound_hits().unwrap().iter();
     hits.filter(|h| h.by == "end").map(|h| h.at).collect()
 }
 
@@ -249,7 +249,7 @@ fn every_step_plays_once_through_jitter_and_a_new_tempo() {
         let packet = (stamp - arrive, vec![0xf8]);
         engine.deliver_midi("clk", &[packet]).unwrap();
     }
-    let hits = engine.sequence_hits().unwrap();
+    let hits = engine.sound_hits().unwrap();
     assert!(hits.iter().any(|h| h.by == "clock"));
     let played = played(&engine);
     // 239 ticks after the first are 39 steps of 6 ticks, and the next is issued ahead.
@@ -294,7 +294,7 @@ fn a_start_on_the_time_of_a_hit_replaces_it() {
         (0., vec![0xfa]),
     ];
     engine.deliver_midi("clk", &batch).unwrap();
-    let hits = engine.sequence_hits().unwrap().iter();
+    let hits = engine.sound_hits().unwrap().iter();
     let hits: Vec<_> = hits.map(|h| (h.at, h.by)).collect();
     assert_eq!(hits, [(520., "end"), (1000., "clock"), (1020., "end")]);
 }
@@ -328,7 +328,7 @@ fn an_edit_of_a_followed_sequence_keeps_its_clock() {
     clock(&mut engine, 125., 250.);
     let expected = [520., 640., 760., 880., 1000.];
     near(&played(&engine), &expected);
-    let hits = engine.sequence_hits().unwrap();
+    let hits = engine.sound_hits().unwrap();
     assert!(hits
         .iter()
         .all(|h| (h.gain == 1.) == (h.at < 750.) || h.by == "edit"));
@@ -389,7 +389,19 @@ fn a_step_without_a_sound_sends_its_note() {
     assert!(on(&engine, 480.) && !on(&engine, 512.5) && !on(&engine, 960.));
     advance(&mut engine, 700.);
     assert!(on(&engine, 1512.5));
-    assert!(engine.sequence_hits().unwrap().is_empty());
+    assert!(engine.sound_hits().unwrap().is_empty());
+}
+
+/// The note at 480 is handed as its beat moves to 512.5, and it has sounded at the next edit.
+#[test]
+fn a_second_edit_repeats_no_handed_note() {
+    let (_dir, app) = compile(1., 0., "");
+    let mut engine = open(&app, &["alone", "toggle"]);
+    advance(&mut engine, 450.);
+    assert_eq!(press(&mut engine, "slower"), Verdict::Accepted);
+    advance(&mut engine, 50.);
+    assert_eq!(press(&mut engine, "softer"), Verdict::Accepted);
+    assert!(!engine.sent_midi("synth", &ON, Some(512.5)).unwrap());
 }
 
 /// A note that overlaps the next one on its key ends there, and only there.

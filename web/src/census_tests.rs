@@ -70,6 +70,7 @@ pub(crate) struct PublicationWork {
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
     pub(crate) url_subject_visits: std::cell::Cell<usize>,
     pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) input_body_decodes: std::cell::Cell<usize>,
     pub(crate) input_verdicts: std::cell::Cell<usize>,
     /// Steps from an arm to the one around it.
     pub(crate) arm_visits: std::cell::Cell<usize>,

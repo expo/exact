@@ -435,7 +435,7 @@ fn numeric_css(
         let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
         let whole = bare && takes(1.0) && !takes(0.5);
         let below_zero = whole && takes(-1.0);
-        // The compiler refuses a literal zero for a count.
+        // The compiler refuses a literal zero for a count and for a weight.
         let positive = matches!(id, Orphans | Widows);
         let checked = |js: &str, signed| {
             let domain = match (whole, signed) {
@@ -443,6 +443,7 @@ fn numeric_css(
                 // A minus sign precedes this number: `-2147483648` fits, and `2147483648` does not.
                 (true, false) if below_zero => "||v<0||-v!==(-v|0)",
                 (true, false) if positive => "||!v||v!==(v&65535)",
+                (true, false) if id == FontWeight => "||!v||v>1000||v!==(v&65535)",
                 (true, false) => "||v!==(v&65535)",
                 (false, true) => "",
                 (false, false) => "||v<0",
@@ -764,7 +765,7 @@ pub(super) fn finite_lower(
         visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
     };
     if let Some(pending) = scope.pending_derives {
-        crate::derive::define_used(plan, pending, &js)?;
+        crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
     Ok((js, traps))
 }

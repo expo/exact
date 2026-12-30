@@ -1,5 +1,69 @@
 use super::*;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Facts<'a> {
+    pub meta: Option<&'a TerminalNodeMeta>,
+    pub fill: Option<&'a Paint>,
+    pub clip: Option<&'a ClipRect>,
+    pub authored: bool,
+    pub ink: bool,
+}
+
+// Mount order and paint order can run in opposite directions.
+// Bound scratch space by the number of live nodes, even after a long session.
+pub(super) struct Index<'a>(u32, Vec<Facts<'a>>);
+
+impl<'a> Index<'a> {
+    pub(super) fn get(&self, key: u32) -> Option<&Facts<'a>> {
+        self.1.get(key.wrapping_sub(self.0) as usize)
+    }
+}
+
+fn facts<'a>(view: &View<'a>, id: u32) -> Index<'a> {
+    let scene = view.snapshot;
+    let count = scene.node_count();
+    if count < 256 || view.companion.nodes.len() < count / 4 {
+        return Index(0, Vec::new());
+    }
+    // Replacing a list can put the whole new batch above the live count.
+    // Slide the same bounded interval to the newest companion entries.
+    let base = if id as usize > count {
+        view.companion
+            .nodes
+            .last_key_value()
+            .map_or(0, |(&last, _)| last.saturating_sub(count as u32))
+    } else {
+        0
+    };
+    let mut rows = vec![Facts::default(); count + 1];
+    for (&key, value) in &view.companion.nodes {
+        if let Some(row) = rows.get_mut(key.wrapping_sub(base) as usize) {
+            row.meta = Some(value);
+        }
+    }
+    for (fill, _) in scene.rows::<Paint>().values() {
+        if let Some(row) = rows.get_mut(fill.node.wrapping_sub(base) as usize) {
+            row.fill = Some(fill);
+        }
+    }
+    for (clip, _) in scene.rows::<ClipRect>().values() {
+        if let Some(row) = rows.get_mut(clip.node.wrapping_sub(base) as usize) {
+            row.clip = Some(clip);
+        }
+    }
+    for (a, _) in scene.rows::<Authored>().values() {
+        if let Some(row) = rows.get_mut(a.node.wrapping_sub(base) as usize) {
+            row.authored = true;
+        }
+    }
+    for (ink, _) in scene.rows::<TextColour>().values() {
+        if let Some(row) = rows.get_mut(ink.node.wrapping_sub(base) as usize) {
+            row.ink = true;
+        }
+    }
+    Index(base, rows)
+}
+
 /// Tells a delegate that shows the boxes itself which come next.
 fn lift<const HARDWARE: bool>(
     frame: &mut Frame,
@@ -99,11 +163,22 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         ink: None,
         alpha: 255,
     };
-    // Paint order often matches the side table. Leave a mismatched row
-    // for a later node and use the ordinary lookup for the current node.
     let scene = view.snapshot;
+    // A covered page or a retained scroll can leave almost the whole scene unvisited.
+    // Delay the index until the walk has reached enough nodes to pay for it.
+    let index = std::cell::OnceCell::new();
+    let after = (scene.node_count() / 8).max(128);
+    let mut visited = 0;
     let mut fills = scene.rows::<Paint>().iter().peekable();
-    let sample = &mut |id| {
+    let sample = &mut |id: u32| {
+        visited += 1;
+        if visited == after {
+            index.get_or_init(|| facts(view, id));
+        }
+        if let Some(row) = index.get().and_then(|rows| rows.get(id)) {
+            return (effect(id), row.fill);
+        }
+        // Leave a mismatched row for a later node in the walk.
         let paint = fills
             .next_if(|(&key, _)| key == u64::from(id))
             .map(|(_, row)| row)
@@ -113,7 +188,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
-            view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
+            view, &mut out, root, whole, false, navigation, native, &mut batch, &index, sample,
+            previous,
         );
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
@@ -189,8 +265,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                         ..whole
                     };
                     node::<HARDWARE>(
-                        view, &mut out, id, from, true, navigation, native, &mut batch, sample,
-                        None,
+                        view, &mut out, id, from, true, navigation, native, &mut batch, &index,
+                        sample, None,
                     );
                 }
                 continue;
@@ -212,7 +288,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             ..whole
         };
         node::<HARDWARE>(
-            view, &mut out, id, from, true, navigation, native, &mut batch, sample, None,
+            view, &mut out, id, from, true, navigation, native, &mut batch, &index, sample, None,
         );
     }
     if native.records() {

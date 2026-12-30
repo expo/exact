@@ -36,9 +36,12 @@ fn seeded_scopes_allocate_only_for_the_first_owner_of_each_kind() {
     let source = include_str!("route-instances.js");
     let instances = crate::tests::form(source, &["graph", "route-locals", "ordinary-local"]);
     let counters = r#"
-let sets=0,maps=0;
+let sets=0,maps=0,writes=0;
 class Set extends globalThis.Set { constructor(...args){ super(...args); sets++; } }
-class Map extends globalThis.Map { constructor(...args){ super(...args); maps++; } }
+class Map extends globalThis.Map {
+  constructor(...args){ super(...args); maps++; }
+  set(k,v){ if(k==='b|row')writes++; return super.set(k,v); }
+}
 const routeDepth=[1],read=()=>[0],bindingCache=new Map([['row',1]]);
 function check(s,m) {
   if(sets!==s||maps!==m)throw Error('scope collections: '+sets+' sets, '+maps+' maps');
@@ -60,9 +63,14 @@ for(let i=0;i<2;i++)scopeCapture('child'+i,()=>{
 check(4,1);
 const first=routeSeen;
 scopeRetire(null,first);
+const more={children:new Map(first.children)};
+more.children.set('third',first.children.get('child0'));
+writes=0;
+scopeRetire(first,more);
+if(cacheRefs.get('b|row')!==3||writes!==(fast?1:2))throw Error('new owner writes: '+writes);
 routeSeen=scopeNew();
 scopeKeep('child0',first.children.get('child0'));
-scopeRetire(first,routeSeen);
+scopeRetire(more,routeSeen);
 if(routeLocals.size!==1||bindingCache.size!==1)throw Error('lost shared owner');
 scopeRetire(routeSeen,empty);
 if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Error('leaked owner');
@@ -71,7 +79,9 @@ if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Err
         plan.facts.release_single_session = fast;
         let runtime = scope_runtime(&plan, &instances, Some(1));
         assert_eq!(runtime.contains("function addAll("), fast);
-        let run = |source: &str| crate::tests::bun::run(&format!("{counters}{source}{checks}"));
+        let run = |source: &str| {
+            crate::tests::bun::run(&format!("const fast={fast};{counters}{source}{checks}"))
+        };
         let result = run(&runtime);
         assert!(
             result.status.success(),
@@ -177,12 +187,16 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
 #[test]
 fn covered_text_guards_keep_refusals_without_building_frames() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"type Labels = { names: string[] }
+component App:
+  state labels = Labels(names=["Example"])
   state visible = true
   state limit = 1
   state note: string? = none
   view:
     column:
+      if visible && labels.names.length > 0:
+        text "Label"
       if visible:
         text "Title"
       match note:
@@ -215,4 +229,34 @@ fn covered_rows_extend_the_encoded_owner_path() {
         .unwrap();
     assert!(!reader.contains("JSON.parse("), "{reader}");
     assert!(!reader.contains("...[]"), "{reader}");
+}
+
+#[test]
+fn covered_keys_use_row_arguments_and_keep_the_parent_index() {
+    let compiled = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    column:
+      for title, i in ["a", "b"] key=title:
+        if open:
+          for name, j in ["x", "y"] key=`${i}:${name}:${j}`:
+            text name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
+    let code = rows.join(",");
+    assert!(!code.contains("((items)=>"), "{code}");
+    crate::tests::run_js(&format!(
+        "const items=[],k='[]',s0=true,keys=[];
+         function each(rows,key,emit){{return rows.flatMap(row=>{{
+            const id=key(row);keys.push(id);return emit(row,id)
+         }})}}
+         [{code}];
+         if(keys.join()!=='a,0:x:0,0:y:1,b,1:x:0,1:y:1')throw Error(keys);"
+    ));
 }

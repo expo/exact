@@ -856,7 +856,7 @@ impl std::error::Error for NamesAFile {}
 
 #[cfg(unix)]
 fn is_file_at(dir: &std::fs::File, name: &std::ffi::OsStr) -> bool {
-    lstat_at(dir, name).is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG)
+    lstat_at(dir, name).is_some_and(|st| crate::app_fs::file_type(&st) == libc::S_IFREG)
 }
 
 #[cfg(unix)]

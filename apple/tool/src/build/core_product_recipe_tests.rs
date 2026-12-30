@@ -1259,6 +1259,11 @@ fn popovers_link_text_layout_and_modal_state_independently() {
         (r#"text "More""#, false, false),
         (r#"text "More" id="tip" popover="auto""#, true, false),
         (r#"column id="tip" popover="auto""#, false, false),
+        (
+            r#"column id="tip" popover=("x" == "y" ? "auto" : "manual")"#,
+            true,
+            false,
+        ),
         (r#"dialog id="tip""#, false, false),
         (r#"dialog id="tip" popover="manual""#, false, true),
     ] {

@@ -1,7 +1,7 @@
 check = "cargo test -p exact-library-build"
-builds = "A test compiles an app.rs for WebAssembly in a folder of its own."
+builds = "Tests compile app.rs, app.c, app.swift and app.kt into host archives and WebAssembly modules in temporary folders."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-library-build"
-paths = ["app-library/abi", "app-library/sdk"]
-reason = "The build finds the sources that app.rs names, and compiles it for a host with the compiler's own errors (LLP 1279 D2, D5)."
+paths = ["app-library/abi", "app-library/c", "app-library/kotlin", "app-library/sdk", "app-library/swift"]
+reason = "The shared builder detects one compiled app file, enforces host support, parses export lines, reuses cached Swift and Kotlin SDK artifacts on edits, and reports compiler errors directly (LLP 1279 D2, D5, D6)."

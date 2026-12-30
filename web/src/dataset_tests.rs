@@ -26,8 +26,18 @@ impl Helper {
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             // A development page alone reaches it.
             Helper::ListSteps => return None,
-            // Only an action that counts its list steps calls it.
-            Helper::ActionEach => return None,
+            // Only an action or a development page that counts its list steps calls these.
+            Helper::ActionEach
+            | Helper::CountedRange
+            | Helper::CountedJoin
+            | Helper::CountedSum
+            | Helper::CountedConcat
+            | Helper::CountedFlat
+            | Helper::CountedSplit
+            | Helper::CountedGraphemes
+            | Helper::CountedSlice
+            | Helper::CountedIncludes
+            | Helper::CountedIndexOf => return None,
             // A component call in a page with qualified keys reaches it.
             Helper::UseKey => return None,
             // `$graphemes` and `$segments` call its method.
@@ -316,5 +326,54 @@ if(error!=='native view prop name needs text')throw Error('expected a text key')
     assert_eq!(
         String::from_utf8(result).unwrap().trim(),
         r#"[{"mode":"grid"},{"__proto__":"list"},{},3]"#
+    );
+}
+
+#[test]
+fn live_native_props_write_required_fields_directly() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, TypeKind};
+
+    let mut b = PlanBuilder::new(0, 1);
+    let text = b.primitive(TypeKind::String);
+    let label = b.option(text);
+    let row = b.record("Row", &[("title", text), ("label", label)]);
+    let mut init = Asm::new();
+    init.str(b.str("New")).simple(Opcode::None).record(row);
+    let init = b.code(init);
+    let item = b.slot("item", row, init);
+    let mut read = Asm::new();
+    read.load_slot(item);
+    let read = b.code(read);
+    let current = b.derive("current", row, read);
+    let [required, optional] = [0, 1].map(|i| {
+        let mut body = Asm::new();
+        body.str(b.str("width"))
+            .number(4.0)
+            .str(b.str("name"))
+            .load_derive(current)
+            .field(i)
+            .native_props(2);
+        let code = b.code(body);
+        b.derive(&format!("props{i}"), text, code);
+        code
+    });
+    let plan = b.finish().unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let [required, optional] = [required, optional]
+        .map(|code| super::collect_native_props(&plan, code, &Default::default()).unwrap());
+    assert!(!required.contains("..."), "{required}");
+    let script = format!(
+        r#"{}
+const props=s0=>[{required},{optional}];
+console.log(JSON.stringify([props(["New",null]),props(["","B"])]));
+let message;
+try{{props(["\0",null])}}catch(e){{message=e.message}}
+if(!message?.startsWith("name needs text"))throw Error("unchecked field");"#,
+        super::definitions(),
+    );
+    let result = crate::tests::run_js(&script);
+    assert_eq!(
+        String::from_utf8(result).unwrap().trim(),
+        r#"[[{"width":"4","name":"New"},{"width":"4"}],[{"width":"4","name":""},{"width":"4","name":"B"}]]"#
     );
 }

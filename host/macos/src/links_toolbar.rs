@@ -149,6 +149,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   guard let win = host.window else { return }
 "#,
         // Restore the display mode before the sidebar measures the title bar.
+        optional(selected.archive_plan.pane_choice && selected.archive_plan.bar_placement,
+            "  defer { host.syncRouteHeader() }\n"),
         optional(selected.tab_sidebar && selected.archive_plan.bar_placement,
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)

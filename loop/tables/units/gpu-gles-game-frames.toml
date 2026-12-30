@@ -1,0 +1,7 @@
+check = "LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_SELECT='lvp*' cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test gles -- --ignored --nocapture"
+gate = false
+platform = "linux"
+exclusive = ["build-directory"]
+paths = ["game/tools/gpu-census", "gpu/gles", "gpu/bake", "gpu/manifest", "gpu/vulkan", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/core", "game/fixtures/greybox"]
+requires = ["vulkaninfo --summary | grep -q 'deviceType *= PHYSICAL_DEVICE_TYPE_CPU'", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+reason = "Grey Box, a skinned pose with its shadow, and sprites under a HUD: the OpenGL ES executor's pictures are the Vulkan executor's, from each one's own bundle. Both use Mesa's software driver, because two GPUs may round an edge apart. A seeded base vertex and first instance change the picture."
