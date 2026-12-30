@@ -82,20 +82,6 @@ impl Collecting {
         self.engine.take_ordered_clipboard_writes()
     }
 
-    /// Preserve the input that issued a Swift call when collecting several turns.
-    #[cfg(feature = "app-modules")]
-    pub fn take_module_calls(
-        &mut self,
-        activated: bool,
-    ) -> Vec<(Call<CoreCapability>, bool, Option<ContentOwnerId>)> {
-        self.engine.take_module_calls(activated)
-    }
-
-    #[cfg(feature = "app-modules")]
-    pub fn retire_module_call(&mut self, ticket: &CoreCapability) -> Verdict {
-        self.dispatch(|engine| engine.retire_module_call(ticket))
-    }
-
     /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.
     #[cfg(feature = "app-modules")]
     pub fn publish_module_value(

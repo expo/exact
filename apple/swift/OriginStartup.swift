@@ -98,6 +98,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
       let font = initial.font
       openingViewport = initial
       let context = Unmanaged.passRetained(wake).toOpaque()
+      originStartupWitness(self, "begin")
       start = exact_origin_begin(
         plan, support.appendingPathComponent("Origin").path, width, height,
         font, measureStyledText, attempt, context,

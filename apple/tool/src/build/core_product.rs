@@ -361,7 +361,7 @@ impl Selected {
             && !self.config.playback.needs_own_app()
             && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
-            && !self.uses_local_provider(plan)
+            && !(standalone && self.uses_local_provider(plan))
             && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches

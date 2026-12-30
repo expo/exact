@@ -366,69 +366,57 @@ type ModuleCalls = exact_apple_session::app_modules::Pending<
 #[cfg(feature = "app-modules")]
 mod modules {
     use super::*;
-    use crate::OriginEngine;
-    use exact_apple_session::app_modules::{provider_reply, Cancel, ModuleEngine, Receive, Ticket};
-    use exact_engine_api::{Call, ContentOwnerId, Reply};
-    use exact_engine_origin::Capability;
+    use exact_apple_session::app_modules::{provider_reply, Cancel, Receive};
 
-    impl ModuleEngine for OriginEngine {
-        fn core(&self) -> &exact_apple_session::CoreEngine {
-            self.0.engine()
-        }
-        fn take(&mut self, activated: bool) -> Vec<(Call<Ticket>, bool, Option<ContentOwnerId>)> {
-            self.0.take_module_calls(activated)
-        }
-        fn reply(&mut self, ticket: &Ticket, reply: Reply) -> Verdict {
-            self.0.deliver(&Capability::Engine(ticket.clone()), reply)
-        }
-        fn sample(&mut self, ticket: &Ticket, sequence: u64, value: exact_plan::Value) -> Verdict {
-            self.0
-                .publish_module_value(&Capability::Engine(ticket.clone()), sequence, value)
-        }
-        fn retire_call(&mut self, ticket: &Ticket) -> Verdict {
-            self.0.retire_module_call(ticket)
+    impl Presentation {
+        // A sample can write rows, and a timer can commit even when it cancels
+        // the sample. Settle those turns before taking more calls.
+        fn module_turn<T>(
+            &mut self,
+            run: impl FnOnce(&mut ModuleCalls, &mut exact_apple_session::CoreEngine) -> T,
+        ) -> (T, bool) {
+            let engine = &mut self.started.engine.0;
+            let before = engine.next_turn_index();
+            let result = run(&mut self.modules, engine.engine_mut());
+            engine.settle(before);
+            let changed = before != engine.next_turn_index();
+            self.post_released();
+            (result, changed)
         }
     }
 
     entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
-        let notices = s.modules.collect(&mut s.started.engine, activated);
-        s.post_released();
-        for notice in notices { notice.send(owner, receive, cancel); }
+        let (notices, _) = s.module_turn(|calls, engine| calls.collect(engine, activated));
+        for notice in notices {
+            notice.send(owner, receive, cancel);
+        }
     });
 
     entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
-        s.modules.accepts(s.started.engine.core(),ticket)
+        s.modules.accepts(s.started.engine.0.engine(), ticket)
     });
 
     entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
-        let name = s.modules.issuer(s.started.engine.core(),ticket);
+        let name = s.modules.issuer(s.started.engine.0.engine(), ticket);
         *len = name.map_or(0, str::len);
-        name.map_or(ptr::null(),str::as_ptr)
+        name.map_or(ptr::null(), str::as_ptr)
     });
 
     entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
-        let retired = s.modules.retire(&mut s.started.engine,ticket);
-        s.post_released();
-        retired
+        s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
     });
 
     entry!(exact_origin_modules_publish(s, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
-        let engine = &mut s.started.engine;
-        let before = engine.0.next_turn_index();
-        let accepted = !bytes.is_null() && s.modules.publish(engine,ticket,slice::from_raw_parts(bytes,len)) == Verdict::Accepted;
-        *take = accepted || before != engine.0.next_turn_index();
-        s.post_released();
+        let (accepted, changed) = s.module_turn(|calls, engine| {
+            !bytes.is_null() && calls.publish(engine, ticket, slice::from_raw_parts(bytes, len)) == Verdict::Accepted
+        });
+        *take = accepted || changed;
         accepted
     });
 
     entry!(exact_origin_modules_reply(s, ticket: u64, success: bool, bytes: *const u8, len: usize) -> bool {
-        let engine = &mut s.started.engine;
-        let before = engine.0.next_turn_index();
-        let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes,len) };
-        let _ = s.modules.complete(engine,ticket,provider_reply(success,body));
-        let changed = before != engine.0.next_turn_index();
-        s.post_released();
-        changed
+        let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, len) };
+        s.module_turn(|calls, engine| calls.complete(engine, ticket, provider_reply(success, body))).1
     });
 }
 

@@ -194,7 +194,7 @@ pub fn check_ios_product(
     refusals.extend(
         session
             .into_iter()
-            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
+            .flat_map(|session| unlinked_providers(app_dir, plan, &manifest, session)),
     );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan

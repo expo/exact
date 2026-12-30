@@ -93,7 +93,9 @@ extension AppDelegate {
 }
 
 @MainActor func adoptOrigin(_ startup: OriginStartup, _ host: SessionView, _ area: CGRect) {
-  guard let app = UIApplication.shared.delegate as? AppDelegate, app.pendingSession === host else {
+  guard startup.window != nil, let app = UIApplication.shared.delegate as? AppDelegate,
+    app.pendingSession === host
+  else {
     return
   }
   app.opening = nil

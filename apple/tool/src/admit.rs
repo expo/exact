@@ -428,6 +428,7 @@ pub(crate) enum Unlinked {
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
 fn unlinked_providers(
+    app_dir: &Path,
     plan: &Plan,
     manifest: &contract::Manifest,
     session: Unlinked,
@@ -456,12 +457,29 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let answered = session == Unlinked::AccountCollection
-        || session == Unlinked::Collection
-            && local::calls(plan).any(|m| {
-                modules::provider_interface(plan.str(m.package)) == modules::calls::PACKAGE_ID
-            });
-    let calls = local::calls(plan).filter(|_| !answered);
+    let calls_linked = session == Unlinked::Collection
+        && local::calls(plan).any(|m| {
+            modules::provider_interface(plan.str(m.package)) == modules::calls::PACKAGE_ID
+        });
+    let calls = local::calls(plan).filter(|row| {
+        if session == Unlinked::AccountCollection {
+            return false;
+        }
+        if !calls_linked {
+            return true;
+        }
+        let id = modules::provider_interface(plan.str(row.package));
+        id != modules::calls::PACKAGE_ID
+            && !modules::interface(app_dir, id).is_ok_and(|schema| {
+                let grant = exact_module_schema::GrantSpec::Capability {
+                    name: "device.calls".into(),
+                };
+                schema
+                    .slices
+                    .iter()
+                    .any(|slice| slice.grants.contains(&grant))
+            })
+    });
     let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
@@ -1161,7 +1179,7 @@ pub(crate) fn check_product(
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
     if let Some((manifest, session)) = unlinked {
-        let refusals = unlinked_providers(plan, manifest, session);
+        let refusals = unlinked_providers(app_dir, plan, manifest, session);
         scene.refusals.extend(refusals);
     }
     match ios_packages(plan, app_dir) {

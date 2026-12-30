@@ -262,7 +262,7 @@ func runScenarioA_ParkThenMount() {
   drainMainQueue()
 
   check(stub.pumpCalls == 2, "expected pump on wake, got \(stub.pumpCalls)")
-  check(stub.witnesses == ["ready"], "expected single ready witness, got \(stub.witnesses)")
+  check(stub.witnesses == ["begin", "ready"], "expected single ready witness, got \(stub.witnesses)")
   check(vc.mounted == nil, "MUST NOT mount while layout is 0x0")
   check(stub.sessionViewsCreated == 0, "MUST NOT create SessionView while parked")
   check(stub.resizeCalls.isEmpty, "MUST NOT resize to 0x0 while parked")
@@ -281,7 +281,7 @@ func runScenarioA_ParkThenMount() {
     "expected safe-area resize \(expectedArea.size), got \(stub.resizeCalls[0])"
   )
   check(stub.openedURLs == ["exact3:///"], "expected launch open url, got \(stub.openedURLs)")
-  check(stub.witnesses == ["ready", "mounted"], "expected single ready then mounted, got \(stub.witnesses)")
+  check(stub.witnesses == ["begin", "ready", "mounted"], "expected single ready then mounted, got \(stub.witnesses)")
   check(stub.freeCalls.isEmpty, "mounted session must not be freed")
   _ = window
 }
@@ -348,7 +348,7 @@ func refusedSitesReleaseTheSessionAndDelivery() {
   stub.refuseSites = true
   let window = makeHostWindow(for: vc, size: CGSize(width: 390, height: 844))
   defer { window.isHidden = true }
-  check(stub.witnesses == ["ready", "refused"], "expected refusal before mount")
+  check(stub.witnesses == ["begin", "ready", "refused"], "expected refusal before mount")
   check(stub.freeCalls == [session] && stub.dropCalls == 1, "release the session and start once")
   check(!stub.deliveryAttached, "site refusal left delivery attached")
 }

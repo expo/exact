@@ -33,6 +33,7 @@ final class ScreenController: UIViewController {
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
 }
+func mountPreview(_ parent: ScreenController, _ view: SessionView) { parent.addSubview(view) }
 func installAppTransport(_: ScreenController, _ view: SessionView) {
   view.transport = TransportOwner()
 }

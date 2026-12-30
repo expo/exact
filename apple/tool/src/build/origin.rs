@@ -273,7 +273,10 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
         return Some("images or vector drawings");
     }
     if !plan.fetches.is_empty()
-        || !plan.mutations.is_empty() && !super::native_views::local::has_calls(plan)
+        || plan
+            .mutations
+            .iter()
+            .any(|m| plan.str(m.name) != "@local/effects")
     {
         return Some("HTTP requests");
     }
