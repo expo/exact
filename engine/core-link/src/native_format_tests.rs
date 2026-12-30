@@ -23,6 +23,12 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
             text == "clock.formatLocale",
             "{text}"
         );
+        let links = emit_uikit(&plain, false, false, true, false).unwrap();
+        assert_eq!(
+            links.contains(FORMAT_HOURS),
+            text == "clock.formatLocale",
+            "{text}"
+        );
         let plan = contract::compile_path_source(&app, &source).unwrap();
         let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
