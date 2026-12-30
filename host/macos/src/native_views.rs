@@ -117,7 +117,27 @@ struct MacNativeKeyViews {
 @inline(__always) func placeNewMacNativeView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func configureMacNativeView(_ view: NSView, _ host: SessionView, _ node: ExactSceneNode, _ blocked: Bool) throws -> Bool { false }
 @inline(__always) func retireMacNativeView(_ view: NSView) {}
-extension SessionView { @inline(__always) var nativeViewWorkPending: Bool { false } }
+extension SessionView {
+  @inline(__always) var nativeViewWorkPending: Bool { false }
+  @inline(__always) func withNativePictures(for png: URL?, _ draw: () -> Void) { draw() }
+}
+"#];
+        selected.archive_plan.development && selected.native_views => [r#"extension SessionView {
+  func captureControlPage(to url: URL) async throws {
+    try await withCheckedThrowingContinuation { continuation in
+      withNativePictures(for: url) {
+        continuation.resume(
+          with: Result { _ = try self.captureSnapshotPNG(to: url, complete: true) })
+      }
+    }
+  }
+}
+"#];
+        selected.archive_plan.development && !selected.native_views => [r#"extension SessionView {
+  @inline(__always) func captureControlPage(to url: URL) async throws {
+    _ = try captureSnapshotPNG(to: url, complete: true)
+  }
+}
 "#];
     }
 }

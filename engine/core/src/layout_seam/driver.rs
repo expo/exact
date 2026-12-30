@@ -411,8 +411,8 @@ pub enum LayoutInterior {
     FieldInsets([i32; 4]),
 }
 
-/// The baseline, 1 point above its box, of a text whose host was not asked for one, and of a box
-/// that takes its baseline from such a text. `LayoutDriver::text_baseline` asks.
+/// The baseline, 1 point above its box, of a box that holds boxes, and of a text whose host was not
+/// asked for one. `LayoutDriver::text_baseline` asks.
 pub const BASELINE_NOT_KNOWN: i32 = -64;
 
 /// One node's settled geometry emitted by `LayoutDriver::flush` when it changed.

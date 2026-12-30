@@ -243,11 +243,19 @@ impl World {
         let (envelope, auth, support) = (self.app.envelope.clone(), self.auth(), self.support());
         let (keychain, dir) = (self.keychain.clone(), self.credentials.path().to_owned());
         let read = auth.clone();
+        #[cfg(feature = "account-actor")]
+        let actor = self
+            .app
+            .map
+            .admitted_manifest()
+            .map_or_else(Vec::new, |(m, _)| m.data_actor());
         let prepare = move || {
             let backend = KeychainBackend::in_directory(keychain, APP, SERVICE, &dir);
             Ok(Prepared {
                 #[cfg(feature = "app-sources")]
                 script: _script,
+                #[cfg(feature = "account-actor")]
+                actor,
                 envelope,
                 backend: backend.map_err(|error| error.to_string())?,
                 auth: read,
