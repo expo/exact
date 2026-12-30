@@ -34,6 +34,9 @@ unsafe impl Row for Order {
             pool,
         }
     }
+    fn to_owned(_: Self::Ref<'_>) -> Self {
+        Order
+    }
 }
 
 fn view_of(bytes: &[u8]) -> abi::View {
