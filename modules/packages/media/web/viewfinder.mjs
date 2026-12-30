@@ -217,6 +217,21 @@ class Viewfinder {
         this.video.addEventListener('resize', done, { once: true });
         signal.addEventListener('abort', done);
       });
+      /*reports{*/
+      if (signal.aborted) return;
+      const report = () => {
+        const {width, height, frameRate, facingMode} = track.getSettings?.() ?? {};
+        const {videoWidth, videoHeight} = this.video;
+        if (!videoWidth || !videoHeight) return;
+        // Track capabilities give independent limits, never a list of size and rate pairs.
+        this.events.emit('settingschange', {
+          settings: {width: width ?? videoWidth, height: height ?? videoHeight, frameRate, facingMode},
+          capabilities: {frameRate: track.getCapabilities?.().frameRate, formats: []},
+        });
+      };
+      this.video.addEventListener('resize', report, {signal});
+      report();
+      /*}else{*//*}reports*/
     } catch (error) {
       if (!signal.aborted) this.fail(signal, refusal(error));
     }

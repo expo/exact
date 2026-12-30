@@ -408,8 +408,15 @@ impl Modules {
                     assets.insert(path(name), bytes);
                 }
                 if finder && pkg == media::PACKAGE_ID {
-                    let view = include_bytes!("../../modules/packages/media/web/viewfinder.mjs");
-                    assets.insert(path("viewfinder"), view.to_vec());
+                    let view = include_str!("../../modules/packages/media/web/viewfinder.mjs");
+                    let reports = plan
+                        .handlers
+                        .iter()
+                        .any(|h| plan.view_event_name(h) == Some("settingschange"));
+                    assets.insert(
+                        path("viewfinder"),
+                        select_template(view, "reports", reports).into_bytes(),
+                    );
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
                 if matches!(slug, "auth-session" | "oauth") {

@@ -2726,6 +2726,47 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
+On Android and the web, listen for `settingschange` to read the picture
+size and nominal frame rate when the preview starts, switches cameras or
+changes resolution. Android also reports the rate when recording starts
+and when the preview resumes. Resizing the box alone crops or scales the
+same picture.
+Remove the handler on iOS.
+
+```contract
+use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
+
+component App:
+  state formats: CameraFormat[] = []
+  state front = false
+  state status = "Waiting for camera"
+  action turn:
+    front = !front
+  action describe(info: CameraReport):
+    formats = info.capabilities.formats
+    status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
+  view:
+    scroll width="100%" height="100%":
+      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      text status
+      button "Turn" press=turn
+      for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
+        text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
+```
+
+The example shows zero for an unknown rate. `settings.facingMode` is the
+direction the camera reports. A browser may omit it even when the app
+requested a particular camera. On the web, `capabilities.frameRate` comes
+from the track. Browsers give separate limits for size and rate, so
+`capabilities.formats` is empty.
+
+On Android, each entry in `info.capabilities.formats` has `width`,
+`height` and a `frameRate` range with `min` and `max`. Look for a range
+ending at 60 at the size you want to record. The camera must offer the
+range and an H.264 encoder must accept the size at that rate. The maximum
+across all sizes need not be available at the preview size. For the rate
+actually saved in a movie, read `RecordingOutput.frameRate`.
+
 #### Record video on Android
 
 The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`

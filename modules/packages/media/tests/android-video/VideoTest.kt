@@ -19,6 +19,8 @@ import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
 import exact.modules.exact_media.photo.viewfinder
+import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
@@ -186,7 +188,16 @@ private fun oneMicrophone() {
 }
 
 private class Screen(private val app: App) {
-    private val events = ExactNativeEvents({ _, _ -> }, { _, _, _ -> })
+    private val reports = java.util.concurrent.LinkedBlockingQueue<JSONObject>()
+    fun report(): JSONObject {
+        val event = checkNotNull(reports.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        return (event["args"] as JSONArray).items.single() as JSONObject
+    }
+
+    private val events = ExactNativeEvents({ _, _ ->
+        val event = JSONObject.sent.last()
+        if (event["exact:event"] == "settingschange") reports.add(event)
+    }, { _, _, _ -> })
     val finder = viewfinder(app.context).create(object : ExactModule(app.context) {}, emptyMap(), events)
     private val view = finder.view as FrameLayout
     lateinit var texture: SurfaceTexture
@@ -217,6 +228,29 @@ private class Screen(private val app: App) {
         app.calls.close()
         app.context.close()
     }
+}
+
+private fun cameraReports() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    for (lens in listOf("environment", "user")) {
+        if (lens == "user") screen.turn()
+        screen.open()
+        screen.picture()
+        screen.picture()
+        val report = screen.report()
+        val settings = report["settings"] as JSONObject
+        same(settings["facingMode"], lens, "active lens")
+        same(settings["width"] to settings["height"], 1280 to 720, "preview buffer")
+        same(settings["frameRate"], 30, "preview target")
+        val capabilities = report["capabilities"] as JSONObject
+        val formats = (capabilities["formats"] as JSONArray).items.map { it as JSONObject }
+        val fast = formats.filter { (it["frameRate"] as JSONObject)["max"] == 60 }
+        same(fast.map { it["width"] }.toSet(), if (lens == "user") emptySet() else setOf(1280), "60 fps sizes")
+        same((capabilities["frameRate"] as JSONObject)["max"], if (lens == "user") 30 else 60, "lens maximum")
+    }
+    screen.close()
 }
 
 private fun openingPreview() {
@@ -375,7 +409,10 @@ private fun behindPreview() {
         same(camera.rate, Range(60, 60), "the shared rate")
         same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "the shared request")
     }
+    fun rate() = (preview.report()["settings"] as JSONObject)["frameRate"]
+    same(rate(), 30, "preview before recording")
     record()
+    same(rate(), 60, "preview during recording")
     preview.picture()
     val failure = app.call("takeStillPhoto")()?.exceptionOrNull()
     check((failure as? ExactCallFailure)?.code == "CameraUnavailable") { "Still during recording: $failure" }
@@ -386,6 +423,7 @@ private fun behindPreview() {
     check(!camera.closed && camera.targets.single() === screen)
     preview.picture()
     check(app.stop().getOrThrow().bytes == 4096L)
+    same(rate(), 30, "restored preview")
     record()
     preview.stop()
     check(!camera.closed && camera.targets.single() === screen)
@@ -470,6 +508,7 @@ suspend fun main() {
     oneMicrophone()
     behindPreview()
     delayedSwitch()
+    cameraReports()
     openingPreview()
     promptSwitch()
     delayedRestore(restart = false)

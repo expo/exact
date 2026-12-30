@@ -161,10 +161,11 @@ fn a_movie_through_generated_calls() {
     let source = app.join("app.contract");
     let preview = std::fs::read_to_string(&source)
         .unwrap()
-        .replace("use start", "use Viewfinder as camera-view, takeStillPhoto, start")
+        .replace("use start", "use Viewfinder as camera-view, CameraReport, takeStillPhoto, start")
+        .replace("component App:", "component App:\n  state lens = \"\"\n  action report(info: CameraReport):\n    lens = info.settings.facingMode ?? \"unknown\"")
         .replace("  action begin:", "  mutation shot as shape string\n  action capture:\n    send shot = takeStillPhoto()\n  action begin:")
         .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
-        .replace("column:", "column:\n      camera-view width=320 height=240");
+        .replace("column:", "column:\n      camera-view settingschange=report width=320 height=240");
     std::fs::write(source, preview).unwrap();
     let plain = dir.path().join("plain");
     stage_package(&app, &plain);
@@ -217,6 +218,8 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(!preview.contains("borrowCamera") && !preview.contains("recording"));
     assert!(!staged.join("MoviePreview.kt").exists());
     assert!(!staged.join("SharedTake.kt").exists());
+    assert!(!staged.join("CameraReport.kt").exists());
+    assert!(!staged.join("RecordingFormats.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
     assert!(!staged.join("RecordingProvider.kt").exists());

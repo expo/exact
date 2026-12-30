@@ -592,7 +592,11 @@ pub(crate) fn stage_or_check_with_cleartext(
                 let tag = local::view_tag(id, &view.name);
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
             }
-            let staged = media::stage(id, &schema, &asked, dir)?;
+            let reports = plan
+                .handlers
+                .iter()
+                .any(|h| plan.view_event_name(h) == Some("settingschange"));
+            let staged = media::stage(id, &schema, &asked, dir, reports)?;
             shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);

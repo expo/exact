@@ -498,11 +498,20 @@ pub(crate) fn option_refusals<'a>(
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
     });
     calls.chain(preview.into_iter().flat_map(move |view| {
-        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        let report = target == "ios" && plan.nodes.iter().any(|node| {
+            node.handlers.iter().any(|id| plan.view_event_name(plan.handler(id)) == Some("settingschange"))
+                && node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
+                    b.is_prop(PropId::NativeViewModuleName)
+                        && exact_core_plan::native_tables::literal_string(plan, b.expr) == Some(plan.str(view.tag))
+                })
+        });
+        let refusal = report.then(|| (local::media::VIEW,
+            "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
+        refusal.into_iter().chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
-        })
+        }))
     }))
 }
 

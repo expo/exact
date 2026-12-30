@@ -13,7 +13,10 @@ import java.io.File
 import java.util.concurrent.CompletableFuture
 import kotlin.coroutines.Continuation
 
-internal class PreviewLease(val camera: CameraDevice, val surface: Surface, val release: (CompletableFuture<Unit>) -> Unit)
+internal class PreviewLease(
+    val camera: CameraDevice, val surface: Surface, val started: ((CaptureRequest) -> Unit)?,
+    val release: (CompletableFuture<Unit>) -> Unit,
+)
 
 /** The preview owns the camera. The recorder owns only the session with both outputs. */
 internal open class SharedTake(context: ExactModuleContext, activity: Activity, thread: Handler, wish: MovieWish, file: File) :
@@ -38,6 +41,7 @@ internal open class SharedTake(context: ExactModuleContext, activity: Activity, 
     override fun record(session: CameraCaptureSession, request: CaptureRequest) {
         if (preview != null) this.session = session
         super.record(session, request)
+        preview?.started?.invoke(request)
     }
 
     override fun closeCamera() {

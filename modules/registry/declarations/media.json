@@ -196,6 +196,131 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "CameraCapabilities": {
+      "formats": {
+        "optional": false,
+        "type": "CameraFormat[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "CameraFormat"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "frameRate": {
+        "optional": true,
+        "type": "option<FrameRateRange>",
+        "wire": {
+          "kind": "named",
+          "name": "FrameRateRange"
+        }
+      }
+    },
+    "CameraFormat": {
+      "frameRate": {
+        "optional": false,
+        "type": "FrameRateRange",
+        "wire": {
+          "kind": "named",
+          "name": "FrameRateRange"
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      }
+    },
+    "CameraReport": {
+      "capabilities": {
+        "optional": false,
+        "type": "CameraCapabilities",
+        "wire": {
+          "kind": "named",
+          "name": "CameraCapabilities"
+        }
+      },
+      "settings": {
+        "optional": false,
+        "type": "CameraSettings",
+        "wire": {
+          "kind": "named",
+          "name": "CameraSettings"
+        }
+      }
+    },
+    "CameraSettings": {
+      "facingMode": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "frameRate": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      }
+    },
+    "FrameRateRange": {
+      "max": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "min": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      }
+    },
     "RecordingOutput": {
       "durationMs": {
         "optional": false,
@@ -414,6 +539,14 @@
           "payload": {
             "kind": "string",
             "max_bytes": 32
+          }
+        },
+        {
+          "doc": "The preview started or its picture size changed.",
+          "name": "settingschange",
+          "payload": {
+            "kind": "named",
+            "name": "CameraReport"
           }
         }
       ],

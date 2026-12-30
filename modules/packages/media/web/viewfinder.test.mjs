@@ -139,10 +139,22 @@ component App:
       text (shot ?? "") testId="shot"
 `;
 
+const reporting = `use Viewfinder as camera-view, CameraReport from "@exact/media"
+
+component App:
+  state report = ""
+  action describe(info: CameraReport):
+    report = \`\${info.settings.width}/\${info.settings.height}/\${info.settings.frameRate ?? 0}/\${info.capabilities.frameRate?.min ?? 0}/\${info.capabilities.frameRate?.max ?? 0}\`
+  view:
+    column:
+      camera-view settingschange=describe width=320 height=240
+      text report
+`;
+
 let work, site, server;
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'exact-finder-'));
-  for (const [name, text] of Object.entries({app: source, opening, timed, still})) publish(name, text);
+  for (const [name, text] of Object.entries({app: source, opening, timed, still, reporting})) publish(name, text);
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
@@ -523,6 +535,8 @@ test.each(engines)('%s: a page without HTTPS says so in the view and in the phot
 
 test('takePhoto without the view opens a camera of its own and links nothing of the view', async () => {
   expect(scripts('app').map(path => path.split('/').pop())).toEqual(['camera.mjs', 'viewfinder.mjs']);
+  const plain = scripts('timed').find(path => path.endsWith('/viewfinder.mjs'));
+  expect(readFileSync(join(work, 'timed-site', plain), 'utf8')).not.toContain('getCapabilities');
   const [camera, ...others] = scripts('still');
   expect(others).toEqual([]);
   expect(readFileSync(join(work, 'still-site', camera), 'utf8')).not.toMatch(/finder/i);
@@ -533,3 +547,26 @@ test('takePhoto without the view opens a camera of its own and links nothing of 
     await live(0);
   } finally { await close(); }
 });
+
+test('the live camera reports the track settings and frame rate limits again after resize', async () => {
+  site = join(work, 'reporting-site');
+  const browser = await suiteBrowser('chromium', {args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.locator('video').click();
+    for (const width of [null, 320]) {
+      const expected = await page.evaluate(async width => {
+        const video = document.querySelector('video');
+        if (!video.videoWidth) await new Promise(resolve => video.addEventListener('playing', resolve, {once: true}));
+        const [track] = video.srcObject.getVideoTracks();
+        if (width) await track.applyConstraints({width: {exact: width}});
+        const settings = track.getSettings(), range = track.getCapabilities().frameRate;
+        return [settings.width, settings.height, settings.frameRate, range.min, range.max].join('/');
+      }, width);
+      await page.getByText(expected, {exact: true}).waitFor({timeout: 3000});
+    }
+  } finally {
+    await browser.close();
+  }
+}, 60000);

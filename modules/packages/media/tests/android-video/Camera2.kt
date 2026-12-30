@@ -141,6 +141,7 @@ class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
         val JPEG_ORIENTATION = Key<Int>()
     }
 
+    operator fun get(key: Key<Range<Int>>) = rate ?: Range(30, 30)
     class Builder {
         private var rate: Range<Int>? = null
         private val targets = mutableListOf<Surface>()

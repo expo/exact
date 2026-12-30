@@ -13,8 +13,6 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
@@ -188,14 +186,8 @@ internal open class MovieTake(
     }
 
     protected fun recordingFormat(traits: CameraCharacteristics, sizes: List<Size>): Pair<Range<Int>, Size>? {
-        val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
-        val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        // A camera also lists sizes for photos and rates for small pictures, which no encoder takes together.
-        return nearest(ranges.toList(), sizes, wish) { size, rate ->
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height)
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, rate)
-            encoders.findEncoderForFormat(format) != null
-        }
+        val formats = RecordingFormats(traits)
+        return nearest(formats.ranges.toList(), sizes, wish, formats::accepts)
     }
 
     protected fun prepareRecorder(traits: CameraCharacteristics, format: Pair<Range<Int>, Size>) {

@@ -13,6 +13,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.os.Bundle
@@ -150,6 +151,7 @@ internal class Finder(
                 refuse(reason)
             }
         }
+        preview.report = { if (live === preview) events.event("settingschange", it) }
         live = preview
         view.addView(preview)
     }
@@ -232,7 +234,12 @@ internal class Finder(
 internal open class Preview(
     protected val activity: Activity, val facing: String, private val refuse: (Preview, String) -> Unit,
 ) : TextureView(activity), TextureView.SurfaceTextureListener {
-    protected var device: CameraDevice? = null
+    internal var report: (org.json.JSONObject) -> Unit = {}
+    var device: CameraDevice? = null
+        protected set
+    internal val executor get() = activity.mainExecutor
+    protected var onRequest: ((CaptureRequest) -> Unit)? = null
+        private set
     protected var target: Surface? = null
     private var size: Size? = null
     private var rotation = 0
@@ -250,6 +257,7 @@ internal open class Preview(
         ready = false
         val camera = device
         val surface = target ?: return
+        onRequest = null
         device = null
         target = null
         release(camera, surface)
@@ -298,6 +306,7 @@ internal open class Preview(
                     if (surface !== target) return camera.close()
                     device = camera
                     try {
+                        onRequest = watchSettings(info, buffer)
                         configure(camera, surface)
                     } catch (_: Exception) { fail("failed") }
                 }
@@ -327,8 +336,10 @@ internal open class Preview(
                     try {
                         val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                         request.addTarget(surface)
-                        session.setRepeatingRequest(request.build(), null, null)
+                        val repeating = request.build()
+                        session.setRepeatingRequest(repeating, null, null)
                         streaming = true
+                        onRequest?.invoke(repeating)
                     } catch (_: Exception) { fail("failed") }
                 }
                 override fun onConfigureFailed(session: CameraCaptureSession) {
