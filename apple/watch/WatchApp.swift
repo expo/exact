@@ -12,6 +12,17 @@ private final class WatchModel: ObservableObject {
     private let modules = WatchModules()
   #endif
   private var turn: Task<Bool, Never>?
+  private var wake: Task<Void, Never>?
+  private var cues = WatchCues { cue in
+    let haptic: WKHapticType =
+      switch cue {
+      case .click: .click
+      case .success: .success
+      case .notification: .notification
+      case .failure: .failure
+      }
+    WKInterfaceDevice.current().play(haptic)
+  }
 
   /// The session opens at the screen's size, so the first `body` draws the first frame. The
   /// layout's size follows as a resize.
@@ -24,17 +35,6 @@ private final class WatchModel: ObservableObject {
       plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
       size: size)
     frame = driver.initial
-  }
-  private var wake: Task<Void, Never>?
-  private var cues = WatchCues { cue in
-    let haptic: WKHapticType =
-      switch cue {
-      case .click: .click
-      case .success: .success
-      case .notification: .notification
-      case .failure: .failure
-      }
-    WKInterfaceDevice.current().play(haptic)
   }
 
   func setActive(_ active: Bool) {
@@ -149,7 +149,9 @@ private struct WatchContent: View {
         if next.width > 0 && next.height > 0 { model.post(.size(next)) }
       }
       .onChange(of: phase, initial: true) { _, next in model.setActive(next == .active) }
-      .onChange(of: model.frame?.ack.revision) {
+      // The session holds back every later frame until this one is acknowledged, and the first
+      // frame is there before the view appears.
+      .onChange(of: model.frame?.ack.revision, initial: true) {
         if let frame = model.frame { model.post(.shown(frame.ack)) }
       }
     }
