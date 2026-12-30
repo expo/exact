@@ -1191,14 +1191,14 @@ fn each_route_script_has_the_actions_that_it_shares() {
   item "/item/:id" render=request
 component App:
   state count = 0
-  action add(v: number):
-{steps}    count = count + v
-  action take(v: number):
-{steps}    count = count - v
+  action add:
+{steps}    count = count + 1
+  action take:
+{steps}    count = count - 1
   action more:
-    add(1)
+    add()
   action less:
-    take(1)
+    take()
   view:
     column:
       if top(nav).name == "home":
