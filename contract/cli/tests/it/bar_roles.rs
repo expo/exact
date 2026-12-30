@@ -594,3 +594,21 @@ component App:
         );
     }
 }
+
+#[test]
+fn aside_custom_sidebar_compiles_for_all_hosts() {
+    let view = r#"component App:
+  view:
+    row width="100%" height="100%":
+      aside toolbarPlacement="sidebar" aria-label="Sidebar":
+        text "Sidebar"
+      column flex=1:
+        text "Body"
+"#;
+    let path = app("", "", view);
+    for host in ["macos", "linux", "windows", "web", "ios"] {
+        if let Err(errors) = contract::compile_path_ported_for_target(&path, host) {
+            panic!("{host}: {errors:?}");
+        }
+    }
+}

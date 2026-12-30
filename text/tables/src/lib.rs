@@ -72,7 +72,8 @@ struct Trie {
 }
 
 impl Trie {
-    #[inline]
+    // Specialize the three packed reads for each generated table's field widths.
+    #[inline(always)]
     fn get(&self, ch: char) -> usize {
         let cp = ch as usize;
         let block = cp >> self.leaf_shift;
@@ -115,24 +116,37 @@ pub fn is_extended_pictographic(ch: char) -> bool {
     gen_grapheme::PICTOGRAPHIC.get(ch) != 0
 }
 
+// Keep one copy of the lookup shared by the category and cluster properties.
+fn grapheme_data(ch: char) -> usize {
+    gen_grapheme::GRAPHEME.get(ch)
+}
+
 /// Whether the general category is unassigned (Cn).
 pub fn is_unassigned_cn(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 1
+    grapheme_data(ch) >> 6 == 1
 }
 
 /// Whether the general category is initial or final punctuation (Pi or Pf).
 pub fn is_pi_or_pf(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 2
+    grapheme_data(ch) >> 6 == 2
 }
 
 /// Whether the general category is a nonspacing or spacing mark (Mn or Mc).
 pub fn is_mn_or_mc(ch: char) -> bool {
-    gen_grapheme::GRAPHEME.get(ch) >> 6 == 3
+    grapheme_data(ch) >> 6 == 3
+}
+
+fn cluster_classes(ch: char) -> (GraphemeBreakClass, IndicConjunctBreak) {
+    let entry = grapheme_data(ch);
+    (
+        gen_grapheme::GRAPHEME_VALUES[entry & 0b1111],
+        gen_grapheme::INCB_VALUES[(entry >> 4) & 0b11],
+    )
 }
 
 /// The UCD Indic Conjunct Break value.
 pub fn indic_conjunct_break(ch: char) -> IndicConjunctBreak {
-    gen_grapheme::INCB_VALUES[(gen_grapheme::GRAPHEME.get(ch) >> 4) & 0b11]
+    cluster_classes(ch).1
 }
 
 /// The UCD bidirectional class.
@@ -167,7 +181,7 @@ pub fn bidi_mirroring_glyph(ch: char) -> Option<char> {
 
 /// The UCD Grapheme Cluster Break value.
 pub fn grapheme_break_class(ch: char) -> GraphemeBreakClass {
-    gen_grapheme::GRAPHEME_VALUES[gen_grapheme::GRAPHEME.get(ch) & 0b1111]
+    cluster_classes(ch).0
 }
 
 /// The UCD Script value.

@@ -12,6 +12,22 @@ impl Popup {
         append(self.0, id, &name.replace('&', "&&"), flags)
     }
 
+    /// Add the rows of a menu that the page wrote. The command of a row is its place, from 1.
+    #[cfg(feature = "tray")]
+    pub(super) fn fill(&self, rows: &[Option<display::host::status::Row>]) -> Option<()> {
+        for (at, row) in rows.iter().enumerate() {
+            match row {
+                None => self.add(0, "", MF_SEPARATOR)?,
+                Some(row) => {
+                    let gray = if row.enabled { 0 } else { MF_GRAYED };
+                    let check = if row.checked { MF_CHECKED } else { 0 };
+                    self.add(at + 1, &row.name, gray | check)?;
+                }
+            }
+        }
+        Some(())
+    }
+
     #[cfg(feature = "shortcut-menu")]
     pub(super) fn build(actions: &[(String, bool)]) -> Option<Self> {
         let menu = Self::new()?;

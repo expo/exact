@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { PROVIDER_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, UNPACKED_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
+import { APP_CODE_LIBRARY, HTTP_LIBRARY, PROVIDER_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, UNPACKED_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
 
 const REPO = resolve(import.meta.dir, '../../..');
 
@@ -143,6 +143,51 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     const caller = readFileSync(join(REPO, 'host/linux/src/desktop/surface/thread.rs'), 'utf8');
     expect(caller.split('Session::open(').length).toBe(2);
     expect(caller).toContain('sha().and_then(|()| Session::open(file, ');
+  });
+
+  test("W1 seeded changes to the loader of an app's compiled code are refused", () => {
+    const loader = readFileSync(join(REPO, APP_CODE_LIBRARY), 'utf8');
+    const kinds = (text, file = APP_CODE_LIBRARY) => [...new Set(scanSourceText(file, text).map(v => v.kind))];
+    const changed = (from, to) => {
+      expect(loader.split(from).length).toBe(2);
+      return loader.replace(from, to);
+    };
+    expect(kinds(loader)).toEqual([]);
+    expect(kinds(loader, 'host/linux/src/app_code/newest.rs')).toEqual(['forbidden-dlopen']);
+    const load = 'let handle = found(dlopen(c_path.as_ptr(), RTLD_NOW), "dlopen")?;';
+    expect(kinds(changed(load, `${load} dlopen(newer, 1);`))).toEqual(['second-library-load']);
+    expect(kinds(changed(load, `${load} libloading::Library::new(newer);`))).toEqual(['second-library-load']);
+    expect(kinds(changed(load, `${load} dlclose(handle);`))).toEqual(['library-unload']);
+    expect(kinds(changed(load, 'let handle = found(dlopen(newest(), RTLD_NOW), "dlopen")?;'))).toEqual(['library-path']);
+    const open = 'let app = load_entry(path)?;';
+    expect(kinds(changed(open, `${open} let newer = load_entry(&newest())?;`))).toEqual(['second-library-load']);
+    expect(kinds(changed(open, 'let app = load_entry(&newest())?;'))).toEqual(['library-path']);
+    expect(kinds(changed('expected.map(|sha| verify_file(path, sha)).transpose()?', 'Some(File::open(path)?)'))).toEqual(['library-path']);
+    expect(kinds(changed('if hash.finalize()[..] != expected {', 'if hash.finalize().is_empty() {'))).toEqual(['library-path']);
+    const windows = 'LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)';
+    expect(kinds(changed(windows, `${windows}; ${windows}`))).toEqual(['second-library-load']);
+    expect(kinds(changed(windows, 'LoadLibraryExW(newest(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)'))).toEqual(['library-path']);
+
+    // The window hands over the digest in the app's package.
+    const caller = readFileSync(join(REPO, 'host/linux/src/desktop/activity.rs'), 'utf8');
+    expect(caller.split('AppCode::open_file(').length).toBe(2);
+    expect(caller).toContain('AppCode::open_file(&path, Some(digest), ');
+  });
+
+  test("W1 seeded changes to the loader of the system's HTTP library are refused", () => {
+    const loader = readFileSync(join(REPO, HTTP_LIBRARY), 'utf8');
+    const kinds = text => [...new Set(scanSourceText(HTTP_LIBRARY, text).map(v => v.kind))];
+    const changed = (from, to) => {
+      expect(loader.split(from).length).toBe(2);
+      return loader.replace(from, to);
+    };
+    expect(kinds(loader)).toEqual([]);
+    const load = 'let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };';
+    expect(kinds(changed(load, `${load} unsafe { dlopen(newer, 1) };`))).toEqual(['second-library-load']);
+    expect(kinds(changed(load, `${load} unsafe { dlclose(handle) };`))).toEqual(['library-unload']);
+    const soup = 'open_so(c"libsoup-3.0.so.0")?';
+    expect(kinds(changed(soup, 'open_so(&newest())?'))).toEqual(['library-path']);
+    expect(kinds(changed(soup, 'open_so(c"libnewer.so")?'))).toEqual(['library-path']);
   });
 
   test('W1 seeded DevCallExported verifies every dev-reload Wasm export is listed in CHECK_ONLY.exports and gated in exports.rs', () => {

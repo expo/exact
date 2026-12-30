@@ -33,7 +33,11 @@ fn states(plan: &exact_plan::Plan) -> Vec<Vec<String>> {
         let value = |what: Dynamic| match what {
             Dynamic::Path(_) => {
                 paths += 1;
-                let of = if drawn { [2 + (paths - 1) % 3, 5] } else { [0, 1] };
+                let of = if drawn {
+                    [2 + (paths - 1) % 3, 5]
+                } else {
+                    [0, 1]
+                };
                 of[usize::from(paths > 9)] as f32
             }
             Dynamic::Radius(_) => radius,
@@ -45,9 +49,24 @@ fn states(plan: &exact_plan::Plan) -> Vec<Vec<String>> {
             }
             other => panic!("{other:?}"),
         };
-        records[0].record.rows.iter().map(|row| row.what).map(value).map(|n| n.to_string()).collect()
+        records[0]
+            .record
+            .rows
+            .iter()
+            .map(|row| row.what)
+            .map(value)
+            .map(|n| n.to_string())
+            .collect()
     };
-    [(0.0, 3.0, false), (0.5, 18.0, true), (0.75, 18.0, true), (1.0, 18.0, true), (0.0, 18.0, true)].map(state).into()
+    [
+        (0.0, 3.0, false),
+        (0.5, 18.0, true),
+        (0.75, 18.0, true),
+        (1.0, 18.0, true),
+        (0.0, 18.0, true),
+    ]
+    .map(state)
+    .into()
 }
 
 /// The same for the ring: at first, then at each percentage of `ring.txt`. A list has the text that
@@ -77,36 +96,70 @@ fn ring_states(plan: &exact_plan::Plan) -> Vec<Vec<String>> {
             Dynamic::Radius(_) => radius.to_string(),
             other => panic!("{other:?}"),
         };
-        let row = records[0].record.rows.iter().map(|row| row.what).map(value).collect();
+        let row = records[0]
+            .record
+            .rows
+            .iter()
+            .map(|row| row.what)
+            .map(value)
+            .collect();
         assert_eq!(lists, 12);
         row
     };
-    [(60, 3, 0), (0, 20, 6), (25, 20, 6), (50, 20, 6), (100, 20, 6)].map(state).into()
+    [
+        (60, 3, 0),
+        (0, 20, 6),
+        (25, 20, 6),
+        (50, 20, 6),
+        (100, 20, 6),
+    ]
+    .map(state)
+    .into()
 }
 
 /// Writes the files that `Dashes.swift` reads and returns the number of seeds of each drawing.
 #[cfg(target_os = "macos")]
 pub fn write(dir: &Path) -> [usize; 2] {
-    let bake = |source: &str| exact_vector::bake_uikit(&contract::compile(source).unwrap()).unwrap();
+    let bake =
+        |source: &str| exact_vector::bake_uikit(&contract::compile(source).unwrap()).unwrap();
     let write = |name: String, bytes: &[u8]| fs::write(dir.join(name), bytes).unwrap();
-    let drawing = |name: &str, source: &str, seeds: &[(&str, &str)], rows: Vec<Vec<String>>, pixels: &str| {
-        write(format!("{name}-0"), &bake(source));
-        for (i, (from, to)) in seeds.iter().enumerate() {
-            assert!(source.contains(from), "{from}");
-            write(format!("{name}-{}", i + 1), &bake(&source.replace(from, to)));
-        }
-        let rows: String = rows.into_iter().map(|row| row.join("|") + "\n").collect();
-        write(format!("{name}-rows"), rows.as_bytes());
-        write(format!("{name}-pixels"), pixels.as_bytes());
-        seeds.len()
-    };
+    let drawing =
+        |name: &str, source: &str, seeds: &[(&str, &str)], rows: Vec<Vec<String>>, pixels: &str| {
+            write(format!("{name}-0"), &bake(source));
+            for (i, (from, to)) in seeds.iter().enumerate() {
+                assert!(source.contains(from), "{from}");
+                write(
+                    format!("{name}-{}", i + 1),
+                    &bake(&source.replace(from, to)),
+                );
+            }
+            let rows: String = rows.into_iter().map(|row| row.join("|") + "\n").collect();
+            write(format!("{name}-rows"), rows.as_bytes());
+            write(format!("{name}-pixels"), pixels.as_bytes());
+            seeds.len()
+        };
     write("large-units".into(), &bake(LARGE_UNITS));
     for (i, d) in OUTLINES.iter().enumerate() {
-        write(format!("outline{i}"), &exact_vector::lower::path_wire(d).unwrap());
+        write(
+            format!("outline{i}"),
+            &exact_vector::lower::path_wire(d).unwrap(),
+        );
     }
     let plan = |source: &str| contract::compile(source).unwrap();
     [
-        drawing("strokes", DRAWING, &SEEDS, states(&plan(DRAWING)), include_str!("pixels.txt")),
-        drawing("ring", RING, &RING_SEEDS, ring_states(&plan(RING)), include_str!("ring.txt")),
+        drawing(
+            "strokes",
+            DRAWING,
+            &SEEDS,
+            states(&plan(DRAWING)),
+            include_str!("pixels.txt"),
+        ),
+        drawing(
+            "ring",
+            RING,
+            &RING_SEEDS,
+            ring_states(&plan(RING)),
+            include_str!("ring.txt"),
+        ),
     ]
 }
