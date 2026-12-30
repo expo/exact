@@ -735,8 +735,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        if own.config.uikit.button_metrics {
-            let buttons = button_metrics::content(&plan);
+        let fixed = own.config.uikit.button_metrics;
+        if let Some(buttons) = button_metrics::select(&plan, reloadable && !canvas, fixed) {
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
