@@ -13006,6 +13006,8 @@ failed to set deterministic preview clock: …
 ### `preview-invalid-option`
 
 ```text
+Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
+Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
 preview option `now` must be a finite epoch millisecond number
 preview option `reduced-motion` must be a boolean (`true` or `false`)
@@ -13034,7 +13036,7 @@ failed to apply preview text-scale: …
 ### `preview-unknown-option`
 
 ```text
-unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`
+unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, `setup`, or `now`
 ```
 
 ### `tool-action`
