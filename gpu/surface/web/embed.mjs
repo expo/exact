@@ -12,7 +12,7 @@ const SLOP=8;
 const PINCH_IDLE=150;
 const LINE=16,NOTCHES=[100,120];
 
-export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
+export function mount(canvas,{row,args,fonts,typed,keyTarget,onRecord,onError}) {
   const listeners=new AbortController(),{signal}=listeners;
   const on=(target,type,heard,options)=>target.addEventListener(type,heard,{...options,signal});
   let worker,records=0,box,visible=false,given='[]',passed;
@@ -253,9 +253,11 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       typing=undefined;
     }
   };
-  const moded=new MutationObserver(types);
-  moded.observe(keyTarget,{attributeFilter:['inputmode']});
-  types();
+  const moded=typed&&new MutationObserver(types);
+  if(typed){
+    moded.observe(keyTarget,{attributeFilter:['inputmode']});
+    types();
+  }
 
   return {
     ready:Promise.resolve(true),
@@ -271,7 +273,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       listeners.abort();
       sized.disconnect();
       seen.disconnect();
-      moded.disconnect();
+      moded?.disconnect();
       typing?.close();
       clearTimeout(squeeze?.timer);
       worker?.terminate();

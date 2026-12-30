@@ -179,7 +179,10 @@ impl super::Worlds {
             if !colours.is_empty() {
                 worlds.colours.insert(site, (declarations(&colours), sides));
             }
-            let options = json!({ "row": row, "args": args, "fonts": fonts });
+            let mut options = json!({ "row": row, "args": args, "fonts": fonts });
+            if worlds.types(site) {
+                options["typed"] = true.into();
+            }
             worlds.options.insert(site, options.to_string());
             if !live.is_empty() {
                 worlds.live.insert(id.0, live);

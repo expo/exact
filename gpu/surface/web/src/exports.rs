@@ -1,7 +1,9 @@
 //! The calls of `worker.mjs`. It passes each the live session of `session_new`, and no call runs
 //! inside another.
 use crate::session::Session;
-use exact_gpu_surface::{Edit, Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
+#[cfg(feature = "editor")]
+use exact_gpu_surface::Edit;
+use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 use std::time::Duration;
 
 macro_rules! exports {
@@ -34,6 +36,7 @@ exports! {
         });
     }
     /// The text is a commit for 0 and a draft for 1. 2 deletes one character before the cursor.
+    #[cfg(feature = "editor")]
     fn edit(s, kind: u32) {
         let text = String::from_utf8_lossy(&std::mem::take(&mut s.input)).into_owned();
         let marked = [0, text.encode_utf16().count() as u32];

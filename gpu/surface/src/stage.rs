@@ -134,10 +134,6 @@ impl<S: Surface> Stage<S> {
     pub fn rows(&mut self) -> Option<Rows> {
         self.link.take_rows()
     }
-    /// Takes the left edge, the top and the height of the text cursor, if it moved.
-    pub fn caret(&mut self) -> Option<[f32; 3]> {
-        self.link.take_caret()
-    }
     /// Starts or stops a screen reader.
     pub fn read(&mut self, read: bool) {
         self.link.read(read);

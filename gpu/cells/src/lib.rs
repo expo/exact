@@ -366,11 +366,6 @@ impl Grid {
         let (shown, blink) = self.blink(view);
         self.write_uniform(view, shown, gpu)?;
         self.bind(gpu);
-        if let (Some(at), Some(cell)) = (self.placed_cursor(), self.cell()) {
-            let [width, height] = cell.map(|side| side as f32 / view.scale);
-            let top = at.row as f32 * height - self.offset.round() / view.scale;
-            gpu.caret([at.column as f32 * width, top], height);
-        }
         let description = self.tell(view, changed, gpu);
         if pending {
             return Ok(Next::Frame);

@@ -226,11 +226,11 @@ fn host(released: &AtomicUsize) -> Host {
 }
 
 /// Says each key, wheel, pointer and edit.
-struct Ear;
+struct Ear(Waker);
 impl Surface for Ear {
     const PIPELINES: &'static [Pipeline] = &[];
-    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
-        Ok(Self)
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self(cx.waker()))
     }
     fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
         Ok(())
@@ -252,8 +252,8 @@ impl Surface for Ear {
         let held = [held.shift, held.control, held.alt, held.meta].map(u8::from);
         cx.send(format!("{said} {held:?}")).unwrap();
     }
-    fn draw(&mut self, _view: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
-        gpu.caret([2.0, 3.5], 4.0);
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        self.0.set_text_cursor([2.0, 3.5], 4.0);
         Ok(Next::Rest)
     }
 }

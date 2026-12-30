@@ -108,7 +108,6 @@ pub struct Gpu<'a> {
     read: usize,
     pub(crate) drawn: bool,
     pub(crate) described: Option<Rows>,
-    pub(crate) caret: Option<[f32; 3]>,
 }
 impl<'a> Gpu<'a> {
     pub(crate) fn new(
@@ -126,7 +125,6 @@ impl<'a> Gpu<'a> {
             read,
             drawn: false,
             described: None,
-            caret: None,
         }
     }
     /// Makes the declared pipelines, before the surface's own resources.
@@ -279,12 +277,6 @@ impl<'a> Gpu<'a> {
     /// during upload.
     pub fn describe(&mut self, rows: Rows) {
         self.described = Some(rows);
-    }
-    /// Says where the text cursor is: its top left corner and its height, in points as those of
-    /// [`Input`](crate::Input) are. The list of an input method opens there. The last place stays
-    /// until the next call. A grid of `exact-gpu-cells` with a cursor does this during upload.
-    pub fn caret(&mut self, [x, y]: [f32; 2], height: f32) {
-        self.caret = Some([x, y, height]);
     }
     /// Reads the raw commands added since the last pass.
     pub(crate) fn finish(&mut self) -> Result<(), Refusal> {

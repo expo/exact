@@ -114,16 +114,26 @@ impl Terminal {
             self.grid.set(row, 0, &cells);
         }
         self.grid.cursor = None;
-        if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            let (cells, end) = self.prompt(columns);
-            self.grid.cursor = Some(Cursor {
-                row: shown - 1,
-                column: end,
-                shape: Shape::Bar,
-                blinks: false,
-                color: INK,
-            });
-            self.grid.set(shown - 1, 0, &cells);
+        if self.top.is_none() {
+            let mut column = 0;
+            if !self.line.is_empty() || !self.draft.is_empty() {
+                let (cells, end) = self.prompt(columns);
+                self.grid.cursor = Some(Cursor {
+                    row: shown - 1,
+                    column: end,
+                    shape: Shape::Bar,
+                    blinks: false,
+                    color: INK,
+                });
+                self.grid.set(shown - 1, 0, &cells);
+                column = end;
+            }
+            let x = (column as u32 * width).min(view.size[0].saturating_sub(1));
+            let y = (shown as u32 - 1) * height;
+            self.waker.set_text_cursor(
+                [x as f32 / view.scale, y as f32 / view.scale],
+                height as f32 / view.scale,
+            );
         }
     }
 
@@ -461,21 +471,34 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_follows_the_draft() {
-        let mut stage = stage("rest");
-        stage.run(SECOND).unwrap();
-        assert_eq!(stage.caret(), None);
-        let (height, shown) = stage.surface().page.unwrap();
-        let [width, _] = stage.surface().grid.cell().unwrap();
-        for (text, columns) in [("n", 3), ("に", 4), ("日本", 6)] {
-            let marked = [0, text.encode_utf16().count() as u32];
-            let text = text.into();
-            stage.input(Input::Edit(&Edit::Compose { text, marked }));
-            stage.run(SECOND).unwrap();
-            let left = (columns * width) as f32 / 2.0;
-            let top = (shown - 1) as f32 * height as f32;
-            assert_eq!(stage.caret(), Some([left, top, height as f32]));
+    fn typing_after_scrolling_places_the_caret_in_canvas_points() {
+        let link = Link::new(Arc::new(|| {}));
+        let mut terminal = Runner::<Terminal>::new(|| {}, link.clone(), || Box::new(Boxes))
+            .unwrap()
+            .surface;
+        let view = View {
+            size: [120, 95],
+            scale: 3.0,
+            time: SECOND,
+            focused: true,
+            read: false,
+        };
+        for _ in 0..10 {
+            terminal.source.log.lock().unwrap().add("x".into());
         }
+        terminal.fill(&view, [12, 24]);
+        terminal.scroll(-12.);
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 12.);
+        terminal.edit(&Edit::Compose {
+            text: "にほん".into(),
+            marked: [0, 3],
+        });
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 0.);
+        assert_eq!(link.text_cursor(), Some([32., 16., 8.]));
+        terminal.fill(&view, [30, 42]);
+        assert_eq!(link.text_cursor(), Some([20., 14., 14.]));
     }
 
     #[test]

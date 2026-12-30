@@ -279,9 +279,6 @@ impl<S: Surface> Runner<S> {
             if let Some(rows) = gpu.described {
                 self.cx.link.describe(rows);
             }
-            if let Some(caret) = gpu.caret {
-                self.cx.link.set_caret(caret);
-            }
         }
         let target = gpu
             .target

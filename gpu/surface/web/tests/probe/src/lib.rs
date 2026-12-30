@@ -155,7 +155,7 @@ impl Surface for Probe {
             return Ok(Next::Rest);
         }
         let woken = self.woken.load(Ordering::Relaxed);
-        gpu.caret([40.0, 30.0], 20.0);
+        self.waker.set_text_cursor([40.0, 30.0], 20.0);
         gpu.pass([self.tint, if woken { 1.0 } else { 0.0 }, 0.0, 1.0], |_| {})?;
         Ok(self.next)
     }

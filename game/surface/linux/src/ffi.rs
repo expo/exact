@@ -82,6 +82,8 @@ pub struct Session {
     error: Option<String>,
     /// The text that the last take gave.
     taken: String,
+    /// The text cursor that the window has.
+    cursor: Option<[f32; 3]>,
 }
 impl Session {
     fn run<T>(&mut self, call: impl FnOnce(&mut Canvas) -> Result<T, String>) -> Option<T> {
@@ -160,6 +162,7 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
         canvas,
         error,
         taken: String::new(),
+        cursor: None,
     }))
 }
 
@@ -372,8 +375,10 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
         1 => session.canvas.as_mut().and_then(Canvas::take_record),
         2 => link.and_then(Link::take_description),
         4 => {
-            let caret = link.and_then(Link::take_caret);
-            caret.map(|[x, y, height]| format!("{x} {y} {height}"))
+            let cursor = link.and_then(Link::text_cursor);
+            let moved = cursor.filter(|_| session.cursor != cursor);
+            session.cursor = cursor;
+            moved.map(|[x, y, height]| format!("{x} {y} {height}"))
         }
         _ => session.error.take(),
     };

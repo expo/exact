@@ -10,6 +10,10 @@ export function type(canvas,keyTarget,send,caret) {
   // The page removes elements that it did not make from its own tree, but not from a shadow tree.
   const root=keyTarget.shadowRoot??keyTarget.attachShadow({mode:'open'});
   if(!root.firstChild)root.append(document.createElement('slot'));
+  // The page writes the canvas's own style again at each turn. Its rules win over this one.
+  const ring=new CSSStyleSheet();
+  ring.replaceSync('::slotted([data-world-focused]){outline:auto}');
+  root.adoptedStyleSheets=[ring];
   const box=document.createElement('div'),field=document.createElement('textarea');
   box.style.cssText='position:absolute;inset:0;overflow:clip;pointer-events:none';
   // iOS zooms to a field with smaller text.
@@ -22,7 +26,7 @@ export function type(canvas,keyTarget,send,caret) {
   box.append(field);
   root.prepend(box);
 
-  let draft='',passing=false,ended,timer;
+  let draft='',passing=false,keyboard=false,shortcut=false,ended,timer;
   const edit=(kind,text)=>send('edit',text,kind);
   const clear=()=>{field.value=MARK;};
   const text=()=>field.value.replace(MARK,'');
@@ -37,16 +41,17 @@ export function type(canvas,keyTarget,send,caret) {
   };
   const focused=()=>root.activeElement===field;
   const enter=()=>field.focus({preventScroll:true});
+  /** Whether the field turns this key into text. A phone can leave out which key it is. */
+  const takes=event=>focused()&&(event.isComposing||event.keyCode===229||event.key==='Dead'||event.code==='Unidentified');
   /** Focuses the canvas itself. */
   const pass=()=>{
     passing=true;
     canvas.focus({preventScroll:true});
     passing=false;
   };
-  /** Shows the focus on the canvas while the field has it, as the page's rules for it say. */
-  const ring=shown=>{
-    canvas.toggleAttribute('data-world-focused',shown);
-    canvas.style.outline=shown?'auto':'';
+  const focus=()=>{
+    keyboard=canvas.matches(':focus-visible');
+    if(!passing)enter();
   };
   const place=([left,top,height])=>
     Object.assign(field.style,{left:`${left}px`,top:`${top}px`,height:`${height}px`,bottom:'auto'});
@@ -70,10 +75,12 @@ export function type(canvas,keyTarget,send,caret) {
     timer=setTimeout(settle);
   });
   on(field,'compositionstart',settle);
+  // The canvas shows the focus that the field has. The field also gets it back with the window.
+  on(field,'focus',()=>canvas.toggleAttribute('data-world-focused',keyboard));
   on(field,'blur',()=>{
     commit('');
     clear();
-    ring(false);
+    canvas.removeAttribute('data-world-focused');
   });
   // Select All would leave the mark for the next Copy.
   on(field,'select',()=>{
@@ -84,11 +91,12 @@ export function type(canvas,keyTarget,send,caret) {
     settle();
     if(event.key==='Tab'&&!event.shiftKey&&!event.isComposing)pass();
   });
-  on(canvas,'focus',()=>{
-    if(passing)return;
-    ring(canvas.matches(':focus-visible'));
-    enter();
+  // The surface has heard a shortcut as a key, so the browser's own edit for it would be a second one.
+  on(keyTarget,'keydown',event=>{shortcut=!event.defaultPrevented&&!!event.code&&!takes(event);});
+  on(field,'beforeinput',event=>{
+    if(shortcut&&!/^insert(Text|Composition|Replacement)/.test(event.inputType))event.preventDefault();
   });
+  on(canvas,'focus',focus);
   on(canvas,'mousedown',event=>event.preventDefault());
   on(canvas,'click',event=>{
     // A phone's keyboard that was closed opens again only for a new focus.
@@ -98,11 +106,10 @@ export function type(canvas,keyTarget,send,caret) {
 
   clear();
   if(caret)place(caret);
-  if(document.activeElement===canvas)enter();
+  if(document.activeElement===canvas)focus();
   return {
     place,
-    /** Whether the field turns this key into text. A phone can leave out which key it is. */
-    takes:event=>focused()&&(event.isComposing||event.keyCode===229||event.key==='Dead'||event.code==='Unidentified'),
+    takes,
     /** A finger opens the keyboard by a tap, since it can also begin a drag. */
     press(event){
       if(focused())return;
@@ -113,7 +120,6 @@ export function type(canvas,keyTarget,send,caret) {
       const back=focused();
       if(back)pass();
       listeners.abort();
-      ring(false);
       box.remove();
     },
   };

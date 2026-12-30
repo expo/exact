@@ -125,11 +125,16 @@ beforeAll(async()=>{
   // A script in the head gives the page a policy.
   writeFileSync(join(probe,'assets/head.js'),'');
   cpSync(join(ROOT,'web/tests/fixtures/InterVariable.ttf'),join(probe,'assets/Term.ttf'));
+  const plain=join(tmp,'plain-app');
+  cpSync(probe,plain,{recursive:true});
+  const contract=join(plain,'app.contract');
+  writeFileSync(contract,readFileSync(contract,'utf8').replace(/:\n +:focus-visible:\n.+/,''));
   [browser]=await Promise.all([
     cdpBrowser({args:SOFTWARE}),
     publish('meter',join(ROOT,'apps/surface-meter')),
     publish('probe',probe),
     publish('paint',paint),
+    publish('plain',plain),
   ]);
 },300000);
 afterAll(async()=>{
@@ -399,10 +404,50 @@ test('the field of a canvas is at its cursor, and Tab goes past both',using('pro
   expect(await rings()).toEqual(['none','solid']);
   expect(await page.evaluate(`${FIELD}?.localName`)).toBe('textarea');
   expect(await tab(8)).toBe('body');
-  // Without inputmode the canvas has the keys again.
-  await page.evaluate(`document.querySelector('canvas').focus()`);
+}));
+
+test('the ring of the browser stays through a turn, and shows when the field comes to a canvas in focus',using('plain','',async page=>{
+  await types(page);
+  const ring=()=>page.evaluate(`getComputedStyle(document.querySelector('canvas')).outlineStyle`);
+  expect(await ring()).toBe('auto');
+  await page.press('tell');
+  await page.says('heard','from a timer');
+  expect(await ring()).toBe('auto');
+  await page.press('type');
+  await page.until('the canvas in focus',`!${FIELD}`);
+  await page.press('type');
+  await page.until('the field in focus',`!!${FIELD}`);
+  expect(await ring()).toBe('auto');
+  await page.evaluate(`document.querySelector('[data-testid=tell]').focus()`);
+  expect(await ring()).toBe('none');
+}));
+
+test('inputmode=none ends a draft, and the canvas has the keys again',using('probe','',async page=>{
+  await types(page);
+  await composes(page,'y');
+  await page.says('heard','draft y');
   await page.press('type');
   await page.until('the canvas in focus',`document.activeElement.localName==='canvas'`);
+  await page.says('heard','commit ;');
+  for(const type of ['rawKeyDown','keyUp'])await page.send('Input.dispatchKeyEvent',{type,code:'KeyA',key:'a'});
+  await page.says('heard','KeyA false');
+  expect((await page.heard()).slice(-4)).toEqual(['draft y [0, 1]','commit ','KeyA true a types a','KeyA false a']);
+}));
+
+test('a shortcut that the browser also runs in a field is a key alone',using('probe','',async page=>{
+  await types(page);
+  const before=(await page.heard()).length,CONTROL=2;
+  await page.send('Runtime.evaluate',{userGesture:true,expression:`document.addEventListener('copy',event=>{
+    event.clipboardData.setData('text/plain','pasted');
+    event.preventDefault();
+  },{once:true});document.execCommand('copy')`});
+  const press=(code,key,commands)=>page.send('Input.dispatchKeyEvent',{type:'rawKeyDown',code,key,modifiers:CONTROL,commands});
+  await press('KeyV','v',['paste']);
+  await press('Backspace','Backspace',['deleteWordBackward']);
+  await press('Enter','Enter',['insertLineBreak']);
+  await page.send('Input.insertText',{text:'é'});
+  await page.says('heard','commit é');
+  expect((await page.heard()).slice(before)).toEqual(['KeyV true v Control','Backspace true Backspace Control','Enter true Enter Control','commit é']);
 }));
 
 test('a tap opens the field and a drag does not',using('probe','',async page=>{

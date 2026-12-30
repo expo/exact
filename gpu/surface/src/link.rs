@@ -108,10 +108,9 @@ struct Passed {
     typed: Vec<Typed>,
     /// The codes of the keys that are down.
     held: Vec<String>,
+    #[cfg(feature = "text-cursor")]
+    cursor: Option<[f32; 3]>,
     described: Option<Rows>,
-    caret: Option<[f32; 3]>,
-    /// Whether the host has yet to take `caret`.
-    moved: bool,
     read: bool,
     /// Whether the last reader has stopped since the last frame.
     stopped: bool,
@@ -246,6 +245,22 @@ impl Link {
         typed.drain(..end).collect()
     }
 
+    #[cfg(feature = "text-cursor")]
+    pub(crate) fn set_text_cursor(&self, [x, y]: [f32; 2], height: f32) {
+        let cursor = [x, y, height];
+        if height > 0.0
+            && cursor.into_iter().all(f32::is_finite)
+            && self.passed().cursor.replace(cursor) != Some(cursor)
+        {
+            (self.tell)();
+        }
+    }
+
+    #[cfg(feature = "text-cursor")]
+    pub fn text_cursor(&self) -> Option<[f32; 3]> {
+        self.passed().cursor
+    }
+
     pub(crate) fn describe(&self, rows: Rows) {
         let rows = rows.cut();
         let mut passed = self.passed();
@@ -264,15 +279,6 @@ impl Link {
     /// The same text with its line and selection information.
     pub fn take_rows(&self) -> Option<Rows> {
         self.passed().described.take()
-    }
-    pub(crate) fn set_caret(&self, caret: [f32; 3]) {
-        let mut passed = self.passed();
-        passed.moved |= passed.caret.replace(caret) != Some(caret);
-    }
-    /// The left edge, the top and the height of the text cursor, if it moved since the last call.
-    pub fn take_caret(&self) -> Option<[f32; 3]> {
-        let mut passed = self.passed();
-        std::mem::take(&mut passed.moved).then_some(passed.caret)?
     }
     /// A change in whether a service reads the canvas asks the host for a draw.
     pub fn read(&self, read: bool) -> bool {
@@ -322,4 +328,23 @@ impl Link {
         passed.bytes -= text.len();
         Some(text)
     }
+}
+
+#[cfg(all(test, feature = "text-cursor"))]
+#[test]
+fn only_a_new_insertion_point_wakes_the_host() {
+    let (tell, heard) = std::sync::mpsc::channel();
+    let link = Link::new(Arc::new(move || tell.send(()).unwrap()));
+    assert_eq!(link.text_cursor(), None);
+    for (at, height) in [
+        ([2., 3.], 14.),
+        ([2., 3.], 14.),
+        ([2., 3.], 18.),
+        ([f32::NAN, 3.], 14.),
+        ([1., 2.], 0.),
+    ] {
+        link.set_text_cursor(at, height);
+    }
+    assert_eq!(heard.try_iter().count(), 2);
+    assert_eq!(link.text_cursor(), Some([2., 3., 18.]));
 }

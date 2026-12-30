@@ -248,7 +248,7 @@ pub(crate) fn control_paint(
                     .admits(plan, &plan.node(exact_plan::NodesId(site as u32)))
             {
                 let ring = if plan.facts.worlds.types(site) {
-                    ":is(:focus-visible,[data-world-focused]){outline:none!important}"
+                    ":is(:focus-visible,[data-world-focused]){outline:none}"
                 } else {
                     ":focus-visible{outline:none}"
                 };
