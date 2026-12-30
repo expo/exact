@@ -264,6 +264,13 @@ pub(super) fn compile_loaded_once(
         .iter()
         .map(|v| (v.tag.clone(), v.declared.clone()))
         .collect();
+    if declared_views
+        .values()
+        .flat_map(|view| view.props.values())
+        .any(|ty| contract_types::native_view::has_list_maximum(ty))
+    {
+        file.names.vnext_mut().bounded_view_props = true;
+    }
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))

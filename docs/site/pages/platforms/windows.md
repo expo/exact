@@ -47,6 +47,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
+- An app that [answers live resource queries in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or copies a picture with [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
@@ -71,7 +72,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, native module or uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe

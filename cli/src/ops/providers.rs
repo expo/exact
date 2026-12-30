@@ -1,4 +1,5 @@
 //! Compile an app's Rust providers with the source of its host (LLP 1231.000 D29, 1271.008).
+use exact_engine_carrier::{environment, live, query_inputs, Inputs, Supply};
 use exact_module_schema::{
     local::{self, rust::desktop::Library},
     ModuleSchema, Target,
@@ -28,6 +29,7 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
     /// The providers that the program loads.
     pub libraries: Vec<Library>,
@@ -169,6 +171,56 @@ pub fn package() -> Result<Package, String> {{
     }
 }
 
+/// What the data crate alone brings, without the crates that the build generates.
+pub(super) fn data_inputs(selected: &live::Selection) -> Result<Inputs, String> {
+    let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
+    brought(selected, manifest, String::new())
+}
+
+/// The dependency on the data crate in its own folder, under the name that the build uses.
+pub(super) fn app_data(selected: &live::Selection) -> Result<toml::Value, String> {
+    let dependency = BTreeMap::from([
+        (
+            "path",
+            toml::Value::try_from(&selected.data).map_err(|e| e.to_string())?,
+        ),
+        ("package", selected.package.as_str().into()),
+    ]);
+    toml::Value::try_from(dependency).map_err(|e| e.to_string())
+}
+
+pub(super) fn brought(
+    selected: &live::Selection,
+    manifest: String,
+    lock: String,
+) -> Result<Inputs, String> {
+    let supply = selected.supply;
+    Inputs::read(
+        &selected.data,
+        &selected.sdk,
+        environment(supply),
+        supply,
+        manifest,
+        lock,
+    )
+}
+
+/// The files and folders that decide the worker of the app at `root`, if it brings any beside its
+/// data crate.
+pub(super) fn query_files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let manifest = contract::Manifest::read(root)?;
+    let package = manifest.json.pointer("/rust/module/package");
+    let package = package.and_then(|name| name.as_str());
+    let Some(package) = package.filter(|_| !root.join("rust").exists()) else {
+        return Ok(BTreeSet::new());
+    };
+    let input = live::selection(root, package)?;
+    if input.supply == Supply::Sdk {
+        return Ok(BTreeSet::new());
+    }
+    query_inputs(&input.data, &input.package, &input.sdk, input.supply)
+}
+
 /// The host source that a program links, and where Cargo keeps its work.
 pub(super) struct Sdk<'a> {
     /// The host's name in messages and folders.
@@ -205,35 +257,52 @@ impl Sdk<'_> {
             fs::write(path, content).map_err(io)?;
         }
         fs::write(cwd.join("Cargo.toml"), self.manifest).map_err(io)?;
-        fs::write(cwd.join("Cargo.lock"), self.lock).map_err(io)?;
+        let inputs = if let Some((query, _)) = &stage.queries {
+            let inputs = brought(
+                query,
+                self.manifest.into(),
+                String::from_utf8(self.lock.to_vec()).map_err(|e| e.to_string())?,
+            )?;
+            inputs.lock(cwd, self.builds)?;
+            (query.supply != Supply::Sdk).then_some(inputs)
+        } else {
+            fs::write(cwd.join("Cargo.lock"), self.lock).map_err(io)?;
+            None
+        };
         fs::write(cwd.join("rust-toolchain.toml"), toolchain).map_err(io)?;
         let (target, _lease) =
             exact_native_cache::workspace(self.builds, self.key, 4).map_err(io)?;
         // The linker on Windows cannot read a canonical path.
         let target = std::path::absolute(target).map_err(io)?;
-        let mut cargo = Command::new(cargo);
-        cargo
-            .current_dir(cwd)
-            .env_remove("RUSTFLAGS")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .env_remove("CARGO_BUILD_TARGET")
-            .env_remove("RUSTUP_TOOLCHAIN");
         let vendor = self
             .root
             .with_file_name(format!("{}-vendor", host.to_ascii_lowercase()));
-        let vendor = vendor.is_dir().then_some(vendor.as_path());
-        if let Some(dir) = vendor {
-            let path = quoted(dir)?;
+        let vendor = (inputs.is_none() && vendor.is_dir()).then_some(vendor.as_path());
+        let mut cargo = if let Some(inputs) = inputs {
+            inputs.cargo("rustc", cwd, self.builds)?
+        } else {
+            let mut cargo = Command::new(cargo);
             cargo
-                .arg("--config")
-                .arg(r#"source.crates-io.replace-with="vendored""#)
-                .arg("--config")
-                .arg(format!("source.vendored.directory={path}"));
-        }
+                .current_dir(cwd)
+                .env_remove("RUSTFLAGS")
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .env_remove("RUSTC_WRAPPER")
+                .env_remove("RUSTC_WORKSPACE_WRAPPER")
+                .env_remove("CARGO_BUILD_TARGET")
+                .env_remove("RUSTUP_TOOLCHAIN");
+            if let Some(dir) = vendor {
+                let path = quoted(dir)?;
+                cargo
+                    .arg("--config")
+                    .arg(r#"source.crates-io.replace-with="vendored""#)
+                    .arg("--config")
+                    .arg(format!("source.vendored.directory={path}"));
+            }
+            cargo.args(["rustc", "--offline"]);
+            cargo
+        };
         cargo
-            .args(["rustc", "--offline", "--message-format=json"])
+            .arg("--message-format=json")
             .arg("--target-dir")
             .arg(&target);
         if release {

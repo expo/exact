@@ -846,7 +846,7 @@ be present and it has no effect. For other restrictions, see
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
-| `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
+| `writeItems` | `items: ClipboardItem[256]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | `unit` when sent to a mutation | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
@@ -1354,7 +1354,7 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
 `NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
-gives `ExitReason[]`. Neither needs a grant.
+gives `ExitReason[16]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:
@@ -3878,7 +3878,7 @@ that on the web and macOS, and every call on the other native targets.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `pickMedia` | none | `PhotoAsset[]` | none |
+| `pickMedia` | none | `PhotoAsset[64]` | none |
 | `queryLibrary` | `takenAfter?: number, takenBefore?: number, limit?: number` | `PhotoLibrary` | `photos.library` |
 | `openPhoto` | `id: string` | `PhotoAsset` | `photos.library` |
 
@@ -3921,7 +3921,8 @@ wants. An app that only calls `pickMedia` asks for none of this.
 at `takenAfter` matches, and one taken exactly at `takenBefore` does not.
 `limit` is from 1 to 500, and 50 without it.
 
-`PhotoLibrary` is `{ status, photos }`. Each photo is `{ id, takenAt? }`.
+`PhotoLibrary` has a `status` and a list `photos: LibraryPhoto[500]`.
+Each photo is `{ id, takenAt? }`.
 `takenAt` is the capture time in epoch milliseconds, or `none` if the library
 has no time for the photo. With either bound, photos without a time do not
 match. Without bounds, Android lists them last.
@@ -4579,7 +4580,7 @@ All six targets refuse the storage partition operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `listPartitions` | none | `PartitionSummary[]` | `webview.partition.admin`, `webview.partition.attach` |
+| `listPartitions` | none | `PartitionSummary[1024]` | `webview.partition.admin`, `webview.partition.attach` |
 | `deletePartition` | `partitionId: string` | none | `webview.partition.admin`, `webview.partition.attach` |
 
 `PartitionSummary` is `{ partitionId: string }`. The package's `WebView`

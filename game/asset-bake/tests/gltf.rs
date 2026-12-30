@@ -142,17 +142,193 @@ fn unsupported_filters_name_the_supported_export_setting() {
     }
 }
 
+const RED_JPEG: &[u8] = include_bytes!("files/red.jpg");
+
+fn embedded(mime: &str, image: &[u8]) -> Vec<u8> {
+    let (json, mut bin) = models::split(&models::textured("paint.png", true));
+    let view = format!(
+        r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+        bin.len(),
+        image.len()
+    );
+    bin.extend(image);
+    let json = json
+        .replace(
+            r#""byteLength":116"#,
+            &format!(r#""byteLength":{}"#, bin.len()),
+        )
+        .replace(
+            r#""byteLength":24}]"#,
+            &format!(r#""byteLength":24}},{view}]"#),
+        )
+        .replace(
+            r#""uri":"paint.png""#,
+            &format!(r#""bufferView":5,"mimeType":"{mime}""#),
+        );
+    models::glb(&json, bin)
+}
+
 #[test]
-#[cfg(debug_assertions)]
-fn embedded_images_get_different_advice_than_missing_or_malformed_uris() {
+fn embedded_png_and_jpeg_supply_the_models_mips_on_cold_and_warm_bakes() {
+    use exact_game_asset::model_picture::Mips;
+    let mut input = inputs();
+    let rgba = [23, 42, 95, 170];
+    let png = encode::rgba_png(1, 1, &rgba);
+    let mut memo = Memo::default();
+    let mut previous = None;
+    for (mime, image, pixel) in [
+        ("image/png", png.as_slice(), rgba),
+        ("image/jpeg", RED_JPEG, [254, 0, 0, 255]),
+    ] {
+        input.files[0].1 = embedded(mime, image);
+        let cold = bake(&input, &memo, Seeds::default()).unwrap();
+        let cat = Catalogue::read(&cold.catalogue).unwrap();
+        let model = cat.find(Model::named("triangle.glb").0).unwrap();
+        let bytes = |digest| &cold.records.iter().find(|r| r.0 == digest).unwrap().1;
+        let handle = ModelRecord::read(bytes(model.digest))
+            .unwrap()
+            .picture(0)
+            .unwrap();
+        let picture = cat.find(handle).unwrap();
+        assert_eq!(picture.kind, Kind::ModelPicture);
+        let mips = Mips::read(bytes(picture.digest)).unwrap();
+        assert!(mips.srgb);
+        assert_eq!(mips.size, 256);
+        for level in 0..mips.levels() {
+            let (_, texels) = mips.level(level).unwrap();
+            assert!(texels.as_chunks::<4>().0.iter().all(|p| *p == pixel));
+        }
+        if let Some((id, digest)) = previous {
+            assert_eq!(handle, id);
+            assert_ne!(picture.digest, digest);
+        }
+        previous = Some((handle, picture.digest));
+        memo = cold.memo;
+        let warm = bake(&input, &memo, Seeds::default()).unwrap();
+        assert_eq!(warm.catalogue, cold.catalogue);
+        assert_eq!(warm.records, cold.records);
+        assert_eq!(warm.work.decoded, 0);
+    }
+}
+
+#[test]
+fn identical_embedded_images_share_decodes_and_layers_by_colour_space() {
+    let mut input = inputs();
+    let (json, bin) = models::split(&embedded("image/jpeg", RED_JPEG));
+    let json = json.replace(
+        r#""pbrMetallicRoughness":"#,
+        r#""normalTexture":{"index":0},"emissiveTexture":{"index":0},"pbrMetallicRoughness":"#,
+    );
+    input.files[0].1 = models::glb(&json, bin);
+    input
+        .files
+        .push(("other.glb".into(), input.files[0].1.clone()));
+    input.named.push(Named {
+        path: "other.glb".into(),
+        ..input.named[0].clone()
+    });
+    let b = bake(&input, &Memo::default(), Seeds::default()).unwrap();
+    assert_eq!(
+        b.work.decoded, 4,
+        "two models, one colour and one data decode"
+    );
+    let cat = Catalogue::read(&b.catalogue).unwrap();
+    assert_eq!(cat.len(), 6);
+    for path in ["triangle.glb", "other.glb"] {
+        let entry = cat.find(Model::named(path).0).unwrap();
+        let bytes = &b.records.iter().find(|r| r.0 == entry.digest).unwrap().1;
+        let model = ModelRecord::read(bytes).unwrap();
+        let slots = model.material(0).unwrap().pictures;
+        assert_eq!(slots[0], slots[3]);
+        assert_ne!(slots[0], slots[1]);
+        for (slot, colour) in [(0, true), (1, false)] {
+            let id = model.picture(slots[slot][0]).unwrap();
+            let p = cat.find(id).unwrap();
+            assert_eq!(p.border, u32::from(colour));
+            assert_eq!(p.layer, 0);
+        }
+    }
+}
+
+#[test]
+fn seeded_image_views_stay_inside_the_declared_buffer() {
+    let (json, bin) = models::split(&embedded("image/jpeg", RED_JPEG));
+    let at = r#""byteOffset":116"#;
+    // One byte beyond the declared buffer still fits in the padded BIN chunk.
+    for (field, why) in [
+        (r#""byteOffset":117"#, "past buffer"),
+        (r#""byteOffset":4294967295"#, "buffer view"),
+        (r#""byteOffset":116,"byteStride":4"#, "byteStride"),
+        (r#""byteOffset":116,"byteStride":0"#, "byteStride"),
+        (r#""byteOffset":116,"target":34962"#, "target"),
+    ] {
+        let bytes = models::glb(&json.replace(at, field), bin.clone());
+        let fault = exact_game_asset_bake::gltf::bake(&bytes, "triangle.glb")
+            .err()
+            .unwrap_or_else(|| panic!("accepted {field}"));
+        assert!(fault.message.contains(why), "{field}: {fault:?}");
+    }
+}
+
+#[test]
+fn seeded_embedded_image_limits_and_damage_name_the_model() {
+    let mut large_jpeg = RED_JPEG.to_vec();
+    let sof = large_jpeg
+        .windows(2)
+        .position(|b| b == [0xff, 0xc0])
+        .unwrap();
+    large_jpeg[sof + 7..sof + 9].copy_from_slice(&1025u16.to_be_bytes());
+    let large_png = encode::rgba_png(1025, 1, &[42; 1025 * 4]);
+    let png = encode::rgba_png(1, 1, &[42; 4]);
+    for (mime, image, large) in [
+        ("image/jpeg", large_jpeg.as_slice(), true),
+        ("image/png", large_png.as_slice(), true),
+        ("image/jpeg", &[0xff, 0xd8, 0xff, 0xd9][..], false),
+        ("image/jpeg", &RED_JPEG[..RED_JPEG.len() - 2], false),
+        ("image/png", &png[..png.len() / 2], false),
+    ] {
+        let mut input = inputs();
+        input.files[0].1 = embedded(mime, image);
+        let errors = bake(&input, &Memo::default(), Seeds::default())
+            .err()
+            .unwrap();
+        assert_eq!(errors[0].file, "assets/triangle.glb");
+        let fault = &errors[0].fault;
+        assert_eq!(fault.id, "A-model-picture");
+        assert!(fault.message.contains("images[0]"), "{fault:?}");
+        assert!(fault.fix.contains("1024"));
+        if large {
+            assert!(fault.message.contains("size class"), "{fault:?}");
+        }
+    }
+}
+
+#[test]
+fn malformed_image_sources_refuse_in_both_bake_paths() {
     let (json, bin) = models::split(&models::textured("paint.png", true));
     for (source, expected) in [
         ("", "expected text"),
         (r#""uri":42"#, "expected text"),
         (r#""uri":42,"bufferView":0"#, "expected text"),
         (
+            r#""uri":"paint.png","bufferView":0"#,
+            "an image cannot have both uri and bufferView",
+        ),
+        (
+            r#""bufferView":0"#,
+            "set the embedded image mimeType to image/png or image/jpeg",
+        ),
+        (
+            r#""bufferView":0,"mimeType":"image/webp""#,
+            "set the embedded image mimeType to image/png or image/jpeg",
+        ),
+        (
+            r#""bufferView":99,"mimeType":"image/png""#,
+            "index past its array",
+        ),
+        (
             r#""bufferView":0,"mimeType":"image/png""#,
-            "re-export the model with a relative PNG URI for the embedded image",
+            "embedded image bytes do not match mimeType",
         ),
     ] {
         let mut input = inputs();
@@ -206,6 +382,11 @@ fn missing_bad_and_unmapped_pictures_refuse_with_file_and_fix() {
         .unwrap();
     assert_eq!(errors[0].fault.id, "A-model-picture");
     assert!(errors[0].file.ends_with("paint.png"));
+    input.files.last_mut().unwrap().1 = RED_JPEG.to_vec();
+    let errors = bake(&input, &Memo::default(), Seeds::default())
+        .err()
+        .expect("a relative PNG must contain PNG bytes");
+    assert_eq!(errors[0].fault.id, "A-model-picture");
     let b = models::textured("paint.png", false);
     let e = exact_game_asset_bake::gltf::bake(&b, "triangle.glb")
         .err()
@@ -361,7 +542,7 @@ fn external_models_bake() {
             Ok(m) => {
                 let record = ModelRecord::read(&m.record).unwrap();
                 total += m.record.len();
-                pictures.extend(m.pictures);
+                pictures.extend(m.pictures.into_iter().filter(|p| p.embedded.is_none()));
                 println!(
                     "MODEL {relative} bytes={} counts={:?}",
                     m.record.len(),

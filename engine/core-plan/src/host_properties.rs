@@ -133,6 +133,15 @@ pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)
 }
 
+/// A mounted row inherits its parent's membership test, even if the row is itself a list.
+pub fn window_rotor(binding: &exact_plan::BindingsRow) -> bool {
+    binding.written && binding.is_prop(crate::vocab::PropId::ListRotor)
+}
+
+pub fn window_rotors(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| window_rotor(&b))
+}
+
 /// Whether a button has other names for Voice Control.
 pub fn input_labels(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)

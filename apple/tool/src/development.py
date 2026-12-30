@@ -277,10 +277,16 @@ def prepare(out, unsigned, profiles, identity, required, device, extensions):
         matched[paths[0]] = raw, profile
 
     bundles = {}
+    group_prefixes = {}
     for path, needs in targets.items():
         raw, profile = matched[path]
         try:
             entitlements = grants(profile, needs, device, now)
+            for group in needs.get("keychain-access-groups", []):
+                prefix = profile["ApplicationIdentifierPrefix"][0]
+                require(group_prefixes.setdefault(group, prefix) == prefix,
+                        "ApplicationIdentifierPrefix", "Choose profiles with the same App ID "
+                        "prefix for bundles that share a Keychain group.")
             if not path:
                 team = entitlements[TEAM]
                 leaf = select(profile, identity, team, now)
