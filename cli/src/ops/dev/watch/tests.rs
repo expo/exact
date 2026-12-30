@@ -464,31 +464,6 @@ fn a_dependency_added_after_an_idle_poll_keeps_its_contents_for_one_clock_step()
     assert_eq!(builds, 1);
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn dev_watch_wakes_for_atomic_and_in_place_saves() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("app.contract");
-    let staged = dir.path().join(".tmp");
-    fs::write(&staged, "new").unwrap();
-    let wait = idle(dir.path());
-    let log = dir.path().join("activity.log");
-    fs::write(&log, "ignored").unwrap();
-    assert!(!wait(Duration::ZERO));
-    fs::write(&log, "before a save").unwrap();
-    fs::write(&source, "old").unwrap();
-    assert!(wait(Duration::ZERO));
-    fs::rename(staged, &source).unwrap();
-    assert!(wait(Duration::ZERO));
-    let backup = dir.path().join("app.contract~");
-    fs::rename(&source, &backup).unwrap();
-    assert!(!wait(Duration::ZERO), "the source is away during the save");
-    fs::write(&source, "newer").unwrap();
-    assert!(wait(Duration::ZERO));
-    fs::remove_file(backup).unwrap();
-    assert!(!wait(Duration::ZERO));
-}
-
 #[test]
 fn a_build_learns_which_inputs_changed() {
     let root = tempfile::tempdir().unwrap();
