@@ -24,6 +24,15 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   }
   var isConverting: Bool { converting || hasMarkedText() }
 
+  @objc func undo(_ sender: Any?) { undoManager?.undo() }
+  @objc func redo(_ sender: Any?) { undoManager?.redo() }
+
+  override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    if item.action == #selector(undo(_:)) { return undoManager?.canUndo == true }
+    if item.action == #selector(redo(_:)) { return undoManager?.canRedo == true }
+    return super.validateUserInterfaceItem(item)
+  }
+
   static func make() -> ReadingView { ReadingView(usingTextLayoutManager: true) }
 
   func containerView() -> NSView {
@@ -54,6 +63,9 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
     let font = NSFont.preferredFont(forTextStyle: .body)
     let style = NSMutableParagraphStyle()
     style.lineSpacing = ceil(font.pointSize / 2)
+    self.font = font
+    textColor = .labelColor
+    defaultParagraphStyle = style
     textContainerInset = CGSize(width: 0, height: 8 + style.lineSpacing)
     base = [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.labelColor]
     storage.setAttributedString(NSAttributedString(string: text, attributes: base))
@@ -101,7 +113,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   }
 
   override func shouldChangeText(in range: NSRange, replacementString text: String?) -> Bool {
-    if !isConverting, let value = singleLineReplacement(text) {
+    if !converting, let value = singleLineReplacement(text) {
       if !value.isEmpty || range.length > 0 { insertText(value, replacementRange: range) }
       return false
     }
@@ -141,6 +153,7 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   override func insertText(_ text: Any, replacementRange: NSRange) {
     guard isConverting else { return super.insertText(text, replacementRange: replacementRange) }
     let value = (text as? NSAttributedString)?.string ?? text as? String
+    if next, hasMarkedText(), value == "\n" || value == "\r" { return unmarkText() }
     let replacement: Any = singleLineReplacement(value) ?? text
     convert { super.insertText(replacement, replacementRange: replacementRange) }
   }
@@ -158,6 +171,8 @@ final class ReadingView: NSTextView, NSTextStorageDelegate {
   }
 
   func clearMark() {
-    if hasMarkedText() { super.unmarkText() }
+    guard hasMarkedText() else { return }
+    inputContext?.discardMarkedText()
+    super.unmarkText()
   }
 }

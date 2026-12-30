@@ -73,6 +73,13 @@ private final class Form: NSView {
     scroll.layoutSubtreeIfNeeded()
     precondition(field.visibleRect.width > 0 && field.visibleRect.height > 0)
     let history = field.undoManager!
+    let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+    func perform(_ item: NSMenuItem) {
+      precondition(field.validateUserInterfaceItem(item))
+      precondition(window.firstResponder!.tryToPerform(item.action!, with: item))
+    }
+    precondition(!field.validateUserInterfaceItem(undo))
     let key = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
     func annotated(_ index: Int) -> Bool {
       field.textStorage!.attribute(key, at: index, effectiveRange: nil) != nil
@@ -105,10 +112,11 @@ private final class Form: NSView {
       precondition(
         edits.count == count + 1 && edits.last!.readings == (start == nil ? [first] : []))
       precondition(annotated(3) == (start == nil) && !annotated(7))
-      history.undo()
+      perform(undo)
       precondition(field.string == inserted.text && annotated(3) && annotated(7))
       precondition(edits.last!.readings == inserted.readings)
-      history.redo()
+      perform(redo)
+      precondition(!field.validateUserInterfaceItem(redo))
       precondition(edits.last!.readings == edits[count].readings && !annotated(7))
       history.undo()
       precondition(edits.last!.revision == Double(count + 4))
@@ -141,7 +149,7 @@ private final class Form: NSView {
     mark(1..<3)
     let pending = ReadingDocument(text: "別", readings: [], revision: 40)
     try widget.setProps(props(pending))
-    history.undo()
+    perform(undo)
     precondition(!field.hasMarkedText() && field.string == "明日" && annotated(0))
     precondition(edits.last!.revision == 41)
     try widget.setProps(props(pending))
@@ -228,11 +236,34 @@ private final class Form: NSView {
     field.insertText(
       NSAttributedString(string: "今\u{2029}日"), replacementRange: field.markedRange())
     precondition(field.string == "明日今日")
+    for line in ["\n", "\r"] {
+      mark(2..<4)
+      field.insertText(line, replacementRange: field.markedRange())
+      precondition(!field.hasMarkedText() && field.string == "明日せい" && submissions.isEmpty)
+      perform(undo)
+    }
+    mark(2..<4)
+    let paste = "今\r\n日"
+    board.clearContents()
+    board.setString(paste, forType: .string)
+    _ = field.readSelection(from: board, type: .string)
+    precondition(!field.hasMarkedText() && field.string == "明日せい今日")
+    mark(2..<6)
+    precondition(!field.shouldChangeText(in: field.selectedRange(), replacementString: paste))
+    precondition(!field.hasMarkedText() && field.string == "明日せい今日")
+    precondition(edits.last?.text == field.string)
     field.insertNewline(nil)
     precondition(submissions == [edits.last!])
     try widget.setProps(props(edits.last!))
     precondition(sizes.last == .zero && scroll.hasVerticalScroller)
     field.insertNewline(nil)
-    precondition(field.string == "明日今日\n")
+    precondition(field.string == "明日せい今日\n")
+
+    var empty = try props(ReadingDocument(text: "", readings: [], revision: 100))
+    empty["returnKey"] = "next"
+    try widget.setProps(empty)
+    let font = NSFont.preferredFont(forTextStyle: .body)
+    precondition(field.font == font && field.textColor == .labelColor)
+    precondition(field.defaultParagraphStyle?.lineSpacing == ceil(font.pointSize / 2))
   }
 }
