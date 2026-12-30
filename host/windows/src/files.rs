@@ -110,7 +110,6 @@ impl Files {
                     self.count += batch.entries.len();
                     self.bytes += batch.entries.last().unwrap().1.end;
                     self.copies.push(batch.copy);
-                    #[cfg(feature = "forms")]
                     if live(host) {
                         host.show_draft(node, &batch.title);
                     }
@@ -208,4 +207,33 @@ fn each_file_counts_towards_the_remaining_window_budget() {
     assert!(copy(files.clone(), 5).is_err());
     let batch = copy(files, 6).unwrap();
     assert_eq!(batch.entries[1].1, 3..6);
+}
+
+#[test]
+fn the_file_button_shows_its_selection_without_a_text_editor() {
+    use crate::{Display, Input};
+    let plan = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Open\" testId=\"pick\"\n",
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
+    display
+        .dispatch(Input::Expose, |frame, _| Ok(frame))
+        .unwrap();
+    let node = display.host.find("pick").unwrap();
+    display.host.press(node).unwrap();
+    let mut files = Files::default();
+    let dialog = files.take(&mut display.host).unwrap().unwrap();
+    let (tx, rx) = mpsc::channel();
+    dialog.show(
+        |_, _, _| {
+            Ok(vec![
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")
+            ])
+        },
+        move || tx.send(()).unwrap(),
+    );
+    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert!(!files.finish(&mut display.host).unwrap());
+    assert_eq!(display.host.field_text(node), "Cargo.toml");
 }

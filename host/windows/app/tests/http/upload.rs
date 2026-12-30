@@ -238,7 +238,7 @@ fn seeded_a_part_ends_with_its_file_and_none_goes_past_it() {
     window.refuses(part("app:/data/none", 0, None), "app:/data/none: ");
     window.refuses(part("app:/data", 0, None), "below app:/data/");
     let offered = window.refuses(part("app:/tmp/clip", 0, None), "below app:/data/");
-    assert_eq!(offered.contains("picked"), !cfg!(windows), "{offered}");
+    assert!(offered.contains("picked"), "{offered}");
     window.files.keep(Err("HOME is not set".into()));
     window.refuses(clip(0, None), "HOME is not set");
 }

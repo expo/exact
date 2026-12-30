@@ -51,11 +51,17 @@ fn file_button_reads_each_filter_and_delivers_one_selection_or_cancel() {
     let mut files = Files::default();
     let watch = page.targets().watch();
     show(&mut page);
-    assert!(watch
-        .tree()
-        .items
-        .iter()
-        .any(|e| e.name == "Choose files" && e.kind == Kind::Button));
+    let description = || {
+        watch
+            .tree()
+            .items
+            .iter()
+            .find(|e| e.name == "Choose files" && e.kind == Kind::Button)
+            .unwrap()
+            .description
+            .clone()
+    };
+    assert_eq!(description(), "");
     click(&mut page, "files");
     answer(&mut files, &mut page, |title, filters, multiple| {
         assert_eq!(title, "Choose files");
@@ -93,6 +99,7 @@ fn file_button_reads_each_filter_and_delivers_one_selection_or_cancel() {
     answer(&mut files, &mut page, |_, _, _| Ok(vec![]));
     assert_eq!(page.host.text("log").unwrap(), format!("{log} cancel"));
     assert_eq!(page.host.text("paths").unwrap(), paths);
+    assert_eq!(description(), "2 files selected");
     assert_eq!(
         page.host.field_text(page.host.find("files").unwrap()),
         "2 files selected"
@@ -139,11 +146,14 @@ fn a_single_file_button_reports_an_unhandled_failure_and_keeps_its_title() {
     let mut page = open(
         r#"component App:
   view:
-    input type="file" aria-label="Import" testId="files"
+    column:
+      input type="file" aria-label="Import" aria-describedby="hint" testId="files"
+      text "Plain text" id="hint"
 "#,
     );
     let mut files = Files::default();
     let root = tempfile::tempdir().unwrap();
+    let watch = page.targets().watch();
     let path = root.path().join("note.txt");
     std::fs::write(&path, "one").unwrap();
     click(&mut page, "files");
@@ -157,6 +167,9 @@ fn a_single_file_button_reports_an_unhandled_failure_and_keeps_its_title() {
     dialog.show(|_, _, _| Ok(vec![path.clone(), path]), || {});
     assert!(files.finish(&mut page.host).unwrap());
     assert!(!files.finish(&mut page.host).unwrap());
+    let tree = watch.tree();
+    let button = tree.items.iter().find(|e| e.name == "Import").unwrap();
+    assert_eq!(button.description, "note.txt Plain text");
     assert_eq!(
         page.host.field_text(page.host.find("files").unwrap()),
         "note.txt"

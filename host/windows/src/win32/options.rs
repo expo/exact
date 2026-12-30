@@ -1,5 +1,6 @@
 //! The system menu of a select and the Open dialog of a file input (LLP 1271.002 D5).
 use super::*;
+use crate::options::Request;
 use crate::tree::{Action, Id};
 use display::host::choosing::{Choices, MenuRow};
 use std::sync::atomic::Ordering;
@@ -8,30 +9,19 @@ pub(super) const SHOW: u32 = WM_APP + 44;
 
 pub(super) const FAILED: u32 = WM_APP + 55;
 
-enum Request {
-    Files(
-        u64,
-        Box<crate::files::Dialog>,
-        Option<std::sync::Weak<Sender<Message>>>,
-    ),
-    Select(Menu),
+pub(crate) struct FileDialog {
+    dialog: Box<crate::files::Dialog>,
+    sender: Option<std::sync::Weak<Sender<Message>>>,
 }
 
-struct Menu {
-    id: Id,
+pub(crate) type Pending = crate::options::Pending<FileDialog, Menu>;
+
+pub(crate) struct Menu {
     list: Choices,
     /// The select's box in client pixels.
     under: display::Rect,
     /// The menu lines up with the right edge of the select, and its rows start there.
     rtl: bool,
-    version: u64,
-}
-
-#[derive(Default)]
-pub(crate) struct Pending {
-    request: Option<Request>,
-    /// The select whose menu is open.
-    pub open: Option<Id>,
 }
 
 pub(super) fn queue<C: crate::Sources>(
@@ -42,7 +32,6 @@ pub(super) fn queue<C: crate::Sources>(
 ) {
     let targets = &display.view.targets;
     if let Some(dialog) = files.and_then(|f| f.take(&mut display.host)) {
-        let version = targets.version.load(Ordering::Acquire);
         let Ok(dialog) = dialog else {
             unsafe { PostMessageW(handle as HWND, FAILED, 1, 0) };
             return;
@@ -50,7 +39,10 @@ pub(super) fn queue<C: crate::Sources>(
         return post(
             handle,
             targets,
-            Request::Files(version, Box::new(dialog), sender.clone()),
+            Request::Files(FileDialog {
+                dialog: Box::new(dialog),
+                sender: sender.clone(),
+            }),
         );
     }
     let Some(node) = display.host.take_opened() else {
@@ -69,22 +61,18 @@ pub(super) fn queue<C: crate::Sources>(
         return;
     }
     let request = Menu {
-        id,
         list,
         under,
         rtl: host.reads_leftward(node),
-        version: targets.version.load(Ordering::Acquire),
     };
-    post(handle, targets, Request::Select(request));
+    let version = targets.version.load(Ordering::Acquire);
+    post(handle, targets, Request::Select(version, id, request));
 }
 
-fn post(handle: usize, targets: &Targets, request: Request) {
+fn post(handle: usize, targets: &Targets, request: Request<FileDialog, Menu>) {
     let mut pending = targets.options.lock().unwrap();
-    if pending.open.is_none() {
-        pending.request = Some(request);
-        if unsafe { PostMessageW(handle as HWND, SHOW, 0, 0) } == 0 {
-            pending.request = None;
-        }
+    if pending.post(request) && unsafe { PostMessageW(handle as HWND, SHOW, 0, 0) } == 0 {
+        *pending = Pending::Idle;
     }
 }
 
@@ -115,16 +103,26 @@ fn build(list: &Choices) -> Option<menu::Popup> {
 }
 
 pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
-    let request = targets.options.lock().unwrap().request.take()?;
+    let version = targets.version.load(Ordering::Acquire);
+    let request = targets.options.lock().unwrap().begin(version)?;
+    let result = present(hwnd, targets, request);
+    *targets.options.lock().unwrap() = Pending::Idle;
+    result
+}
+
+unsafe fn present(
+    hwnd: HWND,
+    targets: &Targets,
+    request: Request<FileDialog, Menu>,
+) -> Option<Message> {
     // A reader can open a picker while a field still holds the focus.
     let focus = GetFocus();
     if focus != hwnd && IsChild(hwnd, focus) == 0 {
         return None;
     }
-    let version = targets.version.load(Ordering::Acquire);
-    let request = match request {
-        Request::Files(at, dialog, sender) => {
-            if at == version && GetForegroundWindow() == hwnd {
+    let (id, request) = match request {
+        Request::Files(FileDialog { dialog, sender }) => {
+            if GetForegroundWindow() == hwnd {
                 let window = targets.clone();
                 dialog.show(
                     |title, filters, multiple| {
@@ -138,8 +136,7 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
             }
             return None;
         }
-        Request::Select(menu) if menu.version == version => menu,
-        _ => return None,
+        Request::Select(_, id, menu) => (id, menu),
     };
     let under = request.under;
     let mut corner = POINT {
@@ -160,8 +157,6 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
             bottom: corner.y,
         },
     };
-    // The menu runs its own message loop. Hold no lock during it.
-    targets.options.lock().unwrap().open = Some(request.id);
     // Not seen on a screen: this expects the default alignment to put the right edge of a mirrored
     // menu at `x`. Microsoft's page does not say how the flags act together.
     let (x, layout) = match request.rtl {
@@ -170,13 +165,12 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     };
     let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL | layout;
     let command = TrackPopupMenuEx(menu.0, flags, x, corner.y, hwnd, &keep);
-    targets.options.lock().unwrap().open = None;
     let choice = request
         .list
         .options
         .get(usize::try_from(command).ok()?.checked_sub(1)?)?;
     // The engine compares the option with the page as it is now.
-    Some(targets.act(request.id, Action::Choose(choice.clone())))
+    Some(targets.act(id, Action::Choose(choice.clone())))
 }
 
 #[cfg(test)]

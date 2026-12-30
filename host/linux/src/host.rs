@@ -1288,6 +1288,15 @@ impl<
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
+    /// Show the host's draft or file selection until the app supplies a value.
+    #[cfg(any(feature = "native-fields", feature = "toggles"))]
+    pub fn show_draft(&mut self, node: u32, text: &str) {
+        if self.field_text(node) != text {
+            self.typed.insert(node, text.to_owned());
+            self.stale = true;
+        }
+    }
+
     /// Give the field `node` the text `text`, as typing it would. A native editor calls this
     /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {

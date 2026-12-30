@@ -63,6 +63,10 @@ fn suffix(ext: &str) -> bool {
 }
 
 pub(super) fn pattern(accept: &str) -> String {
+    pattern_with(accept, registered)
+}
+
+fn pattern_with(accept: &str, lookup: impl Fn(&str, &str) -> Option<String>) -> String {
     let mut patterns = std::collections::BTreeSet::new();
     for token in accept.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let kind = token.to_lowercase();
@@ -89,18 +93,21 @@ pub(super) fn pattern(accept: &str) -> String {
             if found {
                 continue;
             }
-            #[cfg(windows)]
-            if let Some(ext) =
-                registered(&format!(r"MIME\Database\Content Type\{kind}"), "Extension")
-                    .filter(|ext| suffix(ext))
+            if let Some(ext) = lookup(&format!(r"MIME\Database\Content Type\{kind}"), "Extension")
+                .filter(|ext| suffix(ext))
             {
-                patterns.insert(format!("*{ext}"));
+                patterns.insert(format!("*{}", ext.to_lowercase()));
                 continue;
             }
         }
         eprintln!("A file input ignores `{token}` in `accept`.");
     }
     patterns.into_iter().collect::<Vec<_>>().join(";")
+}
+
+#[cfg(not(windows))]
+fn registered(_: &str, _: &str) -> Option<String> {
+    None
 }
 
 #[cfg(windows)]
@@ -135,4 +142,14 @@ fn the_shell_gets_one_pattern_for_the_union_and_no_injected_wildcards() {
     }
     assert_eq!(mime("clip.MP4"), "video/mp4");
     assert_eq!(mime("note"), "application/octet-stream");
+}
+
+#[test]
+fn a_registered_extension_and_its_literal_share_one_pattern() {
+    let pattern = pattern_with(".opus, audio/opus", |key, value| {
+        assert_eq!(key, r"MIME\Database\Content Type\audio/opus");
+        assert_eq!(value, "Extension");
+        Some(".OPUS".into())
+    });
+    assert_eq!(pattern, "*.opus");
 }

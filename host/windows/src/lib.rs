@@ -72,6 +72,8 @@ pub mod forms;
 pub mod frames;
 #[cfg(feature = "hints")]
 pub mod hints;
+#[cfg(all(feature = "controls", any(windows, test)))]
+mod options;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
