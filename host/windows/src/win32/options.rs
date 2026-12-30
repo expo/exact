@@ -165,10 +165,12 @@ unsafe fn present(
                 let window = targets.clone();
                 dialog.show(
                     |title, filters, multiple| {
-                        crate::choose::select(title, filters, multiple, |picker| {
+                        let chosen = crate::choose::select(title, filters, multiple, |picker| {
                             picker.Show(Some(windows::Win32::Foundation::HWND(hwnd)))
-                        })
-                        .map_err(std::io::Error::other)
+                        });
+                        #[cfg(feature = "copy-text")]
+                        (targets.copies.lock().unwrap()).note_choice(GetForegroundWindow() == hwnd);
+                        chosen.map_err(std::io::Error::other)
                     },
                     move || engine::tick(&window, &sender),
                 );

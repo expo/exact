@@ -274,7 +274,14 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
-                if let Some(why) = files.finish(&mut display.host)? {
+                #[cfg(feature = "copy-text")]
+                if files.answered() {
+                    press.set(targets.copies.lock().unwrap().choice());
+                }
+                let refused = files.finish(&mut display.host)?;
+                #[cfg(feature = "copy-text")]
+                press.set(None);
+                if let Some(why) = refused {
                     let why = options::failure(why);
                     if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
                         return Err(error("posting a file import error"));

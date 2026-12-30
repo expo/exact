@@ -96,6 +96,13 @@ impl Files {
         }))
     }
 
+    /// Whether the dialog has closed and its files are copied.
+    #[cfg(all(windows, feature = "copy-text"))]
+    pub(crate) fn answered(&self) -> bool {
+        let pending = self.pending.lock().unwrap();
+        pending.as_ref().is_some_and(|job| job.answer.is_some())
+    }
+
     /// Returns a failed import that had no listener, for the window to report.
     pub fn finish<C: Sources>(&mut self, host: &mut Host<C>) -> Result<Option<Refused>, String> {
         let mut pending = self.pending.lock().unwrap();

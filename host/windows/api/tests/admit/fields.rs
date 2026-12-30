@@ -111,14 +111,11 @@ fn a_colour_input_is_a_button_of_the_standard_program() {
             "component App:\n  state old = \"\"\n  action down:\n    preventDefault()\n  action start(value: string):\n    old = value\n  view:\n    column scale=0.5:\n      input type=\"color\" value=\"#123456\" {attributes} aria-label=\"Accent\"\n"
         ))
     };
-    assert_eq!(
-        admit(&page("pointerdown=down"), &app).unwrap(),
-        Runner::Standard
-    );
+    for accepted in ["pointerdown=down", "autofocus=true"] {
+        assert_eq!(admit(&page(accepted), &app).unwrap(), Runner::Standard);
+    }
     let message = refused(&page("alpha=true"));
     assert!(message.contains("Alpha"), "{message}");
-    let message = refused(&page("autofocus=true"));
-    assert!(message.contains("`autofocus`"), "{message}");
     for event in ["submit=down", "compositionstart=start"] {
         let message = refused(&page(event));
         assert!(message.contains("Handle `change`"), "{message}");
