@@ -198,3 +198,19 @@ test('the build names what a question lacks, and a game without the grant gets n
   // A game that takes no shake has no policy about motion.
   expect(build('plain', {source, grants: [], shake: false}).report.result.permissions_policy).toBeUndefined();
 });
+
+test('a test of the app gives the answer in place of the browser', () => {
+  const {home} = build('doubles');
+  writeFileSync(join(home, 'app.test.contract'), `test "the player refuses":
+  answer call "requestPermission" with "denied"
+  tap "ask"
+  expect sent requestPermission.1 == "world"
+  expect text "answer" == "denied"
+  expect text "answer" == "granted" // wrong
+`);
+  for (const host of [[], ['web']]) {
+    const ran = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), 'test', ...host, home, '--json']);
+    const {findings} = JSON.parse(ran.stdout.toString());
+    expect(findings.map(({range}) => range?.start?.line ?? range?.line), JSON.stringify(findings)).toEqual([6]);
+  }
+});
