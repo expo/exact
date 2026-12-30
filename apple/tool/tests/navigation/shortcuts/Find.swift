@@ -1,13 +1,22 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  @MainActor private func focusNote(in app: XCUIApplication) -> XCUIElement {
+    let editor = app.textViews["Note"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
+    // On relaunch the simulator can drop the first chord.
+    app.typeKey("j", modifierFlags: .command)
+    // Tap the first word. On iPhone, editor.tap() can leave the note unfocused.
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.08)).tap()
+    return editor
+  }
+
   @MainActor func testFind() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
     app.launch()
     defer { app.terminate() }
-    let editor = app.textViews["Note"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
+    let editor = focusNote(in: app)
     let note = "needle\n" + String(repeating: "row\n", count: 40) + "needle"
     func expect(_ value: String, searches: Int = 0, line: UInt = #line) {
       let count = app.staticTexts["Searches \(searches), length \(value.count)"]
@@ -15,9 +24,6 @@ final class Observe: XCTestCase {
         count.exists || count.waitForExistence(timeout: 5), app.debugDescription, line: line)
       XCTAssertEqual(editor.value as? String, value, line: line)
     }
-    // On relaunch the simulator can drop the first chord.
-    app.typeKey("j", modifierFlags: .command)
-    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.08)).tap()
     app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey("7", modifierFlags: [])
     let edited = "7" + note
@@ -87,10 +93,7 @@ final class Observe: XCTestCase {
     app.launchArguments = ["--find-suite"]
     app.launch()
     defer { app.terminate() }
-    let editor = app.textViews["Note"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
-    app.typeKey("j", modifierFlags: .command)
-    editor.tap()
+    let editor = focusNote(in: app)
     app.typeKey("f", modifierFlags: .command)
     let query = app.searchFields.firstMatch
     XCTAssertTrue(query.waitForExistence(timeout: 5), app.debugDescription)
