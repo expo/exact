@@ -424,27 +424,30 @@ component App:
 
 ### Let VoiceOver move between some rows of a list
 
-On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor. Here a person can move between missed answers while ordinary swipes still visit every answer.
+
+On iOS a virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B. On macOS, omit `virtualized=true` and `estimated-item-height=44` to mount all the rows.
 
 ```contract
 component App:
-  state rows: string[4] = ["A", "B", "C", "D"]
-  state missedIds: string[4] = ["A", "C"]
-  state picked = ""
+  state rows: string[2000] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
+  state missedIds: string[3] = ["C", "A", "B"]
+  state picked = "none"
   action choose(id: string):
     picked = id
   view:
     column:
-      list id="answers" height=240 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+      list id="answers" height=240 virtualized=true estimated-item-height=44 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
         for row in rows key=row:
           button row press=choose(row) height=44
       text picked
 ```
 
-- `name` is a nonempty string literal. `keys` is a list of strings that match the `key` of each row, so the row keys must be strings too.
-- The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
-- Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
-- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
+- Give `name` a nonempty string literal. Use stable string keys for the rows and put the keys you want in `keys`.
+- The rotor follows display order. If no row matches, VoiceOver omits the entry.
+- Moving to a row leaves the selection alone and never presses a button. In a row with several controls, VoiceOver goes to the first one.
+- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list.
+- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row.
 - The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 
 ## Actions beyond a press

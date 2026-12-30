@@ -46,12 +46,18 @@ fn only_a_list_with_a_rotor_links_the_reader() {
         r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
         "",
     );
-    for (source, selected) in [(source, true), (plain.as_str(), false)] {
+    let large = include_str!("../../tests/accessibility/a-rotor-window.contract");
+    for (source, selected, window) in [
+        (source, true, false),
+        (plain.as_str(), false, false),
+        (large, true, true),
+    ] {
         let plan = contract::compile(source).unwrap();
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
         assert_eq!(archive.list_rotors, selected);
         let files = crate::selection::element_access(&plan, false);
         assert_eq!(files.contains(&"accessibility/ListRotors"), selected);
+        assert_eq!(files.contains(&"accessibility/WindowRotors"), window);
         if selected {
             assert!(crate::selection::native_hints(&plan));
         }

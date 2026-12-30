@@ -481,6 +481,7 @@ impl SwiftHooks {
                 | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
+                | "a-rotor-window"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

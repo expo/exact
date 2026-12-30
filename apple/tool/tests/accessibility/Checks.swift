@@ -96,6 +96,7 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
+    if CommandLine.arguments.contains("--a-rotor-window") { return checkRotorWindow(host) }
     if CommandLine.arguments.contains("--a-rotor-pages") { return checkRotorPages(host) }
     if CommandLine.arguments.contains("--a-rotor") { return checkRotor(host, snapshot) }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
@@ -383,6 +384,77 @@ final class AccessibilityChecks {
     }
     query.searchDirection = backwards ? .previous : .next
     return rotor?.itemSearchBlock(query)?.targetElement as? NSObject
+  }
+
+  private func checkRotorWindow(_ host: SessionView) {
+    func view(_ id: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == id }
+    }
+    func state() -> String {
+      guard let scene = host.snapshot else { return "" }
+      return scene.order.lazy.map { scene.text($0) }.first { $0.hasPrefix("Presses ") } ?? ""
+    }
+    guard let scroll = view("answers") as? UIScrollView,
+      let rotor = host.accessibilityCustomRotors?.first, rotor.name == "Missed answers"
+    else {
+      failures.append("Missing list or rotor at step \(step)")
+      return finish()
+    }
+    switch step {
+    case 1, 3, 6:
+      guard let c = view("C"), scroll.contentOffset.y > 1000, view("A") == nil,
+        c.accessibilityTraits.contains(.button),
+        scroll.bounds.contains(c.convert(c.bounds, to: scroll))
+      else {
+        failures.append("C was not visible in a distant window at step \(step)")
+        return finish()
+      }
+      let target = c.accessibilityIdentifier
+      let prior = search(retainedRotor, from: c, backwards: true) as? UIView
+      if prior == nil || prior !== view("B") {
+        failures.append("Previous missed B at step \(step)")
+      }
+      if step == 1 {
+        records.append([
+          "next": target ?? "", "previous": prior?.accessibilityIdentifier ?? "", "state": state(),
+        ])
+      }
+    case 4, 7:
+      (view(step == 4 ? "move" : "remove") as? UIControl)?.sendActions(for: .touchUpInside)
+    default:
+      guard let a = view("A"), let b = view("B"), view("C") == nil else {
+        failures.append("Expected A and B and no C at step \(step)")
+        return finish()
+      }
+      switch step {
+      case 0:
+        retainedRotor = rotor
+        if search(rotor, from: a) !== b { failures.append("Skipped B") }
+        let next = search(rotor, from: b)
+        if next == nil || next !== view("C") { failures.append("Next missed C") }
+      case 2:
+        var overtaken = false
+        let watch = scroll.observe(\.contentOffset) { _, _ in
+          if !overtaken {
+            overtaken =
+              self.search(host.accessibilityCustomRotors?.first, from: b, backwards: true) === a
+          }
+        }
+        let stale = search(retainedRotor, from: b)
+        watch.invalidate()
+        records.append(["previousWon": overtaken, "superseded": stale == nil])
+      case 5:
+        let stale = search(rotor, from: b)
+        let moved = host.snapshot?.order.contains(where: { host.snapshot?.text($0) == "moved" })
+        records.append(["moved": moved == true, "cancelled": stale == nil])
+      default:
+        let removed = search(retainedRotor, from: b) == nil
+        records.append(["removed": removed, "state": state()])
+        return finish()
+      }
+    }
+    step += 1
+    poll()
   }
 
   private func checkRotor(_ host: SessionView, _ snapshot: Snapshot) {

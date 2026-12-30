@@ -444,3 +444,22 @@ impl List {
         })
     }
 }
+
+impl crate::paint::Reader<'_> {
+    /// The index used for keyed reveals and the position of each displayed child.
+    /// A spacer occupies a child slot but has no row.
+    pub fn indexed_rows(
+        &self,
+        id: SlotId,
+    ) -> Option<(
+        core::cell::Ref<'_, SizeIndex>,
+        impl Iterator<Item = Option<usize>> + '_,
+    )> {
+        let list = self.windows?.get(id)?.0;
+        let children = list.mounted.iter().map(|mount| match mount.child {
+            Child::Row(i) => Some(i),
+            Child::Space(..) => None,
+        });
+        Some((list.index.borrow(), children))
+    }
+}

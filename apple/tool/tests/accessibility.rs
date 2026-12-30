@@ -489,6 +489,21 @@ fn rotor_follows_current_rows() -> Result<()> {
 }
 
 #[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_unmounted_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-window")?,
+        serde_json::json!([
+            {"next":"C","previous":"B","state":"Presses 0 picked none count 2000"},
+            {"previousWon":true,"superseded":true},
+            {"moved":true,"cancelled":true},
+            {"removed":true,"state":"Presses 0 picked none count 1999"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "searches from a pushed page and a presented sheet on a simulator"]
 fn rotor_follows_the_presentation() -> Result<()> {
     assert_eq!(

@@ -9,6 +9,8 @@ pub(crate) mod accents;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
+#[cfg(all(exact_native, exact_list_rotors))]
+pub(crate) mod rotors;
 mod sites;
 mod structure;
 mod typeset;
@@ -93,11 +95,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
-            insert(
-                sides,
-                exact_scene::ListRotor::new(node),
-                name.try_string().map_err(fault)?,
-            );
+            let name = name.try_string().map_err(fault)?;
+            let value = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                rotors::project(core, row.id, name)
+            } else {
+                name
+            };
+            insert(sides, exact_scene::ListRotor::new(node), value);
         }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {

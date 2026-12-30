@@ -133,6 +133,15 @@ pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)
 }
 
+/// Only a virtualized list binds the rotor to the list instead of each row.
+pub fn window_rotors(plan: &Plan) -> bool {
+    list_rotors(plan)
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::ListRotor))
+                && crate::lists::enabled(plan, exact_plan::NodesId(i as u32))
+        })
+}
+
 /// Whether a button has other names for Voice Control.
 pub fn input_labels(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
