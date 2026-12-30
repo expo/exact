@@ -360,12 +360,33 @@ pub(super) fn point(window: usize, targets: &Targets, cursor: Cursor) {
 }
 
 fn set_cursor(targets: &Targets) {
-    let shape = match targets.cursor.load(Ordering::Acquire) {
+    unsafe { SetCursor(cursor_handle(targets.cursor.load(Ordering::Acquire))) };
+}
+
+fn cursor_handle(cursor: u8) -> HCURSOR {
+    let shape = match cursor {
         n if n == Cursor::Link as u8 => IDC_HAND,
         n if n == Cursor::Text as u8 => IDC_IBEAM,
+        #[cfg(feature = "pointers")]
+        n if n == Cursor::Hidden as u8 => return std::ptr::null_mut(),
+        #[cfg(feature = "pointers")]
+        n => match n {
+            n if n == Cursor::Crosshair as u8 => IDC_CROSS,
+            n if n == Cursor::Move as u8 => IDC_SIZEALL,
+            n if n == Cursor::NsResize as u8 => IDC_SIZENS,
+            n if n == Cursor::EwResize as u8 => IDC_SIZEWE,
+            n if n == Cursor::NwseResize as u8 => IDC_SIZENWSE,
+            n if n == Cursor::NeswResize as u8 => IDC_SIZENESW,
+            n if n == Cursor::Help as u8 => IDC_HELP,
+            n if n == Cursor::Progress as u8 => IDC_APPSTARTING,
+            n if n == Cursor::Wait as u8 => IDC_WAIT,
+            n if n == Cursor::Forbidden as u8 => IDC_NO,
+            _ => IDC_ARROW,
+        },
+        #[cfg(not(feature = "pointers"))]
         _ => IDC_ARROW,
     };
-    unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), shape)) };
+    unsafe { LoadCursorW(std::ptr::null_mut(), shape) }
 }
 
 /// Whether the pointer is over this window's client area.
@@ -513,6 +534,53 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "pointers")]
+    #[test]
+    fn cursor_change_posts_without_mouse_input() {
+        let targets = Targets::default();
+        // A null window posts to this thread. No desktop window needs to take focus.
+        unsafe {
+            let mut message = MSG::default();
+            let receive = |message: &mut MSG| {
+                PeekMessageW(message, std::ptr::null_mut(), CURSOR, CURSOR, PM_REMOVE) != 0
+            };
+            assert!(!receive(&mut message));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(receive(&mut message));
+            let previous = GetCursor();
+            set_cursor(&targets);
+            let shown = SetCursor(previous);
+            assert_eq!(shown, LoadCursorW(std::ptr::null_mut(), IDC_CROSS));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(!receive(&mut message));
+        }
+    }
+
+    #[cfg(feature = "pointers")]
+    #[test]
+    fn overlay_cursors_use_the_system_shapes() {
+        assert!(cursor_handle(Cursor::Hidden as u8).is_null());
+        for (cursor, shape) in [
+            (Cursor::Crosshair, IDC_CROSS),
+            (Cursor::Move, IDC_SIZEALL),
+            (Cursor::Text, IDC_IBEAM),
+            (Cursor::NsResize, IDC_SIZENS),
+            (Cursor::EwResize, IDC_SIZEWE),
+            (Cursor::NwseResize, IDC_SIZENWSE),
+            (Cursor::NeswResize, IDC_SIZENESW),
+            (Cursor::Arrow, IDC_ARROW),
+            (Cursor::Link, IDC_HAND),
+            (Cursor::Help, IDC_HELP),
+            (Cursor::Progress, IDC_APPSTARTING),
+            (Cursor::Wait, IDC_WAIT),
+            (Cursor::Forbidden, IDC_NO),
+        ] {
+            let handle = cursor_handle(cursor as u8);
+            assert!(!handle.is_null(), "{cursor:?}");
+            assert_eq!(handle, unsafe { LoadCursorW(std::ptr::null_mut(), shape) });
+        }
+    }
 
     #[cfg(feature = "login-item")]
     #[test]

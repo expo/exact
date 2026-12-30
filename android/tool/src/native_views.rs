@@ -1435,7 +1435,7 @@ pub(crate) fn check_release_class(
 
 pub(crate) mod app_icon;
 pub(crate) mod channels;
-mod gradle;
+pub(crate) mod gradle;
 mod language_model;
 mod libraries;
 pub(crate) mod library;

@@ -5,7 +5,6 @@ use crate::cli::{AppBuilder, TypeScriptInput};
 
 const SECRETS: AppBuilder = AppBuilder {
     typescript: compile,
-    rust: |_, _| Ok(None),
     web: |_, _, _| false,
 };
 
