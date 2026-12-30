@@ -152,6 +152,7 @@ final class Snapshot {
   var childIDs: [UInt32: [UInt32]] = [:]
   func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (200, 160)
@@ -704,6 +705,7 @@ final class Snapshot {
   ]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_: UInt32) -> Int64 { -1 }
   func children(_ id: UInt32) -> [UInt32] { [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
@@ -1135,7 +1137,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     );
     // Move the same delegate installation past UIKit's adaptation decision.
     let delegate = "panel.presentationController?.delegate = self";
-    let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
+    let after_present = "      nextSeq += 1\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,

@@ -28,29 +28,33 @@ impl Control {
     }
 }
 
-/// The nearest elements that a fixed box is written in and that hear of the pointer over it. GTK
-/// tells only those whose widgets hold the box.
-#[cfg(feature = "context-menus")]
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
 pub(super) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    #[cfg(feature = "context-menus")]
     pub context: Option<Target>,
+    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
+    pub hovers: Vec<(Target, bool)>,
 }
 
-#[cfg(feature = "context-menus")]
 impl Around {
     fn hears(&self) -> bool {
         #[cfg(feature = "commands")]
         if self.pointer.is_some() {
             return true;
         }
-        self.context.is_some()
+        #[cfg(feature = "context-menus")]
+        if self.context.is_some() {
+            return true;
+        }
+        !self.hovers.is_empty()
     }
 }
 
 pub(super) struct Control {
     pub palette: paint::Palette,
-    #[cfg(feature = "context-menus")]
     pub around: Option<Box<Around>>,
     #[cfg(feature = "providers")]
     child: Option<String>,
@@ -432,7 +436,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
-            #[cfg(feature = "reader")]
+            #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
                 let _ = frames.unbounded_send(Ok(Frame {
