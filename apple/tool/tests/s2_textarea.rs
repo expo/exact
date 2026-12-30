@@ -367,7 +367,28 @@ fn seeded_sources(
         "GrowingTextArea.swift",
         "laidOutHeight = nil",
         "if !$active { laidOutHeight = nil }",
-        "recycled composer kept an invalid offset",
+        "recycled editor kept its measured height",
+    );
+    seed(
+        "caret-reveal",
+        "GrowingTextArea.swift",
+        "if (request != nil || wasVisible)",
+        "if !$active && (request != nil || wasVisible)",
+        "caret outside composer",
+    );
+    seed(
+        "inset-room",
+        "GrowingTextArea.swift",
+        "height - room > pixel",
+        "height - ($active ? bounds.height : room) > pixel",
+        "insets clipped a fitting composer",
+    );
+    seed(
+        "reading-position",
+        "GrowingTextArea.swift",
+        "visible.contains(caret, at: contentOffset.y) ?",
+        "($active || visible.contains(caret, at: contentOffset.y)) ?",
+        "assignment interrupted reading",
     );
     seed(
         "queued-line",

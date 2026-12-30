@@ -42,7 +42,7 @@ class SceneTextArea: UITextView, TextInputView {
     preconditionFailure("create a SceneTextArea from scene revision state")
   }
 
-  override var text: String! { didSet { textDidChange() } }
+  override var text: String! { didSet { syncPlaceholderVisibility() } }
   override var font: UIFont? {
     didSet {
       placeholderLabel.font = font

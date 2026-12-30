@@ -62,13 +62,39 @@ class GrowingTextArea: SceneTextArea {
   #endif
 
   private var laidOutHeight: CGFloat?
-  private var viewport = (top: CGFloat.zero, bottom: CGFloat.zero)
-  private var revealCaret = false
+  private struct Viewport: Equatable {
+    let height: CGFloat
+    let inset: UIEdgeInsets
+    func contains(_ caret: CGRect, at y: CGFloat) -> Bool {
+      caret.minY >= y + inset.top && caret.maxY <= y + height - inset.bottom
+    }
+  }
+  private var viewport: Viewport?
+  private enum Pending {
+    case reveal
+    case preserve(CGFloat)
+  }
+  private var pending: Pending?
+
+  override var textInputText: String {
+    get { super.textInputText }
+    set {
+      // The app restores the selection after the write. Read its new caret at layout.
+      if isFirstResponder, pending == nil, let end = selectedTextRange?.end {
+        let caret = caretRect(for: end)
+        let visible = Viewport(height: bounds.height, inset: adjustedContentInset)
+        pending =
+          visible.contains(caret, at: contentOffset.y) ? .reveal : .preserve(contentOffset.y)
+      }
+      super.textInputText = newValue
+      if pending != nil { setNeedsLayout() }
+    }
+  }
 
   override func textDidChange() {
     super.textDidChange()
     if isFirstResponder {
-      revealCaret = true
+      pending = .reveal
       setNeedsLayout()
     }
   }
@@ -81,7 +107,8 @@ class GrowingTextArea: SceneTextArea {
   override func textInputResetRecycled() {
     super.textInputResetRecycled()
     laidOutHeight = nil
-    revealCaret = false
+    viewport = nil
+    pending = nil
   }
 
   private var textHeight: CGFloat {
@@ -103,24 +130,32 @@ class GrowingTextArea: SceneTextArea {
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
-    let firstLayout = laidOutHeight == nil
     laidOutHeight = hints?.content_sizing == 1 ? textHeight : nil
-    let edited = revealCaret
-    revealCaret = false
     guard let height = laidOutHeight else {
+      viewport = nil
+      pending = nil
       if !isScrollEnabled { isScrollEnabled = true }
       return
     }
     let pixel = 1 / max(1, traitCollection.displayScale)
     let room = bounds.height - adjustedContentInset.top - adjustedContentInset.bottom
     let scroll = height - room > pixel || needsDismissalPan(self)
-    if isScrollEnabled != scroll { isScrollEnabled = scroll }
+    let toggled = isScrollEnabled != scroll
+    if toggled { isScrollEnabled = scroll }
 
-    // Enabling scrolling can change UIKit's automatic insets.
-    let top = adjustedContentInset.top
-    let bottom = bounds.height - adjustedContentInset.bottom
-    let resized = viewport != (top, bottom)
-    viewport = (top, bottom)
+    // Enabling scrolling can change UIKit's automatic insets on the following pass.
+    let next = Viewport(height: bounds.height, inset: adjustedContentInset)
+    let previous = viewport
+    let changed = viewport != next || toggled
+    viewport = next
+    let request = pending
+    if changed && request != nil {
+      setNeedsLayout()
+    } else {
+      pending = nil
+    }
+    let top = next.inset.top
+    let bottom = next.height - next.inset.bottom
     if !scroll {
       let origin = CGPoint(x: 0, y: -top)
       if contentOffset != origin { contentOffset = origin }
@@ -128,17 +163,20 @@ class GrowingTextArea: SceneTextArea {
     }
     // UIKit can try to reveal a new line before scrolling is enabled.
     // Leave a reader's position alone between edits.
-    guard firstLayout || resized || edited else { return }
+    guard changed || request != nil else { return }
     var y = contentOffset.y
-    if edited, let end = selectedTextRange?.end {
+    if case .preserve(let offset) = request {
+      y = offset
+    } else if isFirstResponder, let end = selectedTextRange?.end {
       let caret = caretRect(for: end)
-      if caret.minY.isFinite && caret.maxY.isFinite {
+      let wasVisible = previous?.contains(caret, at: y) == true
+      if (request != nil || wasVisible) && caret.minY.isFinite && caret.maxY.isFinite {
         var pad = textContainerInset
         if caret.height + pad.top + pad.bottom > bottom - top { pad = .zero }
         y = min(max(y, caret.maxY + pad.bottom - bottom), caret.minY - pad.top - top)
       }
     }
-    y = max(-top, min(y, height - bottom))
+    y = max(-top, min(y, max(height, contentSize.height) - bottom))
     if contentOffset.y != y { contentOffset.y = y }
   }
 }

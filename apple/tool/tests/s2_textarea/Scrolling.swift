@@ -2,7 +2,6 @@ import UIKit
 
 extension TextAreaProbeMain {
   static func checkScrolling(_ host: SessionView, _ s: Snapshot, _ area: GrowingTextArea) {
-    checkCaret(host)
     s.hints[2]!.content_sizing = 1
     area.setNeedsLayout()
     area.layoutIfNeeded()
@@ -52,21 +51,34 @@ extension TextAreaProbeMain {
     apply(nil)
   }
 
-  private static func checkCaret(_ parent: SessionView) {
+  static func checkCaret(_ parent: SessionView) {
     let host = SessionView(frame: parent.bounds)
     parent.addSubview(host)
     defer { host.removeFromSuperview() }
-    host.listenEdits = false
-    let area = GrowingTextArea(frame: CGRect(x: 16, y: 16, width: 300, height: 120))
+    let scene = host.snapshot!
+    final class Composer: GrowingTextArea {
+      var rounding: CGFloat = 0
+      override func sizeThatFits(_ size: CGSize) -> CGSize {
+        var result = super.sizeThatFits(size)
+        result.height -= rounding
+        return result
+      }
+    }
+    let area = Composer(frame: CGRect(x: 16, y: 16, width: 300, height: 120))
     area.tag = 2
     host.views[2] = area
     host.addSubview(area)
     host.installTextArea(area)
-    host.snapshot!.nodes[2] = parent.snapshot!.nodes[2]
-    host.snapshot!.hints[2]!.content_sizing = 1
+    scene.nodes[2] = ExactSceneNode(
+      node: 2, generation: 5,
+      flags: SceneFlag.editable | SceneFlag.fieldMultiline | SceneFlag.fieldPolicy
+        | SceneFlag.fieldComputed | SceneFlag.fieldInput)
+    scene.hints[2]!.content_sizing = 1
     area.contentInsetAdjustmentBehavior = .never
-    area.font = .systemFont(ofSize: 18)
-    area.textContainerInset = UIEdgeInsets(top: 9, left: 12, bottom: 9, right: 12)
+    scene.fonts[2] = 18
+    scene.insets[2] = .init(node: 2, top: 9, right: 12, bottom: 9, left: 12)
+    scene.texts[2] = ""
+    host.fieldFace(2)
     area.layoutIfNeeded()
     check(area.becomeFirstResponder(), "composer failed to focus")
     func checkVisible() {
@@ -75,26 +87,70 @@ extension TextAreaProbeMain {
       let visible = area.bounds.inset(by: area.adjustedContentInset)
       check(
         caret.minY >= visible.minY && caret.maxY <= visible.maxY,
-        "caret \(caret) outside composer \(visible)")
+        "caret outside composer")
     }
-    for _ in 1...8 {
+    func reply() {
+      scene.header.revision += 1
+      scene.texts[2] = host.posts.last?.1
+      host.fieldFace(2)
+      host.settleFields()
+      area.frame.size.height = min(120, area.sizeThatFits(CGSize(width: 300, height: 1000)).height)
+      area.layoutIfNeeded()
+    }
+    area.frame.size.height = 40
+    area.layoutIfNeeded()
+    host.reply = reply
+    for _ in 1...4 {
       area.insertText("line\n")
-      check(area.text.hasSuffix("\n"), "composer rejected Return")
+      check(host.posts.last?.1 == area.text, "composer missed Return")
       checkVisible()
     }
+    host.reply = nil
+    check(area.bounds.height == 120 && area.isScrollEnabled, "composer missed cap")
+    check(host.animated || UIAccessibility.isReduceMotionEnabled, "cap lost animation")
+    area.contentInset.bottom = 32
+    checkVisible()
+    host.postedRuns = 1
+    area.insertText("line\n")
+    check(!host.immediate, "busy composer answered inline")
+    area.layoutIfNeeded()
+    host.postedRuns = 0
+    area.contentInset.bottom = 60
+    reply()
+    checkVisible()
+    area.contentInset = .zero
+    area.layoutIfNeeded()
     area.contentOffset.y = 0
     area.setNeedsLayout()
     area.layoutIfNeeded()
     check(area.contentOffset.y == 0, "layout interrupted reading")
+    host.writeTextInput(2, area, "prefix\n" + area.text, from: area.text, source: .assignment)
+    area.layoutIfNeeded()
+    check(area.contentOffset.y == 0, "assignment interrupted reading")
+    area.insertText("!")
+    checkVisible()
+    area.selectedRange = NSRange(location: area.text.utf16.count - 2, length: 0)
+    let old = area.text!
+    let prefix = "more\nlines\n"
+    host.writeTextInput(2, area, prefix + old, from: old, source: .assignment)
+    check(area.selectedRange.location == (prefix + old).utf16.count - 2, "lost restored selection")
+    checkVisible()
+    host.listenEdits = false
     area.text = "one\ntwo\nthree\nfour"
     area.layoutIfNeeded()
     check(!area.isScrollEnabled, "four lines should fit before insets")
     area.contentInset = UIEdgeInsets(top: 8, left: 0, bottom: 40, right: 0)
     area.layoutIfNeeded()
     check(area.isScrollEnabled, "insets clipped a fitting composer")
-    area.text += "!"
+    area.insertText("!")
     area.selectedRange = NSRange(location: area.text.utf16.count, length: 0)
     checkVisible()
+    area.rounding = 0.5
+    area.contentOffset.y = 100
+    area.contentInset.bottom += 1
+    area.layoutIfNeeded()
+    check(abs(area.contentOffset.y - (area.contentSize.height - 79)) < 0.01, "content clamp")
+    area.rounding = 0
     area.resignFirstResponder()
     area.textInputResetRecycled()
     area.contentOffset.y = -80
