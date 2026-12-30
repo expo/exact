@@ -877,6 +877,10 @@ fn counted_actions_share_one_list_loop_and_keep_their_own_budgets() {
     assert_eq!(page.matches("$map($step,").count(), 4);
     assert_eq!(page.matches("function $budget(").count(), 1);
     assert_eq!(page.matches("const $step=$budget(").count(), 2);
+    // An action that nothing on the page runs does not count.
+    let unused = source.replace("      button \"Double\" press=double\n", "");
+    let page = crate::expr_tests::build(&unused).unwrap();
+    assert!(!page.contains("$budget("));
 
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
