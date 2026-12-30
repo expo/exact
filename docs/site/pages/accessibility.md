@@ -508,9 +508,30 @@ Keep controls and clocks outside the selectable text.
 Have `press` replace the selectable paragraphs or change their text. If the
 next page takes time to load, keep the current paragraphs in place until
 the new ones are ready. iOS gets one notification when the new page
-appears. Put its first line first in reading order. If you mount pages
-ahead of time, set `aria-hidden=true` on each inactive page and clear it
-when that page comes into view.
+appears. Put its first line first in reading order.
+
+If you mount pages ahead of time, set `aria-hidden=true` on each inactive
+page. Bind each page's position and `aria-hidden` to the same state so
+they change together. On a phone narrower than 600 points, this reader
+keeps page 3 off screen to the right. When it replaces page 2, both
+paragraphs on page 3 enter reading order. The other article and its Next
+button leave reading order.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    column padding=24:
+      article user-select="text" aria-hidden=(page == 3) position="absolute" left=(page == 3 ? -600 : 24) top=40 width=300:
+        text `Page ${page}`
+        text `Last line of page ${page}`
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+      article user-select="text" aria-hidden=(page < 3) position="absolute" left=(page < 3 ? 600 : 24) top=40 width=300:
+        text "Page 3"
+        text "Last line of page 3"
+```
 
 On macOS, Android, the web, Linux and Windows, omit
 `-exact-accessibility-action` and keep the button for manual turns.
