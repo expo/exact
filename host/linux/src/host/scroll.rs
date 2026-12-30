@@ -101,12 +101,21 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let Some(((x, y, _, _), (clip, _))) = frame else {
             return;
         };
-        let offset = f64::from(self.offset(list));
-        let [top, bottom] = aim.row.map(|edge| {
-            let edge = f64::from_bits(edge) - offset;
-            edge.clamp(0., clip.height.into()) as f32
+        let (offset, port) = (self.offset(list), clip.height);
+        #[cfg(feature = "pointing")]
+        let (offset, port) = match aim.across {
+            true => (self.offset_across(list), clip.width),
+            false => (offset, port),
+        };
+        let [start, end] = aim.row.map(|edge| {
+            let edge = f64::from_bits(edge) - f64::from(offset);
+            edge.clamp(0., port.into()) as f32
         });
-        let area = [x + clip.x, y + clip.y + top, clip.width, bottom - top];
+        let (x, y) = (x + clip.x, y + clip.y);
+        let area = match aim.across {
+            true => [x + start, y, end - start, clip.height],
+            false => [x, y + start, clip.width, end - start],
+        };
         self.show(list, area, Some(aim.around));
     }
 
@@ -229,28 +238,41 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         [self.offset_across(scroller), self.offset(scroller)].map(f32::round)
     }
 
+    /// The same as [`Self::scroll_to`] for the offset across.
     #[cfg(feature = "pointing")]
-    pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) {
+    pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) -> bool {
         let Some(item) = self.snapshot.item(scroller) else {
-            return;
+            return false;
         };
         let most = crate::paint::scroll_width(&self.snapshot, &item.node);
         let next = wanted.clamp(0., most);
-        if next != self.offset_across(scroller) {
-            let saved = crate::paint::from_start(&item.node, next, most);
-            self.across.insert(scroller, saved);
-            if self.engine.reports_scroll_x(scroller) {
-                self.report_offset(scroller, next, most);
-            }
-            self.stale = true;
+        let along = self.engine.reports_scroll_x(scroller);
+        let saved = crate::paint::from_start(&item.node, next, most);
+        if along {
+            self.leave_row(scroller);
         }
+        if next == self.offset_across(scroller) {
+            return false;
+        }
+        self.across.insert(scroller, saved);
+        self.stale = true;
+        along && self.report_offset(scroller, next, most)
+    }
+
+    /// Any movement of a list ends the wait to correct its place after a keyed reveal.
+    fn leave_row(&mut self, _list: u32) {
+        #[cfg(feature = "list-seek")]
+        self.aimed
+            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == _list));
     }
 
     /// Returns whether a scroll report will run on the next turn.
     pub(super) fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) -> bool {
-        #[cfg(feature = "list-seek")]
-        self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
+        // The engine reads the other axis of a scroller that reports it.
+        let along = !self.engine.reports_scroll_x(scroller);
+        if along {
+            self.leave_row(scroller);
+        }
         let next = wanted.clamp(0.0, most);
         let before = self.offset(scroller);
         if next == before {
@@ -263,16 +285,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             Some(p) if same && p.has_only_readonly_rows() => p.scrollers[0].offset = next,
             _ => self.stale = true,
         }
+        along && self.report_offset(scroller, next, most)
+    }
+
+    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         if !self.posted
             && self.unshown.is_none()
             && self.engine.move_quiet_window(scroller, f64::from(next))
         {
             return false;
         }
-        self.report_offset(scroller, next, most)
-    }
-
-    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,

@@ -383,9 +383,12 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
+    #[cfg(not(exact_core_product))]
+    let desktop =
+        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
     let presents = match host {
         #[cfg(not(exact_core_product))]
-        AdmissionHost::Gtk => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         _ => has_placement(host),
     };
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));

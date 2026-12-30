@@ -443,8 +443,8 @@ pub struct Host<
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's distance across from the start of its content. The engine reads only the
-    /// other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads one of the
+    /// two axes, which [`CoreEngine::reports_scroll_x`] tells.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
@@ -980,12 +980,21 @@ impl<
             return Ok(());
         }
         self.engine
-            .prepare_list_viewports_at(|node| {
+            .prepare_list_viewports_at(|node, _across| {
                 // Only a saved position beyond the old end needs restoring. A smaller
                 // offset after measurement can be the same row under a shorter prefix.
-                let at = *self.scroll.get(&node)?;
                 let old = &self.snapshot.item(node)?.node;
-                (at > scroll_limit(&self.snapshot, old)).then_some(at.into())
+                let (saved, most) = (&self.scroll, scroll_limit(&self.snapshot, old));
+                #[cfg(feature = "pointing")]
+                let (saved, most) = match _across {
+                    true => (
+                        &self.across,
+                        crate::paint::scroll_width(&self.snapshot, old),
+                    ),
+                    false => (saved, most),
+                };
+                let at = *saved.get(&node)?;
+                (at > most).then_some(at.into())
             })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
@@ -1043,7 +1052,9 @@ impl<
                 let Some(item) = self.snapshot.item(node) else {
                     return false;
                 };
-                if self.native_aim.is_none() && *offset <= scroll_limit(&self.snapshot, &item.node)
+                if self.native_aim.is_none()
+                    && *offset <= scroll_limit(&self.snapshot, &item.node)
+                    && !self.engine.reports_scroll_x(node)
                 {
                     if let Some(top) = self.engine.display_list_offset(node) {
                         *offset = top as f32;
@@ -1055,8 +1066,19 @@ impl<
             #[cfg(feature = "follow-end")]
             self.place_followers();
             #[cfg(feature = "pointing")]
-            self.across
-                .retain(|&node, _| self.snapshot.item(node).is_some());
+            self.across.retain(|&node, offset| {
+                let Some(item) = self.snapshot.item(node) else {
+                    return false;
+                };
+                if *offset <= crate::paint::scroll_width(&self.snapshot, &item.node)
+                    && self.engine.reports_scroll_x(node)
+                {
+                    if let Some(start) = self.engine.display_list_offset(node) {
+                        *offset = start as f32;
+                    }
+                }
+                true
+            });
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]

@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Implemented in part, 2026-12-28
-**Systems:** Windowed lists, layout, the web window, UIKit, AppKit, GTK, the test runner
+**Systems:** Windowed lists, layout, the web window, UIKit, AppKit, GTK, Windows, the test runner
 **Related:** LLP 1172.002, LLP 1172.002.001, LLP 1070.000
 **Scope:** A virtualized list that scrolls horizontally builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
 
@@ -13,6 +13,7 @@
 | `1070/strip-window` | A strip of 2,000 items mounts fewer than 20 of them at its start, middle and end, each where a strip that builds them all puts it (H2). | `cargo test -p exact-core-plan --lib a_strip_mounts_only_the_items_near_the_port` | holds |
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
 | `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
+| `1070/strip-windows` | In the window code of the packaged Windows program, a strip of 1,000 items mounts fewer than 30. The arrow keys reach the last one and return to the first. A measured, inserted or widened item leaves the first visible one in place, and the focused item keeps the focus (H6). | `cargo test -p exact-windows-app --features web,modules --test scrollers strip` | holds |
 | `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
 
 ## H2. A horizontal list is a flex row
@@ -93,8 +94,8 @@ those out of view:
 
 ## H6. The hosts
 
-The web, the test runner, Linux apps and standalone UIKit, AppKit and Android apps
-window a horizontal list. A Mac app needs the list placement consumer
+The web, the test runner, Linux and Windows apps and standalone UIKit, AppKit and
+Android apps window a horizontal list. A Mac app needs the list placement consumer
 to restore the reading key after a change. A host without it reports
 `list.window-axis`. The AppKit test `horizontal_list_placement` checks
 both engine owners in a hidden window. Fewer than 20 of 2,000 fields
@@ -123,7 +124,13 @@ targets come from the mounted items only. The strip settles once its scroll has
 been still for 120 ms, usually after the items there arrive. A strip with
 `reorderdrop` reports `list.window-axis`.
 
-Windows refuses the property `estimated-item-width`.
+On Windows, the painted window keeps an offset for each axis. For a strip, the
+offset across is the one that it reports, that follows the anchor when a card is
+measured, inserted or resized, and that a resize of the window restores. The new
+cards are mounted before the frame is painted, so no card is held in place
+meanwhile. The arrow keys, Tab, the wheel, a swipe and the scroll bar move the
+strip. As on Linux, snap targets come from the mounted items, and a strip with
+`reorderdrop` reports `list.window-axis`.
 
 ## H7. Snapping strips and pagers on the web
 

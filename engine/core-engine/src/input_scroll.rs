@@ -176,12 +176,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The same for a host that keeps a list's offset when the end moves above it. `saved`
-    /// gives that offset. The rows follow it as the end moves down again, which is no
-    /// scroll and fires no handler.
+    /// gives that offset for a list, and hears whether the list scrolls sideways. The rows
+    /// follow it as the end moves down again, which is no scroll and fires no handler.
     #[cfg(not(exact_core_no_std))]
     pub fn prepare_list_viewports_at(
         &mut self,
-        saved: impl Fn(u32) -> Option<f64>,
+        saved: impl Fn(u32, bool) -> Option<f64>,
     ) -> Result<(), Verdict> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return Ok(());
@@ -194,7 +194,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         for id in lists {
             let session = self.session.as_ref().ok_or(Verdict::Ended)?;
-            let saved = self.view.numbers.held(id).and_then(&saved);
+            let across = session.lists_across(id);
+            let saved = (self.view.numbers.held(id)).and_then(|node| saved(node, across));
             // Start at the target. A pass at the shorter offset could rearm the end event.
             if let Some(at) = saved.and_then(|at| session.window_short_of(id, at)) {
                 let target = WindowTarget::Prepare(Some(at));
@@ -245,11 +246,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mounted
     }
 
-    /// Read the list anchor after measuring the rows in the current window.
+    /// Read the list anchor after an edit of the rows or the measurement of those in the window.
     #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
-        Some(session.observed_window_position(id)?.0)
+        Some(session.window_position(id)?.0)
     }
 
     /// A desktop viewport may have moved since its last report. Apply the difference
