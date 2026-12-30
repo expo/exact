@@ -534,7 +534,9 @@ Grant each origin in `app.ts`, including the scheme and port. Exact checks each 
 
 Sources in the same actor can await one shared request. If several requests get a 401 and a refresh token is available, the host refreshes once and retries each request once. If a response echoes the bearer, the host discards its headers and body. A 401 still triggers refresh. If the retry also echoes the bearer in a 401, the script receives only the status. For any other status, an echo makes `fetch` fail.
 
-Await `fetch` from `exact:http` and return one result per call. An account actor cannot stream responses, open WebSockets, call `local/storage` or import `exact:secrets`. A timer left running, an async iterator or a promise with no operation that can settle it fails the call. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
+To [follow a conversation](typescript.md#share-typescript-state-across-calls), return an async iterator from a resource source in `dataActor.sources`. The actor can wait for a timer or a WebSocket message between values. Grant the socket origin with `net.websocket` in `app.ts`. The host adds the bearer at the issuer origin and disconnects if a message echoes the token. Sign-out and account switches stop the timers, close the sockets and discard late messages. A token refresh keeps the subscriptions.
+
+Use `exact:http` for complete HTTP responses. Account actors cannot read HTTP responses incrementally with `exact:fetch`, call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
 Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination.
 

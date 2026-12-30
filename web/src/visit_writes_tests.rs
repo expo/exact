@@ -114,6 +114,20 @@ component App:
             .replace("openURL(viaArgument)", share);
         assert_eq!(read(&shared), ["argument", "request"], "{share}");
     }
+    let loaded = source
+        .replace(
+            "  mutation reply",
+            "  mutation shown as shape bool\n  mutation reply",
+        )
+        .replace(
+            "openURL(viaArgument)",
+            r#"send shown = loadModel("world", "stage", viaArgument)"#,
+        )
+        .replace(
+            "    column:\n",
+            "    column:\n      canvas surface=world() width=80 height=48\n",
+        );
+    assert_eq!(read(&loaded), ["argument", "request"]);
     let ordinary = source.replace("send reply = write(draft)", "send reply = write(ordinary)");
     assert_eq!(read(&ordinary), ["argument"]);
     let carried = source

@@ -163,11 +163,11 @@ On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 - It cannot have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera.
 - An operation in `linux/lib.rs` cannot take or return `bytes`. One [in Rust for every host](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) can.
 
-A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
+A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). Outside an actor, other promises in ibex must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets, streaming reads and iterators below require an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Reading an HTTP response in parts with `exact:fetch` requires an app without a collection.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -279,6 +279,34 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
+
+**With a host login**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.
+
+To follow a conversation, add `"messages"` to `dataActor.sources` and put [`newest.ts` below](#keep-a-client-on-the-web) beside `app.ts`. This source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
+
+```ts feed.ts
+import { newest } from "./newest"
+export const grants = "net.websocket wss://chat.example.com"
+
+export function messages(channel: string): AsyncIterator<string[]> {
+  return newest<string[]>((push, fail) => {
+    const socket = new WebSocket("wss://chat.example.com/live")
+    socket.onopen = () => socket.send(channel)
+    socket.onmessage = ({ data }) => {
+      try { push(JSON.parse(String(data))) }
+      catch { fail(new Error("Invalid message list")) }
+    }
+    socket.onclose = () => fail(new Error("Conversation disconnected"))
+    return () => socket.close()
+  })
+}
+```
+
+In the root component, read the list while the account is signed in.
+
+```contract
+resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
+```
 
 **Without a host login, reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
