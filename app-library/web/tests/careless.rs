@@ -1,5 +1,6 @@
 //! Test fixture exercising SDK edge cases on wasm32 (mirrors `Careless` & `Waiting` in `library.rs`).
-use exact_app::{abi, http, Answering, App, Error, Table, Value};
+use exact_app::__private::{library, Answering, App, RawTable as Table, Value};
+use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
     future::{poll_fn, Future},
@@ -25,10 +26,6 @@ struct Careless {
 }
 
 impl App for Careless {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
@@ -76,13 +73,13 @@ impl App for Careless {
                 "large" => Ok(Value::Text("x".repeat(abi::limit::BYTES))),
                 "large post" => {
                     let body = vec![0; abi::limit::BYTES];
-                    let sent = http::post("https://notes.test/", body).send().await;
+                    let sent = http::post("https://notes.test/").body(body).send().await;
                     number(usize::from(sent.is_err()))
                 }
                 "lend" => {
                     let mut reply: Answering = Box::pin(async {
                         let reply = http::get("https://notes.test/").send().await;
-                        reply.map(|_| Value::Unit)
+                        reply.map(|_| Value::Unit).map_err(Into::into)
                     });
                     poll_fn(|context| Poll::Ready(reply.as_mut().poll(context).is_ready())).await;
                     *self.lent.borrow_mut() = Some(reply);
@@ -238,7 +235,7 @@ fn careless_library() -> *const abi::Library {
     LIBRARY.get_or_init(|| {
         let mut exports = Vec::new();
         Value::List(Vec::new()).encode(&mut exports);
-        exact_app::library::<Careless>(exports.leak(), &[])
+        library::<Careless>(exports.leak(), &[])
     })
 }
 

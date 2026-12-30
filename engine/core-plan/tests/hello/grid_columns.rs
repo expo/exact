@@ -246,14 +246,20 @@ fn grid_column_choices_need_linked_literal_results() {
 
 #[test]
 fn grid_column_choices_read_the_callers_frame_in_a_slot_fill() {
+    // Each caller has one use, so its body is expanded and only `Wrapper` is shared.
     let plan = contract::compile_at_tier(
         r#"component App:
   view:
     column:
       for item in range(2) key=item:
-        Panel()
-        Panel()
-component Panel:
+        Left()
+        Right()
+component Left:
+  state wide = true
+  view:
+    Wrapper():
+      view display="grid" grid-template-columns=(wide ? "1fr" : "2fr")
+component Right:
   state wide = true
   view:
     Wrapper():
@@ -287,7 +293,7 @@ component Wrapper:
         exact_core_plan::StyleColumn::Web,
     )
     .unwrap();
-    // A second use renders the same fill without Panel's instance.
+    // A second use renders the same fill without its caller's instance.
     let mut shared = wire.clone();
     let mut frame = shared
         .component_use_frames

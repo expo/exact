@@ -84,9 +84,14 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
     }
 
     pub fn remove(&mut self, number: u32) {
+        self.release(number);
+        self.missing.remove(&number);
+    }
+
+    /// Lets go of a picture that the host has no room for. [`Self::missing`] tells when it is wanted again.
+    pub fn release(&mut self, number: u32) {
         self.pictures.remove(&number);
         self.made.remove(&number);
-        self.missing.remove(&number);
     }
 
     /// Whether the threads can make this, as they have its picture.
@@ -117,9 +122,8 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
         Some(number)
     }
 
-    /// Whether a picture was asked for and is not here.
-    pub fn waits(&self, number: u32) -> bool {
-        self.missing.contains_key(&number)
+    pub fn holds(&self, number: u32) -> bool {
+        self.pictures.contains_key(&number)
     }
 
     /// Whether [`Self::missing`] has something to tell.
@@ -206,16 +210,20 @@ mod tests {
             make(&mut workers, &[key(1, 8.), key(2, 8.)]),
             QuickSet::from_iter([key(2, 8.)])
         );
-        assert!(workers.misses() && workers.waits(1));
+        assert!(workers.misses() && !workers.holds(1));
         assert_eq!(workers.missing(), Some(1));
         workers.ask(vec![key(1, 8.)]);
         assert_eq!(workers.missing(), None, "the host was told");
 
         workers.insert(1, Grey);
-        assert!(!workers.waits(1));
+        assert!(workers.holds(1));
         assert_eq!(make(&mut workers, &[key(1, 8.)]).len(), 1);
+        workers.release(1);
+        assert_eq!(workers.let_go(can), None, "the host has it no more");
+        assert_eq!(make(&mut workers, &[key(1, 12.)]).len(), 0);
+        assert_eq!(workers.missing(), Some(1));
         workers.remove(1);
-        assert_eq!(workers.let_go(can), None, "the scene has it no more");
+        assert!(!workers.misses(), "the scene has it no more");
     }
 
     #[test]
