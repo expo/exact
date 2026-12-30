@@ -21,9 +21,15 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         swift_sources!(swift; selected.archive_plan.images => [include_str!("../swift/StatusImages.swift")]
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
+    swift_sources!(swift; selected.opens_page_menus() => [
+        include_str!("../swift/PageMenu.swift")
+    ] else r#"@inline(__always) func openPageMenuOnDown(_: SessionView, _: NSEvent) -> Bool { false }
+@inline(__always) func handlePageMenu(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: UInt32) -> Bool { false }
+"#);
     let menus = selected.native_hints && selected.has_menu_host();
     swift_sources!(swift; selected.list_menus => [
         &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
+        include_str!("../../../apple/list-selection/ListActionRows.swift"),
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);

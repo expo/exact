@@ -1,7 +1,7 @@
 //! Requests of the app's libraries, with the grants, redirects and address checks of `exact:http`.
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpCalls, HttpTransport};
-use exact_js_ibex::CapSecSession;
 use exact_library_carrier::{abi, Replies, Reply, Request, Services, Table, Token};
+use exact_service_authority::CapSecSession;
+use exact_service_http::{CarrierError, ExactHttpCarrier, HttpCalls, HttpTransport};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, Weak},
