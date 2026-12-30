@@ -234,7 +234,30 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- While one function waits for a reply, the others go on.
+- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+
+### Do several things at once
+
+While one function waits for a reply, the others go on. One function can also wait for several things together, and Exact does not limit how many:
+
+```rust
+use exact_app::{http, join, join_all, spawn};
+
+// Two different things:
+let (user, orders) = join!(load_user(), load_orders());
+
+// Any number of the same thing, with the results in the same order:
+let replies = join_all(ids.iter().map(|id| http::get(format!("{API}/items/{id}")).send())).await;
+
+// Work that goes on after this function has answered:
+spawn(async {
+    let _ = http::post(LOG).body("opened").send().await;
+});
+```
+
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+
+### Allow web pages
 
 On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
 

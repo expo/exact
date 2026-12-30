@@ -22,11 +22,18 @@ pub struct Component {
     pub filters: Vec<String>,
 }
 
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 impl Component {
     pub fn xml(&self) -> String {
         let mut xml = format!(r#"<{} android:name="{}""#, self.element, self.name);
         for (key, value) in &self.attributes {
-            xml.push_str(&format!(r#" android:{key}="{value}""#));
+            xml.push_str(&format!(r#" android:{key}="{}""#, escaped(value)));
         }
         xml.push('>');
         for (key, value) in &self.metadata {
@@ -35,11 +42,7 @@ impl Component {
             ));
         }
         for (key, value) in &self.properties {
-            let value = value
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;");
+            let value = escaped(value);
             xml.push_str(&format!(
                 r#"<property android:name="{key}" android:value="{value}"/>"#
             ));

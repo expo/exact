@@ -277,3 +277,69 @@ fn seeded_app_ts_passes_the_checks_that_contract_does() {
     assert_eq!(ended, Some(mpsc::RecvTimeoutError::Disconnected));
     assert!(!editor.live());
 }
+
+#[cfg(feature = "clipboard-image")]
+#[test]
+fn a_png_reaches_the_window_as_bytes_with_its_grant_in_the_foreground() {
+    use super::super::tests::{clipboard_app, picture_module};
+    let (plan, schema, grants) = clipboard_app("picture");
+    assert_eq!(grants.capabilities, ["clipboard.write".to_owned()].into());
+    let open = |grants| {
+        let package = Package::clipboard_reader(&schema).unwrap();
+        let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        calls.run_script(&plan, picture_module()).unwrap();
+        let (tell, notices) = mpsc::channel();
+        calls.connect(Box::new(move |notice| tell.send(notice).is_ok()));
+        let mail = Arc::new(Mailbox::default());
+        let (notify, ready) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = notify.send(());
+        }));
+        (calls, notices, mail, ready)
+    };
+    let reply = |mail: &Mailbox, ready: &mpsc::Receiver<()>| {
+        ready.recv_timeout(LIMIT).unwrap();
+        let Some(Mail::Called(1, Ok(bytes))) = mail.take(true).pop() else {
+            panic!("expected a reply of app.ts")
+        };
+        let value = Value::from_bytes(&bytes).unwrap();
+        value.as_str().unwrap().to_owned()
+    };
+    let (mut calls, notices, mail, ready) = open(grants);
+    let source = plan.str(plan.sources[0].name).to_owned();
+    let press = |calls: &mut Services, mail: &Arc<Mailbox>| {
+        let answer = Answer::to(1, mail.clone());
+        calls.call("copyPicture", &[Value::str("picture")], answer);
+    };
+    assert_eq!(source, "copyPicture");
+    press(&mut calls, &mail);
+    assert!(reply(&mail, &ready).contains("ForegroundRequired"));
+    calls.foreground.set(true);
+    press(&mut calls, &mail);
+    let Notice::Read(request) = notices.recv_timeout(LIMIT).unwrap() else {
+        panic!("expected a copy")
+    };
+    assert_eq!(request.operation, "writePng");
+    assert!(request.bytes["png"].starts_with(b"\x89PNG"));
+    assert!(request.arguments.is_empty());
+    request.finish(Ok(Json::Null));
+    assert_eq!(reply(&mail, &ready), "Copied");
+
+    let gate = &calls.gate;
+    let export = gate.exports.values().find(|e| e.operation == "writePng");
+    let large = vec![0; exact_pkg_clipboard::MAX_CLIPBOARD_BYTES + 1];
+    let args = [Value::record(vec![Value::str("@0")])];
+    let answer = Answer::to(1, mail.clone());
+    assert!(gate.admit(export, &args, vec![large], answer).is_none());
+    let Some(Mail::Called(1, Err(refused))) = mail.take(true).pop() else {
+        panic!("expected a refusal")
+    };
+    assert_eq!(refused.failure_code(), "PAYLOAD_TOO_LARGE");
+    assert!(notices.try_recv().is_err());
+
+    let (mut calls, _notices, mail, ready) = open(SessionGrants::default());
+    calls.foreground.set(true);
+    press(&mut calls, &mail);
+    let refused = reply(&mail, &ready);
+    assert!(refused.contains("clipboard.write"), "{refused}");
+}
