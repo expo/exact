@@ -77,7 +77,7 @@ fn dynamic_visibility_refuses_independent_children() {
 #[cfg(all(exact_native, exact_transforms))]
 fn immediate_visibility_keeps_the_slide_and_cancels_a_pending_hide() {
     use exact_scene::Transform;
-    let plan = contract::compile(r#"
+    let source = r#"
 component Drawer:
   state open = true
   state hidden = false
@@ -93,13 +93,19 @@ component Drawer:
       button "Menu" press=toggle
       column(width="15rem", visibility=(hidden ? "hidden" : "visible"), translate=(open ? "0 0" : "100px 0"), transition="translate 600ms, visibility 0s"):
         button "Settings" press=toggle
-"#).unwrap().encode();
+"#;
     let viewport = Viewport {
         width: 390.,
         height: 844.,
         font: 16.,
     };
-    for reverse in [false, true] {
+    for (reverse, visibility) in [
+        (false, "visibility 0s"),
+        (true, "visibility 600ms, visibility 0s"),
+    ] {
+        let plan = contract::compile(&source.replace("visibility 0s", visibility))
+            .unwrap()
+            .encode();
         let mut session =
             Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
         session.set_test_clock_ms(100.);

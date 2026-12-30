@@ -585,6 +585,9 @@ pub(crate) fn transition_supported(
 ) -> bool {
     let mut policy = Presentation::default();
     let valid = if binding.id == StyleId::Transition as u16 {
+        if names(plan, binding, |p| p == Property::Visibility) {
+            return false;
+        }
         policy.css(plan, binding, parse, host != AdmissionHost::AppKit)
     } else {
         policy.style(plan, binding, None)

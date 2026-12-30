@@ -364,6 +364,40 @@ fn android_visibility_uses_the_last_matching_time() {
                 .find(|r| r.key == "host.android.transition.visibility")
                 .unwrap();
             assert!(refusal.repair.contains("after"), "{}", refusal.repair);
+            if tail == "all 600ms" {
+                assert!(
+                    refusal.repair.contains("Replace `all`"),
+                    "{}",
+                    refusal.repair
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn android_immediate_visibility_does_not_extend_apple_transitions() {
+    use exact_core_plan::BindingKey;
+    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+        let plan = contract::compile(&format!(
+            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+        ))
+        .unwrap();
+        for result in [
+            crate::admit_ios(&plan, false).map(|_| ()),
+            crate::admit_appkit(&plan, false, true, true),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("value.style.transition"), "{error}");
+        }
+        let binding = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
+            .unwrap();
+        assert_eq!(
+            exact_core_plan::presentation::refused_transitions(&plan, &binding),
+            ["visibility"]
+        );
     }
 }

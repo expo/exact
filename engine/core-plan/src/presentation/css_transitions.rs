@@ -116,12 +116,12 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
     ))))
 }
 
-/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
-/// drawing properties, so they are named only when nothing else explains the refusal.
+/// Properties an Apple host cannot animate on a box. An `svg` can own the drawing
+/// properties, so name them only when nothing else explains the refusal.
 pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
     let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
     crate::binding_closed_values(plan, binding, |value| {
-        for row in timed_rows(&value)? {
+        for row in transitions(transition_text(&value)?)?.0 {
             timed &= Presentation::timing(&row).is_some();
             let names = match row.property {
                 p if is_svg_transition(p) => &mut drawing,
@@ -152,7 +152,7 @@ pub fn uses_height_transition(plan: &Plan) -> bool {
     })
 }
 
-fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
+pub(super) fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
         let list = transitions(transition_text(&value)?)?;
