@@ -233,7 +233,9 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection. The macOS collection host still refuses `app.ts`.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection.
+
+A macOS account app takes `app.ts` only in a single-window development build that declares a [`dataActor`](typescript.md#share-typescript-state-across-calls). A macOS app with a local collection still refuses `app.ts`.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |

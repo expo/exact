@@ -312,7 +312,7 @@ resource list = messages("general") when account.state == "signed-in" as shape s
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. So does each item of a resource declared with `for`. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
+In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
 
 A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
 
@@ -329,7 +329,7 @@ The limits, events and grants of timers and sockets are those above, with these 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
 - A reset keeps the last value of a resource in the root component that has no `for`, until the new client answers. If it can show private data, hide it in the same action.
-- A resource whose first call is still running during a reset fails with `[js:retired]`. Refresh it to ask again.
+- A resource waiting for a single answer during a reset, or an iterator whose first call is still running, fails with `[js:retired]`. Refresh it to ask again.
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
