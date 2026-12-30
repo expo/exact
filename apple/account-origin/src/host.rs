@@ -675,10 +675,22 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             .ok_or_else(|| "StaleGeneration; the account changed: show the view now mounted".into())
     }
 
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     pub(crate) fn inside(&self) -> bool {
         self.phase() == Some(exact_auth_door::Phase::Inside)
             && self.door.as_ref().is_some_and(|d| !d.leaving())
+    }
+
+    #[cfg(any(test, exact_restoration_state))]
+    pub(crate) fn waiting_for_login(&self) -> bool {
+        let Some(door) = &self.door else { return false };
+        match door.snapshot().state {
+            AccountState::Locked | AccountState::Unavailable => true,
+            AccountState::SignedOut => false,
+            AccountState::SignedIn => door
+                .refused_start()
+                .is_some_and(|why| why.retry() == exact_origin_start::Retry::Later),
+        }
     }
 
     #[cfg(feature = "account-streams")]

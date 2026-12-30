@@ -18,6 +18,8 @@
 | `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
 | `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-edits` | A tap on an Android canvas with `inputmode="text"` starts an editor for that mount. It sends drafts, commits and deletions only while the mount owns the focus (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
+| `1009/web-drafts` | On a web canvas with `inputmode="text"` an input method sends its drafts and one commit, and no key that it takes. Losing the focus cancels the draft (D14). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
+| `1009/linux-drafts` | On a Linux canvas with `inputmode="text"` an input method does the same (D14). | `xvfb-run -a cargo test -p exact-linux --lib --features surfaces,origin,context-menus typing_tests -- --ignored` | holds |
 | `1009/keys-in-order` | A held key repeats its press and has one release, which finds room in a busy frame. Wheel steps with other modifiers stay apart (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-keys` | On Android a surface with the focus hears each hardware key with its layout text and modifiers. Back, the volume keys and chords with Meta stay with Android, and Control+Tab leaves the canvas (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
 | `1009/web-keys` | On the web a key has its layout text and modifiers in the cases of `1009/android-keys`, a wheel step its modifiers, and a pointer its kind (D14). | `CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
@@ -207,7 +209,28 @@ chord. A key without a character, such as Escape, takes the accent back. On Wind
 `TranslateMessage` made of the press. A chord makes none, so `ToUnicode` answers the letter that the
 layout has without Control and Alt. Windows sends AltGr as Control and Alt, and a key that typed
 something with both has neither, on its press and its release. A browser gives the `key` itself, and
-Option on a Mac counts as AltGr there. None of the three passes on the drafts of an input method.
+Option on a Mac counts as AltGr there.
+
+An input method hears the keys of a canvas only with `inputmode="text"`, so that a game keeps its
+keys. On every host except Windows it then sends `Input::Edit`. The drawer says where its cursor is
+with `Waker::set_text_cursor`, and the list of words opens there, except on Android. Linux and the web
+mark a draft as a whole.
+
+- On Linux a `GtkIMMulticontext` hears every key before the canvas. A character that one key
+  commits by itself, with no draft, stays a key and keeps its place and modifiers. An input method can
+  clear its draft just before it commits, so an empty draft counts as cancelled only when the main
+  loop is idle or the next key comes. When the focus leaves, the host closes the context to its
+  signals, resets it and cancels the draft, since some input methods commit on a reset.
+- On the web the text goes to a hidden `textarea` at the cursor, which also opens the keyboard of a
+  phone. It is in a shadow tree of the canvas's wrapper, because the page removes elements that it
+  did not make from its own tree. The browser keeps its shortcuts, and the surface hears them as
+  keys, so the field refuses what a shortcut would do in it, such as a paste. A browser ends a
+  composition in the same way for a commit and just before a blur, so the commit waits for the next
+  task. While the field has the focus by keyboard, the canvas has `data-world-focused`, which the
+  page's `:focus-visible` rules for it also match. Without such a rule the shadow tree's own style
+  draws the ring, because the page writes the canvas's `style` again at each turn. Only an app with
+  a text surface has the field, the observer of `inputmode` and the module's `edit`. `EditContext`
+  would save no code: a browser without it needs the field.
 
 On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
 finger or a pen.
@@ -229,7 +252,7 @@ caret, the focused surface invalidates AppKit's coordinates or tells UIKit's inp
 delegate that the selection moved. UIKit also hears when the host cancels marked text.
 Switching to `inputmode="none"` on iOS leaves the surface with physical key focus.
 
-On all three hosts the drawer owns the document and cursor. The input method owns only a
+On every host the drawer owns the document and cursor. The input method owns only a
 draft. Each `Input::Edit` replaces the draft and its marked range, commits text once or
 deletes around the cursor.
 Selection, marked text and replacement use UTF-16 offsets. An offset between the halves of
@@ -336,8 +359,8 @@ no gap between them.
 | Host | State |
 |---|---|
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, input method edits (D14), focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
-| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone and input methods send no drafts. |
-| Web | Built. A worker for each canvas. Input methods send no drafts. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
+| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
+| Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
 | Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse and pen hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. DirectWrite selects glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
