@@ -1005,6 +1005,19 @@ component App:
 
 A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Android, the focused control receives `keydown` first and the event bubbles from there before the default action moves focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
 
+On macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  action drop(name: string):
+    tools = tools.filter(tool => tool != name)
+  view:
+    row role="toolbar" aria-label="Formatting" direction="rtl":
+      for tool in tools key=tool:
+        button tool press=drop(tool)
+```
+
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
 On iPad with a keyboard, removing or disabling the focused button, link, checkbox or switch gives focus to the next available control in the row. If none follows, focus goes back. In a `role="group"` row you can wrap each button in a layout column. In a grid, if the row disappears, Exact tries the same column below and then above. Focus stays inside an open sheet or dialog. To choose another control, call `focus("id")` in the same action. If that control is disabled, Exact still tries the nearest available one. Keyboard recovery leaves VoiceOver focus alone.

@@ -45,6 +45,7 @@ component App:
       row role="toolbar" aria-label="Mirrored" direction="rtl" gap=4:
         button "One" testId="one" press=say("one")
         button "Two" testId="two" press=say("two")
+        button "Three" testId="three" press=say("three")
       column role="grid" aria-label="Days" gap=4:
         for week in [0, 1, 2] key=week:
           row role="row" gap=4:
@@ -53,7 +54,7 @@ component App:
                 box width=60 height=24
               else:
                 button `${week * 3 + n}` role="gridcell" width=60 height=24 testId=`day-${week * 3 + n}` aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
-      column role="grid" aria-label="Files" gap=4:
+      column role="grid" aria-label="Files" direction="rtl" gap=4:
         for row in rows key=row:
           row role="row" gap=4:
             text `File ${row}` role="gridcell" width=60
