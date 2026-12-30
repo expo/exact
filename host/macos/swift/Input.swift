@@ -651,6 +651,7 @@ final class ExactWindow: NSWindow {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
     if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
+    if accepted { syncMacSidebarFocus(self) }
     syncAppEditorKeys(self)
     return accepted
   }

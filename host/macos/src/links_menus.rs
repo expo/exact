@@ -28,7 +28,10 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
     swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
-        else r#"struct MacSidebarLists {
+        else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
+struct MacSidebarLists {
+  @inline(__always) func clear() {}
+  @inline(__always) func updateFocus() {}
   @inline(__always) func holds(_: UInt32) -> Bool { false }
   @inline(__always) func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
 }

@@ -1114,6 +1114,11 @@ typealias MacTitleCell = MacCaptionCell
 "#);
     }
     hooks! { swift, selected.scene_admission;
+        "macAuthoredAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{
+  let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
+  // The bits above the scheme hold the font smoothing.
+  return macSchemeAppearance((scope?.scheme ?? 0) & 3)
+}"#], "nil";
         @MainActor r#"applyAppColourScopes(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32]
@@ -1129,9 +1134,7 @@ typealias MacTitleCell = MacCaptionCell
       host.installedColourScopes.remove(id)
       continue
     }
-    let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
-    // The bits above the scheme hold the font smoothing.
-    let desired = macSchemeAppearance((scope?.scheme ?? 0) & 3)
+    let desired = macAuthoredAppearance(snapshot, id)
     if desired != nil { host.installedColourScopes.insert(id) }
     else { host.installedColourScopes.remove(id) }
     if view.appearance?.name != desired?.name {

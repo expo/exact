@@ -128,9 +128,14 @@ extension FlippedDocumentView {
           let row = sidebar.move(
             host, up: key == .upArrow, toEnd: flags.contains(.option), at: event.timestamp)
         else { return }
-        let (frame, seen) = (row.convert(row.bounds, to: self), clip.bounds)
-        if frame.minY < seen.minY { show(at.y + frame.minY - seen.minY) }
-        if frame.maxY > seen.maxY { show(at.y + frame.maxY - seen.maxY) }
+        let frame = row.convert(row.bounds, to: clip)
+        let top = clip.bounds.minY + clip.contentInsets.top
+        let bottom = clip.bounds.maxY - clip.contentInsets.bottom
+        if frame.minY < top {
+          show(at.y + frame.minY - top)
+        } else if frame.maxY > bottom {
+          show(at.y + frame.maxY - bottom)
+        }
         return
       }
       move(

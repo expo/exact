@@ -1,13 +1,20 @@
 import AppKit
 
-/// The lists with `listStyle="sidebar"`. While a split shows two columns, the first one has the
-/// material of a sidebar, and the row that links to the page beside it is selected. The scene owns
-/// the selection: it is the URL of that page.
+/// Each expanded split selects the link to the first page of its detail stack.
 @MainActor final class MacSidebarLists {
   private var lists: Set<UInt32> = []
   private var columns: [UInt32: MacSidebarColumn] = [:]
 
-  /// The column that `scroll` fills, while the split shows two.
+  func clear() {
+    for column in columns.values { column.clear() }
+    columns.removeAll()
+    lists.removeAll()
+  }
+
+  func updateFocus() {
+    for column in columns.values { column.updateFocus() }
+  }
+
   func column(_ scroll: UInt32) -> MacSidebarColumn? { columns[scroll] }
 
   /// The list takes the focus for these rows, as a table does.
@@ -19,7 +26,7 @@ import AppKit
       lists.insert(site.node)
     }
     guard !lists.isEmpty || !columns.isEmpty else { return }
-    let tables = [SceneTable.entry, .href].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
+    let tables = [SceneTable.entry, .href, .chrome].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
     let changed =
       revision.header.whole != 0 || revision.header.tables & tables != 0
       || !revision.removals.isEmpty
@@ -27,9 +34,11 @@ import AppKit
       guard changed || touches(scene, list, touched) else { continue }
       if scene.node(list) == nil { lists.remove(list) }
       let shown = lists.contains(list) ? pane(host, scene, list) : nil
-      if (shown == nil) != (columns[list] == nil) { host.keyViewLoopDirty = true }
       guard let (page, path) = shown, let scroll = host.views[list] as? SceneScrollView else {
-        columns.removeValue(forKey: list)?.clear()
+        if let column = columns.removeValue(forKey: list) {
+          column.clear()
+          host.keyViewLoopDirty = true
+        }
         continue
       }
       let column = columns[list] ?? MacSidebarColumn()
@@ -48,21 +57,25 @@ import AppKit
 
   /// The page that holds the list and the URL of the page beside it. A placeholder has none.
   private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (NSView, String)? {
-    let entries = scene.entries.filter { $0.modal_group == 0 }
+    let entries = scene.entries
     let above = Set(sequence(first: list) { UInt32(exactly: scene.parent($0)) })
-    guard let entry = entries.first(where: { $0.column == 0 && above.contains($0.node) }),
-      host.routeRoots.visible.contains(entry.node), let page = host.views[entry.node],
-      page.frame.width < host.placement(entry.outlet, in: scene).frame.width
+    guard
+      let entry = entries.first(where: {
+        $0.modal_group == 0 && $0.column < 2 && above.contains($0.node)
+          && host.routeRoots.visible.contains($0.node)
+      }), let page = host.views[entry.node],
+      let chrome: ExactSceneChrome = scene.row(entry.node, .chrome), chrome.scroll == list
     else { return nil }
-    // A page that the detail pushes keeps the row of the first one.
-    let detail = entries.filter { $0.outlet == entry.outlet && $0.column == 1 }
-      .min { $0.order < $1.order }
-    let path = detail.map { detail in
-      stringBytes {
-        exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, detail.visit, $0)
-      }
+    // Retained visits in another tab can have the same outlet, column and order.
+    let detail = entries.lazy.filter {
+      $0.modal_group == 0 && $0.outlet == entry.outlet && $0.column == entry.column + 1
+        && entryPresentedStack($0) == entryPresentedStack(entry)
+    }.min { $0.order < $1.order }
+    guard let detail else { return nil }
+    let path = stringBytes {
+      exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, detail.visit, $0)
     }
-    return (page, path ?? "")
+    return (page, path)
   }
 }
 
@@ -73,6 +86,8 @@ import AppKit
   private var pressed: (row: UInt32, time: TimeInterval)?
   private let backing = MacSidebarBacking(.sidebar)
   private let plate = MacSidebarPlate(.selection)
+
+  fileprivate func updateFocus() { plate.update() }
 
   fileprivate func clear() {
     backing.removeFromSuperview()
@@ -91,18 +106,23 @@ import AppKit
       backing.frame = page.bounds
       page.addSubview(backing, positioned: .below, relativeTo: nil)
     }
-    rows = []
+    var destinations: [UInt32] = []
     var matches: [UInt32] = []
     for section in scene.children(scroll.nodeId) {
       for id in scene.subtree([section]) {
         guard let link: ExactSceneHref = scene.row(id, .href), link.external == 0,
           host.views[id] is SceneControlView
         else { continue }
-        rows.append(id)
+        destinations.append(id)
         if !path.isEmpty, scene.sideText(id, .href).utf8.elementsEqual(path.utf8) {
           matches.append(id)
         }
       }
+    }
+    if destinations != rows {
+      host.keyViewLoopDirty = true
+      rows = destinations
+      pressed = nil
     }
     let next = matches.count == 1 ? matches.first : nil
     if next != selected { pressed = nil }
@@ -167,9 +187,12 @@ class MacSidebarBacking: NSVisualEffectView {
 
 /// AppKit's selection in a source list. It has the accent colour while its list has the keys.
 private final class MacSidebarPlate: MacSidebarBacking {
-  private(set) weak var row: SceneControlView?
+  private weak var target: SceneControlView?
+  private var incarnation: UInt64 = 0
   private weak var list: NSView?
-  private var focus: NSKeyValueObservation?
+
+  // A recycled view can belong to its next row before the sidebar receives the revision.
+  var row: SceneControlView? { target?.incarnation == incarnation ? target : nil }
 
   override init(_ material: Material) {
     super.init(material)
@@ -182,49 +205,44 @@ private final class MacSidebarPlate: MacSidebarBacking {
   required init?(coder: NSCoder) { nil }
 
   func follow(_ next: SceneControlView, _ list: NSView?) {
+    if next !== row {
+      clear()
+      target = next
+      incarnation = next.incarnation
+    }
     self.list = list
-    guard next !== row else { return update() }
-    clear()
-    row = next
     update()
   }
 
   func clear() {
     emphasize(false)
-    row = nil
+    target = nil
+    list = nil
   }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    let center = NotificationCenter.default
-    center.removeObserver(self)
-    focus = nil
-    guard let window else { return }
-    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-      center.addObserver(self, selector: #selector(update), name: name, object: window)
-    }
-    focus = window.observe(\.firstResponder) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.update() }
-    }
-    update()
-  }
-
-  @objc private func update() {
-    guard let row, let list else { return emphasize(false) }
-    emphasize(row.window?.isKeyWindow == true && row.window?.firstResponder === list)
+  func update() {
+    guard let row, let list, let host = row.enclosingSessionView() else { return emphasize(false) }
+    emphasize(host.isWindowKey && host.window?.firstResponder === list)
   }
 
   private func emphasize(_ keys: Bool) {
-    guard keys != isEmphasized else { return }
-    isEmphasized = keys
-    state = keys ? .active : .followsWindowActiveState
-    // The label and the symbol take their light colours on the accent.
-    guard let row else { return }
-    row.appearance = keys ? NSAppearance(named: .darkAqua) : nil
-    if let host = row.enclosingSessionView(), let scene = host.snapshot {
+    if keys != isEmphasized {
+      isEmphasized = keys
+      state = keys ? .active : .followsWindowActiveState
+    }
+    // A revision can change the authored scheme while the same row keeps the accent.
+    guard let row, let host = row.enclosingSessionView(), let scene = host.snapshot else { return }
+    let desired = keys ? NSAppearance(named: .darkAqua) : macAuthoredAppearance(scene, row.nodeId)
+    guard row.appearance?.name != desired?.name else { return }
+    row.appearance = desired
+    if !host.retired && host.views[row.nodeId] === row {
       host.refreshAppearances(in: scene.subtree([row.nodeId]))
     }
   }
 }
 
 @inline(__always) func isMacSidebarBacking(_ view: NSView) -> Bool { view is MacSidebarBacking }
+
+@MainActor func syncMacSidebarFocus(_ window: ExactWindow) {
+  window.sessionView?.sidebarLists.updateFocus()
+}
