@@ -15,9 +15,9 @@ pub fn visibility_sources() -> [PathBuf; 2] {
 
 pub(super) fn reject_unlinked_screen_readers(plan: &exact_plan::Plan) -> Result<(), String> {
     reject_if!(crate::selection::glass_availability(plan) =>
-        "On iOS and macOS, `liquidGlassAvailable` requires a standalone app without collections. Remove it from the `exactViewport()` type for this target.");
+        "On iOS and macOS, `liquidGlassAvailable` requires a standalone app. Remove it from the `exactViewport()` type for this target.");
     reject_if!(crate::selection::screen_turn(plan) =>
-        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app without collections. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
+        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
     Ok(())
 }
 
@@ -35,6 +35,11 @@ impl Selected {
         if self.config.screen_turn || self.config.uikit.orientationlock {
             let dir = crate::root().join("apple/screen-turn");
             sources.push(dir.join("SceneGeometry.swift"));
+            registry.push_str(match prefix {
+                "exact_origin_view_" => "typealias GeometryScene = OriginStartup\nextension OriginStartup { func resampleOrientation() { if let mounted { resampleScreen(mounted) } } }\n",
+                "exact_account_view_" => "typealias GeometryScene = AccountOriginStartup\nextension AccountOriginStartup { func resampleOrientation() { sessions.forEach(resampleScreen) } }\n",
+                _ => "typealias GeometryScene = SceneDelegate\n",
+            });
             registry.push_str("@MainActor func resampleScreen(_ view: SessionView) {\n");
             if self.config.screen_turn {
                 sources.push(dir.join("ScreenOrientation.swift"));

@@ -235,7 +235,13 @@ let macKeyFlags = SceneFlag.fieldKey
 "#] else r#"struct MacKeyListeners { var order: [UInt32] { [] } }
 @inline(__always) func syncMacKeyListeners(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ changed: Set<UInt32>, _ removed: [UInt32], _ reordered: Bool) {}
 "#);
-    if selected.viewport && !selected.origin {
+    if selected.viewport && (!selected.origin || selected.reads_screen()) {
+        if selected.origin {
+            let prefix = selected.view_prefix();
+            bindings! { header, swift, prefix;
+                true, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
+            }
+        }
         let opening = if selected.worker_engine {
             selected.opening_cover.to_string()
         } else {
@@ -250,7 +256,7 @@ let macKeyFlags = SceneFlag.fieldKey
             || selected.screen_insets
         {
             swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
-            let prefix = selected.session_prefix();
+            let prefix = selected.view_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
                 selected.system_scheme,

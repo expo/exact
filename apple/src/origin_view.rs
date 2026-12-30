@@ -258,6 +258,8 @@ macro_rules! measured_entries {
                 export_name = concat!($prefix, "update_scroll_geometry")
             );
             exact_apple_session::viewport_entries!(@shared $prefix, View, all());
+            #[cfg(all(target_os = "macos", exact_native))]
+            exact_apple_session::appkit_inset_entry!(@window $prefix, View);
             exact_apple_session::controller_entry!($prefix, View, all());
 
             /// # Safety

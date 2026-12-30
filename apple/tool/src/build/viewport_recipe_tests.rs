@@ -16,6 +16,34 @@ fn resource_usage_links_for_its_field_or_reload() {
         let turn = field.starts_with("orientation");
         let glass = field == "liquidGlassAvailable";
         if turn || glass || field == "width" {
+            let mut product = Selected::of(&BuildAction::Link);
+            product
+                .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, true))
+                .unwrap();
+            for (prefix, scene) in [
+                ("exact_origin_view_", "OriginStartup"),
+                ("exact_account_view_", "AccountOriginStartup"),
+            ] {
+                let mut sources = Vec::new();
+                let mut links = String::new();
+                product
+                    .link_screen_requests(prefix, &mut String::new(), &mut links, &mut sources)
+                    .unwrap();
+                assert_eq!(
+                    links.contains(&format!("typealias GeometryScene = {scene}")),
+                    turn
+                );
+                assert_eq!(
+                    sources
+                        .iter()
+                        .any(|p| p.ends_with("ScreenOrientation.swift")),
+                    turn
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("Availability.swift")),
+                    glass
+                );
+            }
             let embedded = crate::build::native_session::Host::default()
                 .viewport()
                 .fold_env()

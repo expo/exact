@@ -94,7 +94,42 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
-/// A collection's session takes no window readings, so its rows keep the authored fallback.
+#[test]
+fn collection_windows_link_only_the_requested_screen_reader() {
+    use super::{compile_presented_app, MacosAppConfig};
+    for (name, owner) in [("fixtures/local", "origin"), ("release", "account")] {
+        let app = tempfile::tempdir().unwrap();
+        let notes = super::root().join("apps/notes").join(name);
+        fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        for (field, ty) in [
+            ("width", "number"),
+            ("orientationAngle", "number"),
+            ("liquidGlassAvailable", "bool"),
+        ] {
+            let body = source.replacen("  view:\n    column gap=8:", &format!(
+                "  resource screen = exactViewport() as shape Screen\n  view:\n    column gap=8:\n      text `${{screen.{field}}}`"
+            ), 1);
+            fs::write(
+                app.path().join("app.contract"),
+                format!("type Screen = {{ {field}: {ty} }}\n{body}"),
+            )
+            .unwrap();
+            let presented = compile_presented_app(app.path(), None, false).unwrap();
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, true);
+            let (header, swift) = super::emit_links(&selected);
+            let entry = format!("exact_{owner}_view_resize_with_window_insets_and_preferences");
+            assert_eq!(header.contains(&entry), field != "width", "{name} {field}");
+            assert_eq!(
+                swift.contains("CGDisplayRotation"),
+                field == "orientationAngle"
+            );
+            assert_eq!(swift.contains("1 << 28"), field == "liquidGlassAvailable");
+        }
+    }
+}
+
 #[test]
 fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
     use super::{compile_presented_app, MacosAppConfig};

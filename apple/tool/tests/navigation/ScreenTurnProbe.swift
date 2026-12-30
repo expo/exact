@@ -1,5 +1,7 @@
 import UIKit
 
+typealias GeometryScene = SceneDelegate
+
 private final class TurnGeometry: UIWindowScene.Geometry {
   var position = UIInterfaceOrientation.unknown
   override var interfaceOrientation: UIInterfaceOrientation { position }
