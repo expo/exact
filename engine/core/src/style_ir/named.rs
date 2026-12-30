@@ -490,11 +490,25 @@ fn multiplier_bits(multiplier: f32) -> u32 {
     ((multiplier * MULTIPLIER + 0.5) as u32) << 16
 }
 
-/// The line height in points that the system gives the text style that sets the size, as bits.
-/// Zero without a text style. A column can leave the line to the font, so `FontStart` has no
-/// line height then. Only `-exact-system` reads it.
+/// The pitch in points for `-exact-system`, stored as bits. The initial size uses body
+/// spacing on iOS. A numeric size clears it. The font can still supply its own line height.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SystemLine(#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))] u32);
+
+impl ComputedStyle {
+    pub(super) fn set_body_size(&mut self, body: BodyFont) {
+        self.font_size = body.size.units;
+        self.text.precise_size = body.precise();
+        #[cfg(all(
+            target_vendor = "apple",
+            not(exact_no_system_spacing),
+            not(exact_host_appkit)
+        ))]
+        {
+            self.system_line = SystemLine(ramp(&BODY_PITCHES, body.points()).to_bits());
+        }
+    }
+}
 
 #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
 impl ComputedStyle {
