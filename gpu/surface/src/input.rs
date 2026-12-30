@@ -37,7 +37,7 @@ pub enum Edit {
 /// The device behind a contact. Contact zero can belong to any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
-    /// The host did not identify the device. Android never does.
+    /// The host did not identify the device.
     Unknown,
     /// Also a trackpad.
     Mouse,
