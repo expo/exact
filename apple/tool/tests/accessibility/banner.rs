@@ -1,9 +1,12 @@
 use super::inline_observer;
+#[path = "../support/announcements.rs"]
+mod status;
 use exact_apple_tool::{
     build::{self, Options},
-    simulator::{simctl, Simulator},
+    simulator::Simulator,
     Result,
 };
+use status::announcements;
 
 /// A release build without live regions, test identifiers or keyboard shortcuts.
 fn plain() -> String {
@@ -64,25 +67,4 @@ fn a_banner_is_reachable_beside_what_it_covers() -> Result<()> {
     let deleted = device.delete();
     result?;
     deleted
-}
-
-/// What the app gave VoiceOver to say, in order.
-fn announcements(device: &str, token: &str) -> Result<Vec<String>> {
-    let post = format!("Exact status {token} post ");
-    let log = simctl(&[
-        "spawn",
-        device,
-        "log",
-        "show",
-        "--last",
-        "30m",
-        "--style",
-        "compact",
-        "--predicate",
-        &format!("eventMessage BEGINSWITH \"{post}\""),
-    ])?;
-    Ok(log
-        .lines()
-        .filter_map(|line| Some(line.split_once(&post)?.1.to_owned()))
-        .collect())
 }

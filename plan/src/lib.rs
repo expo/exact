@@ -169,6 +169,16 @@ pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
 /// its own named `share`, and authored names exclude `@`.
 pub const SHARE_SEND: &str = "@share";
 
+/// The source of `send answer = requestPermission("accelerometer", "world")` (LLP 1183.000 F5).
+/// An app can have a source of its own named `requestPermission`.
+pub const PERMISSION_SEND: &str = "@requestPermission";
+
+/// The sends that the host answers under a name of their own, each with the name an author writes.
+pub const NAMED_SENDS: [(&str, &str); 2] = [
+    ("share", SHARE_SEND),
+    ("requestPermission", PERMISSION_SEND),
+];
+
 /// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
 /// turn that makes it stored the initial value first, and removes the kept value when it commits.
 pub const FORGET: &str = "forget";

@@ -15,12 +15,12 @@ private final class Editor: LocalReadingEditor_ReadingEditor {
 
   override init(events: ExactNativeEvents) {
     super.init(events: events)
-    field.changed = { [weak self] document in try? self?.emitChanged(document) }
-    field.prepare()
+    field.prepare(self)
   }
 
   override func update(_ props: Props) throws {
     try field.receive(props.document)
+    field.setReturnKey(props.returnKey)
   }
 
   override func perform(_ command: Command) throws {
@@ -31,7 +31,8 @@ private final class Editor: LocalReadingEditor_ReadingEditor {
   }
 
   override func destroy() {
-    field.changed = nil
+    field.owner = nil
+    field.pasteDelegate = nil
     field.delegate = nil
     field.textStorage.delegate = nil
     field.resignFirstResponder()
@@ -39,8 +40,13 @@ private final class Editor: LocalReadingEditor_ReadingEditor {
   }
 }
 
-private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate {
-  var changed: ((ReadingDocument) -> Void)?
+private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate,
+  UITextPasteDelegate
+{
+  weak var owner: Editor?
+  private var returnKey: ReadingReturnKey = .newline
+  private var reported = CGSize.zero
+  private var needsFit = false
   private var document: ReadingDocument?
   private var untouched: (prefix: Int, suffix: Int)?
   private var base: [NSAttributedString.Key: Any] = [:]
@@ -48,7 +54,8 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   private let history = UndoManager()
   override var undoManager: UndoManager? { history }
 
-  func prepare() {
+  func prepare(_ editor: Editor) {
+    owner = editor
     delegate = self
     textStorage.delegate = self
     if #available(iOS 17, *) {
@@ -58,6 +65,100 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     }
     // UIKit's text-only registrations would split a conversion across undo steps.
     history.groupsByEvent = false
+  }
+
+  func setReturnKey(_ key: ReadingReturnKey) {
+    let type: UIReturnKeyType = key == .next ? .next : .default
+    guard returnKey != key || returnKeyType != type else { return }
+    returnKey = key
+    returnKeyType = type
+    isScrollEnabled = key == .newline
+    if !isScrollEnabled { contentOffset = .zero }
+    pasteDelegate = key == .next ? self : nil
+    if key == .newline, reported != .zero {
+      reported = .zero
+      owner?.events.intrinsicSize(.zero)
+    }
+    setNeedsLayout()
+    if isFirstResponder { reloadInputViews() }
+  }
+
+  private func invalidateFit() {
+    guard returnKey == .next else { return }
+    needsFit = true
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let width = bounds.width
+    guard returnKey == .next, width > 0, needsFit || width != reported.width else { return }
+    needsFit = false
+    let fit = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    let size = CGSize(width: width, height: ceil(fit.height))
+    guard size != reported else { return }
+    reported = size
+    owner?.events.intrinsicSize(size)
+  }
+
+  override func insertText(_ text: String) {
+    // A raw Return reached the view without the input method consuming it.
+    if returnKey == .next, markedTextRange != nil, text == "\n" || text == "\r" {
+      return unmarkText()
+    }
+    if shouldInsert(text, in: selectedRange) { super.insertText(text) }
+  }
+
+  // UIKit can insert a dictated phrase without consulting the delegate.
+  override func insertText(_ text: String, alternatives: [String], style: UITextAlternativeStyle) {
+    guard returnKey == .next else {
+      return super.insertText(text, alternatives: alternatives, style: style)
+    }
+    super.insertText(singleValue(text), alternatives: alternatives.map(singleValue), style: style)
+  }
+
+  func textView(
+    _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+  ) -> Bool {
+    shouldInsert(text, in: range)
+  }
+
+  private func shouldInsert(_ text: String, in range: NSRange) -> Bool {
+    guard returnKey == .next else { return true }
+    if text == "\n" || text == "\r" {
+      guard markedTextRange == nil else { return true }
+      if range.length == 0 {
+        commit()
+        if let document { try? owner?.emitSubmitted(document) }
+        return false
+      }
+    }
+    let value = singleValue(text)
+    guard value != text else { return true }
+    if let start = position(from: beginningOfDocument, offset: range.location),
+      let end = position(from: start, offset: range.length),
+      let target = textRange(from: start, to: end)
+    {
+      replace(target, withText: value)
+    }
+    return false
+  }
+
+  private func singleValue(_ text: String) -> String {
+    text.filter { !$0.isNewline }
+  }
+
+  // A pasted line break never submits the form, even on its own.
+  func textPasteConfigurationSupporting(
+    _ field: any UITextPasteConfigurationSupporting, performPasteOf text: NSAttributedString,
+    to range: UITextRange
+  ) -> UITextRange {
+    let value = singleValue(text.string)
+    guard !value.isEmpty || !range.isEmpty else { return range }
+    let start = range.start
+    replace(range, withText: value)
+    guard let end = position(from: start, offset: value.utf16.count) else { return range }
+    return textRange(from: start, to: end) ?? range
   }
 
   func receive(_ next: ReadingDocument) throws {
@@ -89,9 +190,8 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     readings[index] = replacement
     let next = ReadingDocument(text: before.text, readings: readings, revision: revision + 1)
     remember(before, selection: selectedRange)
-    document = next
-    next.annotate(textStorage)
-    changed?(next)
+    annotate(next)
+    try? owner?.emitChanged(next)
   }
 
   private func reset(_ next: ReadingDocument) {
@@ -124,6 +224,13 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
       textStorage.addAttributes(base, range: NSRange(0..<textStorage.length))
     }
     typingAttributes = base
+    invalidateFit()
+  }
+
+  private func annotate(_ next: ReadingDocument) {
+    document = next
+    next.annotate(textStorage)
+    invalidateFit()
   }
 
   private func display(_ next: ReadingDocument, selection: NSRange) {
@@ -136,8 +243,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     }
     let length = textStorage.length
     selectedRange = NSMaxRange(selection) <= length ? selection : NSRange(length..<length)
-    document = next
-    next.annotate(textStorage)
+    annotate(next)
     textStorage.delegate = self
   }
 
@@ -151,6 +257,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     let prefix = range.location
     let suffix = textStorage.length - NSMaxRange(range)
     MainActor.assumeIsolated {
+      invalidateFit()
       untouched = (
         min(untouched?.prefix ?? prefix, prefix), min(untouched?.suffix ?? suffix, suffix)
       )
@@ -178,10 +285,9 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     if range.length == 0 && textStorage.string.utf16.elementsEqual(before.text.utf16) { return }
     let next = before.applying(range, text: textStorage.string)
     remember(before, selection: range)
-    document = next
     textStorage.setAttributes(base, range: NSRange(prefix..<(textStorage.length - suffix)))
-    next.annotate(textStorage)
-    changed?(next)
+    annotate(next)
+    try? owner?.emitChanged(next)
   }
 
   private func remember(_ previous: ReadingDocument, selection: NSRange) {
@@ -194,7 +300,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
         text: previous.text, readings: previous.readings,
         revision: (field.deferred ?? current).revision + 1)
       field.display(restored, selection: selection)
-      field.changed?(restored)
+      try? field.owner?.emitChanged(restored)
     }
     history.endUndoGrouping()
     history.disableUndoRegistration()

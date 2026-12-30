@@ -576,7 +576,7 @@ The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has
 
 ### Exchange messages with a document
 
-With `sandbox="allow-scripts"` and a `message` handler, a document runs its own scripts. It sends the app a text, and the app answers with `postMessage`.
+With `sandbox="allow-scripts"` and a `message` or `navigate` handler, a document runs its own scripts. With `message`, it can send the app a text. The app sends it one with `postMessage`.
 
 ```contract
 component App:
@@ -613,6 +613,8 @@ The document has no page above it, so `parent` is its own window, and it hears w
 - A new `src` ends the messages of the old document. The posts of the same action go to the new one.
 
 `reload("board")` opens the document again, as it was at first. `load` runs again too.
+
+To open the links of such a document in the browser, [take them with `navigate=`](../contract-grammar.md#frames-and-canvases).
 
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
 

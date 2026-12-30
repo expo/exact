@@ -616,9 +616,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
-    /// Live reader epoch used with the last publication and current scroll offsets.
+    /// Reader epoch, input slot, and whether all keyed rows resolve the same names.
     #[cfg(not(exact_core_no_std))]
-    pub(super) frame_epoch: Option<u64>,
+    pub(super) frame_epoch: Option<(u64, Option<SlotId>, bool)>,
     #[cfg(any(
         exact_scroll_metrics,
         exact_point_reads,
