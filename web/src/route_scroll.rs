@@ -564,11 +564,16 @@ pub(crate) fn scroll_session(
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
+        // The dialog can be gone when the person comes back. The control recorded before it stays.
+        "/*page-dialog{*/if(routeDialog()&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().focusVisit===routeTop()[0])focus.length=0;/*}else{*//*}page-dialog*/",
+        "/*native-pop{*/if(focus.length&&!navigation.traverseTo)(openers??=new WeakMap()).set(routeTop(),focus);/*}else{*//*}native-pop*/",
         &capture,
         r#"}
-/*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
-function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){/*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/"#,
-        pick(direct, "if(r.isConnected&&record.scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
+/*page-dialog{*/const routeDialog=()=>r.querySelector(':is(dialog,[role$=dialog]):focus-within:not([/*frame*/],[/*frame*/] *)');
+/*}else{*//*}page-dialog*//*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
+function routeRefocus(record){/*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
+function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
+        pick(direct, "if(r.isConnected&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },
         "}\n",
