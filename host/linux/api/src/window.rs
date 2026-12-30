@@ -108,6 +108,8 @@ const WINDOW: NativeTables = {
         .with_before_unload();
     #[cfg(feature = "reader")]
     let window = window.with_frame_moves();
+    #[cfg(feature = "videos")]
+    let window = window.with_gtk_video();
     window
 };
 

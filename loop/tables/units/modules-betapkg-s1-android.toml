@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-registry --test betapkg_s1_android --test package_codegen -- --ignored --test-threads=1"
+check = "cargo test -p exact-module-registry --test all -- betapkg_s1_android:: package_codegen:: --ignored --test-threads=1"
 builds = "Compile the generated Kotlin packages and their fixtures and run the Android unit tests under Robolectric."
 
 gate = false

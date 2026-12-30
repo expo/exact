@@ -1,7 +1,8 @@
+use crate::folder::Folder;
 /// A preview takes the app's design and assets, whether the app or the screen's own file is named.
 #[test]
 fn previews_draw_the_apps_icons_and_tokens_from_either_file() {
-    let dir = std::env::temp_dir().join(format!("exact3-preview-design-{}", std::process::id()));
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     write(
@@ -36,5 +37,4 @@ preview "Home":
         assert_eq!(said["previews"][0]["name"], "Home", "{file}: {said}");
         assert_eq!(said["ok"], true, "{file}: {said}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

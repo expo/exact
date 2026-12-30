@@ -118,6 +118,7 @@ final class SessionView: UIView {
     body()
   }
   var immediate = false
+  var reply: (() -> Void)?
   var animated = false
   func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
     immediate = immediately
@@ -128,6 +129,7 @@ final class SessionView: UIView {
     else { preconditionFailure("missing or stale field post") }
     pending = nil
     posts.append((target, value, kind))
+    reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
     UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
@@ -902,6 +904,7 @@ struct TextAreaProbeMain {
       input.textInputRetireDelegate()
     }
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
+    checkCaret(host)
     _ = window
     checkInputSelection()
     checkNormalizationEvents()
