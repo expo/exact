@@ -65,6 +65,23 @@ pub fn admit_kept(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
+/// Both Apple account workers return one complete in-memory response per request.
+pub fn admit_account_actor(dir: &Path, bytes: &[u8], actor: &[String]) -> Result<(), String> {
+    if super::app_socket(Some(bytes), actor) {
+        return Err(
+            "An account dataActor cannot use WebSocket. Use exact:http or a declared HTTP source."
+                .into(),
+        );
+    }
+    if super::app_upload(Some(bytes))
+        || super::app_download(Some(bytes))
+        || calls::imports_reader(dir)
+    {
+        return Err("An account dataActor cannot stream a response with exact:fetch or transfer files. Use fetch from exact:http with an in-memory body.".into());
+    }
+    Ok(())
+}
+
 /// Select one byte stream for both the delivery manifest and the installed carrier.
 pub fn resolve(
     dir: &Path,
@@ -130,11 +147,8 @@ pub fn resolve(
             direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
-        if map.collection_source().is_some()
-            && !actor.is_empty()
-            && (super::app_http(Some(&bytes)) || super::app_socket(Some(&bytes), &actor))
-        {
-            return Err("An iOS account dataActor cannot use fetch or WebSocket. Use a declared HTTP source and pass its result to the actor.".into());
+        if map.collection_source().is_some() && !actor.is_empty() {
+            admit_account_actor(dir, &bytes, &actor)?;
         }
         return Ok(Some(bytes));
     }

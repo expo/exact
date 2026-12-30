@@ -6,8 +6,12 @@
 //! time, each of the thirteen takes this test's ratio from 3.9-4.3 to 4.8-16.
 // Thread CPU time is read through `libc`, a dependency on unix only.
 #![cfg(unix)]
+use folder::Folder;
 use std::path::Path;
 use std::time::Duration;
+
+#[path = "support/folder.rs"]
+mod folder;
 
 /// A component's states, actions and buttons, one of each per `j`.
 const EACH: usize = 16;
@@ -75,8 +79,7 @@ fn timed(path: &Path) -> (Duration, Vec<u8>) {
 #[test]
 fn four_times_the_uses_compile_in_about_four_times_as_long() {
     let uses = 250;
-    let dir = std::env::temp_dir().join(format!("contract-growth-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let (small_app, large_app) = (dir.join("small.contract"), dir.join("large.contract"));
     std::fs::write(&small_app, app(uses)).unwrap();
     std::fs::write(&large_app, app(uses * 4)).unwrap();
@@ -97,7 +100,6 @@ fn four_times_the_uses_compile_in_about_four_times_as_long() {
             *bytes = Some(plan);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     let ratio = large.as_secs_f64() / small.as_secs_f64();
     // Linear measures 3.9-4.3 (debug and host-dev); the least of the scans
     // put back, a handler's action found by `position`, measures 4.8-5.2.
@@ -159,8 +161,7 @@ fn resource_clock_advice_grows_with_derives() {
 
 #[test]
 fn imported_names_grow_with_the_scope() {
-    let dir = std::env::temp_dir().join(format!("contract-import-growth-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let mut paths = Vec::new();
     for count in [500, 2000] {
         let shapes = (0..count)
@@ -175,17 +176,16 @@ fn imported_names_grow_with_the_scope() {
         )).unwrap();
         paths.push(path);
     }
-    scope_growth(&dir, &paths);
+    scope_growth(&paths);
 }
 
-fn scope_growth(dir: &Path, paths: &[std::path::PathBuf]) {
+fn scope_growth(paths: &[std::path::PathBuf]) {
     let mut best = [Duration::MAX; 2];
     for _ in 0..3 {
         for (i, path) in paths.iter().enumerate() {
             best[i] = best[i].min(timed(path).0);
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
     let ratio = best[1].as_secs_f64() / best[0].as_secs_f64();
     eprintln!("scopes: {best:?}, {ratio:.2}x");
     assert!(
@@ -196,8 +196,7 @@ fn scope_growth(dir: &Path, paths: &[std::path::PathBuf]) {
 
 #[test]
 fn file_scopes_share_the_programs_names() {
-    let dir = std::env::temp_dir().join(format!("contract-files-growth-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let mut paths = Vec::new();
     for count in [10, 40] {
         let mut source = String::new();
@@ -215,13 +214,12 @@ fn file_scopes_share_the_programs_names() {
         std::fs::write(&path, source).unwrap();
         paths.push(path);
     }
-    scope_growth(&dir, &paths);
+    scope_growth(&paths);
 }
 
 #[test]
 fn action_injects_grow_with_the_channels_they_reach() {
-    let dir = std::env::temp_dir().join(format!("contract-inject-growth-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let mut paths = Vec::new();
     for count in [200, 800] {
         let mut source = String::from("component Root\n  state n = 0\n");
@@ -250,7 +248,7 @@ fn action_injects_grow_with_the_channels_they_reach() {
         std::fs::write(&path, source).unwrap();
         paths.push(path);
     }
-    scope_growth(&dir, &paths);
+    scope_growth(&paths);
 }
 
 #[test]
@@ -304,8 +302,7 @@ fn composed_b2(uses: usize) -> String {
 
 #[test]
 fn composed_stateful_uses_scale_linearly_curve_b2() {
-    let dir = std::env::temp_dir().join(format!("contract-b2-growth-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let small_path = dir.join("small.contract");
     let large_path = dir.join("large.contract");
     std::fs::write(&small_path, composed_b2(160)).unwrap();
@@ -315,7 +312,6 @@ fn composed_stateful_uses_scale_linearly_curve_b2() {
         small = small.min(timed(&small_path).0);
         large = large.min(timed(&large_path).0);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     let ratio = large.as_secs_f64() / small.as_secs_f64();
     eprintln!("curve B2 (160 -> 1280 uses, 8x): {small:?} -> {large:?}, ratio={ratio:.2}x");
     assert!(

@@ -126,7 +126,7 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
 /// built-in one says which declaration does so.
 #[test]
 fn a_send_beside_an_own_share_names_the_file_that_declares_it() {
-    let app = crate::diagnostics::App::new("share-own");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"com.example.share","name":"Share"},"packages":["local/post"]}"#,
