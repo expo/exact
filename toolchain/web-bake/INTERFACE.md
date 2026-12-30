@@ -13,6 +13,10 @@ can use `build APP PACKAGE SOURCE...`.
 Both commands use the same content-keyed generated crate and preserve the
 modification times of unchanged inputs so Cargo can reuse the build.
 
+Both commands compile only the file that defines the data type. If its code
+uses a module from another file, the refusal names the module. An unused
+`mod name;`, such as one for tests, is left out.
+
 The evaluator checks one plan Value per reply against the selected source's
 type. Argument and reply encodings are bounded at 16 MiB. A development
 evaluator with `EXACT_WEB_BAKE_TRACE=1` records work counts, timings and tuple

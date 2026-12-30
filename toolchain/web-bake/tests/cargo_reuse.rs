@@ -360,3 +360,78 @@ fn duo_lab_prepares_fixed_answers_without_a_linux_view() {
         assert_eq!(prepared[1][field], saved[1][field], "{field}");
     }
 }
+
+#[test]
+fn code_in_another_file_is_refused_by_module_name() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir_all(app.join("rust/src")).unwrap();
+    fs::write(
+        app.join("rust/Cargo.toml"),
+        r#"[workspace]
+[package]
+name = "split-data"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+"#,
+    )
+    .unwrap();
+    let build = |items: &str, answer: &str| {
+        let source = format!(
+            r#"use exact_data_seam::{{DataError, DataSource, Value}};
+{items}
+struct Data;
+impl DataSource for Data {{
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {{
+        match source {{
+            "answer" => Ok(Value::Number({answer})),
+            other => Err(DataError::UnknownSource(other.into())),
+        }}
+    }}
+}}
+exact_logic_abi::export!(Data, Data, stateless);
+"#
+        );
+        fs::write(app.join("rust/src/lib.rs"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
+            .env("CARGO_TARGET_DIR", temp.path().join("target"))
+            .env("CARGO_TERM_COLOR", "always")
+            .arg("build")
+            .arg(&app)
+            .args(["split-data", "answer"])
+            .output()
+            .unwrap();
+        (!output.status.success())
+            .then(|| serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap())
+    };
+
+    assert_eq!(build("mod unused;", "1.0"), None);
+    for (items, answer) in [
+        ("mod schedule;", "schedule::first()"),
+        ("mod schedule; use schedule::first;", "first()"),
+        ("mod schedule; use self::schedule::*;", "first()"),
+        (
+            "mod schedule; mod board { pub fn first() -> f64 { super::schedule::first() } }",
+            "board::first()",
+        ),
+        (
+            "mod board { mod schedule; pub fn first() -> f64 { schedule::first() } }",
+            "board::first()",
+        ),
+    ] {
+        let error = build(items, answer).expect("a missing module was built");
+        assert_eq!(error["id"], "web.rust-bake-dispatch", "{items}: {error}");
+        let detail = error["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("module `schedule`") && detail.contains("into rust/src/lib.rs"),
+            "{items}: {detail}"
+        );
+    }
+
+    // A name that no `mod` declares keeps the compiler's own error.
+    let error = build("mod unused;", "absent::first()").unwrap();
+    assert_eq!(error["id"], "web.rust-bake-build", "{error}");
+    assert!(error["detail"].as_str().unwrap().contains("absent"));
+}

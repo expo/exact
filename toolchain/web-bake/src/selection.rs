@@ -134,6 +134,8 @@ impl Compiler {
             .arg(manifest)
             .env("CARGO_TARGET_DIR", target)
             .env("CARGO_INCREMENTAL", "0")
+            // `Selection::explain` reads the compiler's errors.
+            .env("CARGO_TERM_COLOR", "never")
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env("RUSTFLAGS", "-C link-arg=--max-memory=67108864");
         if let Compiler::Packed { evaluator, .. } = self {
@@ -161,15 +163,79 @@ impl Compiler {
     }
 }
 
-fn local_entry(path: &Path, app: &Path) -> Result<syn::File, Refusal> {
+/// The one source file that the generated crate compiles.
+struct Selection {
+    source: String,
+    edition: String,
+    /// The path of the file in the app.
+    file: PathBuf,
+    /// The modules that the file declares and other files hold.
+    absent: Vec<String>,
+}
+
+impl Selection {
+    fn new(
+        path: &Path,
+        app: &Path,
+        ty: &syn::Ident,
+        names: &BTreeSet<String>,
+        edition: &str,
+    ) -> Result<Self, Refusal> {
+        let (file, entry) = local_entry(path, app)?;
+        let absent = entry
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Mod(module) if module.content.is_none() => Some(module.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        Ok(Self {
+            source: project(entry, ty, names)?,
+            edition: edition.to_owned(),
+            file,
+            absent,
+        })
+    }
+
+    /// Names the module in another file that made the build fail, if one did.
+    fn explain(&self, error: Refusal) -> Refusal {
+        let absent = error.detail.lines().find_map(|line| {
+            // E0432 and E0433 are unresolved paths. E0583 is a nested `mod name;` without its file.
+            let nested = line.starts_with("error[E0583]");
+            if !nested && !line.starts_with("error[E0432]") && !line.starts_with("error[E0433]") {
+                return None;
+            }
+            line.split('`')
+                .skip(1)
+                .step_by(2)
+                .flat_map(|path| path.split("::"))
+                .find(|name| nested || self.absent.iter().any(|absent| absent == name))
+        });
+        let Some(name) = absent else {
+            return error;
+        };
+        let file = self.file.display();
+        Refusal::new(
+            DISPATCH,
+            format!(
+                "exact-web-bake compiles only {file}, which uses module `{name}` from another file. Move that module's code into {file}"
+            ),
+        )
+    }
+}
+
+fn local_entry(path: &Path, app: &Path) -> Result<(PathBuf, syn::File), Refusal> {
     let path = path.canonicalize().map_err(build_error)?;
-    if !path.starts_with(app) {
+    let Ok(file) = path.strip_prefix(app) else {
         return Err(Refusal::new(
             DISPATCH,
             "The selected Rust library must be inside the app",
         ));
-    }
-    syn::parse_file(&fs::read_to_string(path).map_err(build_error)?).map_err(build_error)
+    };
+    let source = fs::read_to_string(&path).map_err(build_error)?;
+    let entry = syn::parse_file(&source).map_err(build_error)?;
+    Ok((file.to_owned(), entry))
 }
 
 struct Export {
@@ -263,7 +329,7 @@ fn package_selection(
     package: &str,
     names: &BTreeSet<String>,
     snapshot: bool,
-) -> Result<(String, String), Refusal> {
+) -> Result<Selection, Refusal> {
     let manifest = std::iter::once(app.join("rust/Cargo.toml"))
         .chain(app.ancestors().map(|dir| dir.join("Cargo.toml")))
         .find(|path| path.is_file())
@@ -274,7 +340,8 @@ fn package_selection(
         .iter()
         .find(|row| row.name == package)
         .ok_or_else(|| Refusal::new(DISPATCH, format!("No Cargo package named {package}")))?;
-    let entry = local_entry(logic.entry(&["cdylib"])?, app)?;
+    let path = logic.entry(&["cdylib"])?;
+    let (_, entry) = local_entry(path, app)?;
     let mut exports = entry
         .items
         .iter()
@@ -298,7 +365,7 @@ fn package_selection(
     if snapshot
         && (!export.stateless
             || export.ty.segments.len() != 1
-            || logic.entry(&["cdylib"])? != app.join("rust/src/lib.rs"))
+            || path != app.join("rust/src/lib.rs"))
     {
         return Err(Refusal::new(
             DISPATCH,
@@ -315,9 +382,10 @@ fn package_selection(
     }
     match export.ty.segments.len() {
         1 => {
-            let source = project(entry, &ty, names)?;
+            let selection = Selection::new(path, app, &ty, names, &logic.edition)?;
             if snapshot {
-                let tokens = syn::buffer::TokenBuffer::new2(source.parse().map_err(build_error)?);
+                let tokens =
+                    syn::buffer::TokenBuffer::new2(selection.source.parse().map_err(build_error)?);
                 if external_input(tokens.begin()) {
                     return Err(Refusal::new(
                         DISPATCH,
@@ -325,7 +393,7 @@ fn package_selection(
                     ));
                 }
             }
-            Ok((source, logic.edition.clone()))
+            Ok(selection)
         }
         2 => {
             let root = &export.ty.segments[0].ident;
@@ -349,8 +417,13 @@ fn package_selection(
                 .ok_or_else(|| {
                     Refusal::new(DISPATCH, "Cargo metadata has no selected data dependency")
                 })?;
-            let entry = local_entry(data.entry(&["lib", "rlib"])?, app)?;
-            Ok((project(entry, &ty, names)?, data.edition.clone()))
+            Selection::new(
+                data.entry(&["lib", "rlib"])?,
+                app,
+                &ty,
+                names,
+                &data.edition,
+            )
         }
         _ => Err(Refusal::new(
             DISPATCH,
@@ -600,7 +673,10 @@ pub fn build(
 ) -> Result<Vec<u8>, Refusal> {
     use sha2::{Digest, Sha256};
     let compiler = Compiler::locate()?;
-    let (source, edition) = package_selection(&compiler, app, package, names, snapshot)?;
+    let selection = package_selection(&compiler, app, package, names, snapshot)?;
+    let Selection {
+        source, edition, ..
+    } = &selection;
     let (root, dependency, resolution, default_target) = match &compiler {
         Compiler::Checkout => {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -679,7 +755,8 @@ strip = true
     if let Some(resolution) = resolution {
         write_if_changed(&directory.join("Cargo.lock"), &resolution).map_err(build_error)?;
     }
-    run(&mut compiler.wasm_command(&root, &directory, &target))?;
+    run(&mut compiler.wasm_command(&root, &directory, &target))
+        .map_err(|error| selection.explain(error))?;
     let path = target
         .join("wasm32-unknown-unknown/release")
         .join(format!("{crate_name}.wasm"));
