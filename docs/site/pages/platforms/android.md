@@ -6,7 +6,7 @@ By default, Exact builds an Android app as an APK for 64-bit Arm phones and emul
 
 On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), then install:
 
-- JDK 17 or later. Set `JAVA_HOME` if the build cannot find it.
+- JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio. Set `JAVA_HOME` to choose another.
 - The `zip` command on your `PATH`.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006 or later. The build uses the newest NDK in the SDK. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
