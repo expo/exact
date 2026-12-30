@@ -1072,7 +1072,7 @@ fn solve_simple_flex_items(
             } else {
                 let mut child_baseline = it.baselines.first;
                 if it.is_leaf() && (h - it.edges[1]).max(ZERO) < it.nat_h {
-                    child_baseline = cut_leaf_baseline(tree, it, h)?;
+                    child_baseline = cut_leaf_baseline(tree, it, h, cold);
                 }
                 let cinfo = tree.node_info(it.node);
                 let child_space = support::leaf_layout_space(
@@ -1096,7 +1096,7 @@ fn solve_simple_flex_items(
                 } else {
                     HeightProof::Measured
                 };
-                let cov = LayoutRect {
+                let mut cov = LayoutRect {
                     width: w,
                     height: h,
                     ..Default::default()
@@ -1137,6 +1137,7 @@ fn solve_simple_flex_items(
                         cproof,
                     )
                 };
+                cold.show_lines(ctx, (it.node, &cinfo), cid, &mut cov);
                 (cid, cov, bls, cproof)
             };
             if cold.recording_obs() {

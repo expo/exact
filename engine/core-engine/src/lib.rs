@@ -63,6 +63,8 @@ pub use style_snapshot::{
 mod development;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 mod dialogs;
+#[cfg(any(exact_engine_development, exact_phone_saves))]
+mod presentation_edit;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::{ParkedInput, PostedInputs};
 #[cfg(exact_live_streams)]
@@ -477,15 +479,15 @@ impl CoreEngine {
         allow_mask: u32,
     ) -> Result<Self, String> {
         use exact_core_plan::{tabs, TABS};
-        let plan = plan.into_plan();
+        let input = plan.into_input();
         let links = exact_core_link::dynamic(host.column);
         // Whether it declares a tab is its routes' to say, once.
-        let property_mask = (links.property_mask & allow_mask) & !TABS | tabs(&plan);
+        let property_mask = (links.property_mask & allow_mask) & !TABS | tabs(input.plan());
         let links = Links {
             property_mask,
             ..links
         };
-        Self::selected(plan, id, host, links)
+        Self::selected(input, id, host, links)
     }
 
     /// A built plan uses the evaluator and launch roots generated for it.

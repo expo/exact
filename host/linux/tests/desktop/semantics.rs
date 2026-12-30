@@ -376,7 +376,7 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
     links_dispatch(reader::Documents::default());
 }
 
-#[cfg(feature = "reader")]
+#[cfg(feature = "web-links")]
 #[test]
 fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
     let plan = contract::compile(
@@ -387,7 +387,6 @@ fn seeded_an_action_opens_the_browser_even_as_it_closes_the_window() {
   view:
     column:
       button "Help" press=help testId="help"
-      iframe "data:text/html,Mail" sandbox="" height=60
 "#,
     )
     .unwrap();
@@ -1183,6 +1182,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
+        groups: Default::default(),
         motion: None,
         reorder: None,
         receipt: Rc::default(),
@@ -1216,7 +1216,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     }
 }
 
-fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+pub(super) fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
     use gtk4::ffi;
     // GTK's variadic label check takes a C string and returns an owned mismatch.
     unsafe {

@@ -5,12 +5,13 @@ use exact_module_schema::local::{self, media};
 use serde_json::{json, Value};
 use swift_link::SwiftLinkInputs;
 
+pub(crate) mod alarms;
 pub(super) mod choices;
 pub(crate) mod declared;
 pub(crate) mod own;
 pub mod tools;
 
-pub(super) const EXTENSION: &str = "PlugIns/ExactWidgets.appex";
+pub(super) use exact_apple_stamp::stamp::WIDGET_EXTENSION as EXTENSION;
 const NAME: &str = "ExactWidgets";
 
 pub(crate) fn check(
@@ -91,6 +92,15 @@ pub(super) fn link(
     sources: &mut Vec<PathBuf>,
     args: &mut Vec<String>,
 ) -> Result<()> {
+    if ctx.own.packages.has_module("ExactCalls") {
+        let folder = root().join("apple/intents");
+        if ctx.own.tools.is_none() {
+            sources.push(folder.join("Windowless.swift"));
+        }
+        sources.push(folder.join("CallSession.swift"));
+    } else if ctx.own.tools.is_some() {
+        sources.push(root().join("apple/intents/NoCallSession.swift"));
+    }
     let files = app_sources(ctx);
     if !files.is_empty() || ctx.manifest.json.get("controls").is_some() {
         if let Some((module, _)) = shortcut_provider(ctx.out, ctx.own.packages.local_swift())? {

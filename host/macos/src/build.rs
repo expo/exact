@@ -205,6 +205,20 @@ fn code_of<'a>(
     }))
 }
 
+pub(crate) fn bundle_app_code(
+    code: Option<app_code::Build<'_>>,
+    bundle: &Path,
+    inputs: Option<&mut Vec<PathBuf>>,
+) -> Result<(), String> {
+    let Some(code) = code else {
+        return Ok(());
+    };
+    let files = code.bundle(bundle)?;
+    if let Some(inputs) = inputs {
+        inputs.extend(files);
+    }
+    Ok(())
+}
 fn stage_mcp_relay(
     config: &MacosAppConfig,
     driver: &[String],
@@ -425,6 +439,7 @@ pub fn build_with_notary_defaults(
         release,
         Product::App,
         None,
+        None,
     )
 }
 
@@ -455,6 +470,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
         &release,
         Product::Update,
         None,
+        None,
     )?;
     Ok((temp, product.bundle.join("Contents/Resources")))
 }
@@ -482,6 +498,7 @@ fn build_compiled(
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let mut compiled = compiled;
     let plan = &compiled.plan;
@@ -516,7 +533,11 @@ fn build_compiled(
     if !matches!(product, Product::Update) {
         plan::check_groups(&groups, options, &compiled.packages)?;
     }
-    let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
+    let crate::calls::Provider {
+        ibc,
+        queries,
+        uses_app_code,
+    } = crate::calls::compile_mapped(
         plan,
         app_dir,
         Some(&compiled.map),
@@ -525,6 +546,7 @@ fn build_compiled(
         options.release,
         compiled.packages.declared_widgets(),
     )?;
+    config.app_code &= uses_app_code;
     if plan::app_store(options) {
         plan::store_category(&mut config, &manifest)
             .map_err(|reason| BuildError::Admission(reason.into()))?;
@@ -550,8 +572,9 @@ fn build_compiled(
         selected.archive_plan.queries = queries;
     }
     if config.app_code {
-        reject_if!(use_pack => BuildError::Admission(app_code::STANDALONE.into()));
+        reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
+        selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = plan::app_http(&config, &manifest, ibc.as_deref());
@@ -965,8 +988,8 @@ fn build_compiled(
             |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
     }
-    if let Some(code) = code.filter(|_| !options.release) {
-        code.bundle(&stage_bundle)?;
+    if !options.release {
+        bundle_app_code(code, &stage_bundle, inputs.as_deref_mut())?;
     }
     if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
@@ -1136,15 +1159,36 @@ pub fn build_dev_selection(
     app_dir: &Path,
     cache_dir: &Path,
     generation: Option<u64>,
-    mut inputs: Option<&mut Vec<PathBuf>>,
+    inputs: Option<&mut Vec<PathBuf>>,
     preview: Option<&str>,
 ) -> Result<MacosProduct, BuildError> {
+    build_dev_launch(app_dir, cache_dir, generation, inputs, preview).map(|(product, _)| product)
+}
+
+/// Return the setup from the same compilation that produced this generation.
+pub fn build_dev_launch(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
+    preview: Option<&str>,
+) -> Result<(MacosProduct, Option<String>), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
+    let setup = compiled.map.preview_setup().map(str::to_owned);
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
+    if config.app_code {
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.extend(app_code::c_headers(
+                &app_dir,
+                macos_target_triple(),
+                &config.minimum_os,
+            ));
+        }
+    }
     config.check_containers(&app_dir)?;
     let options = MacosBuildOptions::default();
     plan::check_widget_signing(&options, &compiled.packages)?;
@@ -1177,8 +1221,9 @@ pub fn build_dev_selection(
             &ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
+            inputs.as_deref_mut(),
         )?;
-        return Ok(product);
+        return Ok((product, setup));
     }
     if let Err(refusals) = crate::admit::development(&compiled.plan) {
         return Err(presentation(compiled.plan, compiled.map, refusals));
@@ -1333,22 +1378,25 @@ pub fn build_dev_selection(
     .map_err(|e| e.to_string())?;
     drop(lock);
     let host_exec = target_bundle.join(executable);
-    Ok(MacosProduct {
-        bundle: target_bundle,
-        executable: host_exec,
-        identifier: config.bundle_id,
-        catalogue: "rust-vectors-admission-images".to_owned(),
-        piece: "inputs".to_owned(),
-        no_std: false,
-        signed: true,
-        hardened_runtime: false,
-        entitlements_path: None,
-        dsym_archive: None,
-        compiler_work: work_dir,
-        executable_bytes,
-        bundle_bytes,
-        plan_digest: compiled.plan_digest,
-    })
+    Ok((
+        MacosProduct {
+            bundle: target_bundle,
+            executable: host_exec,
+            identifier: config.bundle_id,
+            catalogue: "rust-vectors-admission-images".to_owned(),
+            piece: "inputs".to_owned(),
+            no_std: false,
+            signed: true,
+            hardened_runtime: false,
+            entitlements_path: None,
+            dsym_archive: None,
+            compiler_work: work_dir,
+            executable_bytes,
+            bundle_bytes,
+            plan_digest: compiled.plan_digest,
+        },
+        setup,
+    ))
 }
 
 /// Build or reuse a cached stampable dynamic-core macOS dev host (`LLP 1252` D1.3, `LLP 1258.002` D2),

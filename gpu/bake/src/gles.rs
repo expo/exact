@@ -23,7 +23,7 @@ impl ShaderPlatform for Gles {
         "gles"
     }
     fn abi(&self) -> &str {
-        "gles-310/naga-31.0.1/storage-rgba32ui-1024/rgba8/1"
+        exact_gpu_manifest::gles::ABI
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities::BASE_INSTANCE

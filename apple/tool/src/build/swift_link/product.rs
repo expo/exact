@@ -237,9 +237,11 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
+        ctx.own.config.uikit.inline_cancel, "inline search with `cancel`", "InlineSearch.swift" => ["InlineSearch"];
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
         ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
-        ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool", "openWindowless", "adoptPendingSession", "windowlessSession", "deferIntentURL", "finishWindowlessWake"];
+        ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
+        ctx.own.tools.is_some() || ctx.own.packages.has_module("ExactCalls"), "intents.tools or callEvents", "Windowless.swift" => ["openWindowless", "adoptPendingSession", "windowlessSession", "deferIntentURL", "finishWindowlessWake"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
@@ -368,6 +370,7 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    extensions::package(ctx)?;
     watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,

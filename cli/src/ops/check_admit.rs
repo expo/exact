@@ -210,12 +210,16 @@ pub(super) fn linux_findings(
     let has_video = exact_core_link::plan_uses_video(plan);
     let mut video = linux::VIDEO_REFUSAL.to_owned();
     if message != video {
-        let links = [
+        let windows = [
             linux::window_links(plan),
             linux::providers::links(plan),
             linux::account::links(plan),
-            linux::delivery::live_links(),
         ];
+        let closed = windows.map(|links| linux::without_browser(plan, links));
+        let links = windows
+            .into_iter()
+            .chain(closed)
+            .chain([linux::delivery::live_links()]);
         let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
             let mut sites = Sites::new();
             let missing = links
@@ -821,6 +825,24 @@ pub(super) fn host_finding(
         }
     }
     diag
+}
+
+/// One `rotate` declaration sets an angle and an axis. If a host refuses both, name it once.
+pub(super) fn join_rotations(findings: &mut Vec<Diagnostic>) {
+    let places = |d: &Diagnostic, row: &str| -> Vec<Range> {
+        let of_row = d.actual.as_deref().is_some_and(|key| key.ends_with(row));
+        let related = d.related.iter().map(|other| &other.range);
+        let ranges = d.range.iter().chain(related).filter(|_| of_row);
+        ranges.cloned().collect()
+    };
+    let angles: Vec<_> = findings
+        .iter()
+        .flat_map(|d| places(d, "style.rotate"))
+        .collect();
+    findings.retain(|d| {
+        let axes = places(d, "style.rotate_axis");
+        axes.is_empty() || axes.iter().any(|range| !angles.contains(range))
+    });
 }
 
 pub(super) fn refusal_ranges(

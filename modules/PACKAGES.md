@@ -28,7 +28,8 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  apps, can copy a picture with `writeImage`. The same iOS, macOS and Linux
+  apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -114,7 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
-| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
+| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `readImage`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
@@ -831,7 +832,8 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. iOS and macOS also support `readImage`.
+All six hosts support `writeImage`. iOS, macOS, Linux and the web support
+[`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -844,18 +846,10 @@ be present and it has no effect. For other restrictions, see
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
-| `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
+| `writeItems` | `items: ClipboardItem[256]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | `unit` when sent to a mutation | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
-
-On iOS and macOS, import `readImage` and `ClipboardImage` and declare
-`mutation pasted as shape ClipboardImage`. In a Paste button action, use
-`send pasted = readImage()`. The first picture becomes a temporary PNG
-under `app:/tmp/picked/`. Its `path` lasts until the session closes.
-The result gives its `type` (`image/png`), `width` and `height` in pixels
-after rotation. All four fields are absent when there is no picture.
-The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -958,6 +952,60 @@ your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
 `INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
 then keeps what it had.
+
+#### Paste a picture
+
+On iOS, macOS, Linux and the web, `readImage` reads a copied picture in a
+button press. It needs the `clipboard.read` grant.
+
+```contract
+use readImage, ClipboardImage from "@exact/clipboard"
+
+component App:
+  mutation pasted as shape ClipboardImage
+  derive path = match pasted { case some(picture) => picture.path ?? "", case none => "" }
+  derive empty = match pasted { case some(picture) => picture.path == none, case none => false }
+  action paste:
+    send pasted = readImage()
+  view:
+    column gap=12:
+      button "Paste a picture" press=paste
+      if failed(pasted):
+        text "Could not read the picture"
+      elif path != "":
+        image path alt="Pasted picture" width=240 height=160 object-fit="contain"
+      elif empty:
+        text "There is no picture to paste"
+```
+
+The first picture on the clipboard becomes a PNG without the place, dates and
+other data of the file. `ClipboardImage` gives its `path`, its `type`
+(`image/png`), and its `width` and `height` in pixels after rotation. All four
+fields are absent when there is no picture. On Linux and the web, a copied file
+is not a picture unless the app that copied it also offers its pixels.
+
+Give `path` to `image`. It lasts until the window or page closes, so do not
+save it. On the web it is a `blob:` address, and on the other hosts it is below
+`app:/tmp/picked/`.
+
+A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
+[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
+pasted pictures and 512 MiB of them.
+
+On the web, `readImage` reads at once, as Safari requires. It does not wait for
+a copy that has not finished, even one that the same action started. A refused
+paste reports one of these values in the failure's `code`.
+
+| Code | Reason |
+|---|---|
+| `PermissionDenied` | The person or the browser refused the read. Linux does not ask |
+| `UNAVAILABLE` | The clipboard does not give the picture. A web page without HTTPS has no clipboard to read |
+| `INVALID_IMAGE` | The host cannot decode the picture |
+| `PAYLOAD_TOO_LARGE` | The picture is over a limit |
+| `SAVE_FAILED` | The app cannot store the picture |
+
+In a test, answer it with
+`answer call "readImage" with {"path":"assets/map.jpg","type":"image/png","width":240,"height":160}`.
 
 #### Copy a picture by its address
 
@@ -1209,10 +1257,10 @@ by asking to read it. In a test, answer it with
 - On Linux, omit network requests and remote images beside `app.ts` or a
   device-local collection. An app with an
   [account collection](../docs/site/pages/sign-in.md) sends only the requests
-  of its sign-in and its profile. With either collection,
-  use a press to read text or call `copyText` or `writeText`. The only other
-  package the app can use is `@exact/notifications`, and only without an
-  account.
+  of its sign-in and its profile, and cannot use `readImage`. With either
+  collection, use a press to read the clipboard or call `copyText` or
+  `writeText`. The only other package the app can use is
+  `@exact/notifications`, and only without an account.
 - A Linux app with [reminders](#exactnotifications) can use each of these
   calls, even with a device-local collection or `app.ts`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
@@ -1312,7 +1360,7 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
 `NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
-gives `ExitReason[]`. Neither needs a grant.
+gives `ExitReason[16]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:
@@ -3836,7 +3884,7 @@ that on the web and macOS, and every call on the other native targets.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `pickMedia` | none | `PhotoAsset[]` | none |
+| `pickMedia` | none | `PhotoAsset[64]` | none |
 | `queryLibrary` | `takenAfter?: number, takenBefore?: number, limit?: number` | `PhotoLibrary` | `photos.library` |
 | `openPhoto` | `id: string` | `PhotoAsset` | `photos.library` |
 
@@ -3879,7 +3927,8 @@ wants. An app that only calls `pickMedia` asks for none of this.
 at `takenAfter` matches, and one taken exactly at `takenBefore` does not.
 `limit` is from 1 to 500, and 50 without it.
 
-`PhotoLibrary` is `{ status, photos }`. Each photo is `{ id, takenAt? }`.
+`PhotoLibrary` has a `status` and a list `photos: LibraryPhoto[500]`.
+Each photo is `{ id, takenAt? }`.
 `takenAt` is the capture time in epoch milliseconds, or `none` if the library
 has no time for the photo. With either bound, photos without a time do not
 match. Without bounds, Android lists them last.
@@ -4132,10 +4181,32 @@ the iOS client ID as the token audience for this flow. Changing either
 Google client ID requires a new build. A sandboxed Mac App Store build
 includes outgoing network access for the token exchange.
 
-On Android, `signInWithGoogle` shows the accounts on the device in the
-system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
-It needs Android 14 or later with Google Play services and adds no library
-to the app. In one Google Cloud project, create two OAuth clients:
+On Android 14 and later, `signInWithGoogle` uses the system's
+[Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
+By default the app links no sign-in library and the call reports
+`Unavailable` on Android 10 through 13.
+
+To offer the same sheet on Android 10 through 13, set
+`google.androidLegacy` to `"play-services"` and rebuild the app. This links
+AndroidX Credential Manager and its Google Play services provider.
+Android 14 and later still use the system API. Keep the same Contract
+call and server exchange.
+
+```json
+{
+  "packages": ["@exact/sign-in"],
+  "grants": ["signin.google"],
+  "config": {
+    "@exact/sign-in": {
+      "google.serverClientId": "1234-server.apps.googleusercontent.com",
+      "google.androidLegacy": "play-services"
+    }
+  }
+}
+```
+
+The device needs up-to-date Google Play services. Create two OAuth clients in one
+Google Cloud project.
 
 - A **Web application** client for your server. Set its ID as
   `google.serverClientId`. The token names it as its audience.
@@ -4515,7 +4586,7 @@ All six targets refuse the storage partition operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `listPartitions` | none | `PartitionSummary[]` | `webview.partition.admin`, `webview.partition.attach` |
+| `listPartitions` | none | `PartitionSummary[1024]` | `webview.partition.admin`, `webview.partition.attach` |
 | `deletePartition` | `partitionId: string` | none | `webview.partition.admin`, `webview.partition.attach` |
 
 `PartitionSummary` is `{ partitionId: string }`. The package's `WebView`

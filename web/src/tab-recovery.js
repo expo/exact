@@ -54,7 +54,7 @@ function update(p){
     if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
-    const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.flatMap(line):/*}else{*//*}grid*/members(p)/*}panels*/;
+    const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.all:/*}else{*//*}grid*/members(p)/*}panels*/;
     const active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
     /*panels{*/
@@ -88,7 +88,7 @@ function update(p){
     if(!stop&&/*panels{*/lost/*}else{*/old/*}panels*/){
         const i=prev.all.indexOf(old);
         const remaining=new Set(all),kept=n=>remaining.has(n)&&eligible(n);
-        stop=/*grid{*/prev.grid&&beside(prev.grid,old).find(kept)||/*}else{*//*}grid*/prev.all.slice(i+1).find(kept)||
+        stop=/*grid{*/prev.grid&&beside(prev.grid,old,kept)||/*}else{*//*}grid*/prev.all.slice(i+1).find(kept)||
             prev.all.slice(0,i).findLast(kept);
     }
     stop??=chosen||all.find(eligible);

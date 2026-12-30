@@ -98,6 +98,10 @@ func applyEditorLineMetrics(
   editor.typingAttributes.removeValue(forKey: .baselineOffset)
 }
 
+func prewrapJoins(_ previous: UInt16, _ unit: UInt16) -> Bool {
+  (0x21...0x7E).contains(unit) && (previous == 0x2F || (previous == 0x3A && unit == 0x2B))
+}
+
 // Keep soft break hints in the layout copy. The published string still owns
 // accessibility, inline attributes, selection and copy offsets.
 func prewrappedLayout(
@@ -109,19 +113,17 @@ func prewrappedLayout(
   var before: UInt16 = 0
   for (offset, unit) in text.string.utf16.enumerated() {
     defer { (before, previous) = (previous, unit) }
-    guard (0x21...0x7E).contains(unit) else { continue }
     let hint: String
-    switch (previous, unit) {
-    case (0x2F, _), (0x3A, 0x2B):
+    if prewrapJoins(previous, unit) {
       // Keep ASCII path segments and option pairs such as :+ together.
       hint = "\u{2060}"
-    case (0x2D, _):
+    } else if previous == 0x2D {
       // Permit a break in release-123, but leave a negative number whole.
       func letter(_ value: UInt16) -> Bool { (0x61...0x7A).contains(value | 0x20) }
       func digit(_ value: UInt16) -> Bool { (0x30...0x39).contains(value) }
       guard letter(unit) || (digit(unit) && (letter(before) || digit(before))) else { continue }
       hint = "\u{200B}"
-    default:
+    } else {
       continue
     }
     if result == nil { result = NSMutableAttributedString() }
@@ -136,8 +138,8 @@ func prewrappedLayout(
   return result
 }
 
-private func needsPrewrapHints(_ text: String) -> Bool {
-  text.utf8.contains { $0 == 0x2F || $0 == 0x2D || $0 == 0x3A }
+func needsPrewrapHints(_ text: String, includeHyphens: Bool = true) -> Bool {
+  text.utf8.contains { $0 == 0x2F || $0 == 0x3A || (includeHyphens && $0 == 0x2D) }
 }
 
 extension SessionView {

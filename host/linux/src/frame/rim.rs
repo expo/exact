@@ -10,6 +10,22 @@ pub(super) struct Rim([(f64, f64); LINES]);
 impl Rim {
     /// `shapes` holds each rectangle with its fitted radii.
     pub(super) fn new(shapes: &[(Rect, Radii)], y: i32) -> Self {
+        // Between corners all sixteen lines have the same ends.
+        let mut span = (f64::MIN, f64::MAX);
+        for &(rect, [tl, tr, br, bl]) in shapes {
+            let above = f64::from(y) - f64::from(rect.y);
+            if above < f64::from(tl.1.max(tr.1))
+                || f64::from(rect.h) - above <= f64::from(bl.1.max(br.1))
+            {
+                return Self::sample(shapes, y);
+            }
+            span.0 = span.0.max(f64::from(rect.x));
+            span.1 = span.1.min(f64::from(rect.x + rect.w));
+        }
+        Self([span; LINES])
+    }
+
+    fn sample(shapes: &[(Rect, Radii)], y: i32) -> Self {
         Self(std::array::from_fn(|line| {
             let y = f64::from(y) + (line as f64 + 0.5) / LINES as f64;
             let mut part = (f64::MIN, f64::MAX);
@@ -53,6 +69,12 @@ impl Rim {
         let sum = self.0.iter().map(held).sum::<f64>();
         (sum * 255. / LINES as f64).round() as u32
     }
+}
+
+/// Columns outside the fully covered span. When the corners cross, visit each column once.
+pub(super) fn edges(x: i32, end: i32, (left, right): (i32, i32)) -> impl Iterator<Item = i32> {
+    let mid = left.clamp(x, end);
+    (x..mid).chain(right.clamp(mid, end)..end)
 }
 
 /// How far a corner cuts into a line `depth` below its edge.

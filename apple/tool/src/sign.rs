@@ -82,6 +82,12 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     {
         return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
     }
+    check_development(request)
+}
+
+pub fn check_development(request: &Request) -> Result<(), &'static str> {
+    let identity = request.string("sign-identity");
+    let profiles = request.strings("provisioning-profile");
     return_if!(identity.is_none_or(|id| matches!(id.trim(), "" | "-")) =>
         Err("Supply --sign-identity with the development certificate fingerprint."));
     return_if!(profiles.is_empty() || profiles.iter().any(|p| p.trim().is_empty()) =>
@@ -106,6 +112,18 @@ pub fn simulator(module_link: bool) -> Result<Box<SignBundle>, StampError> {
         }
         signer.sign(bundle).map_err(refused)
     }))
+}
+
+pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
+    let destination = if request.string("sign-identity").is_some() {
+        "device-signed"
+    } else {
+        sdk.as_str()
+    };
+    request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination))
 }
 
 pub type Extensions = BTreeMap<PathBuf, Entitlements>;

@@ -51,8 +51,8 @@ than the beta still needs that reason answered.
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
   The owner waiver of 2026-12-23 for requested improvements covers GTK
-  `keydown` actions, explicit view stops with `tabindex=0` and desktop focus
-  recovery in toolbars and grids.
+  `keydown` actions, explicit view stops with `tabindex=0`, and one Tab stop,
+  arrow keys and focus recovery in toolbars and grids.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
@@ -163,6 +163,7 @@ than the beta still needs that reason answered.
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps.
+- **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS under the same waiver. Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
@@ -218,10 +219,12 @@ than the beta still needs that reason answered.
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
   profile. The owner waiver of 2026-12-23 releases one development profile
-  per bundle for apps with WidgetKit and share extensions.
-  Shop’s native modules are the beta consumer. Physical iPhone
-  verification is pending. Account access, automatic provisioning, device
-  registration and installation remain outside this waiver.
+  per bundle for apps with WidgetKit and share extensions. It also releases
+  installation, launch and live Contract saves for `exact dev ios --phone`
+  on a registered development device (LLP 1199 D3). Shop’s native modules
+  are the beta consumer. Physical iPhone verification is pending. Account
+  access, automatic provisioning and device registration remain outside
+  this waiver.
 
 - **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
   2026-12-23 covers moving a string-keyed row within one grouped section
@@ -393,7 +396,8 @@ than the beta still needs that reason answered.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
-  installed `system-audio` provider. Its recording is independent of the microphone.
+  installed `system-audio` provider. The waiver covers a level meter and a
+  recording sharing one process tap independently of the microphone.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -452,7 +456,8 @@ than the beta still needs that reason answered.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
-  The owner released the app-owned reading editor under the same waiver.
+  The owner released the app-owned reading editor, including its
+  self-sizing iOS form field with a Next key, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks

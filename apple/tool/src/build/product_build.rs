@@ -246,7 +246,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
-        owner.enabled |= hooks.sidebar_content;
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
@@ -411,6 +410,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 || keys
                 || hooks.gesture_commits
                 || search
+                || own.config.uikit.inline_cancel
                 || own.config.composition
                 || hooks.paste
                 || own.config.selection_events
@@ -651,6 +651,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             &mut header,
             &mut registry,
         )?;
+        if flags.nav_chrome && (reloadable || crate::selection::split_detail_bar(&plan)) {
+            registry += r#"@MainActor func toolbarPage(_ scene: Snapshot, _ route: UInt32, _ header: UInt32) -> UInt32 {
+  header == 0 ? route : UInt32(exactly: scene.parent(header)) ?? route
+}
+"#;
+        }
         if let Some(folders) =
             capture_folders(&plan, &manifest.json, &app_worlds).map_err(Failure::check)?
         {
@@ -1130,6 +1136,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
+        if own.phone {
+            reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
+            sources.swift(true, "phone/PhoneSaves");
+            header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
+        }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
         }

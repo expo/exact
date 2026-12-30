@@ -19,7 +19,7 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
-| `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
+| `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
@@ -673,7 +673,7 @@ picture or the preview even without a background. The report includes its
 so it stays out of the picture. The web and Android refuse `preview=` in
 a call that can run there.
 
-In a standalone iOS app, either ID can name a
+In a standalone iOS or macOS app, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element) outside the window.
 For example, `template id="report" width=360 scale=2:` around a report
 component produces a picture 720 pixels wide at the full height of its content.
@@ -887,10 +887,12 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+`local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
+reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
+`collection`. With `app.ts` it can have no HTTP
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+refuses `copyText` beside motion, `openWindow`, live activities,
 signed updates and games. Beside reminders it also refuses controls such as
 `select` or a checkbox, and beside reminders or a collection `exactPage()`.
 

@@ -243,6 +243,7 @@ selection_flags! {
         literal_colours: true from true,
         debug_info: false from release,
         appkit_host: true from true,
+        mac_margins: true from selection::appkit::container_margins(plan),
         mac_reader: false,
         reader_fetch: false [shown] derived(!base.illustrations.is_empty()),
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
@@ -327,7 +328,8 @@ selection_flags! {
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
-        app_code: true from config.app_code,
+        app_code: true from config.app_code && exact_core_plan::has_app_sources(plan),
+        app_direct: true,
         app_http: true,
         app_upload: true,
         app_download: true,
@@ -634,6 +636,7 @@ selection_flags! {
             || base.url_queries || base.url_replies
             || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
+        share_template: false [hint] from exact_apple_stamp::classify::unlinked_template(plan).is_some(),
         open_url: true from exact_core_plan::open_url_required(plan),
         url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
         url_replies: true from url_replies(plan),
@@ -642,7 +645,8 @@ selection_flags! {
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
-        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
+        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan)
+            || plan.pane_slots().next().is_some(),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
         clear_bars: true from selection::clear_bars(plan),
@@ -679,6 +683,8 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
+        sized_switch: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Switch),
+        sized_checkbox: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Checkbox),
         sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
         sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
         sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),
@@ -1047,6 +1053,8 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
+    /// A local collection, whose session takes no window readings.
+    Origin,
     Account,
     Embedded,
 }
@@ -1107,7 +1115,9 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.viewport = s.page_zoom
+    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
+    s.viewport = s.archive_plan.mac_margins
+        || s.page_zoom
         || s.system_scheme
         || s.window_content_insets
         || s.screen_insets

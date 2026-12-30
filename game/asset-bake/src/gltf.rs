@@ -5,34 +5,48 @@ use crate::gltf_json::{Json, Result};
 use crate::Fault;
 use exact_game_asset::model::{self, Material, Node, Part, NONE};
 use exact_game_core::data::fnv1a;
+use std::borrow::Cow;
 
-/// A flattened model and the relative picture paths its materials name.
+/// A flattened model and the pictures its materials name.
 pub struct BakedModel {
     pub record: Vec<u8>,
     pub pictures: Vec<PictureSource>,
     pub clips: Vec<exact_game_clips::Clip>,
 }
 
-/// A picture is shared by path and colour space across every model naming it.
+/// The file supplying a picture, relative to the asset root. For an embedded
+/// image this is the model itself. Colour and data uses have separate handles.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PictureSource {
     pub path: String,
     pub srgb: bool,
+    pub embedded: Option<EmbeddedImage>,
+}
+
+/// A checked range in the model's binary buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EmbeddedImage {
+    pub index: usize,
+    pub offset: usize,
+    pub length: usize,
 }
 
 impl PictureSource {
     pub fn name(&self) -> String {
-        format!(
-            "{}#{}",
-            self.path,
-            if self.srgb { "colour" } else { "data" }
-        )
+        let usage = if self.srgb { "colour" } else { "data" };
+        match self.embedded {
+            Some(image) => format!("{}#images[{}]#{usage}", self.path, image.index),
+            None => format!("{}#{usage}", self.path),
+        }
     }
 }
 
-pub(crate) fn references(bytes: &[u8], path: &str) -> Result<Vec<PictureSource>> {
-    let (json, _) = crate::gltf_document::read(bytes)?;
-    Ok(materials(&json, path)?.1)
+pub(crate) fn references<'a>(
+    bytes: &'a [u8],
+    path: &str,
+) -> Result<(Vec<PictureSource>, Cow<'a, [u8]>)> {
+    let (json, bin) = crate::gltf_document::read(bytes)?;
+    Ok((materials(&json, &bin, path)?.1, bin))
 }
 
 /// Reads binary glTF, refusing unsupported or malformed input before output
@@ -85,7 +99,7 @@ pub(crate) fn model_fault(why: &'static str) -> Fault {
     Fault::new(
         "A-model",
         why.into(),
-        "export glTF (.gltf or .glb), indexed triangles, embedded geometry and PNG pictures",
+        "export indexed glTF triangles with embedded geometry, then embed PNG or JPEG images or use relative PNG files",
     )
 }
 
@@ -95,7 +109,7 @@ pub(crate) fn geometry(
     path: &str,
     animated: bool,
 ) -> Result<(BakedModel, Vec<u32>)> {
-    let (materials, pictures) = materials(json, path)?;
+    let (materials, pictures) = materials(json, bin, path)?;
     let mut meshes = Vec::new();
     for mesh in json.get("meshes").list()? {
         let mut primitives = Vec::new();
@@ -305,7 +319,7 @@ struct Primitive<'a> {
     material: usize,
 }
 
-fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSource>)> {
+fn materials(json: &Json, bin: &[u8], path: &str) -> Result<(Vec<Material>, Vec<PictureSource>)> {
     let (mut out, mut pictures) = (Vec::new(), Vec::new());
     let rows = json.get("materials").optional_list()?;
     if rows.len() >= 65535 {
@@ -356,15 +370,13 @@ fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSourc
                 return Err("only TEXCOORD_0 is supported; export that coordinate set");
             }
             let texture = json.get("textures").at(info.get("index").index()?)?;
-            let image = json.get("images").at(texture.get("source").index()?)?;
-            let uri = image.get("uri");
-            if uri.absent() && !image.get("bufferView").absent() {
-                return Err("re-export the model with a relative PNG URI for the embedded image");
-            }
-            let name = PictureSource {
-                path: picture_path(path, uri.text()?)?,
-                srgb: slot == 0 || slot == 3,
-            };
+            let name = picture_source(
+                json,
+                bin,
+                path,
+                texture.get("source").index()?,
+                slot == 0 || slot == 3,
+            )?;
             let index = pictures.iter().position(|p| p == &name).unwrap_or_else(|| {
                 pictures.push(name);
                 pictures.len() - 1
@@ -394,6 +406,51 @@ fn materials(json: &Json, path: &str) -> Result<(Vec<Material>, Vec<PictureSourc
         return Err("model has no material or primitive");
     }
     Ok((out, pictures))
+}
+
+fn picture_source(
+    json: &Json,
+    bin: &[u8],
+    path: &str,
+    index: usize,
+    srgb: bool,
+) -> Result<PictureSource> {
+    let image = json.get("images").at(index)?;
+    let uri = image.get("uri");
+    let view = image.get("bufferView");
+    if !uri.absent() || view.absent() {
+        let uri = uri.text()?;
+        if !view.absent() {
+            return Err("an image cannot have both uri and bufferView");
+        }
+        return Ok(PictureSource {
+            path: picture_path(path, uri)?,
+            srgb,
+            embedded: None,
+        });
+    }
+    let view = json.get("bufferViews").at(view.index()?)?;
+    if !view.get("byteStride").absent() || !view.get("target").absent() {
+        return Err("export the image in a buffer view without byteStride or target");
+    }
+    let (range, _) = crate::gltf_accessor::view(view, bin)?;
+    let signature: &[u8] = match image.get("mimeType").text() {
+        Ok("image/png") => &crate::png::SIGNATURE,
+        Ok("image/jpeg") => &crate::model_picture::JPEG_SIGNATURE,
+        _ => return Err("set the embedded image mimeType to image/png or image/jpeg"),
+    };
+    if !bin[range.clone()].starts_with(signature) {
+        return Err("embedded image bytes do not match mimeType");
+    }
+    Ok(PictureSource {
+        path: path.to_owned(),
+        srgb,
+        embedded: Some(EmbeddedImage {
+            index,
+            offset: range.start,
+            length: range.len(),
+        }),
+    })
 }
 
 fn picture_path(path: &str, uri: &str) -> Result<String> {

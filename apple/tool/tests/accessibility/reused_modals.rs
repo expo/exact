@@ -67,6 +67,7 @@ struct ExactIdentifierCursor *exact_session_identifiers(void *session, struct Ex
 func argument(_ name: String) -> String? { nil }
 
 final class Revision {
+    var access_actions: [ExactSceneNode] = []
     var nodes: [ExactSceneNode] = []
     var roles: [ExactSceneAuthored] = []
     var texts: [ExactSceneText] = []
@@ -74,7 +75,17 @@ final class Revision {
     var removals: [ExactSceneRemoval] = []
 }
 
+func stringBytes(_ read: (Int) -> String) -> String { read(0) }
+func exact_snapshot_side_text(_ scene: Snapshot, _ table: UInt32, _ id: UInt64, _ bytes: Int) -> String {
+    scene.actions[UInt32(id)] ?? ""
+}
+
 final class Snapshot {
+    var raw: Snapshot { self }
+    var actions: [UInt32: String] = [:]
+    func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+        node(id)?.generation == generation && !inert(id)
+    }
     var nodesMap: [UInt32: ExactSceneNode] = [:]
     var parents: [UInt32: Int64] = [:]
     var childrenMap: [UInt32: [UInt32]] = [:]
@@ -127,7 +138,24 @@ final class Snapshot {
     }
 }
 
+struct Dialogs {
+    struct Row { let commanded = 1 }
+    func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
+    var banner: UInt32?
+    var frontDialog: UInt32? { nil }
+    func row(_ id: UInt32) -> Row? { id == banner ? Row() : nil }
+    func banners(over root: UInt32?) -> [UInt32] { banner.map { [$0] } ?? [] }
+    func hearsShortcuts(_ id: UInt32?) -> Bool { id == nil || id == banner }
+    func exposesLiveText(_ id: UInt32) -> Bool { id == banner }
+}
+@MainActor func coveredArrangementRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
+
 final class SessionView: UIView {
+    var dialogues = Dialogs()
+    var covered: Set<UInt32>?
+    var pressed: UIControl?
+    func press(_ control: UIControl) { pressed = control }
+    func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) { fatalError() }
     var snapshot: Snapshot?
     var views: [UInt32: UIView] = [:]
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
@@ -234,7 +262,7 @@ final class ReusedView: UIView {
     }
 }
 
-func runChecks(_ rootView: UIView) -> [String] {
+@MainActor func runChecks(_ rootView: UIView) -> [String] {
     var failures: [String] = []
     func check(_ cond: Bool, _ msg: String) { if !cond { failures.append(msg) } }
 
@@ -581,6 +609,30 @@ func runChecks(_ rootView: UIView) -> [String] {
         check(treeShown.count == 1 && (treeShown.first as? NSObject)?.accessibilityLabel == "Hidden modal?",
               "C2 step2: modal did not isolate tree on reveal")
 
+        // UIKit can fold and unfold a pane between scene revisions.
+        s.add(6, parent: 3, role: .none)
+        s.add(7, parent: 6, role: .button, name: "Update", kind: .button)
+        s.add(8, parent: 6, role: .button, name: "Dismiss", kind: .button)
+        let update = UIButton(), dismiss = UIButton()
+        host.views[7] = update
+        host.views[8] = dismiss
+        host.dialogues.banner = 6
+        s.actions[8] = "7"
+        let revision = Revision()
+        revision.access_actions = [s.node(8)!]
+        refreshAccessActions(host, revision)
+        host.covered = [3]
+        let folded = host.accessibleTree(nil).compactMap { $0 as? UIControl }
+        check(folded == [header, update, dismiss], "Folding lost the banner or kept the inline modal")
+        guard let action = dismiss.accessibilityCustomActions?.first else {
+            return failures + ["No action on the folded banner"]
+        }
+        check(action.name == "Update" && action.actionHandler?(action) == true && host.pressed === update,
+              "Folded banner did not run Update")
+        host.covered = nil
+        check(action.actionHandler?(action) == false, "Update ran behind the restored modal")
+        host.dialogues.banner = nil
+
         // Step 3: Hiding ancestor again clears openModal and posts dismissal.
         s.authoredMap[3] = ExactSceneAuthored(node: 3, role: SceneRole.none.rawValue, state: SceneState.hidden, value: 0)
         host.announceModal()
@@ -756,6 +808,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             "-D".into(),
             "ACCESSIBILITY".into(),
             "-D".into(),
+            "ALERTS".into(),
+            "-D".into(),
             "LANDMARKS".into(),
             "-D".into(),
             "TEST_IDENTIFIERS".into(),
@@ -780,6 +834,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 .to_string(),
             root()
                 .join("apple/accessibility/DefaultFocus.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/accessibility/AccessActions.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/accessibility/ElementActions.swift")
                 .display()
                 .to_string(),
             dir.join("ProbeApp.swift").display().to_string(),

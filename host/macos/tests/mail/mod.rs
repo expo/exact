@@ -380,6 +380,19 @@ fn zoomed_navigation_scroll() {
 }
 
 #[test]
+#[ignore = "compares nested rows with AppKit while moving and hiding a split"]
+fn container_margins() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Margins",
+            include_str!("margins.contract"),
+            include_str!("Margins.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
     let source = include_str!("window-insets.contract");

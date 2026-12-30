@@ -2165,6 +2165,9 @@
                 "allowsArbitraryLoads": {
                   "type": "boolean"
                 },
+                "allowsArbitraryLoadsInWebContent": {
+                  "type": "boolean"
+                },
                 "allowsLocalNetworking": {
                   "type": "boolean"
                 }
@@ -2276,6 +2279,21 @@
               "type": "boolean",
               "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
               "x-ios-impact": "stamp-entitlements"
+            },
+            "extensions": {
+              "description": "Compiled iOS extension bundles relative to app.json, one product per SDK.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["simulator", "device"],
+                "properties": {
+                  "simulator": { "type": "string", "minLength": 1 },
+                  "device": { "type": "string", "minLength": 1 }
+                }
+              },
+              "x-ios-impact": "native-binary"
             },
             "widgetBundle": {
               "description": "WidgetKit extension folder relative to app.json, optionally paired with one Swift library from a provider's ios/SDK/.",
@@ -2405,6 +2423,7 @@
               "additionalProperties": false,
               "properties": {
                 "allowsArbitraryLoads": { "type": "boolean" },
+                "allowsArbitraryLoadsInWebContent": { "type": "boolean" },
                 "allowsLocalNetworking": { "type": "boolean" }
               },
               "description": "Typed NSAppTransportSecurity settings."

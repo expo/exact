@@ -118,11 +118,13 @@ impl SwiftHooks {
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.find_button = reloadable || selection::find_button(plan);
         self.undo_button = reloadable || selection::undo_button(plan);
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -352,7 +354,7 @@ impl SwiftHooks {
         if self.accessibility_acceptance {
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "Tree"],
+                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
             );
         }
         Ok(())
@@ -375,6 +377,7 @@ impl SwiftHooks {
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
+        self.find_checks = app == "textarea-find" && config.editor_find;
         self.format_checks = app == "formats" && self.field;
         for (linked, file) in [
             (self.atom_checks, "AtomChecks"),
@@ -387,6 +390,7 @@ impl SwiftHooks {
             (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
+            (self.find_checks, "FindChecks"),
             (self.format_checks, "FormatProbe"),
             (self.format_checks, "FormatChecks"),
         ] {
@@ -474,6 +478,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "sidebar-disclosure"
                 | "collection-items"
+                | "radio-size"
                 | "system-actions"
                 | "page-turn"
                 | "page-turn-manual"
@@ -481,6 +486,8 @@ impl SwiftHooks {
                 | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
+                | "a-rotor-window"
+                | "a-rotor-quiet"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

@@ -314,7 +314,12 @@ fn failed() -> Reply {
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 impl AppHttp {
     /// Start the worker for the first call that can send.
-    fn run(&mut self, carrier: &IbexAppCarrier, next: Arc<AtomicU64>) {
+    fn run(
+        &mut self,
+        carrier: &IbexAppCarrier,
+        next: Arc<AtomicU64>,
+        #[cfg(exact_app_direct)] direct: Vec<exact_library_session::Library>,
+    ) {
         if self.host.is_none() || self.issued.is_empty() {
             return;
         }
@@ -338,6 +343,14 @@ impl AppHttp {
                 // A mutation that sends can also keep a secret, so this carrier shares the store.
                 #[cfg(exact_app_secrets)]
                 let carrier = carrier.and_then(crate::kept_secrets::keep);
+                #[cfg(exact_app_direct)]
+                let carrier = carrier.and_then(|carrier| {
+                    if direct.is_empty() {
+                        Ok(carrier)
+                    } else {
+                        carrier.with_direct_libraries(direct)
+                    }
+                });
                 let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
@@ -413,8 +426,15 @@ impl Session {
             let next = self.app_libraries.http_next();
             #[cfg(not(exact_app_library))]
             let next = self.app_http.next.clone();
+            #[cfg(exact_app_direct)]
+            let direct = self.app_libraries.direct_libraries();
             if let Some(carrier) = &self.ibex {
-                self.app_http.run(carrier, next);
+                self.app_http.run(
+                    carrier,
+                    next,
+                    #[cfg(exact_app_direct)]
+                    direct,
+                );
             }
         }
         #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
@@ -455,12 +475,19 @@ impl Session {
         let next = self.app_libraries.http_next();
         #[cfg(not(exact_app_library))]
         let next = self.app_http.next.clone();
+        #[cfg(exact_app_direct)]
+        let direct = self.app_libraries.direct_libraries();
         let http = &mut self.app_http;
         http.calls.issue(info.ticket, call.capability.clone());
         http.issued
             .insert(info.ticket, (call.capability.clone(), activation));
         let _ = http.jobs.send(Job::Call(call));
-        http.run(carrier, next);
+        http.run(
+            carrier,
+            next,
+            #[cfg(exact_app_direct)]
+            direct,
+        );
         None
     }
 

@@ -438,7 +438,11 @@ fn split_tx(
     let mut unshown: Vec<_> = plan
         .nodes
         .iter()
-        .filter(|node| crate::census::sites(node).any(|key| !census.emitted.contains_key(&key)))
+        .enumerate()
+        .filter(|(idx, node)| {
+            crate::census::sites(exact_plan::NodesId(*idx as u32), node)
+                .any(|key| !census.emitted.contains_key(&key))
+        })
         .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
@@ -511,12 +515,7 @@ fn split_tx(
                 false,
                 false,
             )?);
-            let derives: String = facts
-                .derive_functions
-                .borrow()
-                .values()
-                .map(String::as_str)
-                .collect();
+            let derives = crate::derive::emit_definitions(&selected_plan);
             let view_code =
                 shapes.runtime(&selected_plan, reached_len, true) + &local.view_functions.take();
             let fns = crate::expr::fns::definitions(
@@ -547,14 +546,14 @@ fn split_tx(
             Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
-        unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
+        unshown.retain(|(_, node)| !regions::emitted_node(&selected_plan, node));
         for (key, classes) in local.emitted {
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
     }
-    for node in unshown {
-        census.unshown(&node);
+    for (idx, node) in unshown {
+        census.unshown(exact_plan::NodesId(idx as u32), &node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";

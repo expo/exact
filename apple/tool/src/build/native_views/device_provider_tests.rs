@@ -606,17 +606,10 @@ precondition(!again)
 #[cfg(target_os = "macos")]
 #[test]
 fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
-    let source = local::install::files("speech-synthesis")
-        .unwrap()
-        .into_iter()
-        .find(|(name, _)| name == "apple/Provider.swift")
-        .unwrap()
-        .1;
-    // Compile the reader with a controllable voice service in place of AVFoundation.
-    let reader = &source[source.find("@MainActor").unwrap()..];
+    // Exercise the macOS entry point and the reader's iOS holds with the same voice double.
     run_provider(
         include_str!("../../../tests/SpeechReaderTest.swift"),
-        reader,
+        &provider_source("speech-synthesis").replace("#if os(iOS)", "#if true"),
     );
 }
 
@@ -1063,17 +1056,29 @@ fn system_audio_builds_without_microphone_access() {
     let entry = app.join("app.contract");
     fs::write(
         &entry,
-        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
 
 component App:
   mutation started as shape bool
   mutation recording as shape bool
+  mutation opened as shape bool
+  mutation level as shape ProcessAudioRead
+  mutation closed as shape bool
+  action monitor:
+    send opened = openProcessAudio(pid=123)
+  action sample:
+    send level = readProcessAudio()
+  action release:
+    send closed = closeProcessAudio()
   action start:
     send started = startProcessRecording(pid=123)
   action stop:
     send recording = stopProcessRecording()
   view:
     column:
+      button "Monitor" press=monitor
+      button "Read" press=sample
+      button "Close" press=release
       button "Record" press=start
       button "Stop" press=stop
 "#,
@@ -1327,4 +1332,77 @@ import ExactAppIcon
     ]));
     crate::run_swift_in(out, &args, out).unwrap();
     crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_delivers_native_frames() {
+    let fixture = include_str!("../../../tests/FaceTracking.swift");
+    let provider = provider_source("face-tracking")
+        .replace("import ARKit", "")
+        .replace(
+            "latest = values.map { (time, $0) }",
+            r#"latest = values.map { (time, $0) }
+    guard let values else { return renderer.reset() }
+    renderer.update(values, at: time)"#,
+        );
+    run_provider(fixture, &provider);
+    for (from, to) in [
+        (
+            "write(face.leftEyeTransform, at: 56)\n      write(face.rightEyeTransform, at: 60)",
+            "write(face.rightEyeTransform, at: 56)\n      write(face.leftEyeTransform, at: 60)",
+        ),
+        ("try Task.checkCancellation()", ""),
+    ] {
+        assert_eq!(provider.matches(from).count(), 1);
+        let (_dir, mut program) = build_provider(fixture, &provider.replace(from, to));
+        assert!(!program.output().unwrap().status.success(), "{from}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_builds_for_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("face-tracking").unwrap() {
+        let path = app.join("modules/face-tracking").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.contract"),
+        r#"use { startFaceTracking, stopFaceTracking } from "local/face-tracking"
+component App:
+  mutation started as shape bool
+  action start:
+    send started = startFaceTracking()
+  action stop:
+    stopFaceTracking()
+  view:
+    column:
+      button "Start" press=start
+      button "Stop" press=stop
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app":{"name":"Avatar","id":"dev.exact.avatar"},
+        "packages":["local/face-tracking"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Animate your avatar with your facial expressions."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let selected = packages_for(app, "ios");
+    let key = "NSCameraUsageDescription";
+    assert_eq!(
+        selected.purposes[key],
+        manifest["apple"]["permissions"][key]
+    );
+    compile("ios", &selected);
+    let grant = manifest["grants"][0].as_str().unwrap();
+    let privacy = exact_apple_stamp::plist::render_privacy_manifest(&[grant], &[]);
+    let compact = privacy.split_whitespace().collect::<String>();
+    assert!(compact.contains("<key>NSPrivacyTracking</key><false/>"));
+    assert!(compact.contains("<key>NSPrivacyCollectedDataTypes</key><array/>"));
 }

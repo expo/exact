@@ -74,7 +74,7 @@ component App:
       button "Show label" press=showLabel
       if labelShown:
         button press=open("row") aria-label="明日は東京に行きます。" appearance="none" width="100%":
-          reading-text runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
+          reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
 `;
 
 let root;
@@ -174,6 +174,8 @@ describe(engine, () => {
     const row = part('明日は東京に行きます。');
     const label = row.locator('p');
     await label.waitFor();
+    expect(await label.evaluate(node => [node.lang, getComputedStyle(node).fontSize,
+      node.style.fontFamily.includes('Hiragino Sans'), !!node.style.color])).toEqual(['ja', '21px', true, true]);
     const height = (await label.boundingBox()).height;
     const tokyo = label.locator('ruby').last();
     // Remove the ink without changing the space reserved for the base or its reading.
@@ -222,6 +224,70 @@ describe(engine, () => {
       return false;
     }, source);
     expect(unchanged).toBe(true);
+  });
+
+  test('reading typography accepts the same sizes, families and colors as Apple', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const cases = JSON.parse(readFileSync(new URL('../../modules/schema/src/local/install/reading-text/ReadingStyles.json', import.meta.url)));
+    const failures = await page.evaluate(async ({source, cases}) => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.body.appendChild(document.createElement('div'));
+      const props = {runs: [{id: 'a', base: '東京', spans: []}], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      const text = element.querySelector('p');
+      const reference = element.appendChild(document.createElement('span'));
+      return cases.filter(([key, value, expected]) => {
+        try {
+          view.setProps({...props, [key]: value});
+        } catch (error) {
+          const field = {fontSize: 'font-size', fontFamily: 'font-family'}[key] ?? key;
+          return !!expected || !error.message.includes(field);
+        }
+        if (!expected) return true;
+        if (key === 'fontSize') return getComputedStyle(text).fontSize !== expected + 'px';
+        if (key === 'fontFamily') {
+          return !text.style.fontFamily.includes(expected) ||
+            text.style.fontFamily.replaceAll('"', '') !== value.split(',').map(s => s.replaceAll("'", '').replaceAll('"', '').trim()).filter(Boolean).join(', ');
+        }
+        const pair = expected.split(',');
+        return ['light', 'dark'].some((scheme, i) => {
+          element.style.colorScheme = scheme;
+          reference.style.color = {label: 'CanvasText', secondary: ['#3c3c4399', '#ebebf599'][i]}[expected] ??
+            '#' + (pair[i] ?? pair[0]);
+          return getComputedStyle(text).color !== getComputedStyle(reference).color;
+        });
+      });
+    }, {source, cases});
+    expect(failures).toEqual([]);
+  });
+
+  test('a run boundary cannot split a selected character', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const result = await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.body.appendChild(document.createElement('div'));
+      const kana = (id, base) => ({id, base, spans: [{id: id + '-part', start: 0, end: 1}]});
+      const props = {runs: [kana('a', 'が')], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      getSelection().selectAllChildren(element.querySelector('[role=button]'));
+      const refuse = runs => {
+        try {
+          view.setProps({...props, runs});
+          return 'accepted';
+        } catch (error) {
+          return error.message;
+        }
+      };
+      const stale = refuse([kana('a', 'か\u3099')]);
+      const split = refuse([kana('lead', 'か'), kana('mark', '\u3099')]);
+      const spill = refuse([{id: 'a', base: '東', spans: [{id: 'both', start: 0, end: 2}]}, kana('b', '京')]);
+      return {stale, split, spill, selected: getSelection().toString()};
+    }, source);
+    expect(result.stale).toContain('a-part');
+    expect(result.split).toContain('lead');
+    expect(result.split).toContain('one run');
+    expect(result.spill).toContain('both');
+    expect(result.selected).toBe('が');
   });
 
   test('a reveal keeps the lines, the selection and the scroll position', async () => {

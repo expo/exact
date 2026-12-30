@@ -125,6 +125,10 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
+fn with_positions(subject: &str) -> String {
+    format!("{subject}.map((v,i)=>[v,i])")
+}
+
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
 pub(super) fn emit(
     plan: &Plan,
@@ -220,7 +224,7 @@ pub(super) fn emit(
             // In an indexed view each key would copy the parent array.
             let key_arguments = joined && index.is_some() && !census.development;
             let key_expr = if key_arguments {
-                key(&item_scope.clone().key_arguments())?
+                key(&item_scope.clone().key_arguments(plan, "a"))?
             } else {
                 key(&item_scope)?
             };
@@ -238,6 +242,13 @@ pub(super) fn emit(
             } else {
                 capture(plan, scope)
             };
+            // After lowering the body and key we know which rows can move
+            // without invalidating bindings that capture their frame.
+            let omit_index = key_arguments
+                && lazy.is_none()
+                && !plan.facts.test_hooks
+                && !plan.facts.index_reads.borrow().contains(&row);
+            let index = index.filter(|_| !omit_index);
             let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
             let layout = match (joined, env.as_slice()) {
                 (true, _) => ",a".into(),
@@ -246,7 +257,10 @@ pub(super) fn emit(
                 (false, many) => format!(",[{}]", many.join(",")),
             };
             let frames = optional(joined, || {
-                let position = index.map_or_else(String::new, |i| format!(",{i}"));
+                // Keep the slot so references to outer rows retain their offsets.
+                let position = index
+                    .or(omit_index.then_some("0"))
+                    .map_or_else(String::new, |i| format!(",{i}"));
                 format!("const items=[{item}{position},...a];")
             });
             // Match the lowered expression so a guard or a projection on an
@@ -259,16 +273,8 @@ pub(super) fn emit(
                         .is_some_and(|field| field.parse::<u32>().is_ok())
             });
             // A single list outside a component has no other key function to share.
-            let share = compact
-                && !joined
-                && (scope.component_def.is_some()
-                    || *plan.facts.multiple_lists.get_or_init(|| {
-                        plan.regions
-                            .iter()
-                            .filter(|r| r.kind == RegionKind::Each)
-                            .nth(1)
-                            .is_some()
-                    }));
+            let share =
+                compact && !joined && (scope.component_def.is_some() || multiple_lists(plan));
             let key = if share && index == Some(key_expr.as_str()) {
                 census.view_functions.declare("v", "return v[1]")
             } else if let Some(path) = simple.filter(|_| share) {
@@ -365,19 +371,19 @@ pub(super) fn emit(
                     usize::from(window.item_only_key)
                 ));
             }
-            let list_expr = if census.data_regions {
+            let mut list_expr = match index {
+                Some(_) => with_positions(subject),
+                None => subject.to_owned(),
+            };
+            if census.data_regions {
                 if let Some(gate) = crate::regions::data_split::tab_panel_active_expr(
                     plan,
                     RegionsId(id as u32),
                     scope,
                 ) {
-                    format!("(({gate})?{subject}:[])")
-                } else {
-                    subject.to_owned()
+                    list_expr = format!("(({gate})?{list_expr}:[])");
                 }
-            } else {
-                subject.to_owned()
-            };
+            }
             if let Some(slots) = compared.get(&id) {
                 let selectors = crate::resource::comma(slots.iter().map(|s| format!("s{s}")));
                 let source = super::range_rows::filter_source(plan, id)
@@ -397,6 +403,16 @@ pub(super) fn emit(
         _ => return Err("resource region beyond keyed each and option match".into()),
     };
     Ok(format!("...{got}"))
+}
+
+fn multiple_lists(plan: &Plan) -> bool {
+    *plan.facts.multiple_lists.get_or_init(|| {
+        plan.regions
+            .iter()
+            .filter(|r| r.kind == RegionKind::Each)
+            .nth(1)
+            .is_some()
+    })
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
@@ -505,9 +521,11 @@ pub(super) fn regions(
                 key_expr(plan, region.key, scope)
             }
         };
+        // An ordinary flat list can defer pairing until its key and body are known.
+        let pair_now = !scope.flat || lazy_window.is_some();
         let (subject, row) = match &index {
-            Some(x) if region.kind == RegionKind::Each && page.is_none() => {
-                (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
+            Some(x) if pair_now && region.kind == RegionKind::Each && page.is_none() => {
+                (with_positions(&subject), format!("[{v},{x}]"))
             }
             _ => (subject, v.clone()),
         };
@@ -604,8 +622,17 @@ pub(super) fn regions(
                         let key = format!("{param}=>{open}{}{close}", key()?);
                         if scope.qualified_keys {
                             let comma = choose(joined, ",", "");
+                            let instance = if multiple_lists(plan) {
+                                let extend = census.view_functions.declare(
+                                    "p,r,k",
+                                    "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                                );
+                                format!("{extend}(parentKey,{id},key)")
+                            } else {
+                                format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                            };
                             format!(
-                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})({values}{comma}k))"
+                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={instance};return {a}}})({values}{comma}k))"
                             )
                         } else if plan.facts.each_prefix.get() {
                             let prefix = if crate::viewport_list::nested_each(plan, id) {

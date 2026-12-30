@@ -228,6 +228,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -475,7 +476,8 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(app, authored, map, &modules, None)?;
+                    type_warning =
+                        app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
                 inputs.extend(modules);
                 app_module = module;
@@ -484,15 +486,23 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
+                file_name,
                 app_rs,
+                direct,
                 module,
             }) => {
                 if !ts_inputs.is_empty() && !module.local_imports {
-                    type_warning =
-                        app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
+                    type_warning = app_data::types::check(
+                        app,
+                        authored,
+                        map,
+                        &ts_inputs,
+                        Some(&ts_sources),
+                        direct.as_ref(),
+                    )?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(exact_library_build::FILE.into(), app_rs);
+                inputs.insert(file_name.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -532,7 +542,11 @@ fn prepare_inner(
         plan.facts.route_options.restored = drop;
     }
     if standalone {
-        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+        let compact = (plan.routes.iter())
+            .filter(|route| routes::split::compact_sheet(route))
+            .map(|route| plan.str(route.name).to_owned());
+        let sheets = map.declared_modals().iter().cloned().chain(compact);
+        plan.facts.route_options.sheets = sheets.collect();
     }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
@@ -583,7 +597,7 @@ fn prepare_inner(
     if !app_module.fetch_origins.is_empty() {
         collected.head_sources.connect(&app_module.fetch_origins);
     }
-    if plan.has_pictures() {
+    if plan.has_pictures() || modules::pastes_pictures(&plan) {
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
@@ -810,6 +824,7 @@ fn prepare_inner(
             )
         })
         .transpose()?;
+    drop(editable_inputs);
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
     if static_pages::ignores_shell(&plan) {
         plan.facts.route_options.client_shell = false;
@@ -1077,9 +1092,9 @@ fn prepare_inner(
         local_sites,
         ..
     } = out;
-    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+    for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
         if !selected {
-            census.unshown(&node);
+            census.unshown(exact_plan::NodesId(idx as u32), &node);
         }
     }
     census.cold_documents = colds;
@@ -1263,6 +1278,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1371,6 +1387,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
+        permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,
         regions: census.regions.clone(),
         reader_policies,

@@ -167,6 +167,7 @@ impl Manifest {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
                     // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or module background task.
+                    || (host == "ios" && m.json.pointer("/host/ios/extensions").is_some())
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
@@ -192,7 +193,7 @@ impl Manifest {
     /// Shared UIKit hosts have no per-window frame observer.
     pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
         if self.frame_health_core() && !standalone {
-            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Otherwise set frame_health.mode to \"off\".".into());
         }
         Ok(())
     }

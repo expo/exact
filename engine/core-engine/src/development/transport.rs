@@ -1,7 +1,9 @@
-//! A session with no device runs its sequence, publishes its position and, in an authored
-//! test, records each hit (LLP 1125 D5).
+//! A session with no device runs its sequence and publishes its position (LLP 1125 D5). In an
+//! authored test it records each sound that the app plays, with or without a sequence
+//! (LLP 1096 D10).
 use super::*;
 use crate::refusal::Reason;
+use crate::sounds::midi::{Midi, BATCH, PACKETS};
 use crate::sounds::{Notes, Op, Voices, STALLED};
 use exact_core_plan::host_facts::Transport;
 
@@ -10,6 +12,8 @@ const HITS: usize = 65536;
 
 /// How often one turn can move the sequence through what its position mounts.
 const ROUNDS: usize = 16;
+
+const NO_MIDI: &str = "MIDI needs a sequence and a literal `device.midi` in the grants of `app.ts`";
 
 #[derive(Clone, Default)]
 pub(super) struct Recorder {
@@ -20,19 +24,22 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
-    pub(super) fn new(manifest: &Json) -> Self {
+    /// `midi` gives the session virtual ports.
+    pub(super) fn new(manifest: &Json, midi: bool) -> Self {
         let session = manifest["audio_session"].as_str();
         let modes = manifest["host"]["ios"]["backgroundModes"].as_array();
         Self {
+            voices: Voices::with_midi(midi.then(Box::default)),
             background_audio: matches!(session, Some("playback" | "playback-mix"))
                 && modes.is_some_and(|modes| modes.iter().any(|mode| mode == "audio")),
             ..Self::default()
         }
     }
 
-    /// Forgets a session that has closed.
+    /// Forgets a session that has closed. Its MIDI ports stay connected.
     pub(super) fn clear(&mut self) {
-        self.voices = Voices::default();
+        let midi = self.voices.midi.take();
+        self.voices = Voices::with_midi(midi.map(|midi| Box::new(midi.reopened())));
         self.history.clear();
     }
 }
@@ -43,6 +50,7 @@ pub struct Hit {
     id: u64,
     pub src: String,
     pub at: f64,
+    /// The gain, rate and pan last set. A glide may still be on its way there.
     pub gain: f64,
     pub ends: f64,
     pub rate: f64,
@@ -61,6 +69,8 @@ impl Hit {
         let waiting = self.at >= at;
         self.by = if notes.edited.contains(&self.id) {
             "edit"
+        } else if notes.clocked.contains(&self.id) {
+            "clock"
         } else if notes.cut.contains(&(self.id, at)) {
             ["group", "cut"][usize::from(waiting)]
         } else {
@@ -73,9 +83,78 @@ impl Hit {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The sounds of an authored test whose app declares a sequence, in the order issued.
-    pub fn sequence_hits(&self) -> Option<&[Hit]> {
+    /// The sounds of an authored test, in the order issued. None when the app declares neither a
+    /// sound nor a sequence.
+    pub fn sound_hits(&self) -> Option<&[Hit]> {
         Some(&self.inspect.dev.as_ref()?.transport.as_ref()?.history)
+    }
+
+    fn midi(&self) -> Result<&Midi, String> {
+        let dev = self.inspect.dev.as_ref();
+        let recorder = dev.and_then(|dev| dev.transport.as_ref());
+        let midi = recorder.and_then(|recorder| recorder.voices.midi.as_deref());
+        midi.ok_or_else(|| NO_MIDI.into())
+    }
+
+    fn midi_mut(&mut self) -> Result<&mut Midi, String> {
+        let dev = self.inspect.dev.as_mut();
+        let recorder = dev.and_then(|dev| dev.transport.as_mut());
+        let midi = recorder.and_then(|recorder| recorder.voices.midi.as_deref_mut());
+        midi.ok_or_else(|| NO_MIDI.into())
+    }
+
+    /// Sets the MIDI access, now and as the answer of `requestMIDIAccess()`, and which ports are
+    /// connected, for an authored test.
+    pub fn prefer_midi(
+        &mut self,
+        state: Option<&str>,
+        inputs: Option<&[String]>,
+        outputs: Option<&[String]>,
+    ) -> Result<(), String> {
+        let midi = self.midi_mut()?;
+        midi.prefer(state, inputs, outputs)?;
+        let ports = Box::new(midi.ports.clone());
+        if self.session.is_none() {
+            // The page that opens next reads them.
+            self.try_update_host_facts(|facts| {
+                facts.midi = Some(ports);
+                Ok(())
+            })?;
+        }
+        self.publish_midi()
+    }
+
+    /// Delivers clock messages from `input` in an authored test, each with its time from now in
+    /// ms: 0, or up to 50 before.
+    pub fn deliver_midi(&mut self, input: &str, packets: &[(f64, Vec<u8>)]) -> Result<(), String> {
+        let now = self.session.as_ref().ok_or("No open session")?.now();
+        if packets.len() > PACKETS || packets.iter().any(|(ms, _)| !(-BATCH..=0.).contains(ms)) {
+            return Err("One MIDI delivery has at most 64 messages of the last 50 ms".into());
+        }
+        let packets: Vec<_> = packets
+            .iter()
+            .map(|(ms, bytes)| (now + ms, bytes.clone()))
+            .collect();
+        self.midi_mut()?.receive(input, now, &packets)?;
+        self.publish_midi()
+    }
+
+    /// Whether the sequence of an authored test sent `bytes` to `output`, at the session's time
+    /// `at` if that is given.
+    pub fn sent_midi(&self, output: &str, bytes: &[u8], at: Option<f64>) -> Result<bool, String> {
+        Ok(self.midi()?.sent(output, bytes, at))
+    }
+
+    /// Runs the sequence outside a turn, with the reason if that is refused.
+    fn publish_midi(&mut self) -> Result<(), String> {
+        let refused = self.log.refused.len();
+        let verdict = self.record_sequence(Verdict::Accepted, &mut Vec::new());
+        // The reason answers this call, not the turn that comes next.
+        match self.log.refused.drain(refused..).next() {
+            Some((_, Reason::Named(reason))) => Err(reason.into()),
+            _ if verdict == Verdict::Accepted => Ok(()),
+            _ => Err(format!("The MIDI change was refused: {verdict:?}")),
+        }
     }
 
     /// The next instant in `(now, until)` at which the sequence needs a turn.
@@ -136,11 +215,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         authored: bool,
         refusal: &mut Option<&'static str>,
     ) -> Result<bool, &'static str> {
+        let sequenced = !self.plan.sequences.is_empty();
         let session = self.session.as_mut().unwrap();
-        let refused =
-            session.drain_matching_commands(|name| matches!(name, "share" | "requestMIDIAccess"));
-        if !refused.is_empty() {
-            *refusal = Some("share and requestMIDIAccess need a device; run them on one");
+        if sequenced {
+            let asks = session.drain_named_commands("requestMIDIAccess");
+            let midi = recorder.voices.midi.as_mut();
+            let answered = midi.filter(|_| !asks.is_empty()).map(|midi| midi.request());
+            let refused =
+                session.drain_matching_commands(|name| matches!(name, "share" | "sendMIDI"));
+            if !refused.is_empty() || !asks.is_empty() && answered.is_none() {
+                *refusal =
+                    Some("share, sendMIDI and requestMIDIAccess need a device; run them on one");
+            }
         }
         let now = session.now();
         let facts = self.host.facts.as_ref();
@@ -153,15 +239,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             match op {
                 // Nobody hears a preview, and one jump of its clock can pass issued sounds.
                 Op::Dropped(STALLED) if !authored => {}
+                // A player drops the sound too, and the app goes on.
+                Op::Dropped(_) if !sequenced => {}
                 Op::Dropped(reason) => {
                     refusal.get_or_insert(reason);
                 }
-                Op::Set { .. } => {
-                    refusal.get_or_insert(
-                        "setSounds needs a device; a silent session keeps no levels",
-                    );
-                }
-                Op::Play { .. } | Op::End { .. } if !authored => {}
+                Op::Play { .. } | Op::Set { .. } | Op::End { .. } if !authored => {}
                 Op::Play {
                     id,
                     src,
@@ -193,6 +276,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         by: "end",
                     });
                 }
+                Op::Set {
+                    id,
+                    gain,
+                    rate,
+                    pan,
+                    ramp: _,
+                } => {
+                    if let Some(hit) = recorder.history.iter_mut().rev().find(|h| h.id == id) {
+                        hit.gain = gain.unwrap_or(hit.gain);
+                        hit.pan = pan.unwrap_or(hit.pan);
+                        hit.rate = rate.unwrap_or(hit.rate);
+                        // A later command of this turn that ended the voice has its own `End`.
+                        if let Some((out, cut)) = recorder.voices.ends(id) {
+                            hit.ends = out.min(cut);
+                            hit.by = if out <= cut { "end" } else { "group" };
+                        }
+                    }
+                }
                 Op::End { id, at } => {
                     let notes = recorder.voices.notes.as_ref().unwrap();
                     if let Some(hit) = recorder.history.iter_mut().rev().find(|h| h.id == id) {
@@ -201,32 +302,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
-        let before = self
-            .host
-            .facts
-            .as_ref()
-            .and_then(|f| f.transport.as_deref());
-        let position = match recorder.voices.position(now) {
+        if !sequenced {
+            return Ok(false);
+        }
+        let facts = self.host.facts.as_deref();
+        let before = facts.and_then(|f| f.transport.as_deref());
+        let position = match recorder.voices.position(now, before) {
             Some(position) => {
                 if position.counting {
                     let end = recorder.voices.count_in_end();
                     let wake = &mut self.timing.arm.sequence_at;
-                    *wake = wake.zip(end).map(|(refill, end)| refill.min(end));
+                    *wake = [*wake, end].into_iter().flatten().reduce(f64::min);
                 }
                 Some(position)
             }
             None => before.map(|last| Transport {
                 playing: false,
                 counting: false,
-                background: last.background || last.playing && hidden,
+                background: last.background || (last.playing || last.waiting) && hidden,
+                external: false,
+                waiting: false,
+                clock_stopped: false,
                 ..last.clone()
             }),
         };
-        if position.as_ref() == before {
+        let ports = recorder.voices.midi.as_ref().map(|midi| &midi.ports);
+        if position.as_ref() == before && ports == facts.and_then(|f| f.midi.as_deref()) {
             return Ok(false);
         }
+        let ports = ports.cloned().map(Box::new);
         self.try_update_host_facts(|facts| {
             facts.transport = position.map(Box::new);
+            facts.midi = ports;
             Ok(())
         })
     }

@@ -256,7 +256,7 @@ fn keep_in(
     };
     build(&building.pending)?;
     reject_if!(current()? != *key =>
-        "a file of the Exact checkout changed while its module SDK was built. Start again.");
+        "a file of the Exact checkout changed while its host was built. Start again.");
     verify(&building.pending)?;
     building.publish(&kept)?;
     for entry in fs::read_dir(dir)?.flatten() {

@@ -42,10 +42,11 @@ fn covered_runtime(seed: &str) -> String {
 }
 
 #[test]
-fn a_list_count_does_not_retain_the_items() {
+fn a_count_does_not_retain_the_list_or_text() {
     let compiled = contract::compile(
         r#"component App:
   state tags: number[] = [1]
+  state query = "ink"
   derive count = tags.length
   derive empty = tags.isEmpty()
   derive head = first(tags) ?? 0
@@ -55,10 +56,17 @@ fn a_list_count_does_not_retain_the_items() {
   derive copies = [1].map(tag => tags).length
   derive many = tags.length > 1
   derive any = ids.length != 0
+  derive typed = query.length > 0
+  derive letters = query.length
+  derive raw = query
+  derive heading = query.toUpperCase()
+  derive width = heading.length
   action add:
     tags = tags.concat([2])
+    query = "pen"
   view:
     column:
+      text heading
       text `${count} ${empty} ${head} ${size} ${top} ${copies}`
       button "Add" press=add
 "#,
@@ -88,6 +96,10 @@ fn a_list_count_does_not_retain_the_items() {
     assert_eq!(read(&[6]), ["s0"]);
     assert_eq!(read(&[7]), ["s0?.length"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
+    assert_eq!(read(&[9]), ["s1?.length>0"]);
+    assert_eq!(read(&[10, 9]), ["s1?.length"]);
+    assert_eq!(read(&[9, 11]), ["s1"]);
+    assert_eq!(read(&[13]), ["d12('')?.length"]);
 }
 
 #[test]
@@ -135,6 +147,51 @@ assert.equal(builds, 2);
         cache_runtime(&plan, true, false, false, true),
         scope_runtime(&plan, "", None)
     ));
+}
+
+#[test]
+fn a_list_tracks_the_result_of_a_mode_test() {
+    let raw = contract::compile(
+        r#"type Settings = { mode: string, stamp: number }
+component App:
+  state mode = "small"
+  state settings = Settings(mode="small", stamp=0)
+  derive detail = mode == "detail"
+  derive plain = mode != "detail"
+  derive large = mode == "large"
+  derive label = mode
+  derive full = settings.mode == "detail"
+  derive caption = settings.mode
+  derive group = settings
+  action show:
+    mode = "detail"
+    settings = Settings(mode="detail", stamp=1)
+  view:
+    column:
+      button "Show" press=show
+      for item in [1,2] key=item:
+        if detail:
+          text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let read = |ids: &[usize]| {
+        let scope = Scope::default();
+        let bodies = ids.iter().map(|&i| plan.derives[i].body).collect();
+        let view = inputs(&plan, bodies, &scope).unwrap();
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[0, 1]), [r#"s0==="detail""#]);
+    assert_eq!(read(&[0, 2]), ["s0"]);
+    assert_eq!(read(&[0, 3]), ["s0"]);
+    assert_eq!(read(&[4]), [r#"s1?.[0]==="detail""#]);
+    assert_eq!(read(&[4, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[4, 6]), ["s1"]);
 }
 
 #[test]
@@ -1369,4 +1426,43 @@ fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
             "{read}"
         );
     }
+}
+
+#[test]
+fn position_selection_follows_the_index_after_a_move() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state tracks = ["A", "B", "C"]
+  state picked = 0
+  action play(i: number):
+    picked = i
+  action move():
+    tracks = ["C", "A", "B"]
+  view:
+    column:
+      button "Move" press=move
+      for track, i in tracks key=track:
+        let active = picked == i
+        let idle = i != picked
+        button press=play(i) aria-pressed=active:
+          text (idle ? track : `Playing ${track}`)
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [move,a,b,c] = buttons(root);
+const before = c._row;
+b.onclick(ev());
+assert.deepEqual(walk(root), ['Move','A','Playing B','C']);
+assert.ok(before && c._row === before);
+move.onclick(ev());
+assert.deepEqual(walk(root), ['Move','C','Playing A','B']);
+c.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
+"#,
+    );
 }
