@@ -256,7 +256,7 @@ component NextTrain:
 
 The component can use `column`, `row`, `view`, `text`, `time`, `image`, `progress` and `link`, `if` and `for`, colors for light and dark, one solid border on all sides, rounded corners, and the system's font families. A `text` has one style, so put words of another style beside it in a `row`. A `time` with a `format` that ticks keeps counting while the app is closed. An `image` shows a file of `assets/`, other than SVG, or a `symbol:`, and needs a `width` and a `height`. A `progress` needs a `value`. A `link` opens a route of the app, such as `link href="/trains"`. A small or Lock Screen widget takes one link, and a tap anywhere opens it. The background of the outer element fills the widget to its edge. `exact check ios` names the line of anything the widget cannot draw.
 
-`refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, also while the app is closed. To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
+`refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, [also while the app is closed](#keep-a-widget-right-while-the-app-is-closed). To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
 
 The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. On iOS, an app with a local collection or canvas drawers can save values this way. Keep collection reads in the app and pass the result as props. An account collection cannot publish widget values.
 
@@ -304,6 +304,45 @@ The system limits the pixels of the pictures in one update. Android counts every
 A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
 
 A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two. The check and each of these builds refuse an app that reads `placedWidgets`.
+
+#### Keep a widget right while the app is closed
+
+On iOS and Android the system draws an entry of `widgets` from the list that the app saved last, and runs no code of the app for it. So let `refresh` give what will be true later too, with one entry for each time at which the widget changes. This app saves the trains of the next 24 hours, with the types and the `NextTrain` component of the [iPhone example](#iphone-widgets).
+
+```text app.contract
+type Clock = { epochAtZero: number }
+
+component App:
+  state elapsed = 0
+  resource clock = exactTime() as shape Clock
+  derive hour = floor((clock.epochAtZero + elapsed) / 3600000) * 3600000
+  resource nextTrains = upcoming(hour) when clock.epochAtZero > 0 as shape NextTrainEntry[]
+  action tick:
+    elapsed = performanceNow()
+  task ticker mount:
+    every(60000, tick)
+  view:
+    text "Palo Alto"
+```
+
+```ts app.ts
+const quarter = 900000
+
+export function upcoming(hour: number) {
+  return Array.from({ length: 96 }, (_, i) => ({
+    date: hour + i * quarter,
+    props: { station: "Palo Alto", leaves: hour + (i + 1) * quarter }
+  }))
+}
+```
+
+The list starts again at each full hour while the app runs. After its last entry the widget keeps showing that entry, so end the list with one that stays true, such as "Open the app for new times". Android changes the widget with an [inexact alarm](https://developer.android.com/develop/background-work/services/alarms#inexact) that does not wake the device, so a change can come some minutes late.
+
+A widget that needs new data while the app is closed, such as a score, depends on the platform:
+
+- **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
+- **Android:** not possible yet. `@exact/background` is for iOS only. A module can run its own `JobService`, but it has no function that saves the values of a widget, and it cannot declare a widget of its own. The files in which Exact keeps the values can change in any version, so do not write them.
+- **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
 
 #### Choices in Edit Widget
 
