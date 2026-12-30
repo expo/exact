@@ -175,7 +175,10 @@ pub(crate) fn import_failure(wire: &str) -> Option<&'static str> {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, any(exact_paste, exact_mac_file_drops))
+    all(
+        exact_native,
+        any(exact_paste, exact_mac_file_drops, exact_android_file_drops)
+    )
 ))]
 pub(crate) fn picked_files(wire: &str, multiple: bool, relative: bool) -> Option<Value> {
     // A folder with nothing that the input takes.
@@ -220,7 +223,10 @@ pub(crate) fn picked_files(wire: &str, multiple: bool, relative: bool) -> Option
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, any(exact_paste, exact_mac_file_drops))
+    all(
+        exact_native,
+        any(exact_paste, exact_mac_file_drops, exact_android_file_drops)
+    )
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")
@@ -231,7 +237,10 @@ fn picked_path(path: &str) -> bool {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, any(exact_paste, exact_mac_file_drops))
+    all(
+        exact_native,
+        any(exact_paste, exact_mac_file_drops, exact_android_file_drops)
+    )
 ))]
 fn plain_segments(path: &str) -> bool {
     !path.split('/').any(|part| matches!(part, "" | "." | ".."))

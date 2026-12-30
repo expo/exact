@@ -18,6 +18,7 @@ mod images;
 mod local;
 mod metadata;
 mod motion;
+pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
 #[cfg(feature = "photos")]
@@ -161,6 +162,9 @@ pub enum Provider {
     Queries,
     #[cfg(feature = "query-clock")]
     TimedQueries,
+    /// Rust queries in the windows of `Commands`, with the clock.
+    #[cfg(feature = "query-clock")]
+    QueryCommands,
     #[cfg(feature = "account")]
     Account,
     #[cfg(all(feature = "account", feature = "script"))]
@@ -540,6 +544,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
             _ if presenter == Provider::TimedCommands => {}
+            #[cfg(feature = "query-clock")]
+            _ if presenter == Provider::QueryCommands => {}
             #[cfg(feature = "script")]
             Provider::Script => {}
             #[cfg(feature = "documents")]

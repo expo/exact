@@ -35,13 +35,31 @@ fn profile(request: &Request) -> Option<&str> {
         .and_then(|_| request.string("profile"))
 }
 
-pub(super) fn show_app_groups(out: &mut Outcome) {
-    if let Some(bundles) = out.result["app_groups"].as_object() {
-        for (id, names) in bundles {
-            let names = names
+pub(super) fn show_bundle_requirements(out: &mut Outcome) {
+    use std::fmt::Write;
+    let Some(rows) = out.result["bundle_requirements"].as_object() else {
+        return;
+    };
+    let mut groups = json!({});
+    let mut show_groups = rows.len() > 1;
+    for (id, row) in rows {
+        let list = &row["entitlements"]["com.apple.security.application-groups"];
+        show_groups |= list.is_array();
+        groups[id] = if list.is_array() {
+            list.clone()
+        } else {
+            json!([])
+        };
+    }
+    for (id, row) in rows {
+        if !out.text.is_empty() && !out.text.ends_with('\n') {
+            out.text.push('\n');
+        }
+        if show_groups {
+            let names = groups[id]
                 .as_array()
-                .into_iter()
-                .flatten()
+                .unwrap()
+                .iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>();
             let list = if names.is_empty() {
@@ -49,11 +67,37 @@ pub(super) fn show_app_groups(out: &mut Outcome) {
             } else {
                 names.join(", ")
             };
-            if !out.text.is_empty() && !out.text.ends_with('\n') {
-                out.text.push('\n');
-            }
-            out.text.push_str(&format!("App Groups for {id}  {list}"));
+            writeln!(out.text, "App Groups for {id}  {list}").unwrap();
         }
+        let grants = row["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            out.text,
+            "Grants for {id}  {}",
+            if grants.is_empty() { "none" } else { &grants }
+        )
+        .unwrap();
+        for (title, field) in [
+            ("Entitlements", "entitlements"),
+            ("Info.plist", "info_plist"),
+        ] {
+            let keys = row[field].as_object().unwrap();
+            write!(out.text, "\n{title} for {id}").unwrap();
+            if keys.is_empty() {
+                out.text.push_str("  none");
+            }
+            for (key, value) in keys {
+                write!(out.text, "\n  {key}  {value}").unwrap();
+            }
+        }
+    }
+    if show_groups {
+        out.result["app_groups"] = groups;
     }
 }
 

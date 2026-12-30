@@ -286,7 +286,7 @@ pub(super) fn package_for<const MOTION: bool>(
             #[cfg(feature = "queries")]
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
-            api::Provider::TimedQueries => queries()?,
+            api::Provider::TimedQueries | api::Provider::QueryCommands => queries()?,
             #[cfg(all(feature = "documents-host", feature = "app-code"))]
             p if p.base() == api::Provider::Documents => {
                 return Ok(Some((Package(bytes), false, entry)));

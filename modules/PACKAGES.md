@@ -2748,6 +2748,49 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
+On Android and the web, `settingschange` reports the picture size and
+nominal frame rate each time the preview opens a camera. The web sends
+another report when the video changes size. Android keeps the same
+preview buffer and reports a change of rate when recording starts or
+stops. Resizing the view alone crops or scales the same picture.
+Omit the handler on iOS.
+
+```contract
+use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
+
+component App:
+  state formats: CameraFormat[] = []
+  state front = false
+  state status = "Waiting for camera"
+  action turn:
+    front = !front
+  action describe(info: CameraReport):
+    formats = info.capabilities.formats
+    status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
+  view:
+    scroll width="100%" height="100%":
+      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      text status
+      button "Turn" press=turn
+      for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
+        text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
+```
+
+The example shows zero for an unknown rate. On Android,
+`settings.frameRate` is the upper limit of the current exposure range,
+or `none` if the camera gives no range. `settings.facingMode` is the
+direction the camera reports. A browser may omit it even when the app
+requested a particular camera. On the web, `capabilities.frameRate` comes
+from the track when it supplies both limits. Browsers give separate
+limits for size and rate, so `capabilities.formats` is empty.
+
+On Android, each entry in `info.capabilities.formats` has `width`,
+`height` and a `frameRate` range with `min` and `max`. Look for a range
+ending at 60 at the size you want to record. The camera must offer the
+range and an H.264 encoder must accept the size at that rate. The maximum
+across all sizes need not be available at the preview size. For the rate
+actually saved in a movie, read `RecordingOutput.frameRate`.
+
 #### Record video on Android
 
 The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`
@@ -3281,7 +3324,7 @@ On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declare
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
+[run an action](#hear-a-reminder-tap) on iOS, macOS and Android. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -3393,12 +3436,12 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android and web | The person activates a local reminder without a destination |
 | [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
-On iOS, macOS and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3407,8 +3450,13 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. `exact check` refuses `notificationclick` on Android, Linux and
-Windows. On Android and Linux, use `tapUrl` to open a page instead.
+the action. On Linux use `tapUrl` to open a page. Windows refuses the package.
+
+On Android a reminder with a handler stays available after the activity
+finishes. A tap starts the app if needed and runs the action once the root
+is ready. It counts as a user action. For the example above, tapping Visitor
+gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
+The body defaults to an empty string, as do `action` and `reply` on Android.
 
 In standalone iOS and macOS apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.

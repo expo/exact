@@ -855,4 +855,89 @@ component App:
             facts::resource_window(app, plan.clone(), entry, false, catalogue, pages)
         });
     }
+
+    /// The worker in the test answers once, and notes that it started.
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    const PANE: &str = r#"routes nav:
+  home "/"
+component App:
+  state pointer = "none"
+  state chosen = 0
+  resource title = title() as shape string
+  action down(e: PointerEvent):
+    pointer = e.pointerType
+  action choose(s: Selection):
+    chosen = s.text.length
+  action open:
+    openWindow(path("home"), reuse=false)
+  view:
+    column width=300 height=300:
+      text title user-select="text" selectionchange=choose
+      column width=200 height=40 pointerdown=down:
+        text "Pad"
+      button "Open" press=open width=80
+      text `Pointer ${pointer}`
+      text `Chosen ${chosen}`
+"#;
+
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    async fn use_pane() {
+        let hand = Hand::opened("Harbor").await;
+        hand.click("1", "Pad").await;
+        hand.shows("Pointer mouse").await;
+        let title = labelled(hand.0.upcast_ref(), "Harbor").unwrap();
+        let twice = ["click", "--repeat", "2", "--delay", "50", "1"];
+        hand.over(&title, 0.1, &twice).await;
+        hand.shows("Chosen 6").await;
+        hand.click("1", "Open").await;
+        for _ in 0..250 {
+            let windows = Window::list_toplevels();
+            let answered = |w: &&Widget| labelled(w, "Harbor").is_some();
+            if windows.iter().filter(answered).count() == 2 {
+                for window in windows {
+                    window.downcast::<Window>().unwrap().close();
+                }
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the second window shows no answer");
+    }
+
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn windows_with_rust_queries_hear_the_pointer_and_the_selection() {
+        use std::os::unix::fs::PermissionsExt;
+        let name =
+            "layers::tests::queried::windows_with_rust_queries_hear_the_pointer_and_the_selection";
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        let named = r#"{"app":{"id":"org.example.pane","name":"Pane"}}"#;
+        std::fs::write(path("app.json"), named).unwrap();
+        std::fs::write(path("app.contract"), PANE).unwrap();
+        let plan = contract::compile_path(&path("app.contract")).unwrap();
+        let answer = exact_engine_carrier::Answered {
+            key: 1,
+            reply: exact_engine_api::Reply::Called(Ok(Value::str("Harbor").to_bytes())),
+        };
+        let answer = serde_json::to_string(&answer).unwrap();
+        let (worker, starts) = (path("worker"), path("starts"));
+        let script = format!(
+            "#!/bin/sh\necho start >> '{}'\nread call\necho 'exact-carrier {answer}'\nread call\n",
+            starts.display()
+        );
+        std::fs::write(&worker, script).unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        alone(name, use_pane(), |name| {
+            let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+            assert_eq!(app.provider(&plan), api::Provider::QueryCommands);
+            app.name = name;
+            let entry = LaunchUrl::default();
+            start::query_windows(app, plan.clone(), entry, false, worker)?;
+            let starts = std::fs::read_to_string(starts).unwrap();
+            assert_eq!(starts.lines().count(), 2, "each window has a worker");
+            Ok(())
+        });
+    }
 }
