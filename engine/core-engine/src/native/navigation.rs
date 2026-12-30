@@ -392,7 +392,7 @@ impl Navigation {
         scene: &'a exact_scene::Snapshot,
     ) -> impl Iterator<Item = u32> + 'a {
         self.routes.iter().map(|(&node, route)| {
-            if route.is_detail() && !cfg!(exact_host_appkit) {
+            if route.is_detail() {
                 (scene.item(node).and_then(|row| only_child(&row.children))).unwrap_or(node)
             } else {
                 node

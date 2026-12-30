@@ -802,7 +802,16 @@ fn presence_strictly_narrowed(before: &Presence, after: &Presence) -> bool {
     };
     let optional_at_least_as_strict = before.optional || !after.optional;
     let words_unchanged = before.words == after.words;
-    policy_at_least_as_strict && optional_at_least_as_strict && words_unchanged
+    // Any hold, or a longer one, lets one unlock serve more reads.
+    let hold_at_most_as_long = match (before.hold, after.hold) {
+        (_, None) => true,
+        (Some(b), Some(a)) => a <= b,
+        (None, Some(_)) => false,
+    };
+    policy_at_least_as_strict
+        && optional_at_least_as_strict
+        && words_unchanged
+        && hold_at_most_as_long
 }
 
 fn diff_grant_sets(scope: &str, before: &GrantSet, after: &GrantSet, diff: &mut PolicyDiff) {

@@ -3,76 +3,11 @@ import AppKit
 // One Tab stop and arrow keys in a `role="toolbar"` and a `role="grid"`, by the rules of the web
 // (LLP 1172.011 E6). Linked only with such a role.
 
-/// A control in a group. The scene can give the number of a removed element to a new one.
-private struct MacGroupStop: Hashable {
-  let id: UInt32
-  let generation: UInt32
-}
-
 @MainActor struct MacKeyGroups {
   static let enabled = true
 
-  private struct Cell {
-    /// The sides of a grid's cell in the window when the group was read.
-    var sides: ClosedRange<CGFloat> = 0...0
-    var stops: [MacGroupStop] = []
-  }
-  private struct Group {
-    let id: UInt32, grid: Bool
-    /// The cells of each row. A toolbar is one row, and each of its controls is a cell.
-    var rows: [[Cell]] = []
-    var stop: MacGroupStop?
-    /// Whether a member has a `tabindex` that makes it a stop without Keyboard Navigation.
-    var asked = false
-    var stops: [MacGroupStop] { rows.flatMap { $0.flatMap(\.stops) } }
-
-    /// The controls of the rows on one side of a cell, nearest first, in its column.
-    private func column(_ rows: some Sequence<[Cell]>, _ cell: Cell, _ at: Int) -> [MacGroupStop] {
-      let middle = (cell.sides.lowerBound + cell.sides.upperBound) / 2
-      return rows.compactMap { row in
-        let found = row.first { $0.sides.contains(middle) }?.stops
-        return found.flatMap { $0.indices.contains(at) ? $0[at] : $0.first }
-      }
-    }
-
-    typealias Around = (
-      before: [MacGroupStop], after: [MacGroupStop], up: [MacGroupStop], down: [MacGroupStop]
-    )
-
-    /// The controls on the four sides of one, nearest first.
-    func around(_ stop: MacGroupStop) -> Around? {
-      for (index, row) in rows.enumerated() {
-        guard let cell = row.first(where: { $0.stops.contains(stop) }) else { continue }
-        let line = row.flatMap(\.stops)
-        let (at, own) = (line.firstIndex(of: stop)!, cell.stops.firstIndex(of: stop)!)
-        return (
-          line[..<at].reversed(), Array(line[(at + 1)...]),
-          grid ? column(rows[..<index].reversed(), cell, own) : [],
-          grid ? column(rows[(index + 1)...], cell, own) : []
-        )
-      }
-      return nil
-    }
-
-    /// The controls that can take the place of one that is gone, nearest first.
-    func near(_ stop: MacGroupStop) -> [MacGroupStop] {
-      let members = stops
-      guard let focused = members.firstIndex(of: stop) else { return [] }
-      let cells = rows.enumerated().flatMap { row, line in
-        line.map { cell in
-          ExactFocusCell(
-            row: UInt32(row), count: UInt32(cell.stops.count),
-            left: cell.sides.lowerBound, right: cell.sides.upperBound)
-        }
-      }
-      var order = [Int](repeating: 0, count: members.count)
-      let count = exact_mac_recovery_order(cells, cells.count, focused, &order, members.count)
-      return order.prefix(count).map { members[$0] }
-    }
-  }
-
-  private var groups: [UInt32: Group] = [:]
-  private var owners: [MacGroupStop: UInt32] = [:]
+  private var groups: [UInt32: FocusGroup] = [:]
+  private var owners: [FocusStop: UInt32] = [:]
 
   private static func role(_ scene: Snapshot, _ id: UInt32) -> SceneRole? {
     scene.hasTable(.dialog) && (scene.row(id, .dialog) as ExactSceneDialog?) != nil
@@ -92,12 +27,12 @@ private struct MacGroupStop: Hashable {
     return false
   }
 
-  private static func stop(_ scene: Snapshot, _ id: UInt32) -> MacGroupStop? {
-    scene.node(id).map { MacGroupStop(id: id, generation: $0.generation) }
+  private static func stop(_ scene: Snapshot, _ id: UInt32) -> FocusStop? {
+    scene.node(id).map { FocusStop(id: id, generation: $0.generation) }
   }
 
   /// The control that shows as selected, where Tab enters a grid.
-  private static func selected(_ group: Group, _ scene: Snapshot) -> MacGroupStop? {
+  private static func selected(_ group: FocusGroup, _ scene: Snapshot) -> FocusStop? {
     guard group.grid else { return nil }
     return group.stops.first { stop in
       var at: UInt32? = stop.id
@@ -157,7 +92,7 @@ private struct MacGroupStop: Hashable {
     for id in host.keyListeners.order where scene.node(id)?.kind != SceneKind.field.rawValue {
       if let owner = place(id).group { supplied.insert(owner) }
     }
-    var found: [UInt32: (group: Group, rows: [UInt32: Int], cells: [UInt32: Int])] = [:]
+    var found: [UInt32: (group: FocusGroup, rows: [UInt32: Int], cells: [UInt32: Int])] = [:]
     for id in scene.order {
       let at = place(id)
       guard let owner = at.group, id != owner, !supplied.contains(owner),
@@ -167,16 +102,16 @@ private struct MacGroupStop: Hashable {
       let grid = scene.role(owner) == .grid
       if grid && at.cell == nil { continue }
       // A hidden member stays out of the Tab loop as well as the arrow order.
-      let stop = MacGroupStop(id: id, generation: node.generation)
+      let stop = FocusStop(id: id, generation: node.generation)
       owners[stop] = owner
       if scene.isAccessibilityHidden(id) { continue }
-      var entry = found[owner] ?? (Group(id: owner, grid: grid), [:], [:])
+      var entry = found[owner] ?? (FocusGroup(id: owner, grid: grid), [:], [:])
       let (row, cell) = (grid ? at.row! : owner, grid ? at.cell! : id)
       let line = entry.rows[row] ?? entry.group.rows.count
       if line == entry.group.rows.count { entry.group.rows.append([]) }
       let index = entry.cells[cell] ?? entry.group.rows[line].count
       if index == entry.group.rows[line].count {
-        var made = Cell()
+        var made = FocusGroupCell()
         if grid {
           let frame: CGRect
           if let box = host.views[cell] {
@@ -215,7 +150,7 @@ private struct MacGroupStop: Hashable {
   }
 
   private static func focus(
-    _ stop: MacGroupStop, _ host: SessionView, keyboard: Bool = true, reveal: Bool = true
+    _ stop: FocusStop, _ host: SessionView, keyboard: Bool = true, reveal: Bool = true
   ) -> Bool {
     guard let scene = host.snapshot, scene.node(stop.id)?.generation == stop.generation,
       let owner = macInputWindow(host),
@@ -246,7 +181,7 @@ private struct MacGroupStop: Hashable {
     if !group.grid && !ends && across == macVerticalToolbar(scene, owner) { return false }
     let leftward = scene.node(owner).map { $0.flags & SceneFlag.layoutRtl != 0 } ?? false
     let line = modifiers.isEmpty ? at.before.reversed() + [stop] + at.after : group.stops
-    let targets: [MacGroupStop]
+    let targets: [FocusStop]
     switch key {
     case .home: targets = line
     case .end: targets = line.reversed()
@@ -265,7 +200,7 @@ private struct MacGroupStop: Hashable {
 
   /// The focused control before a revision that can take it away.
   struct Held {
-    fileprivate let stop: MacGroupStop, near: [MacGroupStop]
+    fileprivate let stop: FocusStop, near: [FocusStop]
     weak var view: NSView?
     /// A virtualized grid also removes the rows that scroll away. Their focus must not scroll back.
     let shown: Bool
