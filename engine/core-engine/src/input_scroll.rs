@@ -22,20 +22,6 @@ enum Along {
     Row { left: bool },
 }
 
-/// If only one axis has travel, a scalar report must follow that axis.
-/// Style breaks ties, including travel supplied entirely by host insets.
-pub(crate) fn report_across(
-    style: &exact_core::style_ir::ComputedStyle,
-    (x, y): (f64, f64),
-) -> bool {
-    match style.overflow {
-        [1 | 4, _] => false,
-        [_, 1 | 4] => true,
-        _ if (x > 0.) != (y > 0.) => x > 0.,
-        _ => style.horizontal_scroll(),
-    }
-}
-
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -442,7 +428,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
             return [0., offset];
         };
-        let horizontal = report_across(&style, (port.horizontal_maximum, port.maximum));
+        let horizontal = style.report_across((port.horizontal_maximum, port.maximum));
         #[cfg(not(exact_core_product))]
         let cross = numbers.crossed(id);
         #[cfg(exact_core_product)]
@@ -490,7 +476,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .layout_extended(id)
                 .and_then(|e| e.scroll())
                 .map_or((0., 0.), |s| s.travel());
-            report_across(&style, travel)
+            style.report_across(travel)
         })
     }
 
@@ -794,7 +780,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let horizontal = report_across(&style, (port.horizontal_maximum, port.maximum));
+        let horizontal = style.report_across((port.horizontal_maximum, port.maximum));
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {

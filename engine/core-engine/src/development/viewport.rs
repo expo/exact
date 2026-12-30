@@ -1,7 +1,7 @@
 //! The presentation work owed by an authored test without a native view.
 use super::*;
 use core::cmp::Ordering;
-use exact_core::style_ir::{literal::scroll_snap_type_axes, StylePropId};
+use exact_core::style_ir::literal::scroll_snap_type_axes;
 use exact_core_plan::{
     native_tables::scroll_edges, presentation::may_drag_along, range_input, BindingKey,
 };
@@ -364,32 +364,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return None;
             }
         }
-        let [x, y] = Self::overflow(session, id, &style);
-        let (along, across) = if horizontal { (x, y) } else { (y, x) };
-        Self::finger_scrolls(along, across).then_some(horizontal)
-    }
-
-    /// Unless written, `overflow-y` of a scroll box is auto (3).
-    fn overflow(
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-        style: &exact_core::style_ir::ComputedStyle,
-    ) -> [u16; 2] {
-        let [x, y] = style.overflow;
-        let auto = session.core().is_scroller(id) && !style.written(StylePropId::OVERFLOW_Y);
-        [x, if auto { 3 } else { y }]
+        style.scrollable_axes(session.core().is_scroller(id))[usize::from(!horizontal)]
+            .then_some(horizontal)
     }
 
     /// Whether a test's drag scrolls this node: a `scroll`, a `list` or a box whose `overflow`
     /// scrolls.
     pub(crate) fn test_scrolls(&self, node: u32) -> bool {
         self.test_scroll_horizontal(node).is_some()
-    }
-
-    /// A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
-    /// axis is visible or clip (4).
-    fn finger_scrolls(along: u16, across: u16) -> bool {
-        matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3)
     }
 
     /// How far a finger that moves this far drags the content, or `None` if it leaves it in place
@@ -423,12 +405,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if session.observed_window_position(id).is_some() {
             return false;
         }
-        let [x, y] = Self::overflow(session, id, &style);
-        let (along, across, range) = match horizontal {
-            true => (x, y, port.maximum),
-            false => (y, x, port.horizontal_maximum),
+        let range = if horizontal {
+            port.maximum
+        } else {
+            port.horizontal_maximum
         };
-        Self::finger_scrolls(across, along) && range > 0.
+        range > 0. && style.scrollable_axes(core.is_scroller(id))[usize::from(horizontal)]
     }
 
     /// Whether a finger on this node touches it, and not what lies behind.

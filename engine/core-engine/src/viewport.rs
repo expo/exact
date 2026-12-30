@@ -1119,16 +1119,10 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         0
     } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
         2
+    } else if extended.is_some_and(|e| e.horizontal_scroll()) {
+        1
     } else {
-        let travel = port
-            .as_ref()
-            .map_or((0., 0.), |p| (p.horizontal_maximum, p.maximum));
-        let across = style.is_some_and(|s| crate::input::input_scroll::report_across(s, travel));
-        if across {
-            1
-        } else {
-            2
-        }
+        2
     };
     // A scrollport without travel can still stop a gesture from reaching its parent.
     let overscroll_y = extended.map_or(0, |e| e.overscroll_y());

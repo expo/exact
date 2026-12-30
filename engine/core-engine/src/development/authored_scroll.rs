@@ -2,7 +2,6 @@
 //! presents its scene, so the engine applies `scrollLeft` and `scrollTop` itself and
 //! answers how far each scroller's content has travelled.
 use super::*;
-use crate::input::input_scroll::report_across;
 use exact_core::scene_delta::columns::Value as Column;
 use exact_schema::PropId;
 
@@ -57,7 +56,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         moved |= Self::settle_drags(session, &mut self.view, &mut dev.drag_axes);
         if let Some(held) = dev.scroll_requests.take() {
-            let (requests, scrolled) = Self::settle_scrollers(held, session, &mut self.view);
+            let (requests, scrolled) =
+                Self::settle_scrollers(held, session, &mut self.view, &mut dev.drag_axes);
             dev.scroll_requests = Some(requests);
             moved |= scrolled;
         }
@@ -178,6 +178,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         held: Requests,
         session: &Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
+        axes: &mut BTreeMap<SlotId, bool>,
     ) -> (Requests, bool) {
         let (core, reader) = (session.core(), session.reader());
         let (mut requests, mut moved) = (Requests::new(), false);
@@ -201,7 +202,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 _ => None,
             };
             let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
-                [report_across(&style, bounds.travel()), style.scrolls_left()]
+                [style.report_across(bounds.travel()), style.scrolls_left()]
             });
             let mut asked = [request(PropId::ScrollLeft), request(PropId::ScrollTop)];
             if bounds.travel().0 > 0.
@@ -231,6 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             let next = requested.unwrap_or(offset).clamp(0., maximum);
             if next != offset {
+                axes.insert(id, horizontal);
                 view.numbers.remember_offset(id, next);
                 moved = true;
             }
@@ -259,7 +261,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 continue;
             }
             let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
-            let horizontal = report_across(&style, (x, y));
+            let horizontal = style.report_across((x, y));
             let (along, across) = if horizontal { (x, y) } else { (y, x) };
             let offset = view.numbers.scroll_offset(id);
             let cross = view.numbers.crossed(id);

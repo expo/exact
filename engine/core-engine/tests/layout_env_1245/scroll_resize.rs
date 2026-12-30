@@ -1339,7 +1339,7 @@ fn report_axis_tracks_allowed_travel_at_fixed_size() {
     column:
       scroll testId="changing" width=200 height=50 overflow="auto" scroll=moved:
         view width=320 height=(tall ? 100 : 50) flex-shrink=0
-      scroll testId="row" width=200 height=50 flex-direction="row" overflow="auto" scroll=moved:
+      scroll testId="row" width=200 height=50 display="flex" flex-direction="row" overflow="auto" scroll=moved:
         view width=100 height=100 flex-shrink=0
       button "Toggle" testId="toggle" press=toggle
 "#,
@@ -1375,6 +1375,8 @@ fn report_axis_excludes_clipped_travel() {
     last = y
   view:
     column:
+      scroll testId="both" width=200 height=50 display="flex" flex-direction="row" overflow="{clip}" scroll=moved:
+        view width=100 height=100 flex-shrink=0
       scroll testId="down" width=200 height=50 overflow-x="{clip}" overflow-y="auto" scroll=moved:
         view width=320 height=50 flex-shrink=0
       scroll testId="across" width=200 height=50 overflow-y="{clip}" overflow-x="auto" scroll=moved:
@@ -1385,7 +1387,7 @@ fn report_axis_excludes_clipped_travel() {
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
-        for (name, expected) in [("down", 2), ("across", 1)] {
+        for (name, expected) in [("down", 2), ("across", 1), ("both", 1)] {
             let node = node_id(&mut engine, name);
             let extent = scene.row::<ScrollExtent>(node).unwrap().0;
             assert_eq!(extent.report_axis, expected, "{name} {clip}");
