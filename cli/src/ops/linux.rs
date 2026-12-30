@@ -709,13 +709,17 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
             "gstreamer1.0-plugins-good",
             "gstreamer1.0-libav",
         ]);
+        // It reads the segments of an HLS stream. The camera names it too.
+        if api::videos::remote(plan) && !camera {
+            packages.push("gstreamer1.0-plugins-bad");
+        }
     }
     let world = app.world;
     let secure_source = plan.fetches.iter().any(|request| {
         let origin = plan.str(request.origin);
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
-    if app.provider(plan).app_http() || secure_source {
+    if app.provider(plan).app_http() || secure_source || api::videos::remote(plan) {
         packages.push("ca-certificates");
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {

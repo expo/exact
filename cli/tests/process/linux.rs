@@ -169,11 +169,14 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
     let desktop = exact_linux_api::Provider::Plain;
     let library = "libgstreamer-plugins-base1.0-0";
     let video = format!("video \"{file}\" width=320 height=180");
+    let stream = r#"video "https://example.com/clip.m3u8" width=320 height=180"#;
     for (number, view, part, links, plays) in [
         (0, video.as_str(), "+video", true, true),
         (1, r#"text "Hello""#, "+video", true, false),
         (2, r#"text "Hello""#, "", false, false),
+        (3, stream, "+video", true, true),
     ] {
+        let held = plays && view != stream;
         let presenter = root.join(desktop.runner());
         let script = format!("#!/bin/sh\necho '{}{part}'\n", desktop.protocol());
         fs::write(&presenter, script).unwrap();
@@ -196,7 +199,7 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
         assert!(unpack.unwrap().success());
         for folder in [bundle, &open.join("usr/lib/org.example.clip")] {
             let copy = fs::read_to_string(folder.join(file)).ok();
-            assert_eq!(copy.as_deref(), plays.then_some("clip"), "{folder:?}");
+            assert_eq!(copy.as_deref(), held.then_some("clip"), "{folder:?}");
         }
         let control = fs::read_to_string(open.join("DEBIAN/control")).unwrap();
         let depends = control.lines().find_map(|l| l.strip_prefix("Depends: "));
@@ -204,6 +207,9 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
         assert_eq!(depends.matches(library).count(), usize::from(links));
         for codecs in ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"] {
             assert_eq!(depends.contains(codecs), plays, "{depends}");
+        }
+        for stream_only in ["gstreamer1.0-plugins-bad", "ca-certificates"] {
+            assert_eq!(depends.contains(stream_only), view == stream, "{depends}");
         }
         assert_eq!(result["host"]["debian_depends"], depends);
     }

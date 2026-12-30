@@ -99,7 +99,7 @@ An app with [a canvas that its own Rust and shaders draw](../../../../contract/r
 
 ## Play a video
 
-A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app. This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
+A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app, and [streams and files from the web](#play-a-stream). This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
 
 ```contract
 component App:
@@ -122,8 +122,8 @@ component App:
 
 [Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
 
-- Write `src` as a literal or a choice of literals below `assets/`. `exact build linux` copies the files beside `app`, so keep them together.
-- `exact check linux` refuses a web address, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
+- Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. `exact build linux` copies the files beside `app`, so keep them together.
+- `exact check linux` refuses an address from data, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
 
@@ -141,6 +141,20 @@ sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.
 ```
 
 Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
+
+### Play a stream
+
+Give the video an `https` address. An HLS stream starts at the rendition that its playlist lists first. To start at the sharpest one that fits the box, add `-exact-video-start="best"`:
+
+```contract
+component App:
+  view:
+    video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
+```
+
+After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there.
+
+The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
 
 ## Put an icon in the panel
 

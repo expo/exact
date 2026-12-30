@@ -223,7 +223,8 @@ fn desktop_video_refusals_name_the_part_and_its_remedy() {
     for (name, line) in [("startTime", 5), ("endTime", 6)] {
         refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
     }
-    refused(check("linux", &["startTime=1"]), "assets/clip.mp4", 5);
+    let out = check("linux", &["startTime=1"]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;
     let out = linux(part);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -469,6 +470,30 @@ fn best_start_is_a_native_video_preference() {
                 "{host}: {:?}",
                 out.findings
             );
+            let reason = "The browser chooses the rendition";
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            assert_eq!(messages.any(|m| m.contains(reason)), host == "web");
         }
     }
+}
+
+#[test]
+fn best_start_on_linux_needs_a_stream() {
+    let run = |source: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      video {source} -exact-video-start=\"best\" width=320 height=180\n"
+        );
+        run(
+            "exact check linux --strict",
+            &[("app.contract", source.as_bytes()), POSTER[1]],
+        )
+        .0
+    };
+    let out = run(r#""https://example.com/clip/master.m3u8""#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = run(r#""https://example.com/clip.mp4""#);
+    assert_eq!(out.exit_code, 1);
+    let repair = "Remove `-exact-video-start`";
+    let mut messages = out.findings.iter().map(|f| &f.message);
+    assert!(messages.any(|m| m.contains(repair)), "{:?}", out.findings);
 }

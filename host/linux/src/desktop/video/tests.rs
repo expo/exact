@@ -18,12 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NUMBERS: &str = concat!(
+pub(super) const NUMBERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../web/tests/fixtures/video-part/assets/numbers.mp4"
 );
 
-fn part(start: f64, end: f64) -> VideoFacts {
+pub(super) fn part(start: f64, end: f64) -> VideoFacts {
     VideoFacts {
         source: "assets/numbers.mp4".into(),
         paused: false,
@@ -31,6 +31,7 @@ fn part(start: f64, end: f64) -> VideoFacts {
         volume: 0.,
         time: None,
         part: [start, end],
+        best: false,
     }
 }
 
@@ -62,7 +63,7 @@ impl Window {
     ) -> Self {
         let (tx, said) = channel();
         let uri = gtk4::glib::filename_to_uri(file, None).unwrap().to_string();
-        let player = Player::open(uri, facts, move |said| {
+        let player = Player::open(uri, None, facts, move |said| {
             let slow = matches!(said, Said::Event(kind, time) if slow(kind, time));
             let _ = tx.send((Instant::now(), said));
             if slow {
@@ -481,7 +482,7 @@ const CHARACTER: &str = r#"component App:
   view:
     column:
       video "assets/character.mp4" id="hero" autoplay=true startTime=from endTime=to ended=next playing=runs width=240 height=320
-      video "assets/other.mp4" ended=next timeupdate=runs width=240 height=320
+      video "https://example.com/other.m3u8" -exact-video-start="best" ended=next timeupdate=runs width=240 height=320
       button "Now" press=now
       text `Ended ${ends} at ${second}`
 "#;
@@ -505,9 +506,10 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             found.unwrap()
         };
         let frame = wait_for(input, pages, |f| target(f, "Now").is_some());
-        // Only the second video has an action for the time.
+        // Only the second video has an action for the time, and starts at its best rendition.
         let videos = frame.controls.iter().filter_map(|c| c.video.as_ref());
-        assert_eq!(videos.map(|v| v.ticks).collect::<Vec<_>>(), [false, true]);
+        let asked: Vec<_> = videos.map(|v| (v.ticks, v.facts.best)).collect();
+        assert_eq!(asked, [(false, false), (true, true)]);
         let (hero, facts) = video(&frame);
         assert_eq!((facts.part, facts.paused), ([0., 2.5], false));
         input.send(Action::Presented(frame.receipt.id)).unwrap();
