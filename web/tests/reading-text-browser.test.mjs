@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -175,7 +175,20 @@ describe(engine, () => {
     const label = row.locator('p');
     await label.waitFor();
     const height = (await label.boundingBox()).height;
-    await narrow();
+    const tokyo = label.locator('ruby').last();
+    // Remove the ink without changing the space reserved for the base or its reading.
+    const painted = async () => {
+      const visible = await label.screenshot();
+      await tokyo.evaluate(node => { node.style.opacity = 0; });
+      const hidden = await label.screenshot();
+      await tokyo.evaluate(node => { node.style.opacity = ''; });
+      return !visible.equals(hidden);
+    };
+    await tokyo.evaluate(node => {
+      const line = node.closest('p');
+      const box = node.getBoundingClientRect();
+      line.style.width = box.right - line.querySelector('ruby').getBoundingClientRect().left - 2 + 'px';
+    });
     await page.waitForFunction(() => {
       const label = document.querySelector('p[inert]');
       return label && label.scrollWidth > label.clientWidth;
@@ -183,8 +196,32 @@ describe(engine, () => {
     expect((await label.boundingBox()).height).toBe(height);
     expect(await label.locator('[tabindex], [role=button]').count()).toBe(0);
     expect(await label.evaluate(node => getComputedStyle(node).textOverflow)).toBe('ellipsis');
+    expect(await painted()).toBe(false);
+    expect(await tokyo.evaluate(node => getComputedStyle(node.parentElement).display)).toBe('inline-block');
+    await label.evaluate(node => { node.style.width = ''; });
+    expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await painted()).toBe(true);
     await row.click();
     await picked('row');
+  });
+
+  test('a rejected label update leaves the paragraph interactive', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const unchanged = await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.createElement('div');
+      const run = {id: 'tea', base: '🍵茶', spans: []};
+      const props = {runs: [run], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      const before = element.innerHTML;
+      try {
+        view.setProps({...props, singleLine: true, runs: [{...run, spans: [{id: 'half', start: 1, end: 3}]}]});
+      } catch (error) {
+        return error.message.includes('half') && element.innerHTML === before;
+      }
+      return false;
+    }, source);
+    expect(unchanged).toBe(true);
   });
 
   test('a reveal keeps the lines, the selection and the scroll position', async () => {

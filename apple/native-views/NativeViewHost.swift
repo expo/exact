@@ -161,7 +161,8 @@ final class SceneNativeViewContainer: ExactNativeView {
       {
         return nil
       }
-      return super.hitTest(point)
+      let hit = super.hitTest(point)
+      return hit === self && mount.child != nil ? nil : hit
     }
     override func layout() {
       super.layout()

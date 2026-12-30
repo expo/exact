@@ -118,7 +118,13 @@ final class Sentence: LocalReadingText_ReadingText {
     if props.singleLine {
       // Keep UTF-16 offsets intact when flattening hard line breaks.
       storage.mutableString.setString(
-        document.text.components(separatedBy: .newlines).joined(separator: " "))
+        String(
+          decoding: document.text.utf16.map { unit in
+            if let scalar = UnicodeScalar(unit), CharacterSet.newlines.contains(scalar) {
+              return 32
+            }
+            return unit
+          }, as: UTF16.self))
     } else if replace {
       storage.mutableString.setString(document.text)
     }
@@ -140,7 +146,9 @@ final class Sentence: LocalReadingText_ReadingText {
     for (base, reading) in document.readings {
       var attributes: [CFString: Any] = [kCTRubyAnnotationSizeFactorAttributeName: props.scale]
       if visible.contains(base.id) {
-        spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
+        if !props.singleLine {
+          spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
+        }
       } else {
         attributes[kCTForegroundColorAttributeName] = Ink.clear.cgColor
       }
@@ -156,7 +164,7 @@ final class Sentence: LocalReadingText_ReadingText {
   }
 
   // Measure the ellipsis with the prefix. A break may divide plain text, never a ruby base.
-  private func fit(_ line: NSAttributedString, width: CGFloat) -> Int {
+  private func fit(_ line: NSAttributedString, document: Document, width: CGFloat) -> Int {
     func fits(_ value: NSAttributedString) -> Bool {
       CTLineGetTypographicBounds(CTLineCreateWithAttributedString(value), nil, nil, nil) <= width
     }
@@ -165,20 +173,23 @@ final class Sentence: LocalReadingText_ReadingText {
       storage.setAttributedString(line)
       return line.length
     }
-    let ellipsis = NSAttributedString(
-      string: "…", attributes: [.font: page.bodyFont, .foregroundColor: page.ink])
+    var attributes = line.attributes(at: 0, effectiveRange: nil)
+    attributes.removeValue(forKey: NSAttributedString.Key(kCTRubyAnnotationAttributeName as String))
+    let ellipsis = NSAttributedString(string: "…", attributes: attributes)
     let text = line.string
+    var readings = document.readings[...]
     let cuts = text.indices.compactMap { index -> Int? in
       let offset = index.utf16Offset(in: text)
-      var range = NSRange()
-      let ruby = line.attribute(
-        NSAttributedString.Key(kCTRubyAnnotationAttributeName as String), at: offset,
-        effectiveRange: &range)
-      return ruby == nil || offset == range.location ? offset : nil
+      while let first = readings.first, NSMaxRange(first.0.range) <= offset {
+        readings.removeFirst()
+      }
+      if let first = readings.first, first.0.range.location < offset { return nil }
+      return offset
     }
     var low = 0
     var high = cuts.count
-    var best = NSAttributedString(string: "")
+    // Preserve a line fragment even when the ellipsis itself cannot fit.
+    var best = NSAttributedString(string: "\u{200B}", attributes: attributes)
     while low < high {
       let mid = (low + high) / 2
       let candidate = NSMutableAttributedString(
@@ -198,8 +209,8 @@ final class Sentence: LocalReadingText_ReadingText {
   func layout() {
     guard page.bounds.width > 0 else { return }
     if body != page.bodyFont { style(replace: false) }
-    if let line = label?.line, reported.width != page.bounds.width {
-      let visible = fit(line, width: page.bounds.width)
+    if let line = label?.line, let document, reported.width != page.bounds.width {
+      let visible = fit(line, document: document, width: page.bounds.width)
       label?.visible = visible
     }
     let size = CGSize(width: page.bounds.width, height: max(1, ceil(page.measuredHeight)))

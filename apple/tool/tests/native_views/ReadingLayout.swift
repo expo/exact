@@ -98,7 +98,11 @@ import UIKit
     precondition(
       !text.isSelectable && page.accessibilityElementsHidden
         && page.hitTest(.zero, with: nil) == nil)
-    page.frame.size.width *= 3
+    precondition(text.accessibilityHint == nil)
+    page.frame.size.width = 1
+    page.layoutIfNeeded()
+    precondition(size.height == narrow.height && !text.text.contains("…"))
+    page.frame.size.width = narrow.width * 3
     page.layoutIfNeeded()
     precondition(text.text == "東京駅から新宿駅まで" && size.height == narrow.height)
     print("passed")
