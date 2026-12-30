@@ -217,13 +217,6 @@ pub struct Call {
     pub target: String,
     pub source: String,
     pub args: Vec<u8>,
-    #[cfg(exact_app_library)]
-    pub raw_args: Option<Vec<Value>>,
-}
-
-#[cfg(exact_app_library)]
-pub(crate) fn source_has_table_param(plan: &Plan, source: &str) -> bool {
-    exact_engine_api::call_tables::source_has_table_param(plan, source)
 }
 
 pub struct Issued {
@@ -249,8 +242,6 @@ enum SampleKind {
 struct Resource {
     name: String,
     source: String,
-    #[cfg(exact_app_library)]
-    has_table_param: bool,
     pub ty: TypesId,
     pub context: usize,
     pub placeholder: Value,
@@ -460,22 +451,12 @@ impl Resource {
                 timeout: plan.request_timeout(row.source),
             })
         } else {
-            #[cfg(exact_app_library)]
-            let (encoded_args, raw_args) = if self.has_table_param {
-                (Vec::new(), Some(args.as_slice().to_vec()))
-            } else {
-                (encode_list(&args), None)
-            };
-            #[cfg(not(exact_app_library))]
-            let encoded_args = encode_list(&args);
             Work::Call(Call {
                 forced,
                 refresh: false,
                 target: self.name.clone(),
                 source: self.source.clone(),
-                args: encoded_args,
-                #[cfg(exact_app_library)]
-                raw_args,
+                args: encode_list(&args),
             })
         };
         Question::Ask {
@@ -690,8 +671,6 @@ struct Data<
     pending_failures: Vec<(Target, u64, Failure)>,
     events: Events,
     mutations: Vec<mutations::Mutation<F>>,
-    #[cfg(exact_app_library)]
-    table_sources: Vec<exact_plan::StrId>,
     due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,

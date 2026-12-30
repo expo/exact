@@ -352,12 +352,12 @@ fn burst<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>>(
     let (mut steps, mut faults) = (0, 0);
     for i in 0..n {
         let export = export_of(i);
-        let reply = dispatcher.answer(&Call::new(
-            (),
-            export.into(),
-            export.into(),
-            Value::list(vec![Value::Number(i as f64)]).to_bytes(),
-        ));
+        let reply = dispatcher.answer(&Call {
+            capability: (),
+            target: export.into(),
+            source: export.into(),
+            args: Value::list(vec![Value::Number(i as f64)]).to_bytes(),
+        });
         match (export, reply) {
             ("step", Reply::Called(Ok(bytes))) => {
                 steps += 1;

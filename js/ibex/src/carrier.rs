@@ -576,7 +576,7 @@ impl IbexAppCarrier {
 
     /// Answer an [`exact_engine_api::Call`] directly as a [`Reply`].
     pub fn answer<C>(&mut self, call: &Call<C>, kind: Kind) -> Reply {
-        self.reply(Some((&call.target, kind)), &call.source, &call.args())
+        self.reply(Some((&call.target, kind)), &call.source, &call.args)
     }
 
     /// Answer a call the engine issued for `target`, a resource or mutation, or for none. Only

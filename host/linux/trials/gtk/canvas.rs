@@ -787,7 +787,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
             let key = <CoreDrawing as Engine>::info(&call.capability).ticket;
             self.pending.insert(key, call.capability);
             let answer = Answer::to(key, self.mail.clone());
-            let Ok(exact_plan::Value::List(args)) = exact_plan::Value::from_bytes(&call.args())
+            let Ok(exact_plan::Value::List(args)) = exact_plan::Value::from_bytes(&call.args)
             else {
                 return Err("invalid query arguments".into());
             };

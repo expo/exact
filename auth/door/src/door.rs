@@ -947,8 +947,13 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                     self.conclude(&call.source, &call.capability, &outcome);
                 }
                 _ => {
-                    self.calls
-                        .push(call.map_capability(|cap, _| self.capabilities()(cap, false)));
+                    let capability = self.capabilities()(call.capability, false);
+                    self.calls.push(Call {
+                        capability,
+                        target: call.target,
+                        source: call.source,
+                        args: call.args,
+                    });
                 }
             }
         }

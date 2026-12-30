@@ -119,7 +119,7 @@ pub fn drain_calls(engine: &mut CoreEngine) {
             break;
         }
         for call in calls {
-            let reply = adapter.answer(&call.source, &call.args());
+            let reply = adapter.answer(&call.source, &call.args);
             let verdict = engine.deliver(&call.capability, reply);
             assert!(
                 matches!(verdict, Verdict::Accepted | Verdict::Cancelled),

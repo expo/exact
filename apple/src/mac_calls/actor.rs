@@ -209,7 +209,7 @@ impl Actor {
         let token = self.vm.instance();
         let result = self
             .vm
-            .start_local_call(&token, app, &call.source, &call.args());
+            .start_local_call(&token, app, &call.source, &call.args);
         match result {
             Ok(ticket) => {
                 self.calls

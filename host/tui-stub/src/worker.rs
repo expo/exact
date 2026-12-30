@@ -1322,7 +1322,7 @@ fn execute_call(
 
     // Root `export_fn` across `decode_call_args_to_js` so minor/major GC cannot relocate it.
     let r_fn = vm.push_root(export_fn);
-    let js_args = match decode_call_args_to_js(vm, plan, &param_types, &call.args()) {
+    let js_args = match decode_call_args_to_js(vm, plan, &param_types, &call.args) {
         Ok(a) => a,
         Err(msg) => {
             vm.pop_roots(r_fn);

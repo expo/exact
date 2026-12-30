@@ -97,7 +97,7 @@ impl App for Probe {
 }
 
 struct OrderRow;
-impl exact_app::slab::Row for OrderRow {
+unsafe impl exact_app::slab::Row for OrderRow {
     const NAME: &'static str = "Order";
     // Schema ID for `{ price: number, active: bool, name: string }` (matches exact_slab::GOLDEN_ORDER_SCHEMA_ID).
     const SCHEMA_ID: u64 = 0xc36e_b1ec_cdd9_b409;
@@ -105,7 +105,7 @@ impl exact_app::slab::Row for OrderRow {
     const HAS_NULL_MASK: bool = false;
     type Ref<'a> = OrderRowRef<'a>;
     #[inline]
-    fn row<'a>(row: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
+    unsafe fn row<'a>(row: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
         OrderRowRef { row, pool }
     }
 }
@@ -122,7 +122,7 @@ impl<'a> OrderRowRef<'a> {
     }
     #[allow(dead_code)]
     fn name(&self) -> &'a str {
-        exact_app::slab::read_str(self.row, self.pool, 12)
+        unsafe { exact_app::slab::read_str(self.row, self.pool, 12) }
     }
 }
 
@@ -268,6 +268,9 @@ component App:
 "#;
     let mut window = Window::open(app);
     window.until("total", &NUMBER(45.));
+    // Queries.swift starts the worker without plan bytes; pump populates layouts from the session.
+    let mut no_plan = Window::start(app, "", false);
+    no_plan.until("total", &NUMBER(45.));
 }
 
 #[test]

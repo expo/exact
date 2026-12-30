@@ -67,6 +67,7 @@ libc = { version = "0.2", optional = true }
 getrandom = { version = "0.4", optional = true }
 
 [dev-dependencies]
+exact-slab = { path = "../../app-library/slab", features = ["test-golden"] }
 ibex-compile.workspace = true
 ibex-inspect.workspace = true
 exact-js-admit = { path = "../admit" }

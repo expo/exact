@@ -475,7 +475,7 @@ fn seeded_hidden_cached_resource_refuses_to_merge() {
         engine.open("/").unwrap();
         let mut ans = FixedAnswer(code);
         for call in exact_engine_api::Calls::take_calls(&mut engine) {
-            let reply = ans.answer(&call.source, &call.args());
+            let reply = ans.answer(&call.source, &call.args);
             let _ = engine.deliver(&call.capability, reply);
         }
         engine

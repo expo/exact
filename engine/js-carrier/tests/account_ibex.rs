@@ -398,7 +398,7 @@ fn released(host: &mut Host<'_>, id: &str) -> Call<DoorCapability> {
     let [call]: [_; 1] = calls.try_into().expect("one app call");
     for bearer in bearers(host) {
         let found = call
-            .args()
+            .args
             .windows(bearer.len())
             .any(|w| w == bearer.as_bytes());
         assert!(!found, "a bearer reached app.ts's arguments");
@@ -720,12 +720,10 @@ impl Serve for Pinned {
     }
     fn ask(&mut self, _: &mut Door<'_>, call: Call<DoorCapability>) {
         self.next += 1;
-        let mut call = call;
-        let args = call.take_args();
         let asked = Asked {
             key: self.next,
             source: call.source,
-            args,
+            args: call.args,
         };
         self.carrier.ask(asked).unwrap();
         self.owed.insert(self.next, call.capability);
@@ -1011,12 +1009,10 @@ impl Serve for Naive {
             None => self.runtime.insert(self.start(scope)),
         };
         self.next += 1;
-        let mut call = call;
-        let args = call.take_args();
         let asked = Asked {
             key: self.next,
             source: call.source,
-            args,
+            args: call.args,
         };
         if let Err(why) = runtime.carrier.ask(asked) {
             self.runtime = None;

@@ -85,12 +85,12 @@ impl IbexRuntime {
 
     /// Invokes exported function `source` with typed `exact_plan::Value` arguments.
     pub fn call(&mut self, source: &str, args: &[PlanValue]) -> Result<PlanValue, RuntimeFault> {
-        let call = Call::new(
-            (),
-            source.to_string(),
-            source.to_string(),
-            PlanValue::list(args.to_vec()).to_bytes(),
-        );
+        let call = Call {
+            capability: (),
+            target: source.to_string(),
+            source: source.to_string(),
+            args: PlanValue::list(args.to_vec()).to_bytes(),
+        };
         match self.dispatcher.answer(&call) {
             Reply::Called(Ok(bytes)) => PlanValue::from_bytes(&bytes).map_err(|e| {
                 RuntimeFault::runtime_error(format!("decode answer for `{source}`: {e:?}"))

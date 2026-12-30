@@ -38,14 +38,14 @@ exact-core-plan = { path = "../engine/core-plan" }
 exact-core-regions = { path = "../engine/core-regions" }
 exact-core-route = { path = "../engine/core-route" }
 exact-data-seam = { path = "../data/seam" }
-exact-engine-api = { path = "../engine/api", features = ["flat-tables"] }
+exact-engine-api = { path = "../engine/api" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }
 exact-js-api = { path = "../js/api" }
 exact-js-ts-build = { path = "../js/ts-build" }
 exact-library-build = { path = "../app-library/build" }
-exact-slab = { path = "../app-library/slab" }
+exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }
@@ -83,6 +83,7 @@ name = "events"
 path = "tests/events.rs"
 
 [dev-dependencies]
+exact-slab = { path = "../app-library/slab", features = ["plan", "test-golden"] }
 brotli = "9"
 contract-difftest = { path = "../semantics/difftest" }
 exact-canvas = { path = "../canvas" }

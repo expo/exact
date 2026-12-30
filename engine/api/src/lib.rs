@@ -760,24 +760,15 @@ pub enum Reply {
 /// named by a `plan.sources` row that no `fetches` or `modules` row answers and the runner does
 /// not own. A carrier runs it off the engine's thread and answers through [`Engine::deliver`]
 /// with [`Reply::Called`].
-#[cfg(any(exact_app_library, feature = "flat-tables"))]
-pub mod call_tables;
-#[cfg(exact_app_library)]
-pub use call_tables::RawCallArgs;
-mod call;
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call<C> {
     pub capability: C,
     /// The resource or mutation it answers.
     pub target: String,
     /// The source's name, as its `plan.sources` row spells it.
     pub source: String,
-    /// The arguments, as one list value in the plan's value encoding (empty when `raw_args`
-    /// holds pre-encoded flat-record tables under `--cfg exact_app_library`).
-    args: Vec<u8>,
-    #[cfg(exact_app_library)]
-    raw_args: Option<RawCallArgs>,
+    /// The arguments, as one list value in the plan's value encoding.
+    pub args: Vec<u8>,
 }
 /// Why an app source's function gave no value; what the app's resource or send then shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

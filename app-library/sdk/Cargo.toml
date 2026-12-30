@@ -16,3 +16,4 @@ exact-slab = { path = "../slab" }
 
 [dev-dependencies]
 exact-plan = { path = "../../plan" }
+exact-slab = { path = "../slab", features = ["test-golden"] }

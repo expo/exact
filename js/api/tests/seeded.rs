@@ -104,12 +104,12 @@ fn seeded_containment_fault_maps_to_unavailable_and_retires_vm_without_leaking()
     )
     .unwrap();
 
-    let call = Call::new(
-        7u64,
-        "items".into(),
-        "echo".into(),
-        Value::list(vec![Value::Number(42.0)]).to_bytes(),
-    );
+    let call = Call {
+        capability: 7u64,
+        target: "items".into(),
+        source: "echo".into(),
+        args: Value::list(vec![Value::Number(42.0)]).to_bytes(),
+    };
     let reply1 = dispatcher.answer(&call);
     match reply1 {
         Reply::Called(Err(failure)) => {
@@ -129,12 +129,12 @@ fn seeded_containment_fault_maps_to_unavailable_and_retires_vm_without_leaking()
     assert_eq!(dispatcher.replacements(), 1);
     assert_eq!(dispatcher.live_vm_count(), 1);
 
-    let unknown = Call::new(
-        8u64,
-        "items".into(),
-        "missing".into(),
-        Value::list(vec![]).to_bytes(),
-    );
+    let unknown = Call {
+        capability: 8u64,
+        target: "items".into(),
+        source: "missing".into(),
+        args: Value::list(vec![]).to_bytes(),
+    };
     assert!(matches!(
         dispatcher.answer(&unknown),
         Reply::Called(Err(CallFailure {
@@ -142,7 +142,12 @@ fn seeded_containment_fault_maps_to_unavailable_and_retires_vm_without_leaking()
             ..
         }))
     ));
-    let bad = Call::new(9u64, "items".into(), "echo".into(), vec![0xff, 0xff]);
+    let bad = Call {
+        capability: 9u64,
+        target: "items".into(),
+        source: "echo".into(),
+        args: vec![0xff, 0xff],
+    };
     assert!(matches!(
         dispatcher.answer(&bad),
         Reply::Called(Err(CallFailure {

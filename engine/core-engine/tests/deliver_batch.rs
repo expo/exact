@@ -193,10 +193,7 @@ fn member_turns_keep_each_path_in_order_across_a_window_change() {
         let start = engine.next_turn_index();
         let verdicts = engine.deliver_batch(keys.iter().map(|&id| {
             let args = Value::list(vec![Value::Number(id as f64)]).to_bytes();
-            let call = calls
-                .iter()
-                .find(|c| c.args().as_ref() == args.as_slice())
-                .unwrap();
+            let call = calls.iter().find(|c| c.args == args).unwrap();
             let result = if id == missing {
                 Err(CallFailure::new(CallFailureKind::Unavailable, "missing"))
             } else {

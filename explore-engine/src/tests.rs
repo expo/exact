@@ -642,9 +642,7 @@ impl<const KIND: u8> Calls for Seed<KIND> {
         if KIND == WRONG_ARGS
             && let Some(call) = calls.first_mut()
         {
-            call.set_args(
-                exact_plan::Value::list(vec![exact_plan::Value::Number(17.0)]).to_bytes(),
-            );
+            call.args = exact_plan::Value::list(vec![exact_plan::Value::Number(17.0)]).to_bytes();
         }
         calls
     }

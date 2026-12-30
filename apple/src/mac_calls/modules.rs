@@ -86,7 +86,7 @@ impl Jobs {
                 .lines()
                 .any(|n| n == call.source)
             {
-                let reply = runtime.call(None, &call.source, &call.args());
+                let reply = runtime.call(None, &call.source, &call.args);
                 answers.push((call.capability, reply));
                 continue;
             }

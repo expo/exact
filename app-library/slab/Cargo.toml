@@ -6,4 +6,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+plan = ["dep:exact-plan"]
+test-golden = []
+
 [dependencies]
+exact-plan = { path = "../../plan", optional = true }

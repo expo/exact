@@ -103,23 +103,32 @@ impl AppCalls {
         let released = engine
             .take_calls()
             .into_iter()
-            .map(|call| {
-                let source = call.source.clone();
-                call.map_capability(|capability, target| {
+            .map(
+                |Call {
+                     capability,
+                     target,
+                     source,
+                     args,
+                 }| {
                     let info = CallEngine::info(&capability);
                     self.held.insert(
                         info.ticket,
                         Held {
                             capability,
-                            target: target.to_owned(),
-                            source,
+                            target: target.clone(),
+                            source: source.clone(),
                             settled: None,
                         },
                     );
                     result.work.keys += 1;
-                    info
-                })
-            })
+                    Call {
+                        capability: info,
+                        target,
+                        source,
+                        args,
+                    }
+                },
+            )
             .collect::<Vec<_>>();
         // The HTTP loader drains its own cancellations. App calls read the committed suffix.
         for turn in calling(engine).call_turns(self.next_turn) {

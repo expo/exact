@@ -598,7 +598,7 @@ fn answer<C>(
         .ask(Asked {
             key,
             source: call.source.clone(),
-            args: call.args().into_owned(),
+            args: call.args.clone(),
         })
         .unwrap();
     let Heard::Answered(answer) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else {
@@ -619,12 +619,12 @@ fn ask(
         worker,
         answers,
         key,
-        &Call::new(
-            (),
-            "score".into(),
-            source.into(),
-            Value::list(vec![Value::str(mode)]).to_bytes(),
-        ),
+        &Call {
+            capability: (),
+            target: "score".into(),
+            source: source.into(),
+            args: Value::list(vec![Value::str(mode)]).to_bytes(),
+        },
     )
 }
 
@@ -877,12 +877,12 @@ fn a_wrong_argument_is_refused_before_javascript_runs() {
             &mut worker,
             &answers,
             1,
-            &Call::new(
-                (),
-                "score".into(),
-                "compute".into(),
-                Value::list(vec![Value::Number(12.0)]).to_bytes(),
-            ),
+            &Call {
+                capability: (),
+                target: "score".into(),
+                source: "compute".into(),
+                args: Value::list(vec![Value::Number(12.0)]).to_bytes(),
+            },
         );
         assert!(
             matches!(reply, Reply::Called(Err(ref err)) if err.kind == CallFailureKind::BadArguments && err.message.contains("compute")),
@@ -942,12 +942,12 @@ fn label(worker: &mut Carrier, answers: &mpsc::Receiver<Heard>, key: u64) -> Val
         worker,
         answers,
         key,
-        &Call::new(
-            (),
-            "label".into(),
-            "label".into(),
-            Value::list(vec![]).to_bytes(),
-        ),
+        &Call {
+            capability: (),
+            target: "label".into(),
+            source: "label".into(),
+            args: Value::list(vec![]).to_bytes(),
+        },
     );
     let Reply::Called(Ok(bytes)) = reply else {
         panic!("label reply: {reply:?}");

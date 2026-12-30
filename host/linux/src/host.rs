@@ -1044,8 +1044,7 @@ impl<
         };
         #[cfg(feature = "script-worker")]
         let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
-        let args = call.args();
-        let mut reader = exact_plan::bytes::Reader::new(&args);
+        let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,
             Err(e) => {

@@ -256,7 +256,7 @@ impl Window {
         let reply = if stats {
             self.ibex.answer(&call, call.capability.info().kind())
         } else {
-            self.store.call(&call.source, &call.args())
+            self.store.call(&call.source, &call.args)
         };
         let verdict = self.engine.deliver(&call.capability, reply);
         // Loading a note may supersede the empty editor's in-flight statistics.

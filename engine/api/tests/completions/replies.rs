@@ -498,7 +498,7 @@ component App:
         let [call] = engine.take_calls().try_into().expect("one app call");
         assert_eq!(call.source, "read");
         assert_eq!(
-            Value::from_bytes(&call.args()).unwrap(),
+            Value::from_bytes(&call.args).unwrap(),
             Value::list(vec![Value::Number(1.)])
         );
         let index = engine.next_turn_index();

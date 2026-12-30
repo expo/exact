@@ -125,6 +125,7 @@ impl Session {
         libraries.install(app, platform, |_| {
             Ok((exact_library_session::NoNetwork, ()))
         })?;
+        libraries.set_plan(self.engine.plan());
         #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
         if let Some(ibex) = self.ibex.take() {
             self.ibex = Some(ibex.with_direct_libraries(libraries.libraries())?);

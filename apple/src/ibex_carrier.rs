@@ -30,7 +30,7 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
             let reply = carrier.reply(
                 Some((&call.target, E::info(&call.capability).kind())),
                 &call.source,
-                &call.args(),
+                &call.args,
             );
             let _ = loaded.engine.deliver(&call.capability, reply);
             delivered = true;

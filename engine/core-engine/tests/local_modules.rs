@@ -247,7 +247,7 @@ fn local_call_carries_its_qualified_identity_and_one_options_record() {
     assert_eq!(plan.str(row.package), "local/meter");
     assert_eq!(plan.str(row.declared), "read");
     assert_eq!(
-        Value::from_bytes(&call.args()).unwrap(),
+        Value::from_bytes(&call.args).unwrap(),
         Value::list(vec![Value::record(vec![
             Value::Number(2.),
             Value::str("first")
@@ -560,7 +560,7 @@ component NotFound:
     let flashed = |engine: &mut CoreEngine, id: &str| {
         press(engine, id);
         let [call] = engine.take_calls().try_into().ok().expect("one command");
-        let args = format!("{:?}", Value::from_bytes(&call.args()).unwrap());
+        let args = format!("{:?}", Value::from_bytes(&call.args).unwrap());
         let reply = Reply::Called(Ok(Value::Unit.to_bytes()));
         assert_eq!(engine.deliver(&call.capability, reply), Verdict::Accepted);
         args
@@ -976,7 +976,7 @@ component App:
         assert_eq!(plan.str(row.declared), "searchCards");
         assert!(!row.live && !row.send);
         assert_eq!(
-            Value::from_bytes(&call.args()).unwrap(),
+            Value::from_bytes(&call.args).unwrap(),
             Value::list(vec![Value::record(vec![
                 Value::str("birds"),
                 Value::Number(2.),
@@ -1033,7 +1033,7 @@ component App:
         let row = plan.module_named(&call.source).unwrap();
         assert!(row.live && !row.send);
         assert_eq!(
-            Value::from_bytes(&call.args()).unwrap(),
+            Value::from_bytes(&call.args).unwrap(),
             Value::list(vec![Value::record(vec![
                 Value::str(deck),
                 Value::str(search),

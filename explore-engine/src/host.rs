@@ -140,13 +140,7 @@ impl<E: Boundary> Host<E> {
         let calls = self.engine.take_calls();
         self.effects.calls = calls
             .iter()
-            .map(|call| {
-                (
-                    call.target.clone(),
-                    call.source.clone(),
-                    call.args().into_owned(),
-                )
-            })
+            .map(|call| (call.target.clone(), call.source.clone(), call.args.clone()))
             .collect();
         let mut output: Vec<_> = calls.into_iter().map(Work::Source).collect();
         assert!(self.engine.take_work().is_empty(), "unexpected HTTP work");

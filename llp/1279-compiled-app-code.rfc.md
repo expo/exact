@@ -235,6 +235,7 @@ shared data outside all of them.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
 - **Ordinary JavaScript objects and strings are not shared.** Ibex moves them, so they are converted. Put large data
   in a table or in bytes.
+- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list over 16 MiB or containing a non-finite number fails that call through the same error reply as any other library failure.
 
 **A trial shows that native code in each language can read a table in place.** Ibex held 4,096 rows. TypeScript passed the table in a direct
 call to the same function in seven languages, each built by its own compiler. The function added price times quantity over the active rows. The test

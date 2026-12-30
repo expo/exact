@@ -207,12 +207,12 @@ fn carrier_with(grants: &[&str], config: EngineConfig) -> (IbexAppCarrier, Arc<R
 
 /// A call the engine issued for `target`, the resource or mutation it answers.
 fn issued(target: &str, source: &str, args: Vec<Value>) -> Call<CapabilityInfo> {
-    Call::new(
-        ReplyEpoch::default().issue_for_owner(1, 2, 3).0,
-        target.into(),
-        source.into(),
-        Value::list(args).to_bytes(),
-    )
+    Call {
+        capability: ReplyEpoch::default().issue_for_owner(1, 2, 3).0,
+        target: target.into(),
+        source: source.into(),
+        args: Value::list(args).to_bytes(),
+    }
 }
 
 fn call(carrier: &mut IbexAppCarrier, target: &str, source: &str, args: Vec<Value>) -> String {
@@ -305,7 +305,7 @@ fn a_local_call_runs_the_declared_operation() {
         panic!("{reply:?}");
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("hello"));
-    let mut direct = carrier.start_local_call("save", &issued.args());
+    let mut direct = carrier.start_local_call("save", &issued.args);
     assert_eq!(
         direct.take_reply(),
         Some(Reply::Called(Ok(

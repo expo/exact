@@ -237,100 +237,197 @@ impl Header {
 #[derive(Clone, Copy, Debug)]
 pub enum Cell<'a> {
     Null,
-    Unit,
     F64(f64),
     Bool(bool),
     Str(&'a str),
 }
 
-/// Encodes rows once directly into an 8-byte-aligned `Arc<[u64]>` IBSL v1 buffer (`slab_id = 1`,
-/// `row_rev = 1`, UTF-8 byte string offsets).
+/// Builds an 8-byte-aligned IBSL v1 table (`slab_id = 1`, `row_rev = 1`, UTF-8 byte offsets)
+/// in a single forward pass over rows, checking the 16 MiB budget as strings are appended.
+pub struct SlabWriter<'a> {
+    layout: &'a RowLayout,
+    row_count: u32,
+    rows_off: usize,
+    pool_off: usize,
+    words: Vec<u64>,
+    pool: Vec<u8>,
+    ascii_only: bool,
+}
+
+impl<'a> SlabWriter<'a> {
+    pub fn new(layout: &'a RowLayout, row_count: usize) -> Option<Self> {
+        let count_u32 = u32::try_from(row_count).ok()?;
+        let rows_off =
+            align8(SLAB_HEADER_BYTES.checked_add(row_count.checked_mul(SLAB_DIR_ENTRY_BYTES)?)?);
+        let pool_off = align8(rows_off.checked_add(row_count.checked_mul(layout.stride)?)?);
+        if pool_off > MAX_BYTES {
+            return None;
+        }
+        Some(Self {
+            layout,
+            row_count: count_u32,
+            rows_off,
+            pool_off,
+            words: vec![0u64; pool_off >> 3],
+            pool: Vec::new(),
+            ascii_only: true,
+        })
+    }
+
+    #[inline]
+    pub fn begin_row(&mut self, r: usize) {
+        self.words[(SLAB_HEADER_BYTES + r * SLAB_DIR_ENTRY_BYTES + 8) >> 3] = 1;
+    }
+
+    #[inline]
+    pub fn write_null(&mut self, r: usize, col_idx: usize) {
+        self.words[(self.rows_off + r * self.layout.stride) >> 3] |= 1u64 << col_idx;
+    }
+
+    #[inline]
+    pub fn write_f64(&mut self, r: usize, col_off: usize, value: f64) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        self.words[(self.rows_off + r * self.layout.stride + col_off) >> 3] = value.to_bits();
+        true
+    }
+
+    #[inline]
+    pub fn write_bool(&mut self, r: usize, col_off: usize, value: bool) {
+        put32(
+            &mut self.words,
+            self.rows_off + r * self.layout.stride + col_off,
+            u32::from(value),
+        );
+    }
+
+    #[inline]
+    pub fn write_str_bytes(&mut self, r: usize, col_off: usize, bytes: &[u8]) -> bool {
+        let start = self.pool.len();
+        let Some(next_pool) = start.checked_add(bytes.len()) else {
+            return false;
+        };
+        let Some(end) = self.pool_off.checked_add(next_pool) else {
+            return false;
+        };
+        if align8(end) > MAX_BYTES {
+            return false;
+        }
+        self.ascii_only &= bytes.is_ascii();
+        let at = self.rows_off + r * self.layout.stride + col_off;
+        put32(&mut self.words, at, start as u32);
+        put32(&mut self.words, at + 4, bytes.len() as u32);
+        self.pool.extend_from_slice(bytes);
+        true
+    }
+
+    pub fn finish(mut self) -> (Arc<[u64]>, usize) {
+        let pool_len = self.pool.len();
+        let total = align8(self.pool_off + pool_len);
+        let flags = if self.ascii_only { FLAG_ASCII_ONLY } else { 0 }
+            | if self.layout.has_null_mask {
+                FLAG_HAS_NULL_MASK
+            } else {
+                0
+            };
+        let pair = |lo: u32, hi: u32| u64::from(lo) | (u64::from(hi) << 32);
+        self.words[..8].copy_from_slice(&[
+            pair(SLAB_MAGIC, SLAB_VERSION),
+            self.layout.schema_id,
+            1,
+            pair(self.row_count, self.layout.stride as u32),
+            pair(flags, SLAB_HEADER_BYTES as u32),
+            pair(self.rows_off as u32, self.pool_off as u32),
+            pair(pool_len as u32, 0),
+            total as u64,
+        ]);
+        if !self.pool.is_empty() {
+            self.words.resize(total >> 3, 0);
+            put_bytes(&mut self.words, self.pool_off, &self.pool);
+        }
+        (Arc::from(self.words.into_boxed_slice()), total)
+    }
+}
+
+/// Encodes rows directly into an 8-byte-aligned `Arc<[u64]>` IBSL v1 buffer.
 pub fn encode_words<'a>(
     layout: &RowLayout,
     row_count: usize,
     mut cell_at: impl FnMut(usize, usize) -> Option<Cell<'a>>,
 ) -> Option<(Arc<[u64]>, usize)> {
-    let count_u32 = u32::try_from(row_count).ok()?;
-    let (mut pool_len, mut ascii_only) = (0usize, true);
+    let mut writer = SlabWriter::new(layout, row_count)?;
     for r in 0..row_count {
-        for (c, col) in layout.cols.iter().enumerate() {
-            if col.kind != ColKind::Str {
-                continue;
-            }
-            match cell_at(r, c)? {
-                Cell::Null if col.nullable => {}
-                Cell::Str(s) => {
-                    pool_len = pool_len.checked_add(s.len())?;
-                    ascii_only &= s.is_ascii();
-                }
-                _ => return None,
-            }
-        }
-    }
-
-    let dir_off = SLAB_HEADER_BYTES;
-    let rows_off = align8(dir_off.checked_add(row_count.checked_mul(SLAB_DIR_ENTRY_BYTES)?)?);
-    let pool_off = align8(rows_off.checked_add(row_count.checked_mul(layout.stride)?)?);
-    let total = align8(pool_off.checked_add(pool_len)?);
-    if total > MAX_BYTES {
-        return None;
-    }
-
-    let flags = if ascii_only { FLAG_ASCII_ONLY } else { 0 }
-        | if layout.has_null_mask {
-            FLAG_HAS_NULL_MASK
-        } else {
-            0
-        };
-    let pair = |lo: u32, hi: u32| u64::from(lo) | (u64::from(hi) << 32);
-
-    let mut words = vec![0u64; total.div_ceil(8)];
-    words[..8].copy_from_slice(&[
-        pair(SLAB_MAGIC, SLAB_VERSION),
-        layout.schema_id,
-        1,
-        pair(count_u32, layout.stride as u32),
-        pair(flags, dir_off as u32),
-        pair(rows_off as u32, pool_off as u32),
-        pair(pool_len as u32, 0),
-        total as u64,
-    ]);
-
-    let put32 = |w: &mut [u64], off: usize, v: u32| w[off >> 3] |= u64::from(v) << ((off & 7) * 8);
-    let mut pool_cursor = 0usize;
-    for r in 0..row_count {
-        words[(dir_off + r * SLAB_DIR_ENTRY_BYTES + 8) >> 3] = 1;
-        let row_at = rows_off + r * layout.stride;
-        let mut nulls = 0u64;
+        writer.begin_row(r);
         for (c, col) in layout.cols.iter().enumerate() {
             let cell = cell_at(r, c)?;
             if matches!(cell, Cell::Null) {
                 if !col.nullable {
                     return None;
                 }
-                nulls |= 1u64 << c;
+                writer.write_null(r, c);
                 continue;
             }
-            let at = row_at + col.offset;
             match (col.kind, cell) {
-                (ColKind::F64, Cell::F64(n)) if n.is_finite() => words[at >> 3] = n.to_bits(),
-                (ColKind::Bool, Cell::Bool(b)) => put32(&mut words, at, u32::from(b)),
-                (ColKind::Str, Cell::Str(s)) => {
-                    let b = s.as_bytes();
-                    put32(&mut words, at, pool_cursor as u32);
-                    put32(&mut words, at + 4, b.len() as u32);
-                    put_bytes(&mut words, pool_off + pool_cursor, b);
-                    pool_cursor += b.len();
+                (ColKind::F64, Cell::F64(n)) => {
+                    if !writer.write_f64(r, col.offset, n) {
+                        return None;
+                    }
                 }
-                (ColKind::Unit, Cell::Unit) => {}
+                (ColKind::Bool, Cell::Bool(b)) => writer.write_bool(r, col.offset, b),
+                (ColKind::Str, Cell::Str(s)) => {
+                    if !writer.write_str_bytes(r, col.offset, s.as_bytes()) {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         }
-        if layout.has_null_mask {
-            words[row_at >> 3] = nulls;
+    }
+    Some(writer.finish())
+}
+
+#[inline]
+fn put32(words: &mut [u64], off: usize, v: u32) {
+    words[off >> 3] |= u64::from(v) << ((off & 7) * 8);
+}
+
+#[cfg(feature = "plan")]
+pub fn flat_list_layout(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<RowLayout> {
+    let list = plan.types.get(ty.0 as usize)?;
+    let elem = (list.kind == exact_plan::TypeKind::List)
+        .then(|| plan.types.get(list.elem?.0 as usize))??;
+    let count = elem.fields.len as usize;
+    if elem.kind != exact_plan::TypeKind::Record || count == 0 || count > MAX_FIELDS {
+        return None;
+    }
+    let cols: Vec<_> = elem
+        .fields
+        .iter()
+        .map(|fid| {
+            let field = plan.field(fid);
+            let (kind, nullable) = scalar_of(plan, field.ty)?;
+            Some((plan.str(field.name), kind, nullable))
+        })
+        .collect::<Option<_>>()?;
+    RowLayout::new(&cols)
+}
+
+#[cfg(feature = "plan")]
+fn scalar_of(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<(ColKind, bool)> {
+    let row = plan.types.get(ty.0 as usize)?;
+    match row.kind {
+        exact_plan::TypeKind::Number => Some((ColKind::F64, false)),
+        exact_plan::TypeKind::Bool => Some((ColKind::Bool, false)),
+        exact_plan::TypeKind::String => Some((ColKind::Str, false)),
+        exact_plan::TypeKind::Option => {
+            let (kind, nested) = scalar_of(plan, row.elem?)?;
+            (!nested).then_some((kind, true))
+        }
+        exact_plan::TypeKind::Unit | exact_plan::TypeKind::List | exact_plan::TypeKind::Record => {
+            None
         }
     }
-    Some((Arc::from(words.into_boxed_slice()), total))
 }
 
 fn put_bytes(words: &mut [u64], mut off: usize, mut src: &[u8]) {
@@ -366,16 +463,6 @@ pub fn word_byte(words: &[u64], off: usize) -> u8 {
 }
 
 #[inline]
-pub fn word_u32(words: &[u64], off: usize) -> u32 {
-    ((words[off >> 3] >> ((off & 7) * 8)) & 0xffff_ffff) as u32
-}
-
-#[inline]
-pub fn word_u64(words: &[u64], off: usize) -> u64 {
-    words[off >> 3]
-}
-
-#[inline]
 pub fn is_null(row: &[u8], field_index: usize) -> bool {
     (get64(row, 0) & (1u64 << field_index)) != 0
 }
@@ -398,9 +485,11 @@ pub fn read_str_range(row: &[u8], offset: usize) -> Option<(usize, usize)> {
 
 /// Fixed IBSL v1 byte image for `Order { price: f64, active: bool, name: string }` with rows
 /// `[(12.5, true, "hi"), (4.0, false, "ok")]` (`slab_id = 1`, `row_rev = 1`, ASCII UTF-8).
+#[cfg(any(test, feature = "test-golden"))]
 #[doc(hidden)]
 pub const GOLDEN_ORDER_SCHEMA_ID: u64 = 0xc36e_b1ec_cdd9_b409;
 
+#[cfg(any(test, feature = "test-golden"))]
 #[doc(hidden)]
 pub const GOLDEN_ORDER_BYTES: [u8; 168] = [
     0x49, 0x42, 0x53, 0x4c, 0x01, 0x00, 0x00, 0x00, 0x09, 0xb4, 0xd9, 0xcd, 0xec, 0xb1, 0x6e, 0xc3,

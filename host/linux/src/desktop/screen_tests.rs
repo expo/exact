@@ -61,7 +61,7 @@ pub(in crate::desktop) mod facts {
         use exact_plan::Value;
         let args: Vec<_> = calls
             .into_iter()
-            .map(|call| Value::from_bytes(&call.args()).unwrap())
+            .map(|call| Value::from_bytes(&call.args).unwrap())
             .collect();
         assert_eq!(
             args,

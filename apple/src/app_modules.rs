@@ -239,7 +239,7 @@ impl Pending<Ticket> {
             live
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
-        for (mut call, activated, origin) in calls {
+        for (call, activated, origin) in calls {
             let plan = engine.plan();
             let Some(row) = plan
                 .module_named(&call.source)
@@ -253,8 +253,7 @@ impl Pending<Ticket> {
                     .mutations
                     .iter()
                     .any(|m| plan.str(m.name) == call.target);
-            let args = call.take_args();
-            ready.push((call.capability, row, args, None, gesture, origin));
+            ready.push((call.capability, row, call.args, None, gesture, origin));
         }
         #[cfg(feature = "ibex-carrier")]
         for nested in self.inbox.drain(..) {

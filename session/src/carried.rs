@@ -591,8 +591,7 @@ impl CarrierChannel {
     }
 
     /// Send one typed call and return any immediate failures for separate delivery.
-    pub fn ask(&mut self, mut call: Call<CapabilityInfo>) -> Vec<(CapabilityInfo, Reply)> {
-        let args = call.take_args();
+    pub fn ask(&mut self, call: Call<CapabilityInfo>) -> Vec<(CapabilityInfo, Reply)> {
         self.carried.ask(
             call.capability.ticket,
             call.capability.clone(),
@@ -601,7 +600,7 @@ impl CarrierChannel {
                 target: call.target,
             },
             call.source,
-            args,
+            call.args,
         )
     }
 

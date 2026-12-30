@@ -174,7 +174,7 @@ impl<'a> Run<'a> {
                     Work::Source(call) => NativeRelease::Call {
                         target: call.target.clone(),
                         source: call.source.clone(),
-                        args: call.args().into_owned(),
+                        args: call.args.clone(),
                     },
                     Work::Clock { arm, .. } => NativeRelease::Clock(arm.time),
                 };

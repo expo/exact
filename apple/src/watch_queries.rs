@@ -63,7 +63,7 @@ fn answer(
             return Ok(false);
         }
         for call in calls {
-            let reply = query(&call.source, &call.args());
+            let reply = query(&call.source, &call.args);
             let settle = session.settler();
             let loaded = session.engine()?;
             let before = loaded.engine.next_turn_index();

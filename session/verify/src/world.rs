@@ -195,7 +195,7 @@ impl<C> CallReleases<C> {
 }
 
 pub fn same_call<A, B>(a: &Call<A>, b: &Call<B>) -> bool {
-    a.target == b.target && a.source == b.source && a.args() == b.args()
+    a.target == b.target && a.source == b.source && a.args == b.args
 }
 
 impl<C> Default for Released<C> {
@@ -240,7 +240,7 @@ impl<C> Released<C> {
         let calls = self.calls.withheld.iter().map(|ticket| {
             let call = &self.calls.all[ticket];
             let (source, target) = (call.source.clone(), call.target.clone());
-            (*ticket, ("call".to_owned(), source, target, call.args().into_owned()))
+            (*ticket, ("call".to_owned(), source, target, call.args.clone()))
         });
         requests.chain(calls).collect()
     }
@@ -352,17 +352,15 @@ impl World {
             return Err(format!("no provider for `{}`", call.source));
         };
         let issued = Issued { capability, target: call.target.clone() };
-        let args = call.args();
         if !cache_stateful && answers.stateful(&call.source) {
-            return Ok(answers.issued(issued, &call.source, &args));
+            return Ok(answers.issued(issued, &call.source, &call.args));
         }
         let target = answers.reads_target();
-        let asked =
-            (call.source.clone(), args.clone().into_owned(), target.then(|| call.target.clone()));
+        let asked = (call.source.clone(), call.args.clone(), target.then(|| call.target.clone()));
         if let Some(kept) = self.kept.get(&asked) {
             return Ok(kept.clone());
         }
-        let reply = answers.issued(issued, &call.source, &args);
+        let reply = answers.issued(issued, &call.source, &call.args);
         self.kept.insert(asked, reply.clone());
         Ok(reply)
     }

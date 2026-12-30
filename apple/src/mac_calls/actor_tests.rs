@@ -162,7 +162,7 @@ impl Host {
     fn invoke(&mut self, index: usize, input: &str) -> Answers {
         let mut call = self.batch[index].clone();
         call.source = "count".into();
-        call.set_args(Value::list(vec![Value::str(input)]).to_bytes());
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
         self.jobs
             .start(&mut self.runtime, vec![call], self.scope.capture())
     }
@@ -292,7 +292,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
             }
         }
         let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
-        call.set_args(Value::list(vec![Value::str("wait")]).to_bytes());
+        call.args = Value::list(vec![Value::str("wait")]).to_bytes();
         send(vec![call]);
         let work = worker.nested.recv_timeout(limit).unwrap();
         late = Some(work.bind(worker.requests.clone()));
@@ -680,7 +680,7 @@ fn seeded_data_actor_http_reset_fails_every_caller_and_ignores_the_late_reply() 
     let send = |worker: &Worker, index: usize, input| {
         let mut call: Call<Ticket> = batch[index].clone();
         call.source = "count".into();
-        call.set_args(Value::list(vec![Value::str(input)]).to_bytes());
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
         let calls = Request::Calls(vec![call], worker.scope.capture());
         worker.requests.send(calls).unwrap();
         assert!(!woken.recv_timeout(limit).unwrap());
@@ -835,7 +835,7 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
     let limit = Duration::from_secs(10);
     let ask = |input| {
         let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
-        call.set_args(Value::list(vec![Value::str(input)]).to_bytes());
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
         let calls = Request::Calls(vec![call], worker.scope.capture());
         worker.requests.send(calls).unwrap();
         worker.replies.recv_timeout(limit).unwrap().remove(0).1

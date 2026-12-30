@@ -114,16 +114,15 @@ impl<C: Clone> Books<C> {
             self.held.insert(info.ticket, (work.capability, seen));
             self.outstanding.insert(info.ticket);
         }
-        for mut call in engine.take_calls() {
+        for call in engine.take_calls() {
             let info = info(&call.capability);
-            let body = call.take_args();
             let seen = Work {
                 capability: info.clone(),
                 target: call.target,
                 method: CALL.into(),
                 url: call.source,
                 headers: vec![],
-                body,
+                body: call.args,
                 forced: false,
                 cacheable: false,
             };

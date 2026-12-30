@@ -189,15 +189,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let resource = resources.position(|r| plan.str(r.name) == call.target)?;
         let reader = (resource, call.capability.clone());
         let streams = &mut self.calls.streams;
-        let call_args = call.args();
-        let same = |s: &Shared| s.source == call.source && s.args.as_slice() == call_args.as_ref();
+        let same = |s: &Shared| s.source == call.source && s.args == call.args;
         let Some(at) = streams.shared.iter().position(same) else {
             if left {
                 return Some(None);
             }
             streams.shared.push(Shared {
                 source: call.source.clone(),
-                args: call_args.into_owned(),
+                args: call.args.clone(),
                 call: call.capability.clone(),
                 taken: false,
                 sequence: 0,

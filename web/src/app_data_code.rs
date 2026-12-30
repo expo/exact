@@ -838,7 +838,7 @@ fn generate_esm(
         let mut scalar_count = 0usize;
         for pid in row.params.iter() {
             let ty = plan.source_params[pid.0 as usize].ty;
-            if exact_engine_api::call_tables::flat_list_layout(plan, ty).is_some() {
+            if exact_slab::flat_list_layout(plan, ty).is_some() {
                 needs_ibsl = true;
             } else {
                 scalar_count += 1;
@@ -897,7 +897,7 @@ fn generate_esm(
         let mut table_exprs = Vec::new();
         for (j, pid) in row.params.iter().enumerate() {
             let ty = plan.source_params[pid.0 as usize].ty;
-            if let Some(layout) = exact_engine_api::call_tables::flat_list_layout(plan, ty) {
+            if let Some(layout) = exact_slab::flat_list_layout(plan, ty) {
                 let spec = ibsl_spec_js(plan, ty, &layout)?;
                 table_exprs.push(format!("$ibsl($a{j},{spec})"));
             } else {

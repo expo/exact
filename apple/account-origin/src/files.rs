@@ -218,8 +218,6 @@ export async function cachePhoto() {
             target: "photoInfo".into(),
             source: "cachePhoto".into(),
             args: Value::list(vec![]).to_bytes(),
-            #[cfg(exact_app_library)]
-            raw_args: None,
             capability: (),
         };
         let reply = call(

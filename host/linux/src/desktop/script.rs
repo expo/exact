@@ -250,20 +250,16 @@ impl<C: Clone> CollectionCalls<C> {
             let _ = activated;
             match &mut self.worker {
                 #[cfg(feature = "script")]
-                Destination::Script(worker) => {
-                    let mut call = call;
-                    let args = call.take_args();
-                    worker.enqueue(Request {
-                        source: call.source,
-                        args,
-                        answer,
-                    })
-                }
+                Destination::Script(worker) => worker.enqueue(Request {
+                    source: call.source,
+                    args: call.args,
+                    answer,
+                }),
                 #[cfg(feature = "providers")]
                 Destination::Linked(services) => {
                     use crate::Calls;
                     use exact_plan::Value;
-                    match Value::from_bytes(&call.args()) {
+                    match Value::from_bytes(&call.args) {
                         Ok(Value::List(args)) => services.call(&call.source, &args, answer),
                         Ok(arg) => services.call(&call.source, &[arg], answer),
                         Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),

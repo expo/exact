@@ -177,55 +177,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .session
             .as_mut()
             .map_or_else(Vec::new, Session::take_calls);
-        let mut projected = Vec::with_capacity(calls.len());
-        for issued in calls {
-            let capability = self.capability(issued.capability);
-            #[cfg(exact_app_library)]
-            let call = match issued.call.raw_args {
-                Some(vals) => match exact_engine_api::call_tables::encode_call_args(
-                    &self.plan,
-                    &issued.call.source,
-                    &vals,
-                ) {
-                    Ok(Some(encoded)) => Call::with_raw_args(
-                        capability,
-                        issued.call.target,
-                        issued.call.source,
-                        encoded,
-                    ),
-                    Ok(None) => Call::new(
-                        capability,
-                        issued.call.target,
-                        issued.call.source,
-                        exact_plan::Value::list(vals).to_bytes(),
-                    ),
-                    Err(why) => {
-                        self.deliver_reply(
-                            &capability,
-                            Reply::Called(Err(exact_engine_api::CallFailure::new(
-                                exact_engine_api::CallFailureKind::BadArguments,
-                                why,
-                            ))),
-                        );
-                        continue;
-                    }
-                },
-                None => Call::new(
-                    capability,
-                    issued.call.target,
-                    issued.call.source,
-                    issued.call.args,
-                ),
-            };
-            #[cfg(not(exact_app_library))]
-            let call = Call::new(
-                capability,
-                issued.call.target,
-                issued.call.source,
-                issued.call.args,
-            );
-            projected.push(project(self, call, issued.call.forced, issued.call.refresh));
-        }
+        let projected = calls
+            .into_iter()
+            .map(|issued| {
+                let call = Call {
+                    capability: self.capability(issued.capability),
+                    target: issued.call.target,
+                    source: issued.call.source,
+                    args: issued.call.args,
+                };
+                project(self, call, issued.call.forced, issued.call.refresh)
+            })
+            .collect();
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         self.calls.activated.clear();
         projected
@@ -294,105 +257,5 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let _ = (arm, now_ms);
             Verdict::AppRefused
         }
-    }
-}
-
-#[cfg(all(test, exact_app_library, not(exact_core_no_std)))]
-mod direct_call_tests {
-    use super::*;
-    use exact_engine_api::{Calls, Engine, Metrics, StyledPlatform, Viewport};
-    use exact_plan::Value;
-
-    struct Measure;
-    impl StyledPlatform for Measure {
-        fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
-            Metrics {
-                width: 24.,
-                height: 16.,
-                baseline: 12.,
-            }
-        }
-    }
-
-    #[test]
-    fn flat_list_call_materializes_args_and_refuses_non_finite_list() {
-        let plan = contract::compile(
-            r#"type Row = { price: number, label: string }
-
-component App:
-  state rows: Row[] = [Row(price=12.5, label="a")]
-  resource total = score(rows) as shape number
-  view:
-    text `${total}`
-"#,
-        )
-        .unwrap();
-        let mut engine: CoreEngine = CoreEngine::open_terminal(
-            plan,
-            1,
-            Box::new(Measure),
-            Viewport {
-                width: 320.0,
-                height: 240.0,
-                font: 16.0,
-            },
-            exact_core_link::terminal(),
-        )
-        .unwrap();
-        engine.open("/").unwrap();
-
-        // 2.3: Even when pre-encoded in raw_args, Call::args(), JSON serialization, and
-        // Call::into_args() hand out the materialized plan list bytes (never empty).
-        let calls = engine.take_calls();
-        assert_eq!(calls.len(), 1);
-        let call = &calls[0];
-        let expected = Value::list(vec![Value::list(vec![Value::record(vec![
-            Value::Number(12.5),
-            Value::str("a"),
-        ])])])
-        .to_bytes();
-        assert_eq!(call.args().as_ref(), expected.as_slice());
-        let wire = call.clone().map_capability(|cap, _| cap.info());
-        let json = serde_json::to_string(&wire).unwrap();
-        let expected_json = serde_json::to_string(&expected).unwrap();
-        assert!(
-            json.contains(&format!("\"args\":{expected_json}")),
-            "{json}"
-        );
-        assert_eq!(calls.into_iter().next().unwrap().into_args(), expected);
-
-        // 2.7: Oversized (>16 MiB) screen list is refused directly with BadArguments, never
-        // passed on with empty tables.
-        let chunk = "a".repeat(1024 * 1024);
-        let rows_lit = vec!["Row(price=1, label=big)"; 17].join(", ");
-        let bad_plan = contract::compile(&format!(
-            r#"type Row = {{ price: number, label: string }}
-
-component App:
-  state big = "{chunk}"
-  resource total = score([{rows_lit}]) as shape number
-  view:
-    text `${{total}}`
-"#
-        ))
-        .unwrap();
-        let mut bad_engine: CoreEngine = CoreEngine::open_terminal(
-            bad_plan,
-            2,
-            Box::new(Measure),
-            Viewport {
-                width: 320.0,
-                height: 240.0,
-                font: 16.0,
-            },
-            exact_core_link::terminal(),
-        )
-        .unwrap();
-        bad_engine.open("/").unwrap();
-        let calls = bad_engine.take_calls();
-        assert!(
-            calls.is_empty(),
-            "oversized flat list must be refused before issuing a call"
-        );
     }
 }
