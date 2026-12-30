@@ -1307,7 +1307,6 @@ pub(crate) fn cache_runtime(
         &[
             ("prior", facts.range_prior.get()),
             ("kept-site", facts.kept_site.get()),
-            ("wide-pair", crate::viewport_list::compare_groups(plan)),
             ("shaped", shaped),
             (
                 "frame",
