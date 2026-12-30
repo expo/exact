@@ -1207,6 +1207,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityBusy
                         | AccessibilityControls
                         | AccessibilityElementsHidden
+                        | AccessibilityOrientation
                         | Command
                         | Commandfor
                         | Closedby
