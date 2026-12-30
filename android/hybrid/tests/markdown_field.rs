@@ -158,9 +158,63 @@ mod edits {
     fn half_a_character_is_styled_around_and_never_rewritten() {
         let mut source = units("**a** ");
         source.push(0xd83d);
-        assert_eq!(rows(&source).len(), 9, "two markers and the bold text");
+        assert_eq!(
+            rows(&source, Some(Range::new(2, 2))).len(),
+            9,
+            "two markers and the bold text"
+        );
         let edit = format(&source, Range::new(2, 3), "bold\n");
         assert_eq!(edit, Formatted::default());
+    }
+
+    #[test]
+    fn block_marks_keep_a_visible_sign() {
+        let cases = [
+            ("- item", -2),
+            ("- [ ] todo", -3),
+            ("- [x] done", -4),
+            ("> quote", -5),
+            ("---", -6),
+            ("note[^1]", 64),
+        ];
+        let actual = cases.map(|(source, _)| rows(&units(source), None));
+        for ((source, look), marks) in cases.iter().zip(&actual) {
+            assert!(
+                marks.chunks_exact(3).any(|r| r[2] == *look),
+                "{source}: {actual:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_quotes_keep_each_bar() {
+        let marks = rows(&units("> > text"), None);
+        let bars: Vec<_> = marks.chunks_exact(3).filter(|r| r[2] == -5).collect();
+        assert_eq!(bars, [[0, 2, -5], [2, 4, -5]]);
+    }
+
+    #[test]
+    fn quoted_footnotes_are_dimmed_once() {
+        assert_eq!(rows(&units("> note[^1]"), None), [0, 10, 128, 0, 2, -5]);
+    }
+
+    #[test]
+    fn hidden_markers_leave_source_offsets_intact() {
+        let source = units("# Plan\n\n**bold**\n\n[x](url)");
+        for (selection, shown) in [
+            (None, "Plan\n\nbold\n\nx"),
+            (Some((3, 3)), "# Plan\n\nbold\n\nx"),
+            (Some((11, 11)), "Plan\n\n**bold**\n\nx"),
+            (Some((19, 19)), "Plan\n\nbold\n\n[x](url)"),
+            (Some((3, 18)), "# Plan\n\n**bold**\n\nx"),
+        ] {
+            let mut visible = source.clone();
+            let looks = rows(&source, selection.map(|(a, b)| Range::new(a, b)));
+            for row in looks.chunks_exact(3).rev().filter(|r| r[2] == -1) {
+                visible.drain(row[0] as usize..row[1] as usize);
+            }
+            assert_eq!(visible, units(shown), "{selection:?}");
+        }
     }
 
     /// `MarkdownFieldTest.kt` draws these rows.
@@ -169,7 +223,7 @@ mod edits {
         let page = include_str!("jvm/markdown-page.md");
         let text = units(page);
         let mut table = String::new();
-        for row in rows(&text).chunks(3) {
+        for row in rows(&text, Some(Range::new(0, text.len() as u32))).chunks(3) {
             let [start, end, look] = [row[0], row[1], row[2]];
             let covered = String::from_utf16_lossy(&text[start as usize..end as usize]);
             table += &format!("{start} {end} {look} {covered:?}\n");

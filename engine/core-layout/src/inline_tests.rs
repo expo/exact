@@ -1434,7 +1434,7 @@ fn a_refused_turn_keeps_the_environment_of_the_host() {
 /// made again with the new fonts: the host would not hear of what is different.
 #[test]
 fn a_first_layout_does_not_settle_in_another_environment() {
-    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let shaper = Rc::new(RefCell::new(DeterministicShaper { em: 22. }));
     // Two texts under each other in a column 40 wide, the first on two lines.
     let mounted = || {
         let mut driver = driver_all_with_inline(shaper.clone());
@@ -1466,13 +1466,11 @@ fn a_first_layout_does_not_settle_in_another_environment() {
         }
         driver
     };
-    let second = |shown: &[Rect; 4]| shown[2].y / 64;
-    shaper.borrow_mut().em = 22.;
     let mut driver = mounted();
     let mut shown = [Rect::default(); 4];
     show(&mut *driver, &mut shown);
     while !driver.commit() {}
-    assert_eq!(second(&shown), 44);
+    assert_eq!(shown[2].y / 64, 44);
 
     shaper.borrow_mut().em = 27.5;
     driver.expect_env_revision(1);
@@ -1480,7 +1478,9 @@ fn a_first_layout_does_not_settle_in_another_environment() {
     driver.set_env_revision(1);
     show(&mut *driver, &mut shown);
     while !driver.commit() {}
-    assert_eq!(second(&shown), 55);
+    // AppKit rounds the descent from 5.5 to 6 on each line.
+    let height = if cfg!(exact_host_appkit) { 56 } else { 55 };
+    assert_eq!(shown[2].y / 64, height);
     let mut fresh = mounted();
     fresh.set_env_revision(1);
     let mut expected = [Rect::default(); 4];

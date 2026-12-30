@@ -319,6 +319,15 @@ source loadItem() -> Item:
 }
 
 #[cfg(feature = "app-modules")]
+fn push_host(plan: &Plan, width: f32) -> CoreEngine {
+    let mut host = host(width);
+    host.column = Column::Ios;
+    let mut links = exact_core_link::dynamic(host.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    CoreEngine::selected(plan, 1, host, links).unwrap()
+}
+
+#[cfg(feature = "app-modules")]
 #[test]
 fn only_a_notification_click_starts_a_user_move() {
     // Picking another note by hand asks before leaving a draft. A timer or show
@@ -369,7 +378,7 @@ fn only_a_notification_click_starts_a_user_move() {
         let event = plan.str(row.declared);
         let activated = event == "notificationclick";
         let expected = if activated { "/notes/1" } else { "/notes/2" };
-        let mut engine = CoreEngine::new(&plan, 1, host(900.)).unwrap();
+        let mut engine = push_host(&plan, 900.);
         engine.open("/notes/1").unwrap();
         take_and_ack(&mut engine);
         edit(&mut engine, "Draft");
@@ -429,7 +438,7 @@ component App:
         1,
         25_000,
     );
-    let mut engine = CoreEngine::new(builder.finish().unwrap(), 1, host(390.)).unwrap();
+    let mut engine = push_host(&builder.finish().unwrap(), 390.);
     engine.open("/").unwrap();
     assert_eq!(
         engine.set_window_page(false, true, false, 0),
