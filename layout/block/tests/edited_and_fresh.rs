@@ -68,6 +68,8 @@ mod natural_heights;
 mod new_heights;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
+#[path = "edited_and_fresh/own_alignment.rs"]
+mod own_alignment;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
 mod percent_of_vertical_text;
 #[path = "edited_and_fresh/random.rs"]

@@ -1060,10 +1060,24 @@ component Chapters:
 - On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS, Linux and Windows.
 - On iOS, Android, macOS, Linux and Windows, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and the host logs why in development builds and in all Linux builds, but not on Windows. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
-- On iOS and macOS, `exact check` refuses `scrollBy(x, y)` in apps with a local or account collection. These hosts cannot deliver page scroll commands. The same limit applies to Canvas on iOS.
+- On iOS and macOS, both forms work in apps with a local or account collection. Canvas on iOS refuses the two-argument form.
 - On every host, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
+
+A helper can move the page without knowing its scroller’s `id`. Here each press moves the page down 120 points until it reaches the end. The button stays in place.
+
+```contract
+component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    column:
+      button "Down" press=down
+      scroll document height=300:
+        for i in range(10) key=i:
+          text `Row ${i}` height=100 flex-shrink=0
+```
 
 On macOS, scrollbars follow the system setting. A legacy scrollbar takes space away from the rows. To keep the full width of a compact pane, write `scroll height=300 -exact-scroller-style="overlay"`. Omit the attribute or set it to `"system"` to follow the system again.
 
@@ -1953,6 +1967,26 @@ section:
   row:
     text "Amount"
 ```
+
+To put a count beside a section title, use a `row` inside the `header`.
+An empty `box flex=1` pushes the count to the trailing edge.
+
+```text
+section:
+  header:
+    row align-items="baseline" gap=8:
+      text "Books" aria-level=3
+      box flex=1
+      text "3 of 8" font-size=11
+  row:
+    text "The Old Man and the Sea"
+```
+
+The title inherits the section font and has `role="heading"` by default.
+A `role` you set on the title wins, even when it changes. You can replace
+the count with one `select` or `button`. A button beside the title keeps
+its own action and gets no section disclosure indicator. To show or hide
+the whole row, put it inside an `if` without an `else`.
 
 To let a heading open and close its section, make one `button` with both
 `aria-expanded` and `press` the only item in the `header`. Show the rows with

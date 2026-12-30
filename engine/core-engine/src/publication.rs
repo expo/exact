@@ -233,14 +233,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
-                #[cfg(exact_field_decorations)]
-                crate::native::decorations::publish(
-                    &self.plan,
-                    sides,
-                    node,
-                    &row.properties,
-                    self.columns,
-                )?;
                 #[cfg(exact_inline_atoms)]
                 self.atoms.publish_field(
                     &self.plan,
@@ -652,10 +644,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
-        // Without native_flags a pressed layout box still needs a UIKit control.
-        let box_action = cfg!(all(target_os = "ios", not(exact_native)))
-            && SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Box;
+        // Without native_flags a pressed layout box still needs a control on Apple hosts.
+        let box_action = !cfg!(exact_native)
+            && kind == Kind::Box
+            && (cfg!(exact_host_appkit)
+                || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
         let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
         } else {
@@ -1274,7 +1267,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let is_markdown =
             !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
-        if let Some(mut text) = fields.text {
+        #[cfg(all(exact_native, exact_field_decorations))]
+        let mut before_transform = None;
+        let displayed = if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
             let record = crate::submit::text_record(self, site, record);
@@ -1282,11 +1277,24 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
                 // The Markdown reader transforms the words it shows, never the source.
                 if transform != 0 && !is_markdown {
-                    text =
+                    let shown =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    {
+                        before_transform = Some((text, transform));
+                    }
+                    text = shown;
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    if transform != 0
+                        && carried_ref
+                            .and_then(|set| carried::column_text(set, PropId::Decorations))
+                            .is_some()
+                    {
+                        before_transform = Some((carried::markdown_text(&text, 0), transform));
+                    }
                     #[cfg(not(exact_inline_atoms))]
                     let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
@@ -1334,6 +1342,23 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text = hyphens.shown(text.into()).into_owned();
                 }
             }
+            Some((record, text))
+        } else {
+            None
+        };
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if matches!(kind, Kind::Field | Kind::Text) {
+            crate::native::decorations::publish(
+                &self.plan,
+                sides,
+                node,
+                &row.properties,
+                self.columns,
+                displayed.as_ref().map_or("", |(_, text)| text),
+                before_transform,
+            )?;
+        }
+        if let Some((record, text)) = displayed {
             insert(sides, record, text);
         }
         #[cfg(exact_tier2_text)]

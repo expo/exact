@@ -161,11 +161,11 @@ macro_rules! selection_flags {
                     ..Self::default()
                 };
                 Self {
+                    $($($flag: $derived,)?)*
                     archive_plan: CoreArchivePlan {
                         $($($core: $archive,)?)*
                         ..$base.archive_plan
                     },
-                    $($($flag: $derived,)?)*
                     ..$base
                 }
             }
@@ -633,9 +633,7 @@ selection_flags! {
             || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
-        host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
-            || base.url_queries || base.url_replies
-            || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
+        host_commands: true [hint, standard_library] derived(base.reveal || base.non_scroll_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         share_template: false [hint] from exact_apple_stamp::classify::unlinked_template(plan).is_some(),
         open_url: true from exact_core_plan::open_url_required(plan),
@@ -703,7 +701,8 @@ selection_flags! {
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
-        inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
+        text_decorations: false from selection::text_decorations(plan),
+        inline_paragraphs: true derived(base.archive_plan.markdown_runs || base.text_decorations || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
         run_room: true from exact_core_plan::pads_runs(plan),
         run_symbol: true from exact_core_plan::symbol_runs(plan),
@@ -823,6 +822,22 @@ impl SelectedPlan {
                 &mut gaps,
             )
             .map_err(|raw| crate::admit::link_refusal(plan, raw, gaps))
+    }
+
+    pub(crate) fn non_scroll_commands(&self, plan: &Plan) -> bool {
+        self.archive_plan.canvas_capture
+            || self.share
+            || self.open_url
+            || self.url_queries
+            || self.url_replies
+            || self.archive_plan.mac_show_file
+            || self.archive_plan.show_picker
+            || self.archive_plan.mac_text_export
+            || self.archive_plan.document_commands
+            || self.video_seeks
+            || self.video_picture
+            || exact_core_link::plan_closes_window(plan)
+            || exact_core_link::plan_uses_host_commands(plan)
     }
 
     pub(crate) fn mac_prefix(&self) -> &'static str {

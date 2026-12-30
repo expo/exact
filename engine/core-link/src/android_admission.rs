@@ -531,7 +531,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Decorations(message) => (
                 "prop.decorations".into(),
                 message,
-                "Omit `decorations` to keep the plain field.".into(),
+                "Omit `decorations` to keep the plain text.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }
