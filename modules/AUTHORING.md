@@ -623,6 +623,28 @@ few frames into the take, and stays after the end. A very short take,
 or one during which the app was too busy to look, can end without one.
 For a one-shot take, this estimate adjusts if playback stalls.
 
+On Android, the module plays a premixed take through a static `AudioTrack`.
+For a note that should sound as soon as the learner presses a key, declare
+a WAV file instead. Put a 16-bit PCM clip in `assets/pulse.wav` and try
+this pad without installing a module.
+
+```contract
+sound "assets/pulse.wav"
+component Pad:
+  action hit:
+    playSound("assets/pulse.wav", gain=0.8)
+  view:
+    button "Hit" press=hit
+```
+
+Declared sounds request exclusive low-latency AAudio output and fall back
+to shared output. Android decides whether the route supports exclusive
+use. The mixer asks for two bursts and adds a burst when it detects
+underruns. At 48 kHz with 192 frames per burst, two bursts hold 8 ms
+of sound. The delay to the speaker also depends on the route. A device
+change can interrupt a note while the mixer reopens the stream.
+The app's `audio_session` still controls audio focus.
+
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
 respects Silent mode. If the engine stops before playback finishes,
