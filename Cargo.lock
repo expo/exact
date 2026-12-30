@@ -1537,6 +1537,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-service-http",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -1910,6 +1911,8 @@ dependencies = [
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
@@ -2400,6 +2403,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-service-http",
  "exact-stdlib",
  "exact-text",
  "exact-vector",
@@ -3004,7 +3008,6 @@ dependencies = [
  "base64",
  "exact-data-crypto",
  "exact-engine-api",
- "exact-fs",
  "exact-grants",
  "exact-js-admit",
  "exact-js-api",
@@ -3015,6 +3018,8 @@ dependencies = [
  "exact-library-abi",
  "exact-library-carrier",
  "exact-plan",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-slab",
  "getrandom 0.4.4",
  "ibex-bc",
@@ -3355,9 +3360,10 @@ version = "0.1.0"
 dependencies = [
  "exact-engine-api",
  "exact-grants",
- "exact-js-ibex",
  "exact-library-carrier",
  "exact-plan",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-slab",
 ]
 
@@ -3435,6 +3441,7 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-service-http",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -4237,6 +4244,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-service-authority"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+]
+
+[[package]]
+name = "exact-service-http"
+version = "0.1.0"
+dependencies = [
+ "exact-fs",
+ "exact-grants",
+ "exact-service-authority",
+ "url",
+]
+
+[[package]]
 name = "exact-session"
 version = "0.1.0"
 dependencies = [
@@ -4274,6 +4298,7 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-service-http",
  "exact-session-api",
  "exact-session-host",
  "exact-session-host-engine",
@@ -5115,6 +5140,8 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-service-authority",
+ "exact-service-http",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",

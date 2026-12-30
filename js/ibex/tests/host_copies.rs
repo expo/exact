@@ -339,7 +339,7 @@ fn proxied_keys(wrong: &mut Vec<String>) {
 fn warmed_budget_leases() {
     use exact_grants::policy::{AppGrantPolicy, ModuleGraphInput, APP_PRINCIPAL};
     use exact_grants::Operation;
-    use exact_js_ibex::capsec::{BudgetDebit, CapSecSession};
+    use exact_service_authority::{BudgetDebit, CapSecSession};
 
     let policy = AppGrantPolicy::parse_json(r#"{
         "version": 1, "app": [{"cap": "env.read", "name": "MODE"}],

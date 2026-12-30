@@ -5,7 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
+**Governs:** `app-library/`, `services/authority/`, `services/http/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
 
 ## Properties
 
@@ -212,7 +212,7 @@ grants say. A manifest cannot prevent it, and Exact does not slow the code down 
 | Compiled, plain WebAssembly | It can reach only the imports of D2 | The same as for `app.ts` |
 | Compiled, browser WebAssembly | Nothing. Its script can use whatever its worker can | The same as for native code |
 
-- **What the code asks of Exact is still checked,** by the policy in `grants/`, which does not depend on the engine. LLP 1279.000 D4 moves the code that applies it out of `js/ibex/`.
+- **What the code asks of Exact is still checked,** by the policy in `grants/` through the engine-free crates `services/authority/` and `services/http/` (LLP 1279.000 D4).
 - **A library is one caller.** Its crates share its grants. TypeScript packages can differ, because the compiler
   binds a capability to each one, and a native library has no such step.
 - **Exact copies a batch of work before it checks it,** and treats every length, id and handle in it as
