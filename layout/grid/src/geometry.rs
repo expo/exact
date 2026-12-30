@@ -60,7 +60,11 @@ pub(crate) fn used_gap(
     Ok(gap.unwrap_or_default().max(LayoutUnit::ZERO))
 }
 
-pub(crate) fn intrinsic_row_bounds(style: &BoxStyle, kind: &QuestionKind) -> [bool; 2] {
+pub(crate) fn intrinsic_row_bounds(
+    style: &BoxStyle,
+    kind: &QuestionKind,
+    calc: &CalcTable,
+) -> [bool; 2] {
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
         return [false; 2];
     };
@@ -68,7 +72,11 @@ pub(crate) fn intrinsic_row_bounds(style: &BoxStyle, kind: &QuestionKind) -> [bo
         return [true; 2];
     }
     let limits = space.content_block_limits(style);
-    [limits.minimum, limits.maximum]
+    // As in Chromium, a keyword maximum cuts the height of a table only beside a definite minimum.
+    let minimum = || resolve_length(style.min_size[1], space.percent_basis[1], calc);
+    let maximum =
+        limits.maximum && (style.display != Display::Table || matches!(minimum(), Ok(Some(_))));
+    [limits.minimum, maximum]
 }
 
 pub(crate) fn depends_on_area(value: LengthValue, calc: &CalcTable) -> bool {
@@ -124,6 +132,22 @@ pub(crate) fn prefers_intrinsic_endpoint(size: LengthValue) -> bool {
     )
 }
 
+/// The widths that the keywords of a box's width and limits stand for, where its ratio makes
+/// `sizes` of its `content`. Those of a table without a definite height are the widths of its
+/// cells, as in browsers.
+fn keyword_widths(
+    style: &BoxStyle,
+    definite_height: bool,
+    content: MinMaxSizes,
+    sizes: MinMaxSizes,
+) -> MinMaxSizes {
+    if style.display == Display::Table && !definite_height {
+        content
+    } else {
+        sizes
+    }
+}
+
 /// Use a definite row maximum for the first transfer and the allocated
 /// row for review. Both passes defer the column percentage basis.
 pub(super) fn ratio_column_sizes(
@@ -152,8 +176,9 @@ pub(super) fn ratio_column_sizes(
     }
     // A `fit-content` minimum is the content width that is asked. As a maximum it is the widest,
     // as in browsers.
-    let [widest, max] = sizes.inline_limits(style, bounds, None, false);
-    let [least, _] = sizes.inline_limits(style, bounds, Some(sizes.min_content), false);
+    let keywords = keyword_widths(style, fit.size.is_some(), content, sizes);
+    let [widest, max] = keywords.inline_limits(style, bounds, None, false);
+    let [least, _] = keywords.inline_limits(style, bounds, Some(keywords.min_content), false);
     let within = |min| sizes.constrained([min, max], style.size[0].intrinsic_keyword(), preferred);
     Ok(MinMaxSizes {
         min_content: within(least).min_content,
@@ -370,7 +395,14 @@ impl ItemGeometry {
             let definite = child_axis == 0
                 || !caption
                     && (style.part != Some(BoxPart::TableCell) || style.has_cell_height(calc));
-            space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
+            // The row has taken in the height of the cell, and a percentage is none of the row's.
+            let cell = child_axis == 1 && style.part == Some(BoxPart::TableCell);
+            let min = if cell { LayoutUnit::ZERO } else { min };
+            // A table's limits leave out its captions, so it applies them itself.
+            if child_axis == 0 || style.display != Display::Table {
+                size = size.min(max).max(min);
+            }
+            space.fixed[child_axis] = Some((size, Definite(definite)));
         }
         space.available[child_axis] = Available::Definite(available_size);
         Ok(())
@@ -466,6 +498,7 @@ impl ItemGeometry {
         };
         let edges = box_edges(style, space.padding_basis(), calc)?;
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
+        let (content, mut definite_height) = (sizes, false);
         let axis = usize::from(parent.mode.is_vertical() != style.writing.mode.is_vertical());
         let aligned = !self.margin[axis].contains(&None);
         let mut automatic = (aligned
@@ -488,13 +521,23 @@ impl ItemGeometry {
                 let [lower, upper] = fit.limits;
                 automatic = Some(offer.min(upper).max(lower));
             }
+            definite_height = fit.size.is_some();
         }
         let Some(sizes) = sizes else {
             return Ok(());
         };
         let fallback =
             automatic.unwrap_or_else(|| sizes.max_content.min(offer).max(sizes.min_content));
-        let width = fitted_inline_size(space, style, edges[0], sizes, Some(offer), fallback, calc)?;
+        let keywords = keyword_widths(style, definite_height, content.unwrap_or(sizes), sizes);
+        let width = fitted_inline_size(
+            space,
+            style,
+            edges[0],
+            keywords,
+            Some(offer),
+            fallback,
+            calc,
+        )?;
         // Incremental placement recovers the column from the original
         // offer. Only the fixed size describes the fitted item.
         self.space.fixed[0] = Some((width, Definite(true)));
@@ -514,6 +557,7 @@ impl ItemGeometry {
         let space = &mut self.space;
         if !style.has_intrinsic_bounds(1)
             || style.leaf_sizing.is_replaced()
+            || style.display == Display::Table
             || space.ignore_own_bounds[1]
         {
             return Ok(());
@@ -556,7 +600,10 @@ impl ItemGeometry {
     ) -> Result<(Option<LayoutUnit>, [LayoutUnit; 2]), UnitDiagnostic> {
         let limits = self.space.border_limits(style, 1, edges, calc)?;
         if let Some((fixed, _)) = self.space.fixed[1] {
-            return Ok((Some(fixed), limits));
+            // A stretched table gets its height before its limits.
+            let table = style.display == Display::Table;
+            let [min, max] = if table { limits } else { [fixed; 2] };
+            return Ok((Some(fixed.min(max).max(min)), limits));
         }
         let specified = self
             .space
@@ -726,12 +773,16 @@ impl GridFrame {
         let style = ctx.tree.style(ctx.node);
         let geom = self.geometry.as_mut().unwrap();
         let offer = space.inline_offer();
-        let transfer = geom.inline_transfer(style).filter(|fit| {
+        let calc = ctx.tree.calc_table();
+        let transfer = geom.inline_transfer(style, space, calc)?.filter(|fit| {
             style.display != Display::Table
                 || !style.size[0].is_intrinsic_keyword()
                 || fit.size.is_some()
         });
-        let (sizes, mut fallback) = space.fit_intrinsic_inline(style, sizes, transfer);
+        let definite_height = transfer.as_ref().is_some_and(|fit| fit.size.is_some());
+        let content = sizes;
+        let (sizes, mut fallback) = space.fit_intrinsic_inline(style, content, transfer);
+        let keywords = keyword_widths(style, definite_height, content, sizes);
         if geom.ratio_minimum[0] {
             fallback = fallback.max(sizes.min_content);
         }
@@ -739,10 +790,10 @@ impl GridFrame {
             space,
             style,
             geom.box_edges[0],
-            sizes,
+            keywords,
             offer,
             fallback,
-            ctx.tree.calc_table(),
+            calc,
         )?;
         let inner = (width - geom.edges[0]).max(LayoutUnit::ZERO);
         geom.basis[0] = Some(inner);

@@ -1304,8 +1304,8 @@ impl Layout {
                     }
                     if self.items[self.i].natural_cross {
                         let keep = self.items[self.i].final_id.is_some_and(|id| {
-                            let target = self.items[self.i].stretched(&self.c, line_cross);
                             let style = ctx.tree.style(self.items[self.i].node);
+                            let target = self.items[self.i].stretched(style, &self.c, line_cross);
                             natural_fragment_matches(ctx.arena, id, b, target, style)
                         });
                         if !keep {
