@@ -1,9 +1,11 @@
 struct ExactSceneVideoMedia { let flags, fit: UInt32, volume, rate, position: Float }
 enum SceneTable: UInt32 { case videomedia }
 
-/// A scene with one video, whose source the probe installs itself.
+/// Node 1 uses the installed file. Node 2 gets its playlist from the scene.
 struct Snapshot {
   let raw: UnsafeRawPointer? = nil
+  let frame = CGRect(x: 0, y: 0, width: 96, height: 54)
+  func node(_ id: UInt32) -> Snapshot? { self }
   let media: ExactSceneVideoMedia
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneVideoMedia? { media }
   func name(_ id: UInt32) -> String { "" }
@@ -11,8 +13,15 @@ struct Snapshot {
 
 func exact_snapshot_side_text(
   _ raw: UnsafeRawPointer?, _ table: UInt32, _ node: UInt64, _ count: UnsafeMutablePointer<Int>
-) -> UnsafePointer<UInt8>? { nil }
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
+) -> UnsafePointer<UInt8>? {
+  count.pointee = Int(node)
+  return nil
+}
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
+  var count = 0
+  _ = read(&count)
+  return count == 2 ? "PLAYLIST_BASE/mount/master.m3u8" : ""
+}
 
 struct ExactSceneAcknowledgement {}
 typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
@@ -120,6 +129,7 @@ extension SceneVideoView {
   fileprivate func checkPlayback(_ url: URL) {
     installPlayer(url, seekTo: nil)
     guard let player else { fatalError("missing player") }
+    precondition(player.currentItem?.preferredMaximumResolution == .zero)
     waitFor("the clip did not load") { player.currentItem?.status == .readyToPlay }
     let session = SessionView()
     session.views[1] = self
@@ -373,6 +383,18 @@ struct VideoRetirement {
         view.removeFromSuperview()
         window.isHidden = true
       }
+      let session = SessionView()
+      root.view.addSubview(session)
+      let stream = SceneVideoView(frame: .zero)
+      session.views[2] = stream
+      session.snapshot = Snapshot(
+        media: ExactSceneVideoMedia(flags: 5, fit: 2, volume: 1, rate: 1, position: -1))
+      let scale = session.traitCollection.displayScale
+      let initial = queuedResolution { session.syncVideoFace(2) }
+      precondition(initial == CGSize(width: 96 * scale, height: 54 * scale), "queued \(initial)")
+      root.view.addSubview(stream)
+      precondition(stream.player!.currentItem!.preferredMaximumResolution == initial)
+      checkPlaylist(stream, scale: stream.traitCollection.displayScale)
       view.checkPackedFilm(clip)
       view.checkKeptFile(clip)
       retired = view

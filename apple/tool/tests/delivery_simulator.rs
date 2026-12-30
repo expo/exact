@@ -953,7 +953,7 @@ fn simulator_manual_delivery_check() {
     let source = dir.path().join("app.contract");
     let screen = |title: &str| {
         format!(
-            r#"type Delivery = {{ checkStatus: string, staged: bool, seq: number, production: bool }}
+            r#"type Delivery = {{ refusedReason: string, refusedSeq: number, checkStatus: string, staged: bool, seq: number, production: bool }}
 component App:
   resource delivery = exactDelivery() as shape Delivery
   state taps = 0
@@ -961,11 +961,13 @@ component App:
     taps = taps + 1
     deliveryCheck()
   view:
-    column padding=32 gap=16:
+    scroll width="100%" height="100%" padding=32 gap=16:
       text "{title}"
       text (delivery.production ? "Production" : "Development")
       text `Release ${{delivery.seq}}`
       text `Check ${{delivery.checkStatus}} after ${{taps}}`
+      if delivery.refusedReason != "":
+        text `Refused ${{delivery.refusedReason}} ${{delivery.refusedSeq}}`
       if delivery.staged:
         text "Ready on next launch"
       button "Check Now" aria-label="Check Now" press=check
@@ -978,7 +980,8 @@ component App:
     let forged = keys
         .release(3, base + 30, &plan("Forged"))
         .forged(&keys, 3, base + 30);
-    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    let broken = keys.release(5, base + 50, b"a plan that does not decode");
+    let origin = Origin::start(BTreeMap::from([release.blob.clone(), broken.blob.clone()]));
     write_bootstrap(
         dir.path(),
         &keys.root(base),
@@ -987,7 +990,7 @@ component App:
     );
     fs::write(&source, screen("Embedded")).unwrap();
     let app = build::build_app_core_from(OPTIONS, "scene-admission", &source).unwrap();
-    let device = Simulator::fresh_named("i4843-manual-delivery").unwrap();
+    let device = Simulator::fresh_named("d2b-delivery-refusal-rest").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1027,6 +1030,10 @@ component App:
     first.press();
     let failed = first.screen("Check failed after 3");
     assert!(failed.iter().any(|t| t == "Ready on next launch"));
+    assert!(
+        failed.iter().any(|t| t == "Refused signature 0"),
+        "{failed:?}"
+    );
     let errors = journey.logged(&first, "ExactDelivery error");
     eprintln!("{errors}");
     assert!(errors.contains("InsufficientSignatures"), "{errors}");
@@ -1043,11 +1050,41 @@ component App:
     drop(pending);
     let running = next.screen("Check current after 1");
     assert!(running.iter().any(|t| t == "Successor"));
+    assert!(
+        running.iter().any(|t| t == "Refused signature 0"),
+        "{running:?}"
+    );
     assert!(running.iter().any(|t| t == "Release 2"));
     assert!(running.iter().any(|t| t == "Production"));
     assert!(!running.iter().any(|t| t == "Ready on next launch"));
     assert_eq!(origin.requests(), ["/metadata.json"]);
+
+    origin.serve(
+        keys.release_of(4, base + 40, &successor, &["unknown"], None)
+            .json(),
+    );
+    next.press();
+    let failed = next.screen("Check failed after 2");
+    assert!(
+        failed.iter().any(|t| t == "Refused incompatible 4"),
+        "{failed:?}"
+    );
+    origin.serve(broken.json());
+    next.press();
+    let cleared = next.screen("Check selected after 3");
+    assert!(
+        !cleared.iter().any(|t| t.starts_with("Refused ")),
+        "{cleared:?}"
+    );
     journey.stop(&next);
+
+    // Observe recovery before the next automatic check can replace the refusal.
+    let pending = origin.metadata.lock().unwrap();
+    let recovered = journey.launch();
+    let running = recovered.screen("Check checking after 0");
+    assert!(running.iter().any(|t| t == "Refused boot 5"), "{running:?}");
+    drop(pending);
+    journey.stop(&recovered);
 }
 
 #[test]
@@ -1115,26 +1152,26 @@ fn fixed_select_refuses_an_update_that_mounts_options() {
 const RED: [u8; 3] = [255, 0, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
-/// The red and blue areas down the middle of the drawings, from the top of the screen.
-fn drawn(device: &Simulator) -> Vec<[u8; 3]> {
-    let path = device.screenshot("delivery-drawings.png").unwrap();
+/// The first pixel row of each red or blue band, from the top of the screen.
+fn drawn(device: &Simulator, name: &str) -> Vec<(usize, [u8; 3])> {
+    let path = device.screenshot(name).unwrap();
     let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
     let mut reader = decoder.read_info().unwrap();
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
     let step = info.color_type.samples();
-    // The drawings are 100 points wide and start at the leading edge.
+    // The marks are 100 points wide and start at the leading edge.
     let middle = 150 * step;
-    let mut areas: Vec<[u8; 3]> = Vec::new();
-    for row in pixels.chunks(info.line_size) {
+    let mut areas = Vec::new();
+    for (y, row) in pixels.chunks(info.line_size).enumerate() {
         let [r, g, b] = row[middle..middle + 3].try_into().unwrap();
         let pure = match (r, g, b) {
             (200.., ..=80, ..=80) => RED,
             (..=80, ..=80, 200..) => BLUE,
             _ => continue,
         };
-        if areas.last() != Some(&pure) {
-            areas.push(pure);
+        if areas.last().map(|&(_, color)| color) != Some(pure) {
+            areas.push((y, pure));
         }
     }
     areas
@@ -1143,8 +1180,8 @@ fn drawn(device: &Simulator) -> Vec<[u8; 3]> {
 fn shows(journey: &Journey, expected: &[[u8; 3]]) {
     let until = Instant::now() + Duration::from_secs(20);
     loop {
-        let areas = drawn(&journey.device);
-        if areas == expected {
+        let areas = drawn(&journey.device, "delivery-drawings.png");
+        if areas.iter().map(|(_, color)| color).eq(expected) {
             return;
         }
         assert!(Instant::now() < until, "drew {areas:?}, not {expected:?}");

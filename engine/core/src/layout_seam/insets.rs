@@ -20,6 +20,15 @@ pub struct FontBases<'a> {
     pub pane: &'a dyn Fn() -> [Option<i32>; 2],
 }
 
+impl FontCalculation {
+    /// What a box with this length subscribes to.
+    pub(crate) fn readers(self) -> u8 {
+        u8::from(self.reads_root) * FONT_ROOT
+            | u8::from(self.reads_pane) * FONT_PANE
+            | u8::from(self.reads_viewport) * FONT_VIEWPORT
+    }
+}
+
 pub type FontResolver = fn(u32, f64, FontBases<'_>) -> Option<FontCalculation>;
 pub(crate) const FONT_VIEWPORT: u8 = 1 << 4;
 pub(crate) const FONT_ROOT: u8 = 1 << 5;
@@ -27,7 +36,10 @@ pub(crate) const FONT_PANE: u8 = 1 << 6;
 
 /// A session’s environment samples and the boxes whose computed styles read them.
 pub(crate) struct Insets {
-    font: Option<(FontResolver, [f32; 2])>,
+    font: Option<FontResolver>,
+    /// The viewport, in points, where a font or a style outside layout reads it. `env` has it
+    /// only where the host reports one.
+    viewport: Option<[f32; 2]>,
     pub values: [i32; 4],
     pub env: LayoutEnv,
     readers: Box<dyn Readers>,
@@ -119,13 +131,13 @@ impl Insets {
         parent: f32,
         pane: &dyn Fn() -> [Option<i32>; 2],
     ) -> Option<FontCalculation> {
-        let (resolve, viewport) = self.font?;
+        let resolve = self.font?;
         let axes = core::cell::LazyCell::new(pane);
         resolve(
             id,
             px,
             FontBases {
-                viewport,
+                viewport: self.viewport?,
                 root,
                 parent,
                 pane: &|| *axes,
@@ -138,17 +150,14 @@ impl Insets {
         viewport: [f32; 2],
         j: &mut TxnJournal,
     ) -> Result<bool, CoreFault> {
-        let Some((_, current)) = &mut self.font else {
-            return Ok(false);
-        };
         if viewport.iter().any(|v| !v.is_finite() || *v < 0.) {
             return Err(CoreFault::OutOfBounds);
         }
-        if *current == viewport {
+        let Some(held) = self.viewport.as_mut().filter(|held| **held != viewport) else {
             return Ok(false);
-        }
-        j.before_font_viewport(*current)?;
-        *current = viewport;
+        };
+        j.before_font_viewport(*held)?;
+        *held = viewport;
         Ok(true)
     }
 
@@ -292,9 +301,10 @@ impl LayoutSeam {
     }
 
     pub(crate) fn restore_font_viewport(&mut self, previous: [f32; 2]) {
-        if let Some((_, viewport)) = self.insets.as_mut().and_then(|e| e.font.as_mut()) {
-            *viewport = previous;
-        }
+        self.insets
+            .as_mut()
+            .expect("linked safe-area state")
+            .viewport = Some(previous);
     }
 
     pub(crate) fn restore_insets(&mut self, values: [i32; 4]) {
@@ -338,6 +348,7 @@ fn install(session: &mut crate::CoreSession, env: LayoutEnv, values: [i32; 4]) {
         env,
         readers: Box::new(Subscribed::default()),
         font: None,
+        viewport: None,
     }));
     if let Some(driver) = session.layout_links.driver.as_deref_mut() {
         let _ = driver.set_env(&env);
@@ -345,12 +356,18 @@ fn install(session: &mut crate::CoreSession, env: LayoutEnv, values: [i32; 4]) {
 }
 
 impl crate::CoreSession {
-    /// Install the font evaluator selected by this product before mounting its first root.
-    pub fn link_font_calculations(&mut self, resolve: FontResolver, viewport: [f32; 2]) {
+    /// Set the viewport, in points, and install the font evaluator selected by this product before
+    /// mounting its first root.
+    pub fn link_viewport(&mut self, resolve: Option<FontResolver>, viewport: [f32; 2]) {
         self.layout.clear_mount_memo();
         if let Some(held) = self.layout.insets.as_mut() {
-            held.font = Some((resolve, viewport));
+            (held.font, held.viewport) = (resolve, Some(viewport));
         }
+    }
+
+    /// The viewport, in points, for a style that reads its units outside layout.
+    pub fn viewport(&self) -> Option<[f32; 2]> {
+        self.layout.insets.as_deref()?.viewport
     }
 }
 

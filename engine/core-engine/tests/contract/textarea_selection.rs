@@ -543,3 +543,51 @@ fn paragraph_selection_reports_the_occurrence_and_clears() {
         assert_eq!(engine.native_decision().request, 3);
     }
 }
+
+#[test]
+fn a_burst_of_edits_leaves_room_for_the_press_after_it() {
+    let source = r#"component App:
+  state draft = ""
+  state saved = ""
+  action save:
+    saved = draft
+  view:
+    column:
+      input bind=draft aria-label="Name"
+      input bind=saved aria-label="Other"
+      button "Save" press=save
+"#;
+    let mut engine = open(source).unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let nodes = scene
+        .item(scene.tables().roots[0])
+        .unwrap()
+        .children
+        .to_vec();
+    let edit = |node: u32, text: &str| Event::Text {
+        node,
+        text: text.into(),
+    };
+    for text in ["a", "b"] {
+        assert_eq!(engine.post(edit(nodes[1], text)), Verdict::Queued);
+    }
+    let typed = "x".repeat(40);
+    for end in 1..=typed.len() {
+        assert_eq!(engine.post(edit(nodes[0], &typed[..end])), Verdict::Queued);
+    }
+    // An edit of another field cannot replace this one.
+    assert_eq!(engine.post(edit(nodes[1], "c")), Verdict::Queued);
+    assert_eq!(
+        engine.post(Event::Press { node: nodes[2] }),
+        Verdict::Queued
+    );
+    while engine.run() == Verdict::Accepted {}
+    for slot in ["draft", "saved"] {
+        assert_eq!(
+            engine.slot_by_name(slot),
+            Some(&exact_plan::Value::str(&typed)),
+            "{slot}"
+        );
+    }
+}

@@ -428,7 +428,7 @@ fn width(value: &str) -> (tempfile::TempDir, crate::Build) {
 
 #[test]
 fn a_numeric_slot_takes_the_units_its_row_accepts() {
-    for unit in ["em", "rem", "vw", "dvh"] {
+    for unit in ["em", "rem", "vw", "dvh", "cqw", "lh"] {
         let (_temp, request) = width(&format!("${{size}}{unit}"));
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
@@ -450,12 +450,19 @@ fn a_numeric_slot_takes_the_units_its_row_accepts() {
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("cqw"), "{value}");
     }
-    for value in ["${size}qu", "${size}vb", "${size}cqw", "${size}${size}em"] {
+    for value in ["${size}qu", "${size}vb", "${size}${size}em"] {
         let (_temp, request) = width(value);
         refused(&request, "width needs a number or a numeric slot");
     }
+    // The page scales a terminal's column to pixels.
+    for (slot, css) in [("rem", "+\"rem + 25px)\"+"), ("ch", "*8)+\"px + 25px)\"+")] {
+        let (_temp, request) = width(&format!("calc(${{size}}{slot} + 25px)"));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(css), "{slot}: {html}");
+    }
     let (_temp, request) = width("calc(${size}em + 25px)");
-    refused(&request, "width needs numeric slots in a fixed template");
+    refused(&request, "em is not supported inside calc()");
 }
 
 #[test]
@@ -564,6 +571,42 @@ assert.match(width(), /width:80px;/);
 }
 
 #[test]
+fn a_changing_number_sets_the_line_clamp() {
+    run_route_document(
+        r#"component App:
+  state lines = 2
+  action set(next: number):
+    lines = next
+  view:
+    column:
+      button "Three" press=set(3)
+      button "Any" press=set(0)
+      button "Half" press=set(1.5)
+      button "Negative" press=set(-1)
+      button "Large" press=set(4294967296)
+      text "Words" line-clamp=lines
+"#,
+        "index.html",
+        "/",
+        r#"
+const assert = require('node:assert/strict');
+const style = () => root.firstElementChild.children[5].getAttribute('style');
+const limit = n => `display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:${n};`;
+const [three, any, ...invalid] = buttons(root);
+assert.equal(style(), limit(2));
+any.onclick(ev());
+assert.equal(style(), '-webkit-line-clamp:none;');
+three.onclick(ev());
+assert.equal(style(), limit(3));
+for (const button of invalid) {
+  button.onclick(ev());
+  assert.equal(style(), limit(3));
+}
+"#,
+    );
+}
+
+#[test]
 fn numeric_rows_bind_a_changing_number() {
     let (_temp, request) = fixture(include_str!("../tests/numeric-rows.contract.in"));
     crate::prepare(&request).unwrap();
@@ -578,7 +621,8 @@ fn numeric_style_templates_reject_invalid_literals_units_and_partial_slots() {
         "aspect-ratio=`2${n} / 1`",
         "transform-origin=`${n}em 1px`",
         "transform-origin=`${n}px 1.px`",
-        "line-height=`${n}em`",
+        "line-height=`${n}cqw`",
+        "line-height=`-${n}px`",
         "line-height=`${n}px${n}px`",
     ] {
         let (name, template) = style.split_once('=').unwrap();

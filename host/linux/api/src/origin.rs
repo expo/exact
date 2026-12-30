@@ -42,7 +42,11 @@ pub(super) fn validated(
             let name = p.str(s.name);
             !matches!(
                 name,
-                "exactTime" | "exactViewport" | "exactSurface" | "exactGeometry"
+                "exactTime"
+                    | "exactViewport"
+                    | "exactSurface"
+                    | "exactGeometry"
+                    | exact_plan::FRAMES
             ) && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })
@@ -121,6 +125,9 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange
                     if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
+                // `videos::admit` checks the video.
+                Play | Playing | Pause | Ended | Error | Timeupdate | Durationchange
+                    if NodeType::from_wire(node.node_type) == Some(NodeType::Video) => {}
                 // `surfaces::admit` checks the canvas.
                 Message | Error if canvas => {}
                 Cancel | Error

@@ -86,6 +86,18 @@ impl RootSettings for Probe {
         restore_state(plan, id, &bytes, log)
     }
 
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let Some(key) = self.0.key(plan, id) else {
+            return;
+        };
+        if let Err(e) = fs::remove_file(self.path(key)) {
+            if e.kind() != io::ErrorKind::NotFound {
+                refuse(&format!("could not remove a setting from {FLAG} ({e})"));
+            }
+        }
+    }
+
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let Some(key) = self.0.key(plan, id) else {
             return;

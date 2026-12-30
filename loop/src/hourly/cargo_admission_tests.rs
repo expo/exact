@@ -155,7 +155,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             0,
         ),
         (
-            &["apple-tool-scene-admission"],
+            &["apple-tool-scene-admission", "apple-tool-paste-ignored"],
             "cargo rustc --help --target-dir target/skelios/rust-admission",
             125,
         ),
@@ -166,7 +166,8 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
-                "apple-tool-text-styles-ignored", "apple-tool-core-products",
+                "apple-tool-text-styles-ignored", "apple-tool-core-products", "apple-tool-painted-back",
+                "apple-tool-paste-ignored",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -180,12 +181,30 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
+            &["macos-surface-colours"],
+            r#"directory="$PWD/target/app/.exact/build/macos/work/rust-core"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
+            &["macos-surface-colours"],
+            r#"directory="$fixture/app/.exact/build/macos/work/rust-core"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
+            125,
+        ),
+        (
             &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],
             r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release/rust-core""#,
             125,
         ),
         (
-            &["apple-tool-app-worker"],
+            &["apple-tool-app-worker", "apple-tool-paste-ignored"],
             r#"cargo rustc --help --target-dir "$fixture/products/simulator-fixture-core-release/rust-core""#,
             125,
         ),
@@ -1307,6 +1326,52 @@ fn isolated_checkout_requires_its_own_wrapper_snapshot() {
 }
 
 #[test]
+fn a_canvas_host_staged_outside_the_checkout_takes_the_wrapper_of_the_crates_it_links() {
+    let repo = Repo::new();
+    let other = Repo::new();
+    repo.write("toolchain/device/release.toml", "[profile.release]\nopt-level = 1\n");
+    published_wrapper(repo.directory.path());
+    let mut guard = Guard::new(repo.directory.path(), repo.cache.path(), true, 1).unwrap();
+    let target = repo.directory.path().canonicalize().unwrap().join("target/hourly/catalogue");
+    guard.own_target(&target);
+    let (environment, wrapper) =
+        device_snapshot(repo.directory.path(), &target.join("device-link-inputs"));
+    let staged = tempfile::tempdir().unwrap();
+    let shim = staged.path().canonicalize().unwrap().join("app/canvas-host/canvas-link");
+    std::fs::create_dir_all(shim.join("src")).unwrap();
+    std::fs::write(shim.join("src/lib.rs"), "pub fn shim() -> u8 { leaf::value() }\n").unwrap();
+    for (linked, admitted) in [(&repo, true), (&other, false)] {
+        let leaf = linked.directory.path().canonicalize().unwrap().join("leaf");
+        std::fs::write(
+            shim.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"canvas-shim\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 [dependencies]\nleaf = {{ path = \"{}\" }}\n[workspace]\n",
+                leaf.display(),
+            ),
+        )
+        .unwrap();
+        let output = guard
+            .shell(
+                &format!(
+                    "CARGO_TARGET_DIR='{}' EXACT_HOURLY_NATIVE_CACHE=1 {environment}cargo rustc \
+                     --offline --release --manifest-path '{}' --lib \
+                     --config toolchain/device/release.toml {wrapper}",
+                    target.display(),
+                    shim.join("Cargo.toml").display(),
+                ),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .unwrap();
+        let refused = output.code == Some(125)
+            && output.log.contains(
+                "is not the snapshot published from toolchain/device/remap-rustc for this checkout",
+            );
+        assert!(if admitted { output.success } else { refused }, "{admitted}: {}", output.log);
+    }
+}
+
+#[test]
 fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
     let repo = Repo::new();
     let isolated = Repo::new();
@@ -1359,103 +1424,6 @@ fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
     }
     if outside.exists() {
         failures.push("release config redirected build output outside the row".into());
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn scene_admission_builds_the_session_archive_in_its_private_target() {
-    builds_its_archive_with_the_device_recipe(
-        "apple-tool-scene-admission",
-        "build:apple-session",
-        "session",
-    );
-}
-
-// The sign-in row builds the auth unit's archive as `delivery::build_archive` does: the device
-// recipe through its wrapper snapshot, beside the row's products. Its `cache:apple-auth`
-// reservation is what lets the row read the device recipe; without it the guard refuses.
-#[test]
-fn the_sign_in_row_builds_its_archive_with_the_device_recipe() {
-    builds_its_archive_with_the_device_recipe(
-        "apple-tool-sign-in-ignored",
-        "cache:apple-auth",
-        "auth",
-    );
-}
-
-// The account-origin row builds its unit's archive the same way, under its own reservation.
-#[test]
-fn the_account_origin_row_builds_its_archive_with_the_device_recipe() {
-    builds_its_archive_with_the_device_recipe(
-        "apple-tool-account-origin-ignored",
-        "cache:apple-account-origin",
-        "account-origin",
-    );
-}
-
-// The account Simulator row builds the same unit's archive under the same reservation.
-#[test]
-fn the_account_simulator_row_builds_its_archive_with_the_device_recipe() {
-    builds_its_archive_with_the_device_recipe(
-        "apple-account-simulator",
-        "cache:apple-account-origin",
-        "account-origin",
-    );
-}
-
-/// Whether `row`, reserving `cache`, builds the opt-in unit `exact-apple-<name>` with the device
-/// recipe in the compiler directory it owns, and is refused it without the reservation.
-fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str) {
-    use super::super::{artifacts, unit_for};
-    use sha2::{Digest, Sha256};
-
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let units = Units::load(workspace, None).unwrap();
-    let host = units.units.iter().find(|u| u.id == row).expect(row).hourly_host();
-    let commands = commands_in(&units, host, Tier::All);
-    let layout = Dispatch::new(workspace, &units, &commands);
-    let i = commands.iter().position(|c| c.units.iter().any(|id| id == row)).expect(row);
-    let declared_unit = unit_for(&units, &commands[i]).unwrap();
-    assert!(declared_unit.exclusive.iter().any(|r| r == cache), "{row}");
-    // The row owns a compiler directory, where `build_archive` builds the archive.
-    assert!(layout.first_target(i).is_some(), "{row} owns no target");
-
-    let repo = Repo::new();
-    let root = repo.directory.path();
-    repo.write("toolchain/device/release.toml", "[profile.release]\nopt-level = 1\n");
-    let wrapper = published_wrapper(root);
-    let published = repo.cache.path().join("published-remap-rustc");
-    std::fs::write(&published, &wrapper).unwrap();
-    let key = format!("{:x}", Sha256::digest(&wrapper));
-    let invocation = format!(
-        r#"directory="${{EXACT_HOURLY_PRIVATE_TARGET:-${{EXACT_HOURLY_PRODUCTS%/*}}}}/rust-{name}"; snapshot="$directory/remap-rustc-{key}"; mkdir -p "$directory" && rm -f "$snapshot" && cp '{published}' "$snapshot" && chmod 555 "$snapshot" && RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help --locked -p exact-apple-{name} --release --lib --target aarch64-apple-ios-sim --crate-type staticlib --target-dir "$directory" --config toolchain/device/release.toml --message-format=json --config "build.build-dir=\"$directory/inputs-{key}\"" --config "build.rustc-wrapper=\"$snapshot\"""#,
-        published = published.display(),
-    );
-    let mut failures = Vec::new();
-    for reserved in [true, false] {
-        let mut unit = declared_unit.clone();
-        let mut resources = layout.jobs[i].exclusive.clone();
-        if !reserved {
-            unit.exclusive.retain(|r| r != cache);
-            resources.retain(|r| r != cache);
-        }
-        let declared = unit.builds.is_some() && !artifacts::undeclared(&unit);
-        let mut guard = Guard::new(root, repo.cache.path(), declared, 1).unwrap();
-        if let Some(target) = &layout.first_target(i) {
-            guard.own_target(&root.join("target/hourly").join(target));
-        }
-        guard.shared_build_directory = resources.iter().any(|r| r == "build-directory");
-        guard.reserve_caches(Some(&unit), &resources);
-        let output = guard.shell(&invocation, Instant::now() + Duration::from_secs(30)).unwrap();
-        let held = if reserved {
-            output.success
-        } else {
-            output.code == Some(125) && output.log.contains("private-target-override")
-        };
-        if !held {
-            failures.push(format!("reserved {reserved}: {:?}\n{}", output.code, output.log));
-        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

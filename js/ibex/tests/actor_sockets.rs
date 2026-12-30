@@ -42,7 +42,7 @@ export function close() {
   return refused.join() + socket.readyState;
 }
 export function denied() { watch(new WebSocket("wss://b.example.test/"), "d"); return log; }
-export function crowded() { for (let i = 0; i < 256; i++) setTimeout(() => {}, 1000); return caught(denied); }
+export function crowded() { for (let i = 0; i < 256; i++) setTimeout(() => {}, 1000); return [denied, () => setTimeout(() => {}, 1000)].map(caught).join(); }
 export function wrong() {
   return [() => new WebSocket("ftp://a.example.test"), () => new WebSocket("wss://a.example.test/#x"),
     () => new WebSocket("wss://a.example.test", "a b"), () => new WebSocket("wss://a.example.test", ["a", "a"]),
@@ -145,6 +145,45 @@ fn close(code: u16, reason: &str) -> SocketRequest {
 }
 
 #[test]
+fn failed_actor_initialization_discards_queued_work() {
+    let mut plan = PlanBuilder::new(0, 0);
+    let text = plan.primitive(TypeKind::String);
+    plan.source("read", &[], text);
+    let (names, _) = NAMES.rsplit_once("export {").unwrap();
+    let source = format!(
+        r#"{names}
+        new Socket("wss://a.example.test");
+        startTimeout(() => {{}}, 1);
+        throw Error("initialization failed");
+        export function read() {{ return ""; }}
+        export function __exactLocalPump() {{ return false; }}"#
+    );
+    let mut h = Host::of(carrier(
+        plan,
+        &source,
+        &["net.websocket wss://a.example.test"],
+    ));
+    let args = Value::list(vec![]).to_bytes();
+    let batch = h.0.instance();
+    let error =
+        h.0.start_local_call(&batch, &h.1, "read", &args)
+            .unwrap_err();
+    assert!(
+        error.to_string().contains("initialization failed"),
+        "{error}"
+    );
+    assert!(h.0.take_sockets().is_empty());
+    assert_eq!(h.0.next_timer_ms(), None);
+    assert_eq!(h.0.live_vm_count(), 0);
+    let next =
+        h.0.start_local_call(&batch, &h.1, "read", &args)
+            .unwrap_err();
+    assert!(next.to_string().contains("initialization failed"), "{next}");
+    h.1 = app();
+    assert_eq!(h.call("read"), "");
+}
+
+#[test]
 fn a_socket_opens_talks_and_closes() {
     let mut h = Host::new();
     assert_eq!(
@@ -196,9 +235,9 @@ fn an_origin_without_a_grant_fails_inside_the_actor() {
     let why = "derror Add `net.websocket wss://b.example.test` to the grants of app.ts to open this WebSocket;dclose3 1006false;";
     assert_eq!(h.call("read"), why);
     assert_eq!(h.0.take_sockets(), []);
-    // The timers that wait leave no room for another.
+    // It fails also when no timer is left, and leaves no room for another.
     let mut h = Host::new();
-    assert_eq!(h.call("crowded"), "ran");
+    assert_eq!(h.call("crowded"), "ran,RangeError");
     assert!(h.0.run_timer().is_some());
     assert_eq!(h.call("read"), why);
 }
@@ -258,22 +297,42 @@ fn a_socket_has_limits() {
     assert_eq!(h.0.take_sockets().len(), 8);
 }
 
-/// Bundle the app in `js/ibex/sdk-matrix`, where its packages are installed:
-/// `esbuild convex-actor.ts --bundle --format=esm --inject:../../ts-build/src/exact-actor.mjs --outfile=$CONVEX_ACTOR`
+/// Use the bytecode from the TypeScript compiler's `convex_actor_bytecode` test.
 #[test]
-#[ignore = "needs the Convex package of the SDK matrix in the bundle at CONVEX_ACTOR"]
+#[ignore = "needs the admitted Convex actor at CONVEX_ACTOR"]
 fn the_convex_client_reconnects() {
-    let source = std::fs::read_to_string(std::env::var_os("CONVEX_ACTOR").unwrap()).unwrap();
+    let bytes = std::fs::read(std::env::var_os("CONVEX_ACTOR").unwrap()).unwrap();
+    assert!(bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE));
+    for (answered, shown) in [(false, true), (true, true), (true, false)] {
+        replay_write(bytes.clone(), answered, shown);
+    }
+}
+
+/// `answered`: the write has its answer before the drop. `shown`: the list has one before the write.
+fn replay_write(bytes: Vec<u8>, answered: bool, shown: bool) {
     let mut plan = PlanBuilder::new(0, 0);
     let string = plan.primitive(TypeKind::String);
     plan.source("watch", &[], string);
-    let mut h = Host::of(carrier(
-        plan,
-        &source,
-        &["net.websocket wss://a.example.test"],
-    ));
+    plan.source("send", &[], string);
+    plan.source("act", &[], string);
+    let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default()).unwrap();
+    let mut h = Host::of(app);
+    let frames = |h: &mut Host| {
+        h.0.take_sockets()
+            .into_iter()
+            .filter_map(|(_, request)| match request {
+                SocketRequest::Send(SocketMessage::Text(text)) => {
+                    Some(serde_json::from_str::<serde_json::Value>(&text).unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let ack = r#"{"type":"MutationResponse","requestId":0,"success":true,"result":null,"ts":"AgAAAAAAAAA=","logLines":[]}"#;
+    let mut first = None;
     let mut now = 0.;
     let mut waits = Vec::new();
+    let mut open = 0;
     assert_eq!(h.call("watch"), "nothing");
     for (attempt, value) in ["7", "7", "7", "9"].into_iter().enumerate() {
         let from = now;
@@ -283,6 +342,7 @@ fn the_convex_client_reconnects() {
                 break id;
             }
             now += h.0.next_timer_ms().unwrap();
+            assert!(now - from <= 6000., "no reconnect on attempt {attempt}");
             h.0.drive_timers(now);
             h.0.run_timer();
         };
@@ -293,24 +353,72 @@ fn the_convex_client_reconnects() {
             continue;
         }
         h.0.hear_socket(id, SocketEvent::Open(String::new()));
-        let sent =
-            h.0.take_sockets()
-                .into_iter()
-                .filter_map(|(_, request)| match request {
-                    SocketRequest::Send(SocketMessage::Text(text)) => Some(text),
-                    _ => None,
-                });
-        let sent = sent.collect::<Vec<_>>().join("\n");
-        assert!(sent.contains(r#""type":"Connect""#), "{sent}");
-        assert!(sent.contains(r#""udfPath":"widgets:list""#), "{sent}");
-        let reply = r#"{"type":"Transition","startVersion":{"querySet":0,"ts":"AAAAAAAAAAA=","identity":0},"endVersion":{"querySet":1,"ts":"AQAAAAAAAAA=","identity":0},"modifications":[{"type":"QueryUpdated","queryId":0,"value":VALUE,"logLines":[],"journal":null}]}"#;
-        h.0.hear_socket(id, message(text(&reply.replace("VALUE", value))));
+        open = id;
+        let sent = frames(&mut h);
+        assert_eq!(sent[0]["type"], "Connect");
+        assert_eq!(sent[1]["modifications"][0]["udfPath"], "widgets:list");
+        let session = sent[0]["sessionId"].as_str().unwrap().to_owned();
+        if attempt != 0 {
+            assert_eq!(first, Some((session.clone(), sent[2].clone())));
+            h.0.hear_socket(id, message(text(ack)));
+            assert!(h.0.take_replies().is_empty());
+        }
+        let ts = if attempt == 0 {
+            "AQAAAAAAAAA="
+        } else {
+            "AgAAAAAAAAA="
+        };
+        let mut start = "AAAAAAAAAAA=";
+        if attempt != 0 {
+            // A deployment confirms a token this way, before it has run the queries.
+            let confirmed = serde_json::json!({
+                "type": "Transition",
+                "startVersion": {"querySet":0,"ts":start,"identity":0},
+                "endVersion": {"querySet":0,"ts":ts,"identity":0},
+                "modifications": []
+            });
+            h.0.hear_socket(id, message(text(&confirmed.to_string())));
+            assert!(h.0.take_replies().is_empty(), "answered = {answered}");
+            start = ts;
+        }
+        let reply = serde_json::json!({
+            "type": "Transition",
+            "startVersion": {"querySet":0,"ts":start,"identity":0},
+            "endVersion": {"querySet":1,"ts":ts,"identity":0},
+            "modifications": [{"type":"QueryUpdated","queryId":0,"value":[value],"logLines":[],"journal":null}]
+        });
+        if attempt != 0 || shown {
+            h.0.hear_socket(id, message(text(&reply.to_string())));
+        }
         now += 1.;
         h.0.drive_timers(now);
         while h.0.run_timer().is_some() {}
-        assert_eq!(h.call("watch"), value);
-        h.0.hear_socket(id, SocketEvent::Failed("dropped".into()));
+        if attempt == 0 {
+            assert_eq!(h.call("watch"), if shown { value } else { "nothing" });
+            h.start("send");
+            let [write] = frames(&mut h).try_into().unwrap();
+            assert_eq!(write["udfPath"], "widgets:add");
+            assert_eq!(write["requestId"], 0);
+            first = Some((session, write));
+            if answered {
+                h.0.hear_socket(id, message(text(ack)));
+            }
+            assert!(h.0.take_replies().is_empty());
+            h.0.hear_socket(id, SocketEvent::Failed("dropped".into()));
+        } else {
+            assert_eq!(h.answer(), format!("{value},{value}"));
+            assert_eq!(h.call("watch"), value);
+        }
     }
+    h.start("act");
+    let [asked] = frames(&mut h).try_into().unwrap();
+    assert_eq!(
+        (&asked["type"], &asked["udfPath"]),
+        (&"Action".into(), &"widgets:act".into())
+    );
+    let done = serde_json::json!({"type":"ActionResponse","requestId":asked["requestId"],"success":true,"result":"done","logLines":[]});
+    h.0.hear_socket(open, message(text(&done.to_string())));
+    assert_eq!(h.answer(), "done");
     println!("waits before each connection, in ms: {waits:?}");
     // The client doubles a second for each retry and moves it by at most half.
     for (retry, wait) in waits[1..].iter().enumerate() {

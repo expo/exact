@@ -115,7 +115,7 @@ internal class CanvasAccessibility(
         val node = scene.nodes[scrolledId]
         if (node != null) {
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_SCROLLED) { event ->
-                event.scrollX = (node.scrollX * density).roundToInt()
+                event.scrollX = (scene.shownScrollX(node) * density).roundToInt()
                 event.maxScrollX = (node.maxScrollX * density).roundToInt()
                 event.scrollY = (node.scrollY * density).roundToInt()
                 event.maxScrollY = (node.maxScrollY * density).roundToInt()
@@ -590,10 +590,7 @@ internal class CanvasAccessibility(
         val h = gt.heightOr(node.shownHeight)
         val nodeMatrix = ClipMatrix(parentMatrix)
         nodeMatrix.preTranslate(node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f))
-        if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.shownWidth * 0.5f, h * 0.5f)
-            if (gt.scaled) nodeMatrix.preScale(gt.scale, gt.scaleY, node.shownWidth * 0.5f, h * 0.5f)
-        }
+        if (!scene.transforms.preBox(nodeMatrix, node, gt, h)) return
         val box = RectF(0f, 0f, node.shownWidth, h)
         if (ROUNDED_CLIPS) nodeMatrix.mapVisible(box, density) else nodeMatrix.mapRect(box)
         val l = (box.left * density).roundToInt()
@@ -682,8 +679,9 @@ internal class CanvasAccessibility(
             nextClipB = minOf(nextClipB, (clipBox.bottom * density).roundToInt())
         }
         val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
-        val childMatrix = if (node.isScrollable && (node.scrollX != 0f || scrollY != 0f)) {
-            ClipMatrix(nodeMatrix).apply { preTranslate(-node.scrollX, -scrollY) }
+        val scrollX = if (node.isScrollable) scene.shownScrollX(node) else 0f
+        val childMatrix = if (scrollX != 0f || scrollY != 0f) {
+            ClipMatrix(nodeMatrix).apply { preTranslate(-scrollX, -scrollY) }
         } else {
             nodeMatrix
         }
@@ -827,7 +825,7 @@ internal class CanvasAccessibility(
             info.isEnabled = !origNode.isDisabled
             info.className = "android.widget.TextView"
             info.liveRegion = liveRegionModeOf(origNode)
-            info.text = snap.text
+            info.text = if (TEXT_LANGUAGE) scene.spokenLiveText(origNode, snap.text, gestures::transformFor) else snap.text
             return info
         }
         refresh()
@@ -1382,7 +1380,7 @@ internal class CanvasAccessibility(
                 nextR = minOf(nextR, l + node.clipX + node.shownClipW)
                 nextB = minOf(nextB, t + node.clipY + node.shownClipH)
             }
-            val childOriginX = if (node.isScrollable) l - node.scrollX else l
+            val childOriginX = if (node.isScrollable) l - scene.shownScrollX(node) else l
             val childOriginY = if (node.isScrollable) t - scene.shownScrollY(node) else t
             for (i in node.children.size - 1 downTo 0) {
                 val child = scene.nodes[node.children[i]] ?: continue

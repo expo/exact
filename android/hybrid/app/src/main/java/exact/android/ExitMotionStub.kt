@@ -15,6 +15,7 @@ internal object ExitMotionStub {
     var sheet: ((SceneNode) -> ExactCanvasView?)? = null
     val running get() = false
     val recording get() = false
+    fun plays(id: Int) = false
     fun read(scene: SceneState, buf: ByteBuffer) {}
     fun commit(scene: SceneState, whole: Boolean) = false
     fun step(scene: SceneState, canvas: ExactCanvasView) = false

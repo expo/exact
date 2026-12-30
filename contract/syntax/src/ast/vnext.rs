@@ -306,6 +306,8 @@ pub struct VNextSyntax {
     pub route_static_pages: BTreeMap<String, Vec<String>>,
     /// Same-origin links admitted after merging a web entry's source files.
     pub external_paths: ExternalPaths,
+    /// A placed package view requires list length proofs for its props.
+    pub bounded_view_props: bool,
     /// Retain every call to a component compiled once, set by `inline::or_shared`.
     pub share_all_calls: bool,
     /// Keep the frame of a component that a call gives a key, also where its body loses a style

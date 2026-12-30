@@ -44,16 +44,21 @@ export function publishedPages(engine) {
     return {site: out, regions: JSON.parse(build.stdout.toString()).result.regions};
   }
 
+  // Puts `files` beside the source of the app `name`.
+  function place(name, files) {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name, file)), {recursive: true});
+      writeFileSync(join(dir, name, file), text);
+    }
+  }
+
   // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
   // an error. A null path lets the check mount the published HTML itself. `files` stand beside it.
   // `engine` names another browser than Chromium.
   function published(title, name, source, path, check, flags = [], files = {}, engine) {
     test(title, async () => {
       const shown = engine ? await suiteBrowser(engine) : browser;
-      for (const [file, text] of Object.entries(files)) {
-        mkdirSync(dirname(join(dir, name, file)), {recursive: true});
-        writeFileSync(join(dir, name, file), text);
-      }
+      place(name, files);
       for (const dev of [false, true]) {
         const {site} = publish(name, source, ...(dev ? ['--dev'] : []), ...flags);
         const routes = Bun.file(join(site, 'routes.json'));
@@ -91,7 +96,7 @@ export function publishedPages(engine) {
       start();
     };
   }
-  return {publish, published, holdScripts, newPage: options => browser.newPage(options)};
+  return {place, publish, published, holdScripts, newPage: options => browser.newPage(options)};
 }
 
 export const text = (page, id) => page.getByTestId(id).textContent();

@@ -3,7 +3,7 @@
 //! [`super::roles`] cannot read it. Every host resolves an alias there as a literal source
 //! does, so the plan keeps the text as written.
 
-use super::{aliases, constant, unknown, Seen};
+use super::{alias, constant, unknown, Seen};
 use crate::cx::LowerCx;
 use crate::theme::scan::stmts;
 use crate::LowerError;
@@ -37,7 +37,7 @@ pub(crate) fn in_data(
                 });
             }
         }
-        out.extend(aliases(cx, &Expr::Str(text, span), platform, seen));
+        out.extend(alias(cx, &text, span, platform, seen));
     };
     let mut called = Vec::new();
     let mut visit = |e: &Expr| {
@@ -123,6 +123,20 @@ fn unshown(e: &Expr, visit: &mut dyn FnMut(&Expr)) {
             visit(cond);
             unshown(a, visit);
             unshown(b, visit);
+        }
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            visit(subject);
+            unshown(some, visit);
+            unshown(none, visit);
+        }
+        Expr::EnumMatch { subject, arms, .. } => {
+            visit(subject);
+            arms.iter().for_each(|arm| unshown(&arm.body, visit));
         }
         _ => visit(e),
     }

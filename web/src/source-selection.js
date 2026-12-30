@@ -4,7 +4,7 @@ function clearSource(node,range){
   if(node._sourceRange!==range)return;
   const mounted=node.isConnected&&r.contains(node);
   const current=mounted&&readerDrag(node);
-  if(current&&current!==range)return;
+  if(current&&/*hosted{*/['startContainer','startOffset','endContainer','endOffset'].some(k=>current[k]!==range[k])/*}else{*/current!==range/*}hosted*/)return;
   if(current)document.getSelection().removeAllRanges();
   watchSource(node,null);
   node._selected=false;

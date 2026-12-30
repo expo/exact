@@ -21,7 +21,8 @@ makes a parameterized route's pages at build time only from a `pages=` list.
 ## Serving
 
 `exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
-`dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
+`dist/`. `exact build web --plan` reports source errors without writing the site, and
+`exact dev` serves it locally on loopback with live reload. From a checkout,
 either command with `--json > dist.json` followed by
 `bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
 per-document Content Security Policy (see `web/AUTHORING.md`). Add
@@ -45,7 +46,7 @@ For verification, feeds, analytics and JSON-LD, put one tag per entry in
 Use `{"meta":{"name":"google-site-verification","content":"abc"}}` for verification.
 Give a JSON-LD script its object as `text`. For analytics requests, add the receiving
 origin to `host.web.csp.connect-src`. On server-driven screens, omit `host.web.csp`
-and keep only metadata and discovery links in `host.web.head`.
+and keep only metadata, discovery links and scripts from `assets/` files in `host.web.head`.
 See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
 
 ## A setting

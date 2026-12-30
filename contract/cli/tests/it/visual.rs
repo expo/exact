@@ -310,7 +310,7 @@ fn a_motion_end_handler_names_the_action_and_supported_hosts() {
         assert!(
             e.message.contains(r#"motion("card", then=advance)"#)
                 && e.message
-                    .contains("web and in standalone iOS and macOS apps")
+                    .contains("web, on Android, on Linux and in standalone iOS and macOS apps")
                 && !e.message.contains("after("),
             "{e}"
         );
@@ -341,4 +341,145 @@ fn a_rolling_number_uses_the_numerals_capability() {
     assert!(crate::exact_runner::uses(&rolls).has(Capability::Numerals));
     let still = contract::compile("component A\n  view\n    text \"1,234\"\n").unwrap();
     assert!(!crate::exact_runner::uses(&still).has(Capability::Numerals));
+}
+
+#[test]
+fn native_control_sizes_follow_the_nearest_container() {
+    let r = boot(
+        r#"style Compact
+  -exact-control-size="mini"
+
+component App:
+  view:
+    column:
+      row class=Compact:
+        Edit()
+        button "Done" testId="done" -exact-control-size="regular"
+      button "Outside" testId="outside"
+      button "Mini" testId="mini" -exact-control-size="mini"
+
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("mini"));
+    assert_ne!(size("edit"), size("done"));
+    assert_eq!(size("done"), size("outside"));
+}
+
+#[test]
+fn control_size_ranges_clamp_only_the_inherited_choice() {
+    let source = r#"component App:
+  state compact = true
+  view:
+    column -exact-control-size=(compact ? "mini" : "large"):
+      Actions()
+      input testId="field" aria-label="Title"
+      select testId="menu" aria-label="Status" -exact-control-size="small regular":
+        option "Open"
+      row -exact-control-size="extra-large":
+        button "Clamp" testId="clamp" -exact-control-size="small regular"
+      button "Small" testId="small" -exact-control-size="small"
+      button "Regular" testId="regular" -exact-control-size="regular"
+
+component Actions:
+  view:
+    row -exact-control-size="small regular":
+      button "Edit" testId="edit"
+      button "Done" testId="done" -exact-control-size="large"
+"#;
+    let r = boot(source);
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("small"));
+    assert_eq!(size("menu"), size("small"));
+    assert_eq!(size("clamp"), size("regular"));
+    assert_eq!(size("field"), exact_kernel_style::ControlSize::Mini);
+    assert_eq!(size("done"), exact_kernel_style::ControlSize::Large);
+    for bad in ["regular small", "bogus"] {
+        let error = refused(&format!(r#"-exact-control-size="{bad}""#));
+        assert!(error.to_string().contains("-exact-control-size"), "{error}");
+    }
+}
+
+#[test]
+fn control_size_missing_arm_inherits() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state compact = false
+  view:
+    column -exact-control-size="large":
+      button "A" testId="a" class=(compact ? Compact : none)
+      row class=(compact ? Compact : none):
+        button "B" testId="b"
+"#,
+    );
+    for id in ["a", "b"] {
+        assert_eq!(
+            style_of(&r, id).control_size,
+            exact_kernel_style::ControlSize::Large
+        );
+    }
+}
+
+#[test]
+fn control_size_checks_unused_enum_arms() {
+    let error = contract::compile(
+        r#"enum Mode = Edit | View
+component App:
+  state mode: Mode = Mode.Edit
+  view:
+    row -exact-control-size=(match mode { case Edit => "bogus", case View => "mini" }):
+      text "Title"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-attr-value", "{error}");
+}
+
+#[test]
+fn control_size_from_a_keyed_caller_needs_its_state() {
+    let error = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state compact = true
+  view:
+    row -exact-control-size=(compact ? "mini" : "large"):
+      with style(color="red"):
+        Edit() key=2
+component Edit:
+  view:
+    button "Edit"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-component-style", "{error}");
+}
+
+#[test]
+fn control_size_keyed_call_uses_the_resolved_override() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state wide = false
+  view:
+    row class=Compact -exact-control-size=(wide ? some("large") : none):
+      with style(color="red"):
+        Edit() key=1
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    assert_eq!(
+        style_of(&r, "edit").control_size,
+        exact_kernel_style::ControlSize::Mini
+    );
 }

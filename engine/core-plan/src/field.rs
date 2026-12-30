@@ -4,7 +4,8 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use exact_core::{CoreFault, SlotId, Turn};
+use core::cell::Cell;
+use exact_core::{style_ir::StylePropId, CoreFault, SlotId, Turn};
 use exact_plan::{BindingsId, Plan, Value};
 
 /// Publish a bound field's value on a node. A value of another kind refuses its own write
@@ -91,8 +92,109 @@ pub(super) fn valid_level(n: f64) -> bool {
     crate::vocab::f64_fract_is_zero(n) && (f64::from(min)..=f64::from(max)).contains(&n)
 }
 
-/// The row and its slot can disappear on rollback. Keep only the binding in the immutable plan.
-pub(super) type RefusedStyle = core::cell::Cell<Option<BindingsId>>;
+/// What one turn could not read of its styles.
+#[derive(Default)]
+pub(super) struct RefusedStyle {
+    /// The binding that refused the turn. The row and its slot can disappear on rollback.
+    binding: Cell<Option<BindingsId>>,
+    /// The journal's lines for the styles left unset. A product leaves them out, except an Android
+    /// development build.
+    #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
+    unset: core::cell::RefCell<Vec<String>>,
+}
+
+impl RefusedStyle {
+    pub fn set(&self, binding: Option<BindingsId>) {
+        self.binding.set(binding);
+    }
+
+    pub fn get(&self) -> Option<BindingsId> {
+        self.binding.get()
+    }
+
+    /// Move the lines of the styles left unset to the journal of the turn.
+    #[allow(unused_variables)]
+    pub fn report(&self, journal: &mut Vec<String>) {
+        #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
+        journal.append(&mut self.unset.borrow_mut());
+    }
+
+    /// Drop a value that cannot be read while its node has nothing set for the style, so the
+    /// value costs that style and not the page. A node that shows the style keeps it, and the
+    /// turn is refused. `source` gives the binding and the number of its view.
+    #[allow(unused_variables)]
+    pub fn leave_unset(
+        &self,
+        plan: &Plan,
+        paint: Option<&crate::paint::PaintRows>,
+        turn: &Turn<'_>,
+        (node, field): (SlotId, Field),
+        source: impl FnOnce() -> Option<(BindingsId, u32)>,
+        result: Result<(), CoreFault>,
+    ) -> Result<(), CoreFault> {
+        if result.is_ok() || !unread(field, result) || shows(paint, turn, node, field) {
+            return result;
+        }
+        self.set(None);
+        #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
+        if let Some((id, view)) = source() {
+            let name = crate::support::style_name(plan.binding(id).id).unwrap_or("style");
+            let name = name.replace('_', "-");
+            let line = format!("view {view}: invalid {name} value; unset");
+            self.unset.borrow_mut().push(line);
+        }
+        Ok(())
+    }
+}
+
+/// Whether a write failed because of the value it was given.
+pub(super) fn unread(field: Field, result: Result<(), CoreFault>) -> bool {
+    match result {
+        Err(CoreFault::MalformedStyle) => true,
+        Err(CoreFault::InvalidPlan) => matches!(field, Field::HostStyle(_) | Field::Border { .. }),
+        _ => false,
+    }
+}
+
+/// Whether the page shows a node with a value of its own for a style.
+#[cold]
+#[inline(never)]
+fn shows(
+    paint: Option<&crate::paint::PaintRows>,
+    turn: &Turn<'_>,
+    node: SlotId,
+    field: Field,
+) -> bool {
+    turn.read(node).is_some_and(|row| match field {
+        Field::Style(prop, _) => turn.inline_style_value(node, prop).is_some(),
+        Field::HostStyle(ordinal) | Field::Border { ordinal, .. } => {
+            let choice = row.properties.style_choice(ordinal);
+            let cleared = |choice| paint.is_some_and(|paint| paint.cleared(ordinal, choice));
+            choice.is_some_and(|choice| choice != u32::MAX && !cleared(choice))
+                || row.properties.style_choice_pair(ordinal).is_some()
+        }
+        _ => true,
+    })
+}
+
+/// The binding of the plan that writes a style of a mounted node.
+#[cold]
+#[inline(never)]
+fn style_binding(plan: &Plan, turn: &Turn<'_>, node: SlotId, field: Field) -> Option<BindingsId> {
+    // The view of a list has no declaration in the plan.
+    let declaration = turn.declaration(node)?;
+    let bindings = plan.nodes.get(declaration as usize)?.bindings;
+    match field {
+        Field::Style(prop, written) => {
+            crate::baked::style_binding(plan, bindings, prop, written).map(|(id, _)| id)
+        }
+        Field::HostStyle(ordinal) | Field::Border { ordinal, .. } => bindings.iter().find(|&id| {
+            let b = plan.binding(id);
+            b.kind == exact_plan::BindingKind::Style && b.id == ordinal
+        }),
+        _ => None,
+    }
+}
 
 /// Identify the authored field without disclosing the runtime value.
 #[cold]
@@ -118,6 +220,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
     styles: Option<&'a dyn crate::baked::Operands>,
     theme: Option<&'a crate::theme::SessionTheme>,
     descriptions: Option<&'static crate::regions::DescriptionMargins>,
+    no_grid: bool,
     refused: &'a RefusedStyle,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
     let paint = styles.and_then(|s| s.paint());
@@ -135,14 +238,6 @@ pub(super) fn repeated<'a, const SELECT: u32>(
                 }
             }
         }
-        #[cfg(any(test, exact_android_diagnostics))]
-        let note = |decl, ordinal| {
-            let ids = plan.node(exact_plan::NodesId(decl)).bindings;
-            refused.set(ids.iter().find(|&id| {
-                let b = plan.binding(id);
-                b.kind == exact_plan::BindingKind::Style && b.id == ordinal
-            }));
-        };
         // Keep token names in the row so a later design can resolve the same choice.
         let resolved = theme.and_then(|t| t.resolve(plan, field, value?));
         let value = resolved.as_ref().or(value);
@@ -154,31 +249,48 @@ pub(super) fn repeated<'a, const SELECT: u32>(
             let result = paint.publish_host_style(plan, decl, style_id, val, turn, node);
             #[cfg(any(test, exact_android_diagnostics))]
             if unreadable(field, result) {
-                note(decl, style_id);
+                refused.set(style_binding(plan, turn, node, field));
             }
             return result;
         }
         let mut names = Default::default();
-        let result = publish::<SELECT>(plan, columns, field, turn, &mut names, node, value, None);
-        if let (Err(CoreFault::MalformedStyle), Field::Style(prop, written)) = (result, field) {
-            if let Some(d) = turn.declaration(node) {
-                let range = plan.node(exact_plan::NodesId(d)).bindings;
-                let binding = crate::baked::style_binding(plan, range, prop, written);
-                refused.set(binding.map(|(id, _)| id));
+        let grid = no_grid
+            && matches!(field, Field::Style(StylePropId::DISPLAY, _))
+            && value.and_then(Value::as_str) == Some("grid");
+        let result = if grid {
+            Err(CoreFault::MalformedStyle)
+        } else {
+            publish::<SELECT>(plan, columns, field, turn, &mut names, node, value, None)
+        };
+        let named = match field {
+            Field::Style(..) => result == Err(CoreFault::MalformedStyle),
+            Field::Border { .. } => {
+                cfg!(any(test, exact_android_diagnostics)) && unread(field, result)
             }
-        }
-        #[cfg(any(test, exact_android_diagnostics))]
-        if let Err(CoreFault::MalformedStyle | CoreFault::InvalidPlan) = result {
-            if let (Field::Border { ordinal, .. }, Some(d)) = (field, turn.declaration(node)) {
-                note(d, ordinal);
-            }
+            _ => false,
+        };
+        if named {
+            refused.set(style_binding(plan, turn, node, field));
         }
         result
+    };
+    let leave_unset = move |field, turn: &mut Turn<'_>, node, result| {
+        let source = || {
+            let binding = style_binding(plan, turn, node, field)?;
+            Some((binding, turn.declaration(node)? + 1))
+        };
+        refused.leave_unset(plan, paint, turn, (node, field), source, result)
+    };
+    #[cfg(exact_core_product)]
+    let write = move |field, turn: &mut Turn<'_>, node, value: Option<&Value>| {
+        let result = write(field, turn, node, value);
+        leave_unset(field, turn, node, result)
     };
     #[cfg(not(exact_core_product))]
     let write = move |field, turn: &mut Turn<'_>, node, value: Option<&Value>| {
         let Some(columns) = columns.filter(|columns| columns.lenient) else {
-            return write(field, turn, node, value);
+            let result = write(field, turn, node, value);
+            return leave_unset(field, turn, node, result);
         };
         let result =
             crate::authored::write_row(plan, columns, turn, (node, field), |turn, clear| {

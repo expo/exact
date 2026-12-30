@@ -53,7 +53,7 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   /// Whether the host shows the page or pane that holds this view. An attached view can be in a
   /// hidden pane, or below a list of search results.
-  private var shown: Bool {
+  var shown: Bool {
     guard window != nil else { return false }
     #if canImport(UIKit)
       return !sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
@@ -68,6 +68,7 @@ final class SceneNativeViewContainer: ExactNativeView {
       mount.requestPlacement()
     #endif
     mount.events?.updateFrames()
+    refreshWidgetBack(self)
   }
 
   #if os(iOS)
@@ -80,8 +81,8 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   #if canImport(UIKit)
-    private weak var session: SessionView?
-    fileprivate var nodeId: UInt32 = 0
+    private(set) weak var session: SessionView?
+    private(set) var nodeId: UInt32 = 0
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -155,12 +156,11 @@ final class SceneNativeViewContainer: ExactNativeView {
       guard !blocked, !isHidden else { return nil }
       let local = convert(point, from: superview)
       guard bounds.contains(local) else { return nil }
-      if let mask = layer?.mask as? CAShapeLayer, let path = mask.path,
-        !path.contains(local)
-      {
+      if let path = (layer?.mask as? CAShapeLayer)?.path, !path.contains(local) {
         return nil
       }
-      return super.hitTest(point)
+      let hit = super.hitTest(point)
+      return hit === self && mount.child != nil ? nil : hit
     }
     override func layout() {
       super.layout()
@@ -214,6 +214,7 @@ final class SceneNativeViewContainer: ExactNativeView {
         sessionView.deliverNativeViewEvent(nodeId: nodeId, kind: kind, value: value)
       })
     #if canImport(UIKit) && NAV_CHROME
+      configureWidgetBack(self)
       if instance is ExactNavigationItemObserver {
         NavigationViews.register(self, on: sessionView)
       }
@@ -254,6 +255,12 @@ final class SceneNativeViewContainer: ExactNativeView {
       self.pendingMeasurement = nil
       guard latest != self.lastMeasurement, let owner, owner.views[id] === self,
         owner.snapshot?.node(id)?.generation == generation
+      else { return }
+      let last = self.lastMeasurement
+      guard
+        acceptsSlotHeight(
+          self.instance, CGSize(width: CGFloat(latest.width), height: CGFloat(latest.height)),
+          CGSize(width: CGFloat(last.width), height: CGFloat(last.height)), self.mount.tag)
       else { return }
       var value = "\(latest.width),\(latest.height)"
       if let baseline = latest.firstBaseline { value += ",\(baseline)" }
@@ -309,6 +316,8 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   func teardown(keepingDisplay: Bool = false) {
+    retireWidgetBack(self)
+    retireNativeSlots(self)
     mount.teardown(keepingDisplay: keepingDisplay)
     lastMeasurement = (0, 0, nil)
     pendingMeasurement = nil
@@ -349,6 +358,7 @@ extension SessionView {
       container.setAccessibilityElement(element && !snapshot.isAccessibilityHidden(id))
     #endif
     try container.configure(nodeId: id, payload: payload, sessionView: self, accepted: accepted)
+    assignNativeSlots(self, id, container)
   }
 
   #if os(macOS)
@@ -597,3 +607,13 @@ extension SessionView {
     return candidate
   }
 #endif
+
+@inline(__always) private func assignNativeSlots<T>(_: T, _: UInt32, _: SceneNativeViewContainer) {}
+@inline(__always) private func retireNativeSlots<T>(_: T) {}
+@inline(__always) private func acceptsSlotHeight<T>(_: T, _: CGSize, _: CGSize, _: String) -> Bool {
+  true
+}
+
+@inline(__always) private func configureWidgetBack(_: some ExactNativeView) {}
+@inline(__always) private func refreshWidgetBack(_: some ExactNativeView) {}
+@inline(__always) private func retireWidgetBack(_: some ExactNativeView) {}

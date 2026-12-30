@@ -148,19 +148,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let provider = encoder.with_file_name("Provider.swift");
     let mut source = fs::read_to_string(&provider).unwrap();
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
-    let (_, section) = guide.split_once("### Encode the window on macOS").unwrap();
-    let (_, example) = section.split_once("```swift\n").unwrap();
-    let start = source.find("let frames =").unwrap();
-    let end = source.find("capture.choose()").unwrap();
-    source.replace_range(start..end, example.split_once("```").unwrap().0);
-    let color = section
-        .split('`')
-        .find(|s| s.starts_with("options.colorSpaceName ="))
-        .unwrap();
-    source.insert_str(
-        source.find("options.pixelFormat").unwrap(),
-        &format!("{color}\n"),
-    );
+    with_window_encoder(&mut source, &guide);
     source.push_str(
         "\nfunc receive(_ sample: WindowEncoder.Sample) {}\nfunc finish(_ error: Error?) {}\n",
     );
@@ -174,25 +162,16 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let guide = window_audio_guide(&guide);
     let schema = app.join("modules/window-capture/module.contract");
     let mut contract = fs::read_to_string(&schema).unwrap();
-    let scope = guide
-        .split('`')
-        .find(|s| s.starts_with("enum WindowAudioScope ="))
-        .unwrap();
-    let read = guide
-        .split('`')
-        .find(|s| s.starts_with("read windowAudioScope("))
-        .unwrap();
+    let scope = guide_code(guide, "enum WindowAudioScope =");
+    let read = guide_code(guide, "read windowAudioScope(");
     contract.insert_str(0, &format!("{scope}\n"));
     contract.push_str(&format!("\n  {read}\n"));
     fs::write(schema, contract).unwrap();
     let (_, example) = guide.split_once("```contract\n").unwrap();
     fs::write(&entry, example.split_once("```").unwrap().0).unwrap();
-    let source = with_window_audio(source, guide);
-    fs::write(
-        provider,
-        format!("{source}\nfunc receiveAudio(_ sample: WindowAudio.Sample) {{}}\n"),
-    )
-    .unwrap();
+    let mut source = with_window_audio(source, guide);
+    source.push_str("\nfunc receiveAudio(_ sample: WindowAudio.Sample) {}\n");
+    fs::write(provider, source).unwrap();
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&entry, "macos").unwrap()
     else {
@@ -445,30 +424,8 @@ fn an_app_with_background_calls_is_linked_whole() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn apple_sign_in_links_only_apple_when_called() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let entry = app.join("app.contract");
-    let example = root().join("modules/packages/sign-in/tests/apple");
-    fs::copy(example.join("app.contract"), &entry).unwrap();
-    let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-    for host in ["ios", "macos"] {
-        fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
-        let select = if host == "ios" { ios } else { macos };
-        let plain = select(&unused, app).unwrap();
-        assert!(!plain.apple_sign_in && !plain.has_module("ExactSignIn"));
-        let pkg = packages_for(app, host);
-        assert!(pkg.apple_sign_in);
-        let provider = &pkg.providers[0];
-        assert_eq!(provider.module, "ExactSignIn");
-        assert!(provider
-            .sources
-            .iter()
-            .any(|s| s.ends_with("ExactSignIn.swift")));
-        assert!(!provider.bindings.contains("signInWithGoogle"));
-    }
-}
+#[path = "sign_in_tests.rs"]
+mod sign_in;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -493,13 +450,6 @@ fn app_icon_links_both_calls_on_ios() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compiles the Swift sign-in provider"]
-fn builds_the_apple_sign_in_provider_for_both_apple_hosts() {
-    compile_example("sign-in/tests/apple");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 #[ignore = "hourly: compiles the Swift passkey provider"]
 fn builds_the_passkey_provider_for_both_apple_hosts() {
     compile_example("passkeys/tests/account");
@@ -519,6 +469,10 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[cfg(target_os = "macos")]
+mod global_pointer_tests;
+
+#[cfg(target_os = "macos")]
 mod login_item_tests;
 
 #[cfg(target_os = "macos")]
@@ -652,17 +606,10 @@ precondition(!again)
 #[cfg(target_os = "macos")]
 #[test]
 fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
-    let source = local::install::files("speech-synthesis")
-        .unwrap()
-        .into_iter()
-        .find(|(name, _)| name == "apple/Provider.swift")
-        .unwrap()
-        .1;
-    // Compile the reader with a controllable voice service in place of AVFoundation.
-    let reader = &source[source.find("@MainActor").unwrap()..];
+    // Exercise the macOS entry point and the reader's iOS holds with the same voice double.
     run_provider(
         include_str!("../../../tests/SpeechReaderTest.swift"),
-        reader,
+        &provider_source("speech-synthesis").replace("#if os(iOS)", "#if true"),
     );
 }
 
@@ -727,6 +674,21 @@ fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
     );
 }
 
+fn guide_code<'a>(section: &'a str, prefix: &str) -> &'a str {
+    section.split('`').find(|s| s.starts_with(prefix)).unwrap()
+}
+
+fn with_window_encoder(source: &mut String, guide: &str) {
+    let (_, section) = guide.split_once("### Encode the window on macOS").unwrap();
+    let (_, example) = section.split_once("```swift\n").unwrap();
+    let start = source.find("let frames =").unwrap();
+    let end = source.find("capture.choose()").unwrap();
+    source.replace_range(start..end, example.split_once("```").unwrap().0);
+    let color = guide_code(section, "options.colorSpaceName =");
+    let at = source.find("options.pixelFormat").unwrap();
+    source.insert_str(at, &format!("{color}\n"));
+}
+
 fn window_audio_guide(guide: &str) -> &str {
     let (_, section) = guide.split_once("### Include app audio on macOS").unwrap();
     section.split("\n### ").next().unwrap()
@@ -737,10 +699,7 @@ fn with_window_audio(mut provider: String, section: &str) -> String {
         .split("```swift\n")
         .skip(1)
         .map(|block| block.split_once("```").unwrap().0);
-    let enabled = section
-        .split('`')
-        .find(|s| s.starts_with("options.capturesAudio ="))
-        .unwrap();
+    let enabled = guide_code(section, "options.capturesAudio =");
     provider = provider.replace("options.capturesAudio = false", enabled);
     for before in [
         "  private let frames: WindowFrames",
@@ -753,6 +712,14 @@ fn with_window_audio(mut provider: String, section: &str) -> String {
         provider.insert_str(at, swift.next().unwrap());
     }
     assert!(swift.next().is_none());
+    if let Some(at) = provider.find("worker = frames.output") {
+        let audio = guide_code(section, "audio = ");
+        provider.insert_str(at, &format!("{audio}, "));
+        for call in ["finish(nil)", "finish(error)"] {
+            let queued = guide_code(section, &format!("audio.async {{ {call}"));
+            provider = provider.replace(call, queued);
+        }
+    }
     provider
 }
 
@@ -848,61 +815,8 @@ fn build_provider(fixture: &str, provider: &str) -> (tempfile::TempDir, std::pro
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
-    use std::process::Command;
-    let (dir, pkg) = dictionary_app();
-    let root = root();
-    let provider = dir.path().join("modules/dictionary/ios/Dictionary.swift");
-    let swift_source = fs::read_to_string(&provider).unwrap() + &pkg.providers[0].bindings;
-    fs::write(
-        &provider,
-        swift_source.replace("import ExactAppModules\n", ""),
-    )
-    .unwrap();
-    let sdk = root.join("modules/apple-runtime");
-    let modules = dir.path().join("ExactModules.o");
-    let program = dir.path().join("picked");
-    let swift = || {
-        let mut cmd = Command::new("xcrun");
-        cmd.current_dir(dir.path())
-            .args(["swiftc", "-swift-version", "6"]);
-        cmd
-    };
-    assert!(swift()
-        .args([
-            "-parse-as-library",
-            "-emit-module",
-            "-emit-object",
-            "-module-name",
-            "ExactModules"
-        ])
-        .arg(sdk.join("ExactModules.swift"))
-        .arg("-o")
-        .arg(&modules)
-        .status()
-        .unwrap()
-        .success());
-    assert!(swift()
-        .args(["-I", "."])
-        .arg(modules)
-        .arg(provider)
-        .arg(sdk.join("ExactAppModules.swift"))
-        .arg(sdk.join("ExactSDK.swift"))
-        .arg(sdk.join("UnsafeInteger.swift"))
-        .arg(sdk.join("ExactTemporaryFiles.swift"))
-        .arg(sdk.join("ExactFileSnapshot.swift"))
-        .arg(sdk.join("ExactPickedFiles.swift"))
-        .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
-        .arg(root.join("apple/scene/PickedFiles.swift"))
-        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
-        .arg("-o")
-        .arg(&program)
-        .status()
-        .unwrap()
-        .success());
-    assert!(Command::new(program).status().unwrap().success());
-}
+#[path = "file_provider_tests.rs"]
+mod files;
 
 #[test]
 fn live_video_reads_fragmented_jpegs() {
@@ -1117,145 +1031,8 @@ component App:
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn scene_refusal_belongs_to_the_latest_request() {
-    let provider = provider_source("scenes").replace("import UIKit", "");
-    run_provider(include_str!("../../../tests/ScenesTest.swift"), &provider);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn window_resize_reports_only_the_calling_windows_drag_edges() {
-    let fixture = include_str!("../../../tests/WindowResizeTest.swift");
-    let provider = provider_source("window-resize");
-    // A KVO scene double sends geometry changes between and outside the two edges.
-    let ios = provider
-        .replace("#if os(macOS)", "#if false")
-        .replace("import UIKit", "");
-    for source in [&provider, &ios] {
-        run_provider(fixture, source);
-    }
-    let seeds = [
-        (&provider, "object: window", "object: nil"),
-        (&provider, "NSWindow.didEndLiveResizeNotification,", ""),
-        (&provider, "update(window.inLiveResize)", ""),
-        (&ios, "[.initial, .new]", "[.new]"),
-        (
-            &ios,
-            "scene.effectiveGeometry.isInteractivelyResizing",
-            "false",
-        ),
-        (&ios, "guard now != active else { return }", ""),
-        (&ios, "if self.readers.isEmpty { self.disconnect() }", ""),
-    ];
-    std::thread::scope(|scope| {
-        for (source, from, to) in seeds {
-            assert_eq!(source.matches(from).count(), 1, "{from}");
-            let source = source.replace(from, to);
-            scope.spawn(move || {
-                let (_dir, mut program) = build_provider(fixture, &source);
-                let result = program.output().unwrap();
-                assert!(!result.status.success(), "{from} went unnoticed");
-            });
-        }
-    });
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
-    let root = root();
-    let dir = tempfile::tempdir().unwrap();
-    let output = |command: &mut std::process::Command| {
-        let result = command.output().unwrap();
-        assert!(result.status.success(), "{result:?}");
-        String::from_utf8(result.stdout).unwrap()
-    };
-    let sdk =
-        output(std::process::Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
-    let support = format!("{}/System/iOSSupport", sdk.trim());
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x86_64"
-    };
-    let swift = || {
-        let mut command = std::process::Command::new("xcrun");
-        command
-            .current_dir(dir.path())
-            .args(["--sdk", "macosx", "swiftc", "-target"])
-            .arg(format!("{arch}-apple-ios17.0-macabi"))
-            .args(["-Fsystem", &format!("{support}/System/Library/Frameworks")])
-            .args(["-L", &format!("{support}/usr/lib")])
-            .args(["-swift-version", "6", "-parse-as-library", "-I", "."]);
-        command
-    };
-    let runtime = root.join("modules/apple-runtime");
-    output(
-        swift()
-            .args(["-emit-module", "-emit-object", "-module-name"])
-            .args(["ExactModules", "-o", "ExactModules.o"])
-            .arg(runtime.join("ExactModules.swift")),
-    );
-    let source = fs::read_to_string(runtime.join("ExactSDK.swift")).unwrap();
-    let covered = r"next: \.presentedViewController";
-    assert_eq!(source.matches(covered).count(), 1);
-    let own_only = source.replace(covered, "next: { _ in nil }");
-    let strong = source.replace(
-        "weak var scene: UIWindowScene?",
-        "var scene: UIWindowScene?",
-    );
-    let reserved = source.replace(
-        "perform(scene)",
-        "host.requests[call.requestId]?.presenting = true\n      perform(scene)",
-    );
-    // Exercise the context sent to providers before the SDK reserves a presenter.
-    let calls = fs::read_to_string(root.join("apple/native-views/NativeCalls.swift")).unwrap();
-    let (_, body) = calls.split_once("MainActor.assumeIsolated {").unwrap();
-    let (context, _) = body.split_once("view.startNativeRequest(").unwrap();
-    let press = fs::read_to_string(root.join("apple/tool/tests/WindowSceneTest.swift"))
-        .unwrap()
-        .replace(
-            "// Insert the call context from NativeCalls.swift.",
-            context,
-        );
-    let background = press.replace(
-        "window?.windowScene?.activationState == .foregroundActive",
-        "window != nil",
-    );
-    assert_ne!(background, press);
-    for (name, source, test, passes) in [
-        ("sdk", &source, &press, true),
-        ("background", &source, &background, false),
-        ("own", &own_only, &press, false),
-        ("strong", &strong, &press, false),
-        ("reserved", &reserved, &press, false),
-    ] {
-        fs::write(dir.path().join("ExactSDK.swift"), source).unwrap();
-        fs::write(dir.path().join("Press.swift"), test).unwrap();
-        output(
-            swift()
-                .args(["-D", "NAVIGATION", "ExactModules.o", "ExactSDK.swift"])
-                .args(["Press.swift", "-o", name])
-                .args(
-                    [
-                        "ExactAppModules",
-                        "ExactTemporaryFiles",
-                        "ExactFileSnapshot",
-                        "ExactPickedFiles",
-                    ]
-                    .map(|file| runtime.join(format!("{file}.swift"))),
-                )
-                .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
-                .arg(root.join("apple/scene/PickedFiles.swift")),
-        );
-        let result = std::process::Command::new(dir.path().join(name))
-            .output()
-            .unwrap();
-        assert_eq!(result.status.success(), passes, "{name}: {result:?}");
-    }
-}
+#[path = "window_scene_tests.rs"]
+mod window_scene;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1279,17 +1056,29 @@ fn system_audio_builds_without_microphone_access() {
     let entry = app.join("app.contract");
     fs::write(
         &entry,
-        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
 
 component App:
   mutation started as shape bool
   mutation recording as shape bool
+  mutation opened as shape bool
+  mutation level as shape ProcessAudioRead
+  mutation closed as shape bool
+  action monitor:
+    send opened = openProcessAudio(pid=123)
+  action sample:
+    send level = readProcessAudio()
+  action release:
+    send closed = closeProcessAudio()
   action start:
     send started = startProcessRecording(pid=123)
   action stop:
     send recording = stopProcessRecording()
   view:
     column:
+      button "Monitor" press=monitor
+      button "Read" press=sample
+      button "Close" press=release
       button "Record" press=start
       button "Stop" press=stop
 "#,
@@ -1305,12 +1094,7 @@ component App:
     }"#,
     )
     .unwrap();
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
-    else {
-        panic!()
-    };
-    let selected = macos(&plan, app).unwrap();
+    let selected = packages_for(app, "macos");
     assert_eq!(selected.purposes.len(), 1);
     assert_eq!(
         selected.purposes["NSAudioCaptureUsageDescription"],
@@ -1343,6 +1127,36 @@ fn reading_text_preserves_the_selected_base() {
         app,
         &packages_for(app, "macos"),
         Some("ReadingSentence.swift"),
+    );
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_reading_editor_preserves_annotations() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-editor").unwrap() {
+        let file = app.join("modules/reading-editor").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-editor"]}"#,
+    )
+    .unwrap();
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let example = guide_code(&guide, "contract\nuse reading-editor");
+    fs::write(
+        app.join("app.contract"),
+        example.strip_prefix("contract\n").unwrap(),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("MacReadingEdits.swift"),
     );
     assert!(program.status().unwrap().success());
 }
@@ -1496,4 +1310,152 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
         include_str!("../../../tests/TextDocumentsTest.swift"),
         &provider,
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_icon_reports_a_fixed_icon_on_macos() {
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let pkg = packages_for(&app, "macos");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let mut args = build("macos", &pkg, out);
+    let test = r#"
+import Foundation
+import ExactModules
+import ExactAppModules
+import ExactAppIcon
+
+@main struct Test {
+  @MainActor static func main() async throws {
+    let module = ExactAppIconProvider().init(context: ExactModuleContext())
+    func invoke(_ name: String, pressed: Bool) async throws -> Data {
+      let context = CallContext(
+        sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: pressed ? .userGesture : .app,
+        userActivation: pressed, foreground: true)
+      return try await ExactAppIconInvoke(module, name, context, Data("{}".utf8))
+    }
+    let bytes = try await invoke("appIcon", pressed: false)
+    let state = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    precondition(state["available"] as? Bool == false && state["icons"] as? [String] == [])
+    precondition(state["icon"] == nil || state["icon"] is NSNull)
+    for pressed in [false, true] {
+      do {
+        _ = try await invoke("setAppIcon", pressed: pressed)
+        fatalError("Changed a fixed icon")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason == (pressed ? "Alternate icons are unavailable on macOS."
+          : "Presentation needs a foreground user action"))
+      }
+    }
+  }
+}
+"#;
+    fs::write(out.join("Test.swift"), test).unwrap();
+    args.extend(strings(&[
+        "-parse-as-library",
+        "-I",
+        ".",
+        "Test.swift",
+        "-o",
+        "test",
+    ]));
+    crate::run_swift_in(out, &args, out).unwrap();
+    crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn fit_actions_builds_for_both_apple_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("fit-actions").unwrap() {
+        let file = app.join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+    )
+    .unwrap();
+    fs::copy(
+        root().join("modules/schema/src/local/install/fit-actions/row.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    compile_app(app);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_delivers_native_frames() {
+    let fixture = include_str!("../../../tests/FaceTracking.swift");
+    let provider = provider_source("face-tracking")
+        .replace("import ARKit", "")
+        .replace(
+            "latest = values.map { (time, $0) }",
+            r#"latest = values.map { (time, $0) }
+    guard let values else { return renderer.reset() }
+    renderer.update(values, at: time)"#,
+        );
+    run_provider(fixture, &provider);
+    for (from, to) in [
+        (
+            "write(face.leftEyeTransform, at: 56)\n      write(face.rightEyeTransform, at: 60)",
+            "write(face.rightEyeTransform, at: 56)\n      write(face.leftEyeTransform, at: 60)",
+        ),
+        ("try Task.checkCancellation()", ""),
+    ] {
+        assert_eq!(provider.matches(from).count(), 1);
+        let (_dir, mut program) = build_provider(fixture, &provider.replace(from, to));
+        assert!(!program.output().unwrap().status.success(), "{from}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn face_tracking_builds_for_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("face-tracking").unwrap() {
+        let path = app.join("modules/face-tracking").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.contract"),
+        r#"use { startFaceTracking, stopFaceTracking } from "local/face-tracking"
+component App:
+  mutation started as shape bool
+  action start:
+    send started = startFaceTracking()
+  action stop:
+    stopFaceTracking()
+  view:
+    column:
+      button "Start" press=start
+      button "Stop" press=stop
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app":{"name":"Avatar","id":"dev.exact.avatar"},
+        "packages":["local/face-tracking"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Animate your avatar with your facial expressions."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let selected = packages_for(app, "ios");
+    let key = "NSCameraUsageDescription";
+    assert_eq!(
+        selected.purposes[key],
+        manifest["apple"]["permissions"][key]
+    );
+    compile("ios", &selected);
+    let grant = manifest["grants"][0].as_str().unwrap();
+    let privacy = exact_apple_stamp::plist::render_privacy_manifest(&[grant], &[]);
+    let compact = privacy.split_whitespace().collect::<String>();
+    assert!(compact.contains("<key>NSPrivacyTracking</key><false/>"));
+    assert!(compact.contains("<key>NSPrivacyCollectedDataTypes</key><array/>"));
 }

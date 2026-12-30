@@ -167,10 +167,10 @@ pub fn dash_scale(path: &Path, props: &PropList) -> f32 {
     }
 }
 
-pub use exact_svg_parse::view_box::{view_box_transform, ViewBox};
+pub use exact_svg_parse::view_box::{parse_view_box, view_box_transform, ViewBox};
 
 /// An `svg`'s `viewBox`: four numbers separated by whitespace and/or a
 /// comma. A negative width or height invalidates it (`None`, as if absent).
 pub fn view_box(props: &PropList) -> Option<ViewBox> {
-    exact_svg_parse::view_box::parse_view_box(props.str(PropId::ViewBox)?)
+    parse_view_box(props.str(PropId::ViewBox)?)
 }

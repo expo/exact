@@ -12,6 +12,7 @@ extension DialogHost {
 
 @MainActor final class RectOpener: SheetOpener {
   let local: CGRect
+  var isRange: Bool { local.size.width == -.infinity }
   weak var holder: UIView?
   var frame: CGRect?
 
@@ -37,6 +38,7 @@ extension DialogHost {
   }
 
   func visible(_ view: UIView, in window: UIView) -> CGRect? {
+    if isRange { return popoverFragment(local, view, window) }
     guard [local.origin.x, local.origin.y, local.width, local.height].allSatisfy(\.isFinite),
       local.size.width > 0, local.size.height > 0
     else { return nil }
@@ -68,6 +70,12 @@ extension DialogHost {
     let view = opener.resolve(in: host), let window = view.window,
     let shown = opener.visible(view, in: window)
   else {
+    if opener.isRange {
+      NSLog(
+        "Exact refused selectionStart and selectionEnd. Give a visible, nonempty UTF-16 range in a plain text editor."
+      )
+      return false
+    }
     NSLog(
       "Exact refused sourceRect. Give a finite rectangle with positive size visible in the source.")
     return false
@@ -86,7 +94,11 @@ extension DialogHost {
   guard let opener = panel.opener as? RectOpener, let host = dialogs.host else { return false }
   let previous = opener.frame
   if let view = opener.resolve(in: host) {
-    if opener.holder !== view || previous != opener.frame,
+    if opener.isRange && opener.holder !== view {
+      dialogs.close(UInt32(panel.view.tag))
+      return true
+    }
+    if opener.isRange || opener.holder !== view || previous != opener.frame,
       let popover = panel.popoverPresentationController, let window = view.window
     {
       opener.holder = view
@@ -107,8 +119,23 @@ extension DialogHost {
   guard let panel = popover.presentedViewController as? AnchoredPanel,
     let opener = panel.opener as? RectOpener
   else { return false }
-  if let shown = opener.visible(view, in: window), shown != popover.sourceRect {
-    popover.sourceRect = shown
+  if let shown = opener.visible(view, in: window) {
+    if shown != popover.sourceRect { popover.sourceRect = shown }
+  } else if opener.isRange {
+    DispatchQueue.main.async { [weak panel, weak popover] in
+      guard let panel, panel.opener === opener, let dialogs = popover?.delegate as? DialogHost,
+        opener.visible(view, in: window) == nil
+      else { return }
+      dialogs.close(UInt32(panel.view.tag))
+    }
   }
   return true
+}
+
+@MainActor @inline(__always) private func popoverFragment(_: some Any, _: UIView, _: UIView)
+  -> CGRect?
+{ nil }
+
+@MainActor func retiresAnchor(_ opener: SheetOpener) -> Bool {
+  (opener as? RectOpener)?.isRange == true
 }

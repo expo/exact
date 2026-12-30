@@ -1,0 +1,24 @@
+[package]
+name = "exact-library-carrier"
+description = "Runs a library of an app's code on a thread of its own, in turns (LLP 1279 D1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+exact-library-abi = { path = "../abi" }
+exact-plan = { path = "../../plan" }
+
+[dev-dependencies]
+exact-app = { path = "../sdk" }
+ibex-compile.workspace = true
+ibex-seam.workspace = true
+ibex-value.workspace = true
+ibex-vm.workspace = true
+exact-library-fixtures = { path = "../fixtures" }
+exact-js-value = { path = "../../js/value" }
+

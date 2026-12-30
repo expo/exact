@@ -113,6 +113,15 @@ const VIEW_CLASSES: u16 = 1 << 8;
 
 const VIEW_ACCESSORY: u16 = 1 << 9;
 
+const VIEW_TABS: u16 = 1 << 10;
+
+pub fn geometry_tab_presentation(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactGeometry"
+        && ["tabBarPlacement", "isTabBarShowingSections"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
+
 pub fn geometry_tab_accessory(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.str(row.source) == "exactGeometry"
         && plan
@@ -135,6 +144,7 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u16 {
     }
     let own = |name| family == "observations" && plan.field_index(row.ty, name).is_some();
     let view = u16::from(own("arrangement")) * VIEW_ARRANGEMENT
+        | u16::from(family == "observations" && geometry_tab_presentation(plan, row)) * VIEW_TABS
         | u16::from(own("tabAccessoryEnvironment")) * VIEW_ACCESSORY
         | u16::from(family == "observations" && geometry_size_classes(plan, row)) * VIEW_CLASSES;
     let Some(ty) = named_fields(plan, row.ty)
@@ -387,6 +397,19 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
     let frame = reading.frame.unwrap_or_default();
     project_record::<4>(plan, ty, |name, ty| match name {
         "available" => Some(Value::Bool(available)),
+        "tabBarPlacement" | "isTabBarShowingSections" => {
+            let placement = (reading.arrangement >> 4) & 7;
+            fields.optional(ty, placement != 0, |_| {
+                if name == "isTabBarShowingSections" {
+                    Some(Value::Bool(reading.arrangement & 128 != 0))
+                } else {
+                    Some(Value::str(
+                        ["", "top", "bottom", "leading", "trailing", "sidebar"]
+                            .get(placement as usize)?,
+                    ))
+                }
+            })
+        }
         "tabAccessoryEnvironment" => {
             let environment = reading.classes >> 6;
             fields.optional(ty, environment != 0, |_| {
@@ -437,12 +460,12 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
             })
         }),
         // Bit zero says that an arrangement holds the box, bit one that its pane lies in front of
-        // the other. The bits above are the axis of a split.
-        "arrangement" => fields.optional(ty, reading.arrangement != 0, |ty| {
+        // the other. Bits 2–3 give the split axis, 4–6 the tab placement and 7 section visibility.
+        "arrangement" => fields.optional(ty, reading.arrangement & 15 != 0, |ty| {
             project_record::<4>(plan, ty, |field, ty| match field {
                 "inFront" => Some(Value::Bool(reading.arrangement & 2 != 0)),
                 "axis" => {
-                    let axis = usize::from(reading.arrangement >> 2);
+                    let axis = usize::from((reading.arrangement >> 2) & 3);
                     fields.optional(ty, axis != 0, |_| {
                         Some(Value::str(["", "horizontal", "vertical"].get(axis)?))
                     })
@@ -615,6 +638,7 @@ struct Entry {
 
 pub(crate) struct Samples {
     project: Project,
+    resolved_at: Option<u64>,
     safe: bool,
     keyboard: bool,
     chain: bool,
@@ -668,6 +692,7 @@ impl Samples {
         Ok((!entries.is_empty()).then(|| {
             Box::new(Self {
                 project,
+                resolved_at: None,
                 entries,
                 views,
                 scrolls,
@@ -706,14 +731,33 @@ fn slot_matches(reader: &ReaderProjection, slot: SlotId, name: &str) -> bool {
 // Resolve all missing targets in one pass, including two shapes reading the same box.
 fn targets<'a>(
     plan: &'a Plan,
+    core: &CoreSession,
     reader: &ReaderProjection,
     samples: &Samples,
 ) -> Option<BTreeMap<&'a str, Option<SlotId>>> {
+    if samples.resolved_at == Some(reader.epoch()) {
+        return None;
+    }
+    // Only an edit to a named node can supply a previously missing target.
+    // The pending edits describe the difference from the last acknowledged scene.
+    let still_missing = || {
+        let base = core.scene_base();
+        base.frozen.is_none()
+            && samples.resolved_at == Some(base.acknowledged)
+            && core.pending_edit_ids().all(|id| {
+                reader
+                    .get(id)
+                    .is_none_or(|row| row.properties.string(StringProperty::Id).is_none())
+            })
+    };
+    let mut had_miss = false;
     if samples.entries.iter().all(|&(index, ref entry)| {
+        had_miss |= entry.target.is_none();
         entry
             .target
-            .is_some_and(|id| slot_matches(reader, id, target_name(plan, index)))
-    }) {
+            .is_none_or(|id| slot_matches(reader, id, target_name(plan, index)))
+    }) && (!had_miss || still_missing())
+    {
         return None;
     }
     let (mut ids, mut missing) = (BTreeMap::new(), 0usize);
@@ -725,13 +769,7 @@ fn targets<'a>(
             slot
         });
     }
-    for index in 0..reader.len() {
-        if missing == 0 {
-            break;
-        }
-        let Some(row) = reader.node_at(index) else {
-            continue;
-        };
+    reader.visit_named(|row| {
         if let Some(id) = row.properties.string(StringProperty::Id) {
             id.with_str(|name| {
                 if let Some(slot @ None) = ids.get_mut(name) {
@@ -740,7 +778,8 @@ fn targets<'a>(
                 }
             });
         }
-    }
+        missing != 0
+    });
     Some(ids)
 }
 
@@ -922,10 +961,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         });
         let guide = sample.guide.filter(|_| view.fields & 2 != 0);
         let bar = sample.bar.filter(|_| view.fields & VIEW_BAR != 0);
-        let arrangement = match view.fields & VIEW_ARRANGEMENT {
-            0 => 0,
-            _ => sample.arrangement,
-        };
+        let mut arrangement = 0;
+        if view.fields & VIEW_ARRANGEMENT != 0 {
+            arrangement |= sample.arrangement & 15;
+        }
+        if view.fields & VIEW_TABS != 0 {
+            arrangement |= sample.arrangement & 0xf0;
+        }
         let mut classes = 0;
         if view.fields & VIEW_CLASSES != 0 {
             classes |= sample.classes & 0x3f;
@@ -1017,7 +1059,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     fn read_box(&self, slot: SlotId, document: Option<OwnerBlock>) -> Option<Reading> {
-        let frame = self.owner_frame(slot, document)?;
+        let frame = self.owner_frame(slot, |_| document)?;
         let [x, y, width, height] = frame.rect;
         let clip = |o: OwnerBlock, b| {
             if frame.consumed {
@@ -1088,7 +1130,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let state = self.state.as_ref().unwrap();
             let samples = state.geometry.as_ref().unwrap();
             let reader = self.reader();
-            let ids = targets(&self.plan, &reader, samples);
+            let ids = targets(&self.plan, &self.core, &reader, samples);
             let generation = reader.epoch().max(samples.generation + 1);
             let mut updates = Vec::new();
             for (pos, &(index, ref entry)) in samples.entries.iter().enumerate() {
@@ -1199,6 +1241,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 updates.push((pos, index, target, reading, answer));
             }
             if updates.is_empty() {
+                // The answers now refer to this exact reader, including any misses.
+                let state = self.state.as_mut().unwrap();
+                state.geometry.as_mut().unwrap().resolved_at = Some(reader.epoch());
                 break;
             }
             if turn == 8 {
@@ -1254,6 +1299,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     rebind(&mut samples.view_targets, id);
                 }
             }
+            samples.resolved_at = None;
             samples.generation = generation;
         }
         Ok(())

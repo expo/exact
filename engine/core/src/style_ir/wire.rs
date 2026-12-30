@@ -91,6 +91,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         14 => V::NamedFont(short(input)?),
         29 => V::LengthRamp(byte(input)?),
         28 => V::CappedFont(short(input)?, u32_le(input)?),
+        41 => V::ScaledFont(short(input)?, u32_le(input)?),
         15 => V::HeadingWeight,
         32 => V::Hairline,
         18 => V::ColorRole(byte(input)?),
@@ -201,6 +202,10 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::NamedFont(id) => short_value(out, 14, id),
         V::CappedFont(id, bits) => {
             short_value(out, 28, id);
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+        V::ScaledFont(id, bits) => {
+            short_value(out, 41, id);
             out.extend_from_slice(&bits.to_le_bytes());
         }
         V::HeadingWeight => out.push(15),

@@ -10,7 +10,9 @@
 //! code reads (a getter each, or the root or a hoisted function) or writes (a setter). It
 //! reads moved constants and accesses each moved `let` through the same handle, `$`.
 //! Moved code reads its siblings directly and its route only through `$c`. Moving a
-//! declaration ahead of the route body is safe because its initializer runs no code.
+//! declaration ahead of the route body is safe because its initializer runs no code. An
+//! initializer may name an earlier declaration (a decoder that two sources share) if that one
+//! moves as well and keeps its value.
 use crate::chunk_api::CONTEXT;
 use oxc_ast::{ast, AstKind};
 use oxc_span::GetSpan;
@@ -42,6 +44,9 @@ pub(super) struct Statement {
     pub(super) hoisted: bool,
     /// A `let`: code on either side may write it, so a route reads it through the library.
     pub(super) live: bool,
+    /// The bindings of a declaration whose initializers run nothing but read other bindings, and
+    /// those it reads. `share` moves it after them.
+    follows: Option<(Vec<String>, BTreeSet<String>)>,
 }
 
 /// One route module, with disjoint top-level statements in source order.
@@ -115,11 +120,21 @@ pub(crate) fn word(text: &str, word: &str) -> bool {
     })
 }
 
-/// Whether evaluating `e` runs nothing and reads no binding: a function, a literal, an empty
-/// collection of a global constructor, or an array or object of those.
-fn inert(e: &ast::Expression, source: &str, bound: &BTreeSet<&str>) -> bool {
+/// Whether evaluating `e` runs nothing: a function, a literal, an empty collection of a global
+/// constructor, one of the activation's bindings, or an array or object of those. `reads`
+/// receives the bindings.
+fn inert(
+    e: &ast::Expression,
+    source: &str,
+    bound: &BTreeSet<&str>,
+    reads: &mut BTreeSet<String>,
+) -> bool {
     use ast::Expression as E;
     match e {
+        E::Identifier(id) if bound.contains(id.name.as_str()) => {
+            reads.insert(id.name.to_string());
+            true
+        }
         E::FunctionExpression(_)
         | E::BooleanLiteral(_)
         | E::NullLiteral(_)
@@ -137,7 +152,7 @@ fn inert(e: &ast::Expression, source: &str, bound: &BTreeSet<&str>) -> bool {
         E::TemplateLiteral(t) => t.expressions.is_empty(),
         E::UnaryExpression(u) => {
             matches!(u.operator, ast::UnaryOperator::UnaryNegation)
-                && inert(&u.argument, source, bound)
+                && matches!(u.argument, E::NumericLiteral(_) | E::BigIntLiteral(_))
         }
         E::NewExpression(n) => {
             matches!(&n.callee, E::Identifier(id)
@@ -150,11 +165,11 @@ fn inert(e: &ast::Expression, source: &str, bound: &BTreeSet<&str>) -> bool {
             ast::ArrayExpressionElement::SpreadElement(_) => false,
             element => element
                 .as_expression()
-                .is_some_and(|e| inert(e, source, bound)),
+                .is_some_and(|e| inert(e, source, bound, reads)),
         }),
         E::ObjectExpression(o) => o.properties.iter().all(|p| match p {
             ast::ObjectPropertyKind::ObjectProperty(p) => {
-                !p.computed && !p.shorthand && inert(&p.value, source, bound)
+                !p.computed && !p.shorthand && inert(&p.value, source, bound, reads)
             }
             ast::ObjectPropertyKind::SpreadProperty(_) => false,
         }),
@@ -195,7 +210,8 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
     for statement in &body.statements {
         let span = statement.span();
         let (start, end) = (span.start as usize, span.end as usize);
-        let declared = match statement {
+        let mut reads = BTreeSet::new();
+        let mut declared: Vec<String> = match statement {
             ast::Statement::FunctionDeclaration(f) => {
                 f.id.iter().map(|id| id.name.to_string()).collect()
             }
@@ -207,19 +223,23 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             {
                 let live = d.kind == ast::VariableDeclarationKind::Let;
                 let inert = d.declarations.iter().map(|declarator| {
-                    match (&declarator.id, &declarator.init) {
-                        (ast::BindingPattern::BindingIdentifier(id), init)
-                            if init.as_ref().map_or(live, |e| inert(e, source, &names)) =>
-                        {
-                            Some(id.name.to_string())
-                        }
-                        _ => None,
-                    }
+                    let ast::BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                        return None;
+                    };
+                    let moves = match &declarator.init {
+                        None => live,
+                        // A second name is no longer than a read through the library.
+                        Some(ast::Expression::Identifier(_)) => false,
+                        Some(e) => inert(e, source, &names, &mut reads),
+                    };
+                    moves.then(|| id.name.to_string())
                 });
                 inert.collect::<Option<Vec<_>>>().unwrap_or_default()
             }
             _ => vec![],
         };
+        let follows = (!declared.is_empty() && !reads.is_empty())
+            .then(|| (std::mem::take(&mut declared), reads));
         statements.push(Statement {
             start,
             end,
@@ -227,6 +247,7 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             hoisted: matches!(statement, ast::Statement::FunctionDeclaration(_)),
             live: matches!(statement, ast::Statement::VariableDeclaration(d)
                 if d.kind == ast::VariableDeclarationKind::Let),
+            follows,
         });
     }
     let nodes = semantic.nodes();
@@ -318,6 +339,11 @@ pub(super) fn share<'a>(
         activation
             .globals
             .retain(|(g, _)| reserved.contains(&g.as_str()));
+        for statement in &mut activation.statements {
+            if let Some((names, _)) = &statement.follows {
+                statement.names = names.clone();
+            }
+        }
         read_all.push((*route, activation));
     }
     let indexed: Vec<_> = read_all
@@ -330,7 +356,7 @@ pub(super) fn share<'a>(
     let (_, first, _, refs) = &indexed[0];
     // A statement moves when every module declares its bindings with the same text, nothing
     // writes them, it destructures into no binding, and it reads the same activation bindings
-    // in each.
+    // in each. What its initializers read has moved ahead of it and cannot have changed.
     fn reads<'a>(
         a: &Activation,
         s: &Statement,
@@ -347,10 +373,16 @@ pub(super) fn share<'a>(
             .collect()
     }
     let mut shared: BTreeSet<String> = BTreeSet::new();
+    let mut settled: BTreeSet<&str> = BTreeSet::new();
     'candidates: for (statement, uses) in first.statements.iter().zip(refs) {
         let Some(name) = statement.names.first() else {
             continue;
         };
+        if let Some((_, needed)) = &statement.follows {
+            if !needed.iter().all(|n| settled.contains(n.as_str())) {
+                continue;
+            }
+        }
         let text = first.text(statement);
         let Some(names) = reads(first, statement, uses) else {
             continue;
@@ -371,7 +403,13 @@ pub(super) fn share<'a>(
                 continue 'candidates;
             }
         }
+        if statement.follows.is_some() {
+            eprintln!("FOLLOWS {} {}", text.len(), &text[..text.len().min(300)]);
+        }
         shared.extend(statement.names.iter().cloned());
+        if !statement.live {
+            settled.extend(statement.names.iter().map(String::as_str));
+        }
     }
     let moves = |s: &Statement| !s.names.is_empty() && s.names.iter().all(|n| shared.contains(n));
     if shared.is_empty() {

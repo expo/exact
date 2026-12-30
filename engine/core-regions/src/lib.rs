@@ -17,7 +17,7 @@ struct Region<B = template::ExecBody> {
 }
 pub use exact_core::keyed::text::{attach, find, role, views};
 pub type Row = exact_core::keyed::text::Row<Value>;
-use exact_core::{layout_seam::Constraints, CoreFault, SlotId, Turn};
+use exact_core::{keyed::tree::Siblings, layout_seam::Constraints, CoreFault, SlotId, Turn};
 pub fn mount(turn: &mut Turn<'_>, space: Constraints, rows: Vec<Row>) -> Result<SlotId, CoreFault> {
     exact_core::keyed::text::mount(turn, space, rows, Value::text)
 }
@@ -118,7 +118,7 @@ impl<'a> Item<'a> {
 macro_rules! forward_reads {
     ($outer:ident $(, $before:ident)?) => {
         exact_core_eval::forward_scope!($outer $(, $before)?;
-            derive, resource, mutation, resource_failure, mutation_failure,
+            derive, projected_derive, resource, projected_resource, mutation, resource_failure, mutation_failure,
             clock, routes, refuse, reads,
         );
         exact_core_eval::forward_scope!($outer; executable, slot_changes);
@@ -148,12 +148,7 @@ macro_rules! forward_frame {
             read_slot(&self.context, self.outer, self.track_owned, id, pc)
         }
         crate::forward_reads!(outer);
-        fn siblings(
-            &mut self,
-        ) -> Option<(
-            &mut exact_core::keyed::tree::Siblings<Value>,
-            &mut BTreeSet<usize>,
-        )> {
+        fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
             self.forward_siblings
                 .then(|| self.outer.siblings())
                 .flatten()
@@ -426,15 +421,16 @@ impl<'a, 'h> Run<'a, 'h> {
         result
     }
 
-    fn reuse(
+    /// Charge a reused site and skip it, or return the frame opened for rendering.
+    fn begin<'s>(
         &mut self,
-        scope: &mut dyn Scope,
+        scope: &'s mut dyn Scope,
         position: usize,
         path: &str,
         rows: usize,
         guard_unchanged: bool,
         may_stand: bool,
-    ) -> bool {
+    ) -> Option<&'s Siblings<Value>> {
         let (parts, reads) = scope.siblings().unwrap();
         let bytes = parts.begin(
             position,
@@ -453,8 +449,10 @@ impl<'a, 'h> Run<'a, 'h> {
         );
         if let Some(bytes) = bytes {
             self.budget.0 += bytes;
+            None
+        } else {
+            Some(parts)
         }
-        bytes.is_some()
     }
 
     fn finish(&self, scope: &mut dyn Scope, position: usize, rows: usize, first_else: bool) {
@@ -470,6 +468,9 @@ impl Region {
         scope: &mut dyn Scope,
         scratch: &mut exact_core_eval::Scratch,
     ) -> Result<Value, Trap> {
+        if let template::ExecBody::Steps(steps) = &self.subject {
+            return scratch.run_retained(steps, p, scope);
+        }
         let subject = self.subject.run_with(scratch, p, scope)?;
         Ok(if self.computed {
             exact_core_eval::one_nan(subject)
@@ -861,11 +862,25 @@ impl Keys {
         prefix: usize,
     ) -> impl Iterator<Item = alloc::borrow::Cow<'a, str>> {
         use alloc::borrow::Cow;
+        // In a unique list each key occurs at most once in the unchanged prefix, and the
+        // index tells where. Look up the changed keys when there are fewer of them.
+        let indexed = prefix > self.ends.len() && kept.unique_len(true).is_some();
+        let scan = if indexed { 0 } else { prefix };
         #[cfg(not(exact_core_no_std))]
-        let mut counts = std::collections::HashMap::with_capacity(prefix + self.ends.len());
+        let mut counts = std::collections::HashMap::with_capacity(scan + self.ends.len());
         #[cfg(exact_core_no_std)]
         let mut counts = BTreeMap::new();
-        for i in 0..prefix {
+        if indexed {
+            let mut start = 0;
+            for &end in &self.ends {
+                let key = &self.text[start..end];
+                start = end;
+                if kept.identity_index(key).is_some_and(|i| i < prefix) {
+                    counts.insert(key, 1);
+                }
+            }
+        }
+        for i in 0..scan {
             let id = kept.at(i);
             let (key, next) = id
                 .strip_prefix('d')

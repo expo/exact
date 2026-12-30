@@ -142,6 +142,56 @@ component App:
     }
 }
 
+// A bar keeps its box while its value is `none`, and the host shows the activity indicator there.
+#[test]
+fn a_progress_bar_takes_a_value_that_can_be_none() {
+    let source = r#"
+type Batch = { done: number, total: number }
+component App:
+  state batch: Batch? = none
+  action load:
+    batch = some(Batch(done=1, total=4))
+  view:
+    column:
+      button "Load" testId="load" press=load
+      progress value=((batch?.done ?? 0) / max(1, batch?.total ?? 1)) testId="share"
+      progress value=(batch?.done) max=4 testId="count"
+      progress testId="spinner"
+"#;
+    let vp = Viewport {
+        width: 320.,
+        height: 480.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(contract::compile(source).unwrap(), 1, host(vp)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let ids = ["share", "count", "spinner"];
+    // The value each shows, if it has one, and its height.
+    let read = |engine: &mut CoreEngine, scene: &mut Snapshot| {
+        present(engine, scene);
+        ids.map(|id| {
+            let node = find(engine, id);
+            let row = scene.row::<Authored>(node).map(|row| row.0);
+            let valued = row.filter(|row| row.state & exact_scene::state::VALUED != 0);
+            (
+                valued.map(|row| row.value),
+                scene.item(node).unwrap().node.height,
+            )
+        })
+    };
+    let spinner = (None, 20.);
+    assert_eq!(
+        read(&mut engine, &mut scene),
+        [(Some(0), 16.), (None, 16.), spinner]
+    );
+    let node = find(&mut engine, "load");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let quarter = (Some(250_000), 16.);
+    assert_eq!(read(&mut engine, &mut scene), [quarter, quarter, spinner]);
+}
+
 // Each entry of the stack names the page it shows. Without the page the host cannot cover
 // the one below.
 #[test]

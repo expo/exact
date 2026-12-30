@@ -150,6 +150,7 @@ struct Action {
 }
 
 struct Branch {
+    arm_start: usize,
     end: usize,
     base: usize,
     callbacks: usize,
@@ -210,13 +211,8 @@ impl Graph {
             }
         }
         for (id, action) in plan.actions.iter().enumerate() {
-            self.code(
-                plan,
-                action.body,
-                self.actions[id].params,
-                self.clean,
-                Some(id),
-            )?;
+            let params = self.actions[id].params;
+            self.code(plan, action.body, params, self.clean, Some(id))?;
         }
         for site in &plan.component_uses {
             let def = plan.component_def(site.def);
@@ -395,27 +391,32 @@ impl Graph {
         let mut branches: Vec<Branch> = Vec::new();
         let mut callbacks = Vec::new();
         let mut literal = None;
+        let mut boolean = None;
         let shape = || "visit writes need a structured expression stack".to_string();
         let pop = |stack: &mut Vec<usize>| stack.pop().ok_or_else(shape);
-        for instruction in instructions(plan.code(code)) {
+        for (at, instruction) in instructions(plan.code(code)).enumerate() {
             let op = instruction
                 .map_err(|error| format!("visit writes need valid plan code: {error:?}"))?;
+            // Only a whole arm of `true` (||) or `false` (&&) decides the result.
+            let previous = boolean;
+            boolean = (op.op == O::Bool).then_some(op.args[0] != 0);
+            let decides = |branch: &Branch, value| {
+                branch.otherwise.is_none() && at == branch.arm_start + 1 && previous == Some(value)
+            };
             loop {
-                if branches.last().is_some_and(|branch| {
-                    branch.end == op.pc && branch.callbacks == callbacks.len()
-                }) {
-                    let branch = branches.pop().unwrap();
+                if let Some(branch) = branches
+                    .pop_if(|branch| branch.end == op.pc && branch.callbacks == callbacks.len())
+                {
                     if let Some(yes) = branch.yes {
                         let no = pop(&mut stack)?;
-                        let result = if branch.short_circuit {
+                        stack.push(if branch.short_circuit || decides(&branch, false) {
                             self.clean
                         } else {
                             self.value([yes, no])
-                        };
-                        stack.push(result);
+                        });
                     }
-                } else if callbacks.last().is_some_and(|&(end, _, _)| end == op.pc) {
-                    let (_, list, kind) = callbacks.pop().unwrap();
+                } else if let Some((_, list, kind)) = callbacks.pop_if(|(end, _, _)| *end == op.pc)
+                {
                     let body = pop(&mut stack)?;
                     locals.truncate(locals.len().checked_sub(2).ok_or_else(shape)?);
                     stack.push(if kind == O::Filter { list } else { body });
@@ -487,20 +488,19 @@ impl Graph {
                             .iter()
                             .map(|i| args.get(*i).copied().ok_or_else(shape))
                             .collect::<Result<Vec<_>, _>>()?;
-                        self.sink(
-                            Sink::Mutation {
-                                action,
-                                mutation: id,
-                                source,
-                            },
-                            values,
-                        );
+                        let sink = Sink::Mutation {
+                            action,
+                            mutation: id,
+                            source,
+                        };
+                        self.sink(sink, values);
                     }
                 }
                 O::JumpIfFalse | O::JumpIfNone => {
                     let tested = pop(&mut stack)?;
                     let otherwise = (op.op == O::JumpIfNone).then_some(tested);
                     branches.push(Branch {
+                        arm_start: at + 1,
                         end: usize::MAX,
                         base: stack.len(),
                         callbacks: callbacks.len(),
@@ -522,15 +522,16 @@ impl Graph {
                         _ => return Err(shape()),
                     }
                     stack.extend(branch.otherwise);
-                    // Short circuit drops its saved left operand in each arm.
-                    match branch.locals.checked_sub(locals.len()) {
-                        Some(0) => {}
+                    branch.short_circuit = match branch.locals.checked_sub(locals.len()) {
+                        Some(0) => decides(branch, true),
+                        // Older plans drop the saved left operand in each arm.
                         Some(1) => {
                             locals.extend(branch.last_local);
-                            branch.short_circuit = true;
+                            true
                         }
                         _ => return Err(shape()),
-                    }
+                    };
+                    branch.arm_start = at + 1;
                     continue;
                 }
                 O::Map | O::Filter => {

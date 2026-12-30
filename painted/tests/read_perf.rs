@@ -264,7 +264,8 @@ fn snapshot_frames_clips_and_control_text_agree_across_paint_orders() {
 fn ordinary_projection_and_text_stay_within_their_allocation_budgets() {
     let snap = build_scene(150);
     let (out, _, bytes, _) = measure(|| read(&snap).unwrap());
-    assert!(bytes <= 300_000, "{bytes} projection bytes");
+    // The list has room for a drawing of each node, also of those that a control draws.
+    assert!(bytes <= 340_000, "{bytes} projection bytes");
     let (_, allocs, _, _) = measure(|| (out.accessibility_text(), out.display_text()));
     assert_eq!(allocs, 2);
 }

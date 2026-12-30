@@ -147,7 +147,8 @@ import UIKit
   let lists = host.groupedLines.sidebars
   let key = ObjectIdentifier(primary)
   guard let detail, let content = primary.topViewController?.viewIfLoaded,
-    let id = UInt32(exactly: content.tag), let chrome = host.chrome(id), chrome.scroll != 0
+    let id = UInt32(exactly: content.tag), let chrome = host.chrome(id), chrome.scroll != 0,
+    let site: ExactSceneSite = scene.row(chrome.scroll, .site), site.grouped_edges & (1 << 13) != 0
   else {
     lists.columns.removeValue(forKey: key)?.display(host, scene, nil, nil, nil)
     return

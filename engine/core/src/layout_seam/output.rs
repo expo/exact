@@ -90,6 +90,13 @@ pub(super) const OVERSCROLL_Y: u8 = 3 << 2;
 const RESPACED: u8 = 1;
 const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | RESPACED;
 
+/// Windows whose fields have margins of their own. The other hosts start from none.
+pub const FIELD_MARGINS: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "windows",
+    all(target_os = "macos", not(exact_host_appkit))
+));
+
 impl Extended {
     #[cfg(exact_native)]
     pub fn ignores_bottom(&self) -> bool {
@@ -106,6 +113,7 @@ impl Extended {
             || cfg!(all(exact_native, exact_text_fit)) && self.bounds.width != 0
             || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
+            || FIELD_MARGINS && self.bounds.left != 0
             || self.field_margin_units() != [0; 2]
     }
     /// The nonempty sections, in wire order: border, scroll bounds, typography,
@@ -364,6 +372,21 @@ impl LayoutRow {
                     let mut bounds = ScrollBounds::default();
                     if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
                         bounds.padding = *edges;
+                        // A field has no scroll port here. Its unused left edge tells a written
+                        // padding of zero from none.
+                        if FIELD_MARGINS
+                            && matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea)
+                        {
+                            use crate::style_ir::StylePropId as P;
+                            let sides = [
+                                P::PADDING,
+                                P::PAD_TOP,
+                                P::PAD_RIGHT,
+                                P::PAD_BOTTOM,
+                                P::PAD_LEFT,
+                            ];
+                            bounds.left = sides.iter().any(|&p| style.written(p)).into();
+                        }
                     } else {
                         bounds.padding = route.map(i32::from);
                     }

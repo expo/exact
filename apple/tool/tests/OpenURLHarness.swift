@@ -44,6 +44,14 @@ struct Target {
       passed = false
     }
   }
+  var reads = 0
+  func bundleInfo() -> [String: Any] {
+    reads += 1
+    return [:]
+  }
+  let web = "https://example.com/"
+  expect(appleCommandURL(web, in: bundleInfo(), query: false) != nil && reads == 0, "built-in open")
+  expect(appleCommandURL(web, in: bundleInfo(), query: true) == nil && reads == 1, "query grant")
   let allowed: [String: Any] = [
     "LSApplicationQueriesSchemes": ["sms"],
     "CFBundleURLTypes": [["CFBundleURLSchemes": ["exact3", "com.Example.Notes"]]],

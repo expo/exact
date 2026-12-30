@@ -104,10 +104,39 @@ setting helps from the next binary on.
 
 Updates to that binary can use every operator and function that the
 platform supports, new text, and new calculations in `derive`s and
-actions. These changes still need a new binary:
+actions. The setting also lets an update change a literal box length.
+For example, ship the app with `padding-top=24` and `count == 1`, then send
+this update.
 
-- a kind of style value that the binary does not read, such as the first
-  `padding-top="env(safe-area-inset-top)"`
+```contract
+component App:
+  state count = 1
+  view:
+    column padding-top="env(safe-area-inset-top)":
+      text (count > 0 && count < 3 ? "Today" : "Away")
+```
+
+With the default iOS viewport the column already starts below the safe
+area, so this adds zero padding. With `viewport-fit="cover"` on the root
+in both versions, the padding moves the text below the top inset. If the
+root is a `scroll`, the padding and the automatic scroll adjustment
+count that inset only once. If the build lacks `viewport-fit`, adding
+it in the update fails the iOS build check with `prop.viewportFit`.
+
+For padding, margins, offsets and box sizes, the reader accepts literal
+numbers, `px`, `em`, `rem`, percentages and all four
+`env(safe-area-inset-*)` values. Use lowercase units and function names.
+In `calc()`, put a space on each side of `+` or `-`. The reader accepts
+a percentage or inset adjusted by a fixed pixel length when the sum fits
+the layout engine’s compact form, as in `calc(50% - 5px)` and
+`calc(env(safe-area-inset-bottom) + 8px)`.
+For an inset with no adjustment, use `env()` alone. Adding `0px` to an
+inset needs a calculation table built into the app.
+
+You still need a new binary in these cases.
+
+- a style value that the binary does not read, such as a first gradient
+  in `background-image`
 - a kind of element, attribute, event, command or declaration that the app
   uses nowhere yet, such as its first `input`, `if`, `for`, `disabled`,
   timer or `fetch`
@@ -127,20 +156,31 @@ Run the [check for each installed build](#check-expressions-and-style-values-for
 before you publish an iOS update. It names what the binary lacks. An iOS
 app also refuses an update with a missing kind when it next starts, keeps
 the release that it ran before, and names the kind in its log, for example
-`node.TextInput` for a first `input`. A Mac app writes the same reason to
-standard error, and returns to its last good release after two failed
-launches.
-Neither notices a changed value that the build writes into the app.
+`node.TextInput` for a first `input`.
 
-The binary grows by the part of the evaluator that the app does not use
-itself. Hello grows most, because its own release cannot even change its
-text. For arm64 devices we measured these executables:
+For a Mac update, run [`exact push macos --check`](#sign-a-mac-update) against
+the shipped app. It names the features and kinds that the app lacks, and says
+if the update needs expression code that the app lacks. The installed app also
+refuses such an update and keeps its current release.
+
+The Mac check can miss a style value that the app does not read. A Mac
+release built with the setting checks the staged plan at launch and falls
+back to the last good release on that same launch if the engine refuses it.
+
+The setting adds the parts of the evaluator the app does not already use.
+These arm64 iPhone measurements isolate that cost by leaving out the box
+length reader in both builds.
 
 | App | Without the setting | With the setting |
 | --- | --- | --- |
 | Hello, one line of text | 1.62 MB | 3.19 MB |
 | One `state` and one condition | 3.15 MB | 3.57 MB |
 | [Shop](../../apps/shop/README.md) | 8.78 MB | 8.83 MB |
+
+The length reader added 16,384 bytes to the arm64 iPhone executable for
+the example above with `padding-top=24`. With signed updates and the
+setting in both builds, the executable grew from 4,107,552 to 4,123,936
+bytes. Plain Hello stayed at 682,024 bytes.
 
 Android, Linux and web apps evaluate any expression that an update brings
 and need no setting. The same holds for an iOS app with a `canvas`.
@@ -300,10 +340,24 @@ If the check names a missing feature such as `host.macos.v1.tooltips`,
 remove the change or ship a new executable. A refusal at this step leaves
 the sequence and the published update alone.
 
-The list covers the host selection and the engine's native tables. The
-installed app still checks other engine tables, such as expressions and
-properties, when it opens the plan, and returns to the last good release after
-two failed launches. An app with its own `font-family` lists names the digest
+The list includes the host selection, the engine's native tables and the kinds
+of element, attribute, event, command and declaration that the app uses. It
+also covers expressions:
+
+- An app that [allows new expressions](#let-updates-use-new-expressions) lists
+  every operator and function that it can run. An update built by `exact push`
+  with the same setting lists only those that it uses.
+- Any other app lists a digest of each distinct expression. With more than 128,
+  it lists one digest of the whole set, so an update cannot add, change or
+  remove an expression.
+
+The check and the installed app refuse an update that lists a feature, kind or
+expression that the shipped app's list lacks. The list does not name style
+values. With [the setting for new expressions](#let-updates-use-new-expressions),
+the installed app checks the plan before opening a window. A refusal restores
+the last good release on that launch.
+
+An app with its own `font-family` lists names the digest
 of its font table, so it refuses an update with another one. The list also
 names the digests of the [route settings and canvas
 worlds](#values-that-an-update-cannot-change). A Mac app whose build recorded
@@ -486,15 +540,22 @@ later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
-a value or reader key absent from the record. Changing `padding-top` from
-`env(safe-area-inset-top)` to `env(safe-area-inset-bottom)` can keep the
-same expression bytes and still need a new style value. Reusing a text
-expression for padding can require a computed length reader. The check also
-catches a first `letter-spacing` without typography support, a computed
-border width on an unlinked edge and changes to linked keyframe stops.
-If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
-ship a new binary or revert the edit. To avoid the first report in later
-updates, [build the new binary for any expression](#let-updates-use-new-expressions).
+a value or reader key absent from the record. It names each missing style
+property with its first offset. For builds with the length reader, the
+check covers
+[literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
+including a change from `padding-top=24` to
+`padding-top="env(safe-area-inset-top)"`. Older records can lack this
+reader even when the build accepts any expression.
+A computed value such as `padding-top=(count > 0 ? "12px" : "8px")` can
+still need a separate binding even when both lengths work on their own.
+
+The check also catches a first `letter-spacing` without typography support,
+a computed border width on an unlinked edge and changes to linked
+keyframe stops. If the check reports `evaluator.body-unlinked` or
+`style.value-unlinked`, ship a new binary or revert the edit. To avoid
+the first report in later updates,
+[build the new binary for any expression](#let-updates-use-new-expressions).
 Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
 The installed app refuses the same kinds.
 
@@ -522,7 +583,7 @@ On iOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`
 through `exactDelivery()`.
 
-On Android and Linux, `refusedReason` and `refusedSeq` tell the app
+On iOS, macOS, Android and Linux, `refusedReason` and `refusedSeq` tell the app
 [why the device refused an update](../../modules/BUILTINS.md#read-the-apps-release).
 
 Linux also supplies the version and build number. In live mode, a Linux

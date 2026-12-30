@@ -1,4 +1,4 @@
-//! Literal declaration rows and the typed field record (LLP 1114.007).
+//! Literal declaration rows and the typed ranges (LLP 1114.007).
 use super::*;
 use exact_kernel_style::{PropId, StyleValue};
 use serde_json::{json, Map, Value};
@@ -6,9 +6,7 @@ use serde_json::{json, Map, Value};
 /// The `type` of an `input` whose text a decoration can range over, as `rangeFrame` reads it.
 const TEXT_TYPES: [&str; 5] = ["text", "search", "email", "url", "tel"];
 
-/// The `decorations` of a plain `textarea` or a text `input`. Any other field is refused, even
-/// when its `markup` or `type` is computed.
-pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+pub(super) fn check_target(tag: &str, attrs: &[Attr], standalone: bool) -> Result<(), LowerError> {
     let Some(decoration) = attrs.iter().find(|a| a.name == "decorations") else {
         return Ok(());
     };
@@ -17,22 +15,23 @@ pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
             a.name != name || matches!(&a.value, Expr::Str(word, _) if words.contains(&&**word))
         })
     };
-    let plain = match tag {
+    let supported = match tag {
+        "text" => standalone,
         "textarea" => only("markup", &["none"]),
         "input" => only("type", &TEXT_TYPES),
         _ => false,
     };
-    if !plain {
+    if !supported {
         return err(
             "lower-decoration-field",
-            "`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup=\"markdown\"` field's paint is its Markdown editor's",
+            "`decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup=\"markdown\"` field's paint is its Markdown editor's",
             decoration.span,
         );
     }
     if let Some(atoms) = attrs.iter().find(|a| a.name == "atoms") {
         return err(
             "lower-decoration-field",
-            "A field draws either `atoms` or `decorations`. Remove one",
+            "Remove either `atoms` or `decorations`",
             atoms.span,
         );
     }
@@ -159,6 +158,13 @@ impl Lowerer<'_> {
             let at = ids.iter().position(|&id| set(id).is_some())?;
             Some((name, FONTS[at]))
         }) {
+            if tag == "text" {
+                return err(
+                    "lower-decoration-field",
+                    format!("The `{font}` of `decoration {name}` can change line breaks on `text`. Remove `{font}` or keep that decoration in a separate file"),
+                    attr.span,
+                );
+            }
             if tag == "input" {
                 return err(
                     "lower-decoration-field",

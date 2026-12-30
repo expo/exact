@@ -26,10 +26,13 @@ fn fitted(width: f32, direction: FlexDirection, image: &BoxStyle) -> Node {
 fn a_container_is_as_wide_as_the_image_in_it() {
     let [row, column] = [FlexDirection::Row, FlexDirection::Column];
     let all = LengthValue::Percent(1.);
+    fn narrowest() -> LengthValue {
+        LengthValue::Keyword(SizeKeyword::MinContent)
+    }
     type Shape = (FlexDirection, fn(&mut BoxStyle), [[f32; 3]; 2]);
     // The widths of the container, then the width and the height of the image, in a column of
     // no width and in one of 320.
-    let shapes: [Shape; 15] = [
+    let shapes: [Shape; 18] = [
         (row, |s| s.size[0] = px(80.), [[130., 80., 40.]; 2]),
         (
             row,
@@ -62,6 +65,25 @@ fn a_container_is_as_wide_as_the_image_in_it() {
                 s.align_self = AlignSelf::Center;
             },
             [[60., 40., 20.]; 2],
+        ),
+        // Beside a percentage, a keyword still means the width of the image.
+        (
+            row,
+            |s| (s.size[0], s.max_size[0]) = (LengthValue::Percent(0.5), narrowest()),
+            [[50., 25., 12.5], [90., 40., 20.]],
+        ),
+        (
+            row,
+            |s| (s.size[0], s.min_size[0]) = (LengthValue::Percent(0.5), narrowest()),
+            [[90., 40., 20.]; 2],
+        ),
+        (
+            row,
+            |s| {
+                (s.size[0], s.max_size[0]) = (LengthValue::Percent(0.5), narrowest());
+                s.flex_shrink = 0.;
+            },
+            [[50., 25., 12.5], [90., 40., 20.]],
         ),
         // A percentage lets the image shrink to its minimum (CSS Sizing 3 §5.2.2), but not one
         // that keeps its flex base size.
@@ -104,7 +126,7 @@ fn a_container_is_as_wide_as_the_image_in_it() {
             image.align_self = AlignSelf::FlexStart;
         }
         edit(&mut image);
-        if which >= 10 {
+        if which >= 13 {
             image.max_size[0] = all;
         }
         for (width, expected) in [0., 320.].into_iter().zip(expected) {
@@ -114,8 +136,9 @@ fn a_container_is_as_wide_as_the_image_in_it() {
                 let [_, _, w, h] = boxes[2];
                 assert_eq!([boxes[1][2], w, h], expected, "{which} in {width}");
             }
-            // The fast path leaves the layout of these images with a flex basis.
-            if image.flex_basis == LengthValue::Auto {
+            // The fast path leaves the layout of these images with a flex basis or a keyword.
+            let keyword = [image.min_size[0], image.max_size[0]].contains(&narrowest());
+            if image.flex_basis == LengthValue::Auto && !keyword {
                 assert_cold_with_flex(&root);
             }
         }
@@ -261,4 +284,77 @@ fn an_image_in_a_row_from_a_basis_of_zero_follows_the_height_of_the_row() {
             ],
         );
     }
+}
+
+/// A drawing that has a ratio and no size takes one size from the other, which its style or its
+/// container gives, as an image of that ratio does, and for the same work.
+#[test]
+fn a_drawing_with_one_size_is_laid_out_as_an_image() {
+    let auto = LengthValue::Auto;
+    let half = LengthValue::Percent(0.5);
+    let shapes: [fn(&mut BoxStyle); 7] = [
+        |s| s.size[0] = px(80.),
+        |s| s.size[1] = px(10.),
+        |s| (s.size[0], s.max_size[0]) = (px(80.), px(60.)),
+        |s| (s.size[0], s.max_size[1]) = (px(80.), px(15.)),
+        |s| {
+            s.box_sizing = BoxSizing::BorderBox;
+            (s.size[1], s.padding[0], s.padding[3]) = (px(10.), px(4.), px(6.));
+        },
+        |s| (s.size, s.flex_shrink) = ([px(80.), px(30.)], 0.),
+        |s| (s.position, s.size[0], s.inset[1]) = (Position::Absolute, px(24.), px(2.)),
+    ];
+    let mut containers = vec![style(Display::Block), columns(Display::Grid, &[60., 60.])];
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for align in [AlignItems::Stretch, AlignItems::Center] {
+            let mut flex = style(Display::Flex);
+            (flex.flex_direction, flex.align_items) = (direction, align);
+            containers.push(flex);
+        }
+    }
+    let charges = |root: &Node| solve_and_charge(root, u32::MAX).1;
+    let check = |container: &BoxStyle, drawn: &BoxStyle, width: LengthValue| {
+        let [drawing, image] = [Source::ViewBox(2), Source::Loaded].map(|source| {
+            let mut drawn = host_image(drawn.clone());
+            drawn.1 = source;
+            let mut container = container.clone();
+            container.position = Position::Relative;
+            container.size[0] = width;
+            let mut beside = style(Display::Block);
+            beside.size = [px(50.), px(10.)];
+            let root = node(container, vec![drawn, node(beside, vec![])]);
+            node(columns(Display::Grid, &[300.]), vec![root])
+        });
+        let at = format!("{:?} {width:?} {:?}", container.display, drawn.size);
+        let expected = boxes(&solve(&image, 1));
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&drawing)), expected, "{at}");
+        }
+        assert_eq!(charges(&drawing), charges(&image), "{at}");
+    };
+    for container in &containers {
+        for edit in shapes {
+            for width in [auto, px(200.)] {
+                let mut drawn = style(Display::Block);
+                edit(&mut drawn);
+                check(container, &drawn, width);
+            }
+        }
+        let mut drawn = style(Display::Block);
+        drawn.size[0] = half;
+        check(container, &drawn, px(200.));
+    }
+    // Its column gives it a width.
+    let stretched = |container: BoxStyle| {
+        let mut drawing = host_image(style(Display::Block));
+        drawing.1 = Source::ViewBox(5);
+        node(container, vec![drawing])
+    };
+    let mut column = containers[4].clone();
+    column.size[0] = px(200.);
+    let root = stretched(column);
+    for layout in LAYOUTS {
+        assert_eq!(boxes(&layout(&root))[1], [0., 0., 200., 40.]);
+    }
+    assert_cold_with_flex(&root);
 }

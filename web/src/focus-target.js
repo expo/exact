@@ -70,12 +70,13 @@ function focusRowTargets(rows,key,nodes){
     const path=JSON.parse(key).map(part=>JSON.stringify(part));
     let best=-1,match;
     for(const node of nodes){
-      if(blocked(node))continue;
       const other=focusRows.get(node)?.[1];
-      const parts=other?.[0]==='['?JSON.parse(other):[];
-      let depth=0;
-      while(depth<path.length&&path[depth]===JSON.stringify(parts[depth]))depth++;
-      if(depth>best){match=node;best=depth;}
+      let depth=0,offset=1;
+      while(depth<path.length&&other?.startsWith(path[depth],offset)){
+        offset+=path[depth].length+1;
+        depth++;
+      }
+      if(depth>best&&!blocked(node)){match=node;best=depth;}
       if(best===path.length)break;
     }
     if(match)return new Set([match]);
@@ -95,21 +96,23 @@ function liveTargets(nodes){
 }
 let commandVisit=null;
 function commandTargets({nodes,rows},key){
-  const row=focusRowTargets(rows,key,nodes);
   const only=keep=>new Set([...nodes].filter(keep));
+  const own=page=>page?.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
+  const holds=page=>own(page)&&key?.startsWith(own(page));
+  let covered;
+  // A command of a covered page finds nothing on the page above it.
+  const reached=only(node=>{
+    const page=node.closest('PAGE');
+    return holds(page)||!inCoveredPage(node)&&(!own(page)||!(covered??=[...r.querySelectorAll('COVERED')].some(holds)));
+  });
+  const row=focusRowTargets(rows,key,reached);
   if(commandVisit!==null&&commandVisit!==routeTop()[0]){
     const under=node=>node.closest('UNDER');
     if(row&&![...row].some(under))return row;
     const opened=only(node=>!under(node));
     if(opened.size)return opened;
   }
-  if(row)return row;
-  const own=page=>page?.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
-  const holds=page=>own(page)&&key?.startsWith(own(page));
-  return only(node=>{
-    const page=node.closest('PAGE');
-    return holds(page)||!inCoveredPage(node)&&(!own(page)||![...r.querySelectorAll('COVERED')].some(holds));
-  });
+  return row??reached;
 }
 
 /*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){

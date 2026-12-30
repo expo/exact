@@ -185,6 +185,8 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
         for row in pixels.chunks_exact_mut(112).skip(16).take(16) {
             row[6] = 0xffff_ffff;
             row[105] = 0xffff_ffff;
+            // Half of the centre tile in the seven-pixel image. Each channel rounds up.
+            row[48..56].fill(0x01ff_03ff);
         }
         Some(Picture {
             width: 112,
@@ -195,6 +197,7 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
     let frame = host.frame().unwrap();
     let row = [0, 1, 2].map(|x| frame.pixel(x, 0).unwrap() & 0xff_ffff);
     assert_eq!(row, [0xff_ffff, 0x40_4040, 0x00_0000]);
+    assert_eq!(frame.pixel(3, 1), Some(0xff01_8002));
     assert_eq!(frame.pixel(0, 6), Some(0xff20_2020));
     assert_eq!(frame.pixel(8, 6), Some(0xff20_2020));
 }

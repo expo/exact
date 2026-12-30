@@ -13,7 +13,7 @@ pub(crate) use implementation::{atomic_native, document, document_file};
 
 #[cfg(unix)]
 pub(crate) use implementation::{
-    create_below, remove_native, run_below, with_cstr_bytes, Below, BelowParts, RootFd,
+    create_below, file_type, remove_native, run_below, with_cstr_bytes, Below, BelowParts, RootFd,
 };
 
 #[cfg(any(unix, windows))]

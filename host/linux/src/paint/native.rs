@@ -146,6 +146,26 @@ pub trait Native {
         false
     }
 
+    /// The walk of one that composes starts the page, which has no boxes here, or the parts of an open
+    /// dialog or a popover, each with the place of its left top corner. They are above all that was
+    /// drawn so far.
+    fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
+
+    /// Whether the delegate shows a node otherwise under the pointer.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn hovers(&self, _id: u32) -> bool {
+        false
+    }
+
+    /// Whether a label that this painter still has to draw shows in a box of the frame.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn waits(&self, _area: Rect) -> bool {
+        false
+    }
+
+    /// Filter the finished page before the dialog's tint. The radius is in layout pixels.
+    fn blur_backdrop(&mut self, _frame: &mut Frame, _radius: f32) {}
+
     /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
     fn veils(&self) -> bool {
         false

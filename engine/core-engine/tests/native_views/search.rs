@@ -18,7 +18,7 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
   view:
     column:
       input type="search" list="cities" value=query input=edit aria-label="Bare search" testId="bare-search"
-      input type="search" value=query input=edit aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
+      input type="search" bind=query cancel=toggle aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
       input type="text" value=query input=edit aria-label="Text with search hints" enterkeyhint="search" inputmode="search" testId="text-search-hints"
       input type="search" appearance="none" value=query input=edit aria-label="Unstyled search" testId="appearance-none-search"
       input type="search" background-color="transparent" value=query input=edit aria-label="Custom search" testId="painted-search"
@@ -79,6 +79,8 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     let hints = |snap: &Snapshot, node: u32| snap.row::<exact_scene::FieldHints>(node).unwrap().0;
     let flags = |snap: &Snapshot, node: u32| snap.item(node).unwrap().node.flags;
 
+    assert_eq!(hints(&snapshot, overridden).editor_events & 256, 256);
+    assert_eq!(hints(&snapshot, bare).editor_events & 256, 0);
     let bare_h = hints(&snapshot, bare);
     assert_eq!(bare_h.search, 1, "bare input type=search sets search hint");
     assert_eq!(
@@ -146,7 +148,17 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     );
 
     assert_eq!(hints(&snapshot, dynamic).search, 0);
-    assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
+    let cancel = Event::Native {
+        target: exact_scene::Target::new(
+            snapshot.header.revision,
+            overridden,
+            snapshot.item(overridden).unwrap().node.generation,
+        ),
+        kind: exact_scene::NativeEvent::RequestClose,
+        request: 0,
+        value: String::new(),
+    };
+    assert_eq!(engine.post(cancel), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(

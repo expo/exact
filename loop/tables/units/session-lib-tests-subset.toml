@@ -1,5 +1,5 @@
 prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --no-run"
-check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --tests --locked -- --skip notes_cli --skip record_cli"
+check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --tests --locked -- --skip notes_cli::notes_cli --skip record_cli::record_cli"
 measured_ms = 7451
 budget_ms = 15000
 readings_ms = [7451, 6761, 6583, 6561, 6222]

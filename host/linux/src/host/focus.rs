@@ -74,7 +74,11 @@ impl<
 
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
-        self.text_action(node) || matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
+        self.text_action(node)
+            || matches!(
+                self.kind(node),
+                Some(Kind::Button | Kind::Pressable | Kind::File | Kind::Color)
+            )
     }
 
     pub(super) fn pressable(&self, node: u32) -> bool {
@@ -212,6 +216,8 @@ impl<
 
     /// A key moved the focus to `node`: it is shown there and scrolled into view.
     pub(super) fn focus_by_key(&mut self, node: u32) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = Some(node);
         self.ring = true;
         self.stale = true;

@@ -2,11 +2,11 @@
 # expect: [MoveOut, EditMovedLeaf]: updated box
 --- a/layout/api/src/incremental.rs
 +++ b/layout/api/src/incremental.rs
-@@ -643,7 +643,6 @@
+@@ -1075,7 +1075,6 @@
+             if !self.state.deferred.roots.is_empty() {
+                 self.drop_answers_below(key);
              }
-         }
-         if old_parent != Some(parent) {
--            self.forget_parent_run(key);
+-            self.forget_parent_run(key, old_parent);
+             self.leaves_containing_blocks(key);
              if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                  mark.changed(index, usize::MAX);
-             }

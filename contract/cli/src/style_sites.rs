@@ -2,6 +2,7 @@
 use super::{Origin, SourceMap};
 use contract_syntax::Span;
 use exact_kernel_style::StyleId;
+use std::collections::HashMap;
 
 impl SourceMap {
     /// The authored attribute and its range, before shorthand expansion.
@@ -73,66 +74,56 @@ impl SourceMap {
             }
         }
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-        for (source, text) in self.sources.texts.iter().enumerate() {
-            if !self
-                .sources
-                .home(source)
-                .is_some_and(|p| p.ends_with(".forma"))
-            {
+        let Some(design) = &self.sites.design else {
+            return Ok(rows);
+        };
+        let folded = &design.folded;
+        let mut lines = Default::default();
+        let mut declarations = HashMap::new();
+        let mut span = |name: &exact_forma::At<String>| {
+            let (source, line) = design.location(name.line)?;
+            self.declaration_span(source, line, name.col, &mut lines)
+        };
+        for (token, checked) in folded.design.tokens.iter().zip(&folded.tokens) {
+            if !design.authored(token.name.line) {
                 continue;
             }
-            let design = exact_forma::parse(text).map_err(|e| format!("{e:?}"))?;
-            for (index, token) in plan.theme.iter().enumerate() {
-                let name = plan.str(token.name);
-                let mut links = vec![];
-                token_links(&design, name, &mut vec![], &mut links);
-                for (link, (line, col)) in links.into_iter().enumerate() {
-                    let end = text
-                        .lines()
-                        .nth(line.saturating_sub(1) as usize)
-                        .ok_or("a token's source line is absent")?
-                        .len() as u32
-                        + 1;
-                    let span = Span::at(line, col, end, source as u32);
-                    rows.push((6, ((index as u64) << 32) | link as u64, span, span));
-                }
+            let reads: Vec<_> = checked
+                .names
+                .iter()
+                .chain(&checked.reads)
+                .map(String::as_str)
+                .collect();
+            let declaration = (span(&token.name)?, reads);
+            // The plan keeps the authored spelling. References use canonical role names.
+            if checked.name != token.name.value {
+                declarations.insert(checked.name.as_str(), declaration.clone());
+            }
+            declarations.insert(token.name.value.as_str(), declaration);
+        }
+        for dial in &folded.design.dials {
+            declarations.insert(dial.name.value.as_str(), (span(&dial.name)?, vec![]));
+        }
+        for (index, token) in plan.theme.iter().enumerate() {
+            let mut links = vec![];
+            token_links(&declarations, plan.str(token.name), &mut links);
+            for (link, span) in links.into_iter().enumerate() {
+                rows.push((6, ((index as u64) << 32) | link as u64, span, span));
             }
         }
         Ok(rows)
     }
 }
 
-fn token_links(
-    design: &exact_forma::Design,
-    name: &str,
-    seen: &mut Vec<String>,
-    out: &mut Vec<(u32, u32)>,
-) {
-    if seen.iter().any(|s| s == name) {
-        return;
-    }
-    seen.push(name.into());
-    let found = design
-        .tokens
-        .iter()
-        .chain(&design.params)
-        .find(|t| t.name.value == name)
-        .map(|t| (&t.name, &t.value))
-        .or_else(|| {
-            design
-                .dials
-                .iter()
-                .find(|d| d.name.value == name)
-                .map(|d| (&d.name, &d.value))
-        });
-    let Some((at, value)) = found else {
+fn token_links(declarations: &HashMap<&str, (Span, Vec<&str>)>, name: &str, links: &mut Vec<Span>) {
+    let Some(&(span, ref names)) = declarations.get(name) else {
         return;
     };
-    out.push((at.line, at.col));
-    for word in value
-        .value
-        .split(|c: char| !c.is_alphanumeric() && !"._-".contains(c))
-    {
-        token_links(design, word, seen, out);
+    if links.contains(&span) {
+        return;
+    }
+    links.push(span);
+    for word in names {
+        token_links(declarations, word, links);
     }
 }

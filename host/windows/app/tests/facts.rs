@@ -54,6 +54,16 @@ fn read(display: &mut Display<Standard>) -> Watch {
 }
 
 #[test]
+fn frame_counts_stay_zero_after_refresh() {
+    let mut display = open(include_str!(
+        "../../../linux/api/tests/window-frames.contract"
+    ));
+    assert_eq!(display.host.text("counts").as_deref(), Some("0: 0 of 0"));
+    click(&mut display, "read");
+    assert_eq!(display.host.text("counts").as_deref(), Some("1: 0 of 0"));
+}
+
+#[test]
 fn seeded_an_app_reads_the_date_and_follows_a_change() {
     set(place(20_000., 540., "Asia/Tokyo"));
     let system = || SYSTEM.with_borrow(|now| now.clone().ok_or_else(String::new));
@@ -73,6 +83,10 @@ fn seeded_an_app_reads_the_date_and_follows_a_change() {
     send(&mut display, Input::Size(500, 400));
     show(&mut display);
     assert_eq!(said(&watch), "20001 330 Asia/Kolkata ja-JP 500 moving");
+
+    display.reduce_motion(true, false).unwrap();
+    send(&mut display, Input::Expose);
+    assert_eq!(said(&watch), "20001 330 Asia/Kolkata ja-JP 500 still");
 }
 
 #[test]

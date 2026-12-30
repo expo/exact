@@ -1,7 +1,31 @@
-use super::{listens, literal_string, names_role};
-use exact_core_plan::{native_tables::listeners, node_bindings, BindingKey};
+use super::{has_prop, listens, literal_string, names_role};
+use exact_apple_stamp::kinds::native_kind;
+use exact_core_plan::{handles, native_tables::listeners, node_bindings, BindingKey};
 use exact_plan::{EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
+
+fn custom_control(plan: &Plan, node: &NodesRow, kind: Option<exact_scene_images::Kind>) -> bool {
+    use exact_scene_images::Kind;
+    kind == Some(Kind::Pressable)
+        || has_prop(plan, node, PropId::Href)
+        || matches!(kind, Some(Kind::Box | Kind::Text)) && handles(plan, node, EventKind::Press)
+}
+
+pub(crate) fn custom_controls(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| custom_control(plan, &node, native_kind(plan, &node)))
+}
+
+pub(crate) fn keyboard_controls(plan: &Plan, named: bool) -> bool {
+    use exact_scene_images::Kind;
+    plan.nodes.iter().any(|node| {
+        let kind = native_kind(plan, &node);
+        (!named || has_prop(plan, &node, PropId::Id))
+            && (matches!(kind, Some(Kind::Button | Kind::Checkbox | Kind::Switch))
+                || custom_control(plan, &node, kind))
+    })
+}
 
 /// An ordinary separator uses the accessibility presenter. Its adjustment
 /// needs the key route too when the handler can stop propagation.

@@ -39,9 +39,17 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
     let reads = match presenter.base() {
         Reads | Sends | ReadsCommands | SendsCommands => true,
         #[cfg(feature = "script")]
-        Script | Documents => true,
+        Script => true,
+        #[cfg(feature = "documents")]
+        Documents => true,
+        #[cfg(feature = "app-code")]
+        AppCode => true,
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        ScriptAppCode => true,
         #[cfg(feature = "account")]
         Account => true,
+        #[cfg(all(feature = "account", feature = "providers"))]
+        Providers => matches!(app.payload, Some(super::Payload::Account(_))),
         _ => false,
     };
     if !reads {
@@ -93,7 +101,7 @@ pub fn declared_url(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
 }
 
 /// Whether `request` opens one of `streams`, and nothing else does.
-#[cfg(any(feature = "script", feature = "account"))]
+#[cfg(any(feature = "script", feature = "account", feature = "app-code"))]
 pub(super) fn opened(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     plan.str(request.method) == "GET"
         && plan.str(request.body).is_empty()
@@ -102,7 +110,7 @@ pub(super) fn opened(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
 }
 
 /// Whether each request of `plan` opens one of the app's streams, or is a message on one.
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", feature = "app-code"))]
 pub(super) fn only(app: &App, plan: &Plan) -> bool {
     plan.fetches.iter().all(|r| {
         socket_message(&app.streams, plan, &r)
@@ -110,8 +118,8 @@ pub(super) fn only(app: &App, plan: &Plan) -> bool {
     })
 }
 
-/// Whether only `streams` use this source, without a secret. The reader of a stream sends its
-/// headers. No other request of a desktop window has any, and only an account fills a secret.
+/// A stream can set its own Accept header when no ordinary read shares the source.
+/// Only an account can fill a secret.
 pub fn sends_headers(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     let mut headers = plan.fetch_parts(request.headers);
     only_streamed(streams, plan, request) && headers.all(|(_, value)| !value.contains("{secret:"))

@@ -18,13 +18,41 @@ pub const MAX_ARTIFACT_EVENT_BYTES: usize = 4_096;
 pub const MAX_VIEWPORT_HEIGHT_FRACTION: f32 = 0.60;
 pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
 
-/// Strict CSP shared by the Web sandbox origin and the iOS and Android sheets, which add a sandbox.
-/// Explicitly omits `data:image/svg+xml` from `img-src`.
+/// The CSP of the Web sandbox origin and, with a sandbox, of the Android sheet. A
+/// [source](https://www.w3.org/TR/CSP3/#framework-directive-source-list) cannot name a media type,
+/// so a browser ignores the four of `img-src` and shows no picture.
 pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
-/// Compiled `WKContentRuleList` JSON blocking every outbound network load on iOS.
-pub const IOS_WK_BLOCK_ALL_RULE_LIST_JSON: &str =
-    r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;
+/// The CSP of a document in WebKit, where [`WEBKIT_DOCUMENT_RULES`] choose among `data:` pictures.
+pub const WEBKIT_DOCUMENT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// Only images from this document may bypass the network block (LLP 1253.002 D10).
+pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// `WKContentRuleList` JSON that blocks every load but the raster `data:` pictures and `$more`.
+/// A `url-filter` has no alternation, so each type has its own rule.
+macro_rules! webkit_rules {
+    ($($more:literal)?) => {
+        concat!(
+            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#,
+            webkit_rules!(@image "^data:image/png[;,]"),
+            webkit_rules!(@image "^data:image/jpeg[;,]"),
+            webkit_rules!(@image "^data:image/webp[;,]"),
+            webkit_rules!(@image "^data:image/gif[;,]"),
+            $(webkit_rules!(@image $more),)?
+            "]"
+        )
+    };
+    (@image $filter:literal) => {
+        concat!(
+            r#",{"trigger":{"url-filter":""#,
+            $filter,
+            r#"","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#
+        )
+    };
+}
+pub const WEBKIT_DOCUMENT_RULES: &str = webkit_rules!();
+pub const READER_IMAGE_RULES: &str = webkit_rules!("^exact-reader://DOCUMENT/");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SheetDetent {
@@ -130,8 +158,8 @@ impl IosWkWebViewJail {
         Self {
             non_persistent_data_store: true,
             document_url: "exact:document".into(),
-            csp: format!("{ARTIFACT_SANDBOX_CSP}; sandbox allow-scripts allow-forms"),
-            content_rule_list_json: IOS_WK_BLOCK_ALL_RULE_LIST_JSON.into(),
+            csp: format!("{WEBKIT_DOCUMENT_CSP}; sandbox allow-scripts allow-forms"),
+            content_rule_list_json: WEBKIT_DOCUMENT_RULES.into(),
             js_can_open_windows: false,
             allows_link_preview: false,
             inline_media_enabled: false,

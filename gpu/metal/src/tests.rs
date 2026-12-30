@@ -475,6 +475,8 @@ fn upload_allocations(bytes: u32, discard_idle: bool) -> u64 {
         unreachable!()
     };
     range.length = bytes;
+    // Holds nothing back, but has each write take the belt, as while an earlier frame is in flight.
+    d.hold_completion_at(Some(u64::MAX));
 
     for id in 5..=7 {
         commit(&mut d, id, &large);
@@ -489,7 +491,7 @@ fn upload_allocations(bytes: u32, discard_idle: bool) -> u64 {
     let start = std::time::Instant::now();
     for id in 8..16 {
         if discard_idle {
-            d.belt = Default::default();
+            d.trim();
         }
         commit(&mut d, id, &large);
         finish(&mut d);

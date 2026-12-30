@@ -68,7 +68,8 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
             assert_eq!(args.iter().any(|a| a.contains("ibex-carrier")), expected);
             assert_eq!(header.contains("exact_mac_calls_pump"), expected);
             assert_eq!(swift.contains("MacCalls.start("), expected);
-            assert_eq!(swift.contains("app.ibc"), expected);
+            // A development app can lose its script while it runs, so only a release says it is missing.
+            assert_eq!(swift.contains("Missing app.ibc"), expected && release);
             assert!(!header.contains("exact_http_sender_install"));
             if expected {
                 assert!(swift.contains("func installIbexHTTP"));
@@ -694,3 +695,7 @@ fn repeat_button() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 mod forms;
+
+#[cfg(target_os = "macos")]
+#[path = "ibex/crop.rs"]
+mod crop;

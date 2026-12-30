@@ -812,3 +812,35 @@ fn an_absolute_image_with_given_sizes_keeps_its_limits() {
         }
     }
 }
+
+/// A box between two insets of 10px in 100 by 80 fills 80 by 60, within its minimum and maximum.
+/// Each limit counts without the other, on each axis. The sizes of Chromium and Firefox.
+#[test]
+fn a_box_between_two_insets_keeps_to_a_minimum_or_a_maximum() {
+    for display in [Display::Block, Display::Flex] {
+        for axis in [0, 1] {
+            for (min, max, size) in [
+                (None, None, [80., 60.][axis]),
+                (Some(95.), None, 95.),
+                (None, Some(30.), 30.),
+                (Some(20.), Some(90.), [80., 60.][axis]),
+            ] {
+                let limit = |n: Option<f32>| n.map_or(LengthValue::Auto, px);
+                let mut inner = style(Display::Block);
+                inner.position = Position::Absolute;
+                inner.inset = [px(10.); 4];
+                inner.min_size[axis] = limit(min);
+                inner.max_size[axis] = limit(max);
+                let around = BoxStyle {
+                    position: Position::Relative,
+                    size: [px(100.), px(80.)],
+                    ..style(display)
+                };
+                let mut expected = [10., 10., 80., 60.];
+                expected[2 + axis] = size;
+                let root = node(around, vec![node(inner, vec![])]);
+                assert_boxes(root, &[[0., 0., 100., 80.], expected]);
+            }
+        }
+    }
+}

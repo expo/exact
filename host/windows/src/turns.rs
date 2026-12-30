@@ -3,16 +3,25 @@ use super::*;
 use display::{frame::Grid, paint::Native};
 
 /// The painter of a window without DirectWrite.
-struct Bitmap(Grid);
+struct Bitmap {
+    grid: Grid,
+    #[cfg(feature = "dialog-blur")]
+    blur: bool,
+}
 
 impl Native for Bitmap {
+    #[cfg(feature = "dialog-blur")]
+    fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
+        crate::backdrop::blur(frame, radius, self.grid, self.blur);
+    }
+
     fn grid(&self) -> Grid {
-        self.0
+        self.grid
     }
 
     #[cfg(feature = "scales")]
     fn set_grid(&mut self, grid: Grid) {
-        self.0 = grid;
+        self.grid = grid;
     }
 }
 
@@ -153,6 +162,22 @@ pub(super) fn position<C: Sources>(
     )
 }
 
+/// Hit the painted cell, but report the position within it to event handlers.
+fn pointer_positions<C: Sources>(
+    host: &Host<C>,
+    view: Option<&Viewport>,
+    x: i32,
+    y: i32,
+) -> ((f32, f32), (f32, f32)) {
+    let hit = position(host, view, x, y);
+    #[cfg(all(windows, feature = "directwrite"))]
+    if let Some(labels) = view.and_then(|v| v.labels.as_ref()) {
+        let (sx, sy) = labels.shown.scale();
+        return (hit, (x as f32 / sx, y as f32 / sy));
+    }
+    (hit, hit)
+}
+
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     host: &mut Host<C>,
     input: Input,
@@ -197,6 +222,14 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     {
         host.pointer_leave();
     }
+    #[cfg(feature = "motion")]
+    let press = matches!(input, Input::Down(..) | Input::Up(..) | Input::MouseUp(..));
+    #[cfg(all(feature = "motion", feature = "pointers"))]
+    let press = press || matches!(input, Input::MouseDown(..));
+    #[cfg(feature = "motion")]
+    if let Some(seen) = seen(press, view.as_deref_mut()) {
+        host.swap_presented(seen);
+    }
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -211,11 +244,23 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             #[cfg(feature = "follow-end")]
             host.scroll_scale(pixels.1 as f32 / size.1 as f32);
+            #[cfg(feature = "artwork")]
+            host.artwork_scale(display::frame::Grid::new(size, pixels).scale());
+            #[cfg(feature = "provider-images")]
+            if size == host.size() && view.as_ref().is_some_and(|v| v.pixels != pixels) {
+                host.remeasure_pictures();
+            }
             if size != host.size() {
                 host.resize(size)?;
             }
             if let Some(v) = view.as_mut() {
                 v.pixels = pixels;
+                #[cfg(all(windows, feature = "uniform"))]
+                if let (Some(labels), Input::Resize(_, dpi)) = (&mut v.labels, input) {
+                    if let Some(uniform) = &mut labels.uniform {
+                        uniform.scale = dpi as f32 / 96.;
+                    }
+                }
             }
         }
         Input::Down(px, py) => {
@@ -236,13 +281,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let (x, y) = position(host, view.as_deref(), px, py);
             host.wheel_turn(x, y, display::bars::Axis::Across, dx)?;
         }
-        Input::Up(px, py) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up(x, y)?;
-        }
-        Input::MouseUp(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up_with(x, y, held)?;
+        Input::Up(px, py) | Input::MouseUp(px, py, _) => {
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            let held = match input {
+                Input::MouseUp(_, _, keys) => Some(keys),
+                _ => None,
+            };
+            host.pointer_release(hit, at, held)?;
         }
         Input::Context(at) => {
             let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
@@ -250,18 +295,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "pointers")]
         Input::MouseDown(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_down_with(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_move_with(x, y, held, button)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_move_with(hit, at, held, button)?;
         }
         #[cfg(feature = "pointers")]
         Input::Lift(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_lift(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_lift(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::Cancel => host.pointer_cancel()?,
@@ -273,7 +318,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "fields")]
         input @ (Input::FieldFocus(_) | Input::FieldTab(_)) => {
-            if let Some(field) = view.as_ref().and_then(|v| v.entries[0].as_ref()) {
+            if let Some(field) = view
+                .as_ref()
+                .and_then(|v| v.entries.iter().flatten().next())
+            {
                 field.route(host, input)?;
             }
         }
@@ -306,8 +354,14 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
         #[cfg(feature = "surfaces")]
-        Input::Physical(..) | Input::BlurCanvas => (),
+        Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
+        #[cfg(feature = "dialog-blur")]
+        Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),
+    }
+    #[cfg(feature = "motion")]
+    if let Some(seen) = seen(press, view.as_deref_mut()) {
+        host.swap_presented(seen);
     }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
@@ -326,7 +380,26 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let native = view.as_ref().is_some_and(|v| v.labels.is_some());
     #[cfg(not(all(windows, feature = "directwrite")))]
     let native = false;
+    #[cfg(feature = "dialog-blur")]
+    if matches!(input, Input::EffectsChanged) && host.palette().contrast().is_none() {
+        let view = host.view();
+        due |= host
+            .dialog_openings()
+            .filter_map(|(id, _)| host.dialog_node(id))
+            .filter_map(|node| view.companion.node(node)?.dataset.as_deref())
+            .any(|dataset| {
+                exact_core_plan::backdrops::backdrop(view.plan, dataset)
+                    .is_some_and(|b| b.blur > 0.)
+            });
+    }
     due |= native && resized;
+    #[cfg(all(windows, feature = "uniform"))]
+    if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
+        due |= labels
+            .uniform
+            .as_ref()
+            .is_some_and(|uniform| uniform.is_lost());
+    }
     due |= !COLLECT && view.as_ref().is_some_and(|v| !v.text.is_empty());
     if (expose || resized) && !host.stale() && !due {
         if let Some(previous) = host.presented() {
@@ -351,6 +424,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let mut still = false;
     #[cfg(not(feature = "shell"))]
     let still = true;
+    #[cfg(feature = "motion")]
+    let (mut timed, mut finished) = (true, false);
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
@@ -359,16 +434,35 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.forms.follow(host)?;
             }
         }
+        #[cfg(feature = "motion")]
+        if let Some(v) = view.as_deref_mut() {
+            if let Some(motion) = &mut v.motion {
+                // A page that draws for longer than a frame must still hear its input.
+                let timed = std::mem::take(&mut timed);
+                due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
+            }
+        }
         #[cfg(feature = "shell")]
         if !host.stale() && !due && !still {
             // Content can move under a pointer that does not. Look once for
             // each input, so a hover that moves it away cannot repeat.
             still = true;
             host.settle_hover()?;
+            #[cfg(all(windows, feature = "uniform"))]
+            if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
+                let uniform = labels.uniform.as_ref();
+                due = uniform.is_some_and(|uniform| uniform.turns(host));
+            }
             continue;
         }
         if !host.stale() && !due {
             debug_assert!(still);
+            #[cfg(feature = "motion")]
+            if let Some(motion) = view.as_deref_mut().and_then(|v| v.motion.as_mut()) {
+                if motion.finish(host, std::mem::replace(&mut finished, true))? {
+                    continue;
+                }
+            }
             break;
         }
         due = false;
@@ -411,7 +505,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         };
         #[cfg(feature = "scales")]
         let scales = view.as_ref().is_some_and(|v| v.scales);
+        #[cfg(feature = "motion")]
+        let motion = view.as_deref_mut().and_then(|v| v.motion.take());
         let effect = |id| {
+            #[cfg(feature = "motion")]
+            if let Some(motion) = &motion {
+                return motion.effect(id);
+            }
             #[allow(unused_mut)]
             let mut effect = effects.as_ref().map_or_else(Effect::default, |e| e.get(id));
             #[cfg(feature = "scales")]
@@ -423,6 +523,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let plain = effects.is_none();
         #[cfg(feature = "scales")]
         let plain = plain && !scales;
+        #[cfg(feature = "dialog-blur")]
+        let blur = host.dialog_openings().next().is_some();
+        #[cfg(all(windows, feature = "dialog-blur"))]
+        let blur = blur && view.as_ref().is_some_and(|v| v.targets.look.blur.enabled());
+        #[cfg(feature = "dialog-blur")]
+        let plain = plain && !blur;
         let (mut painted, text) = match view.as_deref_mut() {
             #[cfg(all(windows, feature = "directwrite"))]
             Some(Viewport {
@@ -433,8 +539,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }) => {
                 commands.clear();
                 labels.begin(Grid::new(host.size(), dest));
+                #[cfg(feature = "dialog-blur")]
+                {
+                    labels.blur = blur;
+                }
                 labels.records = !COLLECT;
                 let restores = !COLLECT && count >= crate::labels::ground::LEAST;
+                #[cfg(all(windows, feature = "uniform"))]
+                let restores = restores && labels.uniform.is_none();
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = &mut labels.uniform {
+                    uniform.begin(host);
+                }
                 let spare = restores.then(|| std::mem::take(&mut pixels));
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
@@ -446,6 +562,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     effect,
                 );
                 labels.ground.end(&mut painted.frame);
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = &mut labels.uniform {
+                    uniform.show(host, host.palette(), &mut painted.frame, dest)?;
+                }
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
                 (
@@ -458,7 +578,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             _ if !plain => (
                 host.stage_native_layers::<HARDWARE>(
                     pixels,
-                    &mut Bitmap(Grid::ONE),
+                    &mut Bitmap {
+                        grid: Grid::ONE,
+                        #[cfg(feature = "dialog-blur")]
+                        blur,
+                    },
                     batch.is_some().then_some(&mut commands),
                     effect,
                 ),
@@ -472,6 +596,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 TextLayer::default(),
             ),
         };
+        #[cfg(feature = "motion")]
+        if let Some(v) = view.as_deref_mut() {
+            v.motion = motion;
+        }
         #[cfg(feature = "fields")]
         if let Some(v) = view.as_deref_mut() {
             field::follow(v, host, &painted.controls)?;
@@ -518,17 +646,27 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             );
         }
         let (frame, quads) = show(painted.frame, commands, dest, text.clone())?;
+        painted.frame = frame;
+        #[cfg(feature = "motion")]
+        let (mut glided, mut replaced) = (false, false);
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
             let moved = host.presented().is_none_or(|old| {
-                old.controls != painted.controls || old.scrollers != painted.scrollers
+                let moved = old.controls != painted.controls || old.scrollers != painted.scrollers;
+                #[cfg(feature = "pointers")]
+                let moved = moved || old.pointers != painted.pointers;
+                #[cfg(feature = "scales")]
+                let moved = moved || (scales && !old.same_target_poses(&painted));
+                // The person sees where the motion is, and presses it there.
+                #[cfg(feature = "motion")]
+                {
+                    glided = moved && v.motion.is_some() && glides(v, revision, old, &painted);
+                }
+                #[cfg(feature = "motion")]
+                let moved = moved && !glided;
+                moved
             });
-            #[cfg(feature = "pointers")]
-            let moved = moved
-                || host
-                    .presented()
-                    .is_some_and(|old| old.pointers != painted.pointers);
             let changed = moved || v.revision != revision;
             #[cfg(feature = "shell")]
             let moved = {
@@ -542,6 +680,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     .collect();
                 std::mem::replace(&mut v.generations, live) != v.generations || moved
             };
+            #[cfg(feature = "motion")]
+            {
+                replaced = moved;
+            }
             // Rows can move under the cursor while the list itself stays put.
             let same_port = std::mem::take(&mut v.sampled)
                 && host.presented().is_some_and(|old| {
@@ -574,8 +716,26 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.pending = previous;
             }
         }
-        painted.frame = frame;
+        #[cfg(not(feature = "motion"))]
         let retired = host.present_recycling(painted)?;
+        #[cfg(feature = "motion")]
+        let retired = {
+            let mut old = host.present_replacing(painted)?;
+            let pixels = old
+                .as_mut()
+                .map(|old| std::mem::take(&mut old.frame.pixels));
+            if let Some(v) = view.as_deref_mut() {
+                if let Some(motion) = &mut v.motion {
+                    let last = v.targets.frame.fetch_add(1, Ordering::Release);
+                    if replaced {
+                        motion.forget();
+                    } else if let Some(old) = old.filter(|_| glided) {
+                        motion.keep(last, old);
+                    }
+                }
+            }
+            pixels.unwrap_or_default()
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();
@@ -590,9 +750,44 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let pixels = if native { dest } else { host.size() };
         v.surfaces.sync(host, pixels)?;
         v.surfaces.post(host);
+        #[cfg(feature = "canvas-capture")]
+        v.surfaces.capture(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;
     }
     Ok(true)
+}
+
+/// The frame that a person saw when they pressed, if its targets have moved since.
+#[cfg(feature = "motion")]
+fn seen(press: bool, view: Option<&mut Viewport>) -> Option<&mut display::Painted> {
+    view.filter(|_| press)?.motion.as_mut()?.seen()
+}
+
+/// Whether only motion moved the targets from one frame to the next.
+#[cfg(feature = "motion")]
+fn glides(view: &Viewport, revision: u64, old: &display::Painted, new: &display::Painted) -> bool {
+    let nodes = |painted: &display::Painted| {
+        let controls = painted.controls.iter().map(|c| c.node);
+        #[cfg(feature = "pointers")]
+        let controls = controls.chain(painted.pointers.iter().map(|(c, _)| c.node));
+        controls.collect::<Vec<_>>()
+    };
+    view.revision == revision && old.scrollers == new.scrollers && nodes(old) == nodes(new)
+}
+
+#[cfg(all(test, feature = "dialog-blur"))]
+#[test]
+fn bitmap_blur_uses_the_grid_of_the_frame() {
+    let mut page = Frame::new(64, 16, 0xffffffff);
+    for row in page.pixels.chunks_exact_mut(64) {
+        row[..32].fill(0xff000000);
+    }
+    let mut scaled = page.clone();
+    let bitmap = |grid| Bitmap { grid, blur: true };
+    bitmap(Grid::new((32, 8), (64, 16))).blur_backdrop(&mut scaled, 4.);
+    bitmap(Grid::ONE).blur_backdrop(&mut page, 8.);
+    assert_ne!(page.pixel(26, 8), Some(0xff000000));
+    assert_eq!(scaled.pixels, page.pixels);
 }

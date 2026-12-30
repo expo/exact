@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, labelled, Hand};
 use super::*;
 use std::{fs::File, io::Write, time::Duration};
 
@@ -28,7 +28,11 @@ fn connect(name: &str) -> File {
     File::options().read(true).write(true).open(path).unwrap()
 }
 
-const CARDS: &str = r#"component App:
+const CARDS: &str = r#"keyframes away:
+  from visibility="visible"
+  to visibility="hidden"
+
+component App:
   state good = 0
   state again = 0
   state locked = false
@@ -43,12 +47,14 @@ const CARDS: &str = r#"component App:
     column gap=8 padding=8:
       button "Good" aria-keyshortcuts="GamepadA 3 GamepadDPadRight" press=pass disabled=locked
       button "Again" aria-keyshortcuts="GamepadX" press=fail
+      button "Gone" aria-keyshortcuts="GamepadB" press=pass animation="away 1ms linear forwards"
       button "Lock" press=lock
       button "Ask" commandfor="ask" command="show-modal"
       input bind=draft aria-label="Draft" width=200
       text `${good} good, ${again} again`
       text (locked ? "Locked" : "Free")
       dialog id="ask" aria-label="Question":
+        button "Sure" aria-keyshortcuts="GamepadB" press=fail
         button "Close" commandfor="ask" command="close"
 "#;
 
@@ -67,10 +73,28 @@ async fn use_a_controller() {
         let label = labelled(&root, text).unwrap();
         label.ancestor(Button::static_type()).unwrap()
     };
-    button("Good").grab_focus();
+    let good = button("Good");
+    good.grab_focus();
 
-    // X follows A through one queue. When it has counted, A has counted as often as it will.
+    // Keyframes hide the button of B.
+    let hidden = || {
+        let mut beside = std::iter::successors(good.next_sibling(), |w| w.next_sibling());
+        beside.any(|w| w.is::<Button>() && !w.is_mapped())
+    };
+    for _ in 0..50 {
+        if hidden() {
+            break;
+        }
+        quiet().await;
+    }
+    assert!(hidden());
+
+    // Neither the hidden button of B hears it nor the one in the closed dialog. A follows B
+    // through one queue.
+    press(&mut pad, 0x131);
     press(&mut pad, BTN_SOUTH);
+    hand.shows("1 good, 0 again").await;
+    // When X has counted, A has counted as often as it will.
     press(&mut pad, BTN_NORTH);
     hand.shows("1 good, 1 again").await;
 
@@ -83,11 +107,12 @@ async fn use_a_controller() {
     hand.click("1", "Lock").await;
     hand.shows("Free").await;
 
-    // A dialog covers the page.
+    // A dialog covers the page, and its own button hears the controller.
     hand.click("1", "Ask").await;
     hand.shows("Close").await;
     press(&mut pad, BTN_SOUTH);
-    quiet().await;
+    press(&mut pad, 0x131);
+    hand.shows("1 good, 3 again").await;
     hand.click("1", "Close").await;
     for _ in 0..250 {
         if labelled(&root, "Close").is_none() {
@@ -96,16 +121,23 @@ async fn use_a_controller() {
         quiet().await;
     }
     press(&mut pad, BTN_NORTH);
-    hand.shows("1 good, 3 again").await;
+    hand.shows("1 good, 4 again").await;
 
     // A field with the focus keeps the controller.
     let field = labelled(&root, "").unwrap();
     field.grab_focus();
     press(&mut pad, BTN_SOUTH);
-    quiet().await;
+    // The window presses for an event as it reads it.
+    for _ in 0..1000 {
+        if rustix::io::ioctl_fionread(&pad).unwrap() == 0 {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    assert_eq!(rustix::io::ioctl_fionread(&pad).unwrap(), 0);
     button("Good").grab_focus();
     press(&mut pad, BTN_NORTH);
-    hand.shows("1 good, 4 again").await;
+    hand.shows("1 good, 5 again").await;
 
     // Another controller connects after the first leaves.
     drop(pad);
@@ -114,14 +146,14 @@ async fn use_a_controller() {
     for value in [1, 0] {
         pad.write_all(&event(ABS, ABS_HAT0X, value)).unwrap();
     }
-    hand.shows("2 good, 4 again").await;
+    hand.shows("2 good, 5 again").await;
     hand.key("3").await;
-    hand.shows("3 good, 4 again").await;
+    hand.shows("3 good, 5 again").await;
     std::fs::remove_dir_all(folder()).unwrap();
     hand.0.close();
 }
 
-/// Let the window read what the controller sent, before the page changes again.
+/// Let the page change before the next look at it.
 async fn quiet() {
     glib::timeout_future(Duration::from_millis(100)).await;
 }
@@ -130,7 +162,10 @@ async fn quiet() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_controller_button_presses_the_page_once() {
     let name = "pads::tests::a_controller_button_presses_the_page_once";
-    in_window(name, contract::compile(CARDS).unwrap(), use_a_controller());
+    let plan = contract::compile(CARDS).unwrap();
+    in_app(name, plan, use_a_controller(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }
 
 fn bits<const N: usize>(codes: &[u16]) -> [u8; N] {

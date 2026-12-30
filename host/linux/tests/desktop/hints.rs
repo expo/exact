@@ -1,5 +1,5 @@
 //! Hints that a pointer or the keyboard opens beside a button (LLP 1231.000 D27).
-use super::{semantics::mount, *};
+use super::{motion::hidden_from_assistive_technology, semantics::mount, *};
 
 const SOURCE: &str = r#"component App
   state n = 0
@@ -320,7 +320,15 @@ fn on_a_window<F: std::future::Future<Output = ()> + 'static>(
     delays: [Option<u16>; 2],
     steps: impl FnOnce(Rc<Desk>) -> F + 'static,
 ) {
-    let plan = contract::compile(SOURCE).unwrap();
+    with_window::<false, _>(SOURCE, delays, steps);
+}
+
+fn with_window<const MOTION: bool, F: std::future::Future<Output = ()> + 'static>(
+    source: &str,
+    delays: [Option<u16>; 2],
+    steps: impl FnOnce(Rc<Desk>) -> F + 'static,
+) {
+    let plan = contract::compile(source).unwrap();
     let title = format!("Hints-{}", std::process::id());
     let name = title.clone();
     let done = Rc::new(Cell::new(false));
@@ -348,11 +356,12 @@ fn on_a_window<F: std::future::Future<Output = ()> + 'static>(
         steps(desk.clone()).await;
         ended.set(true);
     });
-    let options = Options {
+    let mut options = Options {
         hint_delays: delays,
         ..Default::default()
     };
-    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+    options.motion::<MOTION>(&plan);
+    let start = work::<MOTION, _, _>(plan, false, HashMap::new(), |_| {
         Ok((api::Images::default(), (), ()))
     });
     window(name, options, start).unwrap();
@@ -529,4 +538,141 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
         desk.input(&["key", "space"]).await;
         desk.shows("Presses 3").await;
     });
+}
+
+const LATE: &str = "keyframes late\n  from visibility=\"hidden\"\n  to visibility=\"hidden\"\n\n";
+
+/// GTK draws a surface around a hint, and it hides with the hint.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hint_shows_after_the_delay_of_its_keyframes() {
+    let source = SOURCE.replace(
+        "popover=\"hint\" position-area=\"bottom\"",
+        "popover=\"hint\" position-area=\"bottom\" animation=\"late 700ms\"",
+    );
+    with_window::<true, _>(
+        &(LATE.to_owned() + &source),
+        [Some(50), None],
+        |desk| async move {
+            let one = desk.button("One");
+            for turn in ["first", "again"] {
+                desk.hover(&one).await;
+                desk.until("the popover opens", || {
+                    find(desk.window.upcast_ref(), &|w| {
+                        w.is::<gtk4::Popover>() && w.is_mapped()
+                    })
+                    .is_some()
+                })
+                .await;
+                let start = Instant::now();
+                let popover = find(desk.window.upcast_ref(), &|w| {
+                    w.is::<gtk4::Popover>() && w.is_mapped()
+                })
+                .unwrap();
+                assert_eq!(popover.opacity(), 0., "{turn}");
+                desk.expect(turn, Some("About One")).await;
+                desk.until("the hint shows", || popover.opacity() == 1.)
+                    .await;
+                assert!(start.elapsed() > Duration::from_millis(400), "{turn}");
+                assert!(
+                    !hidden_from_assistive_technology(popover.upcast_ref()),
+                    "{turn}"
+                );
+                desk.leave(&one).await;
+                desk.expect("leave", None).await;
+            }
+        },
+    );
+}
+
+/// GTK takes the hidden state away from a surface that it maps. A hint that nobody sees leaves
+/// Escape to the menu or the dialog behind it.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hidden_hint_is_not_read_and_leaves_escape_to_what_is_behind_it() {
+    let source = SOURCE
+        .replace(
+            "id=\"item\" popover=\"hint\"",
+            "id=\"item\" popover=\"hint\" animation=\"late 60s\"",
+        )
+        .replace(
+            "id=\"inside\" popover=\"hint\"",
+            "id=\"inside\" popover=\"hint\" visibility=\"hidden\"",
+        );
+    with_window::<true, _>(
+        &(LATE.to_owned() + &source),
+        [None, Some(0)],
+        |desk| async move {
+            for (opener, inner) in [("Menu", "Item"), ("Open", "Inside")] {
+                desk.button(opener).grab_focus();
+                desk.input(&["key", "Return"]).await;
+                desk.expect(opener, Some(&format!("About {inner}"))).await;
+                glib::timeout_future(Duration::from_millis(200)).await;
+                let (_, popover) = desk.hint().unwrap();
+                assert_eq!(popover.opacity(), 0., "{inner}");
+                assert!(
+                    hidden_from_assistive_technology(popover.upcast_ref()),
+                    "{inner}"
+                );
+                let button = desk.button(inner);
+                assert!(button.is_mapped());
+                desk.input(&["key", "Escape"]).await;
+                desk.until("Escape", || !button.is_mapped()).await;
+            }
+        },
+    );
+}
+
+/// GTK draws the surface of a hint, so the hint goes at once with all that is in it. The words
+/// would take 60 s to hide by themselves.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hidden_hint_takes_its_slow_words_along() {
+    let source = SOURCE
+        .replace("n = n + 1", "n = n + 1\n  action hear(key: string)\n    n = n + 1\n    seen = false")
+        .replace("state n = 0", "state n = 0\n  state seen = true")
+        .replace(
+            "      button \"Open\"",
+            "      button \"Slow\" keydown=hear interestfor=\"slow\"\n      column id=\"slow\" popover=\"hint\" visibility=(seen ? \"visible\" : \"hidden\")\n        text \"About Slow\" transition=\"visibility 0s 60s\"\n      button \"Open\"",
+        );
+    with_window::<true, _>(&source, [Some(0), None], |desk| async move {
+        desk.button("Slow").grab_focus();
+        desk.hover(&desk.button("Slow")).await;
+        desk.expect("hover", Some("About Slow")).await;
+        let (_, popover) = desk.hint().unwrap();
+        assert_eq!(popover.opacity(), 1.);
+        desk.input(&["key", "a"]).await;
+        desk.shows("Presses 1").await;
+        let (_, popover) = desk.hint().expect("the hint stays open");
+        assert_eq!(popover.opacity(), 0.);
+        assert!(hidden_from_assistive_technology(popover.upcast_ref()));
+    });
+}
+
+/// A visible hint takes Escape before the app hears it. A hidden one leaves the key to the app.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_escape_behind_a_hidden_hint_reaches_keydown() {
+    let page = SOURCE
+        .replacen("padding=100", "padding=100 keydown=hear", 1)
+        .replacen(
+            "n = n + 1",
+            "n = n + 1\n  action hear(key: string)\n    n = n + 1",
+            1,
+        );
+    let hidden = page.replace("id=\"tip\" role", "id=\"tip\" visibility=\"hidden\" role");
+    for (source, presses) in [(page, 1), (hidden, 2)] {
+        with_window::<true, _>(&source, [None, Some(0)], move |desk| async move {
+            desk.button("One").grab_focus();
+            // The page hears Tab too.
+            desk.input(&["key", "Tab"]).await;
+            desk.expect("Tab", Some("About Two")).await;
+            desk.shows("Presses 1").await;
+            desk.input(&["key", "Escape"]).await;
+            desk.expect("Escape", None).await;
+            desk.shows(&format!("Presses {presses}")).await;
+            desk.input(&["key", "a"]).await;
+            desk.shows(&format!("Presses {}", presses + 1)).await;
+        });
+    }
 }

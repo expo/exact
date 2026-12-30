@@ -191,7 +191,7 @@ describe('a page links none of the device rules', () => {
     // The last is a library function named for a closure of the rules: not theirs, and a
     // name the compiler may keep for a body it shares with one a page does link.
     assertNoDeviceRules('drift', ['<exact_game_session::Session>::load', '<exact_game_session::Session>::replaced', 'exact_game_core::input::Input::held', '<core::array::drain::Drain<exact_game_session::Seed, <core::ops::try_trait::NeverShortCircuit<bool>>::wrap_mut_1<exact_game_session::Seed, <exact_game_session::devices::Devices>::reconcile::{closure#4}>::{closure#0}> as core::ops::drop::Drop>::drop']);
-    for (const method of ['host_pad', 'resume_physical', 'resume_controls', 'admit_controls', 'virtual_motion']) {
+    for (const method of ['host_pad', 'resume_physical', 'resume_controls', 'admit_controls', 'virtual_motion', 'shake', 'host_shake', 'recognizes_shake', 'wants_shake']) {
       const symbol = `<exact_game_session::Session<()>>::${method}`;
       assert.throws(() => assertNoDeviceRules('drift', [symbol]), /links the device rules/);
     }

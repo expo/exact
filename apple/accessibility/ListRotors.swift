@@ -17,6 +17,14 @@ extension SessionView: ListRotorScope {
     let root = scope === self ? nil : UInt32(exactly: scope.tag)
     for id in scene.order {
       let name = listRotorName(scene, id)
+      if supportsWindowRotors(self), name.hasPrefix("\n"), !name.hasPrefix("\n\n") {
+        if accessReachable(id, in: scene, covered: covered, within: root),
+          showsList(id, in: scope), let rotor = windowRotor(self, scope, id, name)
+        {
+          rotors.append(rotor)
+        }
+        continue
+      }
       guard !name.isEmpty, let list = UInt32(exactly: scene.parent(id)), !lists.contains(list),
         let generation = scene.node(list)?.generation,
         accessReachable(id, in: scene, covered: covered, within: root),
@@ -28,7 +36,7 @@ extension SessionView: ListRotorScope {
     return rotors.isEmpty ? nil : rotors
   }
 
-  fileprivate func showsList(_ list: UInt32, in scope: UIView) -> Bool {
+  func showsList(_ list: UInt32, in scope: UIView) -> Bool {
     guard let window = scope.window, let view = views[list] ?? placement(list)?.0,
       sequence(first: view, next: \.superview).first(where: { $0 is ListRotorScope }) === scope
     else { return false }
@@ -42,10 +50,12 @@ extension SessionView: ListRotorScope {
   _ host: SessionView, _ scope: UIView, _ list: UInt32, _ generation: UInt32, _ name: String
 ) -> UIAccessibilityCustomRotor {
   let root = scope === host ? nil : UInt32(exactly: scope.tag)
-  return UIAccessibilityCustomRotor(name: name) { [weak host, weak scope] predicate in
+  let label = supportsWindowRotors(host) && name.hasPrefix("\n\n") ? String(name.dropFirst()) : name
+  return UIAccessibilityCustomRotor(name: label) { [weak host, weak scope] predicate in
     guard let host, let scope, host.session != nil, let current = host.snapshot,
       current.node(list)?.generation == generation, host.showsList(list, in: scope)
     else { return nil }
+    cancelWindowRotor(host)
     let covered = coveredControllerRoots(host)
     guard host.accessReachable(list, in: current, covered: covered, within: root) else {
       return nil
@@ -61,7 +71,7 @@ extension SessionView: ListRotorScope {
       guard host.accessReachable(row, in: current, covered: covered, within: root) else {
         continue
       }
-      let elements = stops(host.accessibleTree(row))
+      let elements = rotorStops(host.accessibleTree(row))
       if elements.contains(where: { $0 === start }) { break }
       if listRotorName(current, row) == name, let first = elements.first { target = first }
     }
@@ -69,14 +79,23 @@ extension SessionView: ListRotorScope {
   }
 }
 
-@MainActor private func stops(_ elements: [Any]) -> [NSObject] {
+@MainActor func rotorStops(_ elements: [Any]) -> [NSObject] {
   var result: [NSObject] = []
   for case let element as NSObject in elements {
     if element.isAccessibilityElement {
       result.append(element)
     } else if let children = element.accessibilityElements {
-      result += stops(children)
+      result += rotorStops(children)
     }
   }
   return result
 }
+
+private func windowRotor(_: some UIView, _: UIView, _: UInt32, _: String)
+  -> UIAccessibilityCustomRotor?
+{
+  nil
+}
+
+private func supportsWindowRotors(_: some UIView) -> Bool { false }
+private func cancelWindowRotor(_: some UIView) {}

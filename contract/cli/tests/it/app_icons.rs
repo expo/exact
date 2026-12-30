@@ -1,17 +1,15 @@
 //! `alternate_icons` on Android: the names that a call can pass, and those that a release had.
+use crate::folder::Folder;
 use contract::{Manifest, RELEASED_ICONS};
 use std::fs;
-use std::path::PathBuf;
 
 /// A copy of the package's sample app.
-fn app(name: &str) -> PathBuf {
+fn app() -> Folder {
     let from = format!(
         "{}/../../modules/packages/app-icon/tests/settings",
         env!("CARGO_MANIFEST_DIR")
     );
-    let dir =
-        std::env::temp_dir().join(format!("contract-app-icons-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     fs::create_dir_all(dir.join("assets")).unwrap();
     for file in [
         "app.json",
@@ -27,7 +25,7 @@ fn app(name: &str) -> PathBuf {
 
 #[test]
 fn a_literal_icon_is_one_that_the_app_lists() {
-    let dir = app("literal");
+    let dir = app();
     let file = dir.join("app.contract");
     let source = fs::read_to_string(&file).unwrap();
     contract::compile_path(&file).unwrap();
@@ -38,12 +36,11 @@ fn a_literal_icon_is_one_that_the_app_lists() {
         assert_eq!(error.id, "contract-module-declared", "{error:?}");
         assert!(error.message.contains(&format!("`{icon}`")), "{error:?}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_build_for_android_keeps_every_icon_that_a_release_had() {
-    let dir = app("released");
+    let dir = app();
     let list = dir.join(RELEASED_ICONS);
     let manifest = Manifest::read(&dir).unwrap();
     let check = |text: &str| {
@@ -101,12 +98,11 @@ fn a_build_for_android_keeps_every_icon_that_a_release_had() {
     ] {
         assert!(check(bad).unwrap_err().contains("line "), "{bad}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
-    let dir = app("listed");
+    let dir = app();
     let mut manifest = Manifest::read(&dir).unwrap();
     let mut check = |icons: &str| {
         manifest.json["alternate_icons"] = serde_json::from_str(icons).unwrap();
@@ -126,9 +122,23 @@ fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
     )
     .unwrap();
     let damaged = check(&format!(r#"[{{"name":"a",{png}}}]"#));
+    assert!(manifest
+        .check_files(&dir, "ios")
+        .unwrap_err()
+        .contains("icon-paper.png"));
+    manifest.check_files(&dir, "web").unwrap();
     assert!(
         damaged.contains(r#""assets/icon-paper.png" cannot be decoded"#),
         "{damaged}"
     );
-    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_icon_setting_checks_on_mobile_desktop_and_web() {
+    let dir = app();
+    for host in ["macos", "linux", "windows", "web", "ios", "android"] {
+        if let Err(errors) = contract::preflight(&dir, Some(host)) {
+            panic!("{host}: {errors:?}");
+        }
+    }
 }

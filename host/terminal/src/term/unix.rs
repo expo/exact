@@ -9,7 +9,6 @@ use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
 use crate::image::Protocol;
 use crate::inline::Inline;
 use crate::keys::{Decoder, Key, TermInput};
-use exact_core_engine::CoreEngine;
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::termios::{self, InputModes, LocalModes, OptionalActions, Termios};
 use std::fs::File;
@@ -426,6 +425,8 @@ pub fn run_interactive_with_driver<
     let mut stdin = io::stdin();
     let mut buf = [0u8; 4096];
     let mut wake_broken = false;
+    // The earliest time at which the keys of the next read can have come.
+    let mut came = Instant::now();
     let mut next_tick =
         Instant::now() + Duration::from_millis(host.calls().poll_interval_ms().clamp(8, 250));
 
@@ -560,15 +561,24 @@ pub fn run_interactive_with_driver<
                 }
             });
 
-            let Some((stdin_ready, wake_ready, wake_closed, extra_r, extra_w)) = ({
-                let in_fd = match &tty_input {
-                    Some(f) => f.as_fd(),
-                    None => stdin.as_fd(),
-                };
+            let in_fd = match &tty_input {
+                Some(f) => f.as_fd(),
+                None => stdin.as_fd(),
+            };
+            // Keys that are waiting came while the host was busy.
+            let now = rustix::event::Timespec::default();
+            let waiting = poll_fds(in_fd, None, None, Some(&now))?.is_some_and(|ready| ready.0);
+            if !waiting {
+                came = Instant::now();
+            }
+            let Some((stdin_ready, wake_ready, wake_closed, extra_r, extra_w)) =
                 poll_fds(in_fd, wake_raw, extra, ts_opt.as_ref())?
-            }) else {
+            else {
                 continue;
             };
+            if stdin_ready && !waiting {
+                came = Instant::now();
+            }
             if wake_closed {
                 wake_broken = true;
             }
@@ -628,7 +638,7 @@ pub fn run_interactive_with_driver<
                     if driver.intercept_key(host, &k, inline.as_mut()) {
                         After::Continue
                     } else {
-                        host.handle_key(k).unwrap_or(After::Continue)
+                        host.handle_key_at(k, came).unwrap_or(After::Continue)
                     }
                 }
                 TermInput::Mouse(m) => host.handle_mouse(m).unwrap_or(After::Continue),
