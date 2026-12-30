@@ -44,6 +44,7 @@ impl DataSource for InertPreviewData {
 /// Validated preview environment options.
 #[derive(Debug, Clone)]
 struct PreviewOptions {
+    setup: Option<String>,
     width: f32,
     height: f32,
     scheme: String,
@@ -55,6 +56,7 @@ struct PreviewOptions {
 impl Default for PreviewOptions {
     fn default() -> Self {
         Self {
+            setup: None,
             width: crate::LINT_VIEWPORT.0,
             height: crate::LINT_VIEWPORT.1,
             scheme: "light".to_string(),
@@ -226,6 +228,20 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
+fn valid_setup(value: &str) -> bool {
+    let Some((module, function)) = value.split_once('/') else {
+        return false;
+    };
+    !module.is_empty()
+        && module
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && function.starts_with(|c: char| c.is_ascii_alphabetic())
+        && function
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn parse_preview_options<T>(
     p: &PreviewDecl,
     diagnostic: impl Fn(&str, &str, Span) -> T,
@@ -234,6 +250,16 @@ fn parse_preview_options<T>(
     let mut diags = Vec::new();
     for attr in &p.options {
         match attr.name.as_str() {
+            "setup" => match &attr.value {
+                Expr::Str(s, _) if opts.setup.is_none() && valid_setup(s) => {
+                    opts.setup = Some(s.clone())
+                }
+                _ => diags.push(diagnostic(
+                    "preview-invalid-option",
+                    "Give setup once as `setup=\"words/threeWords\"` for modules/words/previews/threeWords.swift.",
+                    attr.span,
+                )),
+            },
             "width" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.width = *n as f32,
                 _ => diags.push(diagnostic(
@@ -287,7 +313,7 @@ fn parse_preview_options<T>(
             other => diags.push(diagnostic(
                 "preview-unknown-option",
                 &format!(
-                    "unknown preview option `{other}`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`"
+                    "unknown preview option `{other}`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, `setup`, or `now`"
                 ),
                 attr.span,
             )),
@@ -483,8 +509,9 @@ pub(crate) fn select(
     file: &File,
     name: &str,
     strings: Option<Arc<Strings>>,
+    target: Option<&str>,
     prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
-) -> Result<File, Vec<CompileError>> {
+) -> Result<(File, Option<String>), Vec<CompileError>> {
     use crate::sources::name_error;
     let mut matches = file.previews().iter().filter(|p| p.name == name);
     let Some(p) = matches.next() else {
@@ -515,16 +542,26 @@ pub(crate) fn select(
             other.span,
         )]);
     }
-    let (_, diagnostics) = parse_preview_options(p, |id, message, span| {
+    let (options, diagnostics) = parse_preview_options(p, |id, message, span| {
         name_error(id, message.to_owned(), span)
     });
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
+    if options.setup.is_some() && target != Some("macos") {
+        return Err(vec![name_error(
+            "preview-invalid-option",
+            "Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.".into(),
+            p.span,
+        )]);
+    }
     let mut base = file.clone();
     prepare(&mut base)?;
     let types = preview_types(&base, strings);
-    Ok(build_preview_file((&base, file), types.as_ref(), p))
+    Ok((
+        build_preview_file((&base, file), types.as_ref(), p),
+        options.setup,
+    ))
 }
 
 fn preview_types(base: &File, strings: Option<Arc<Strings>>) -> Option<Types> {

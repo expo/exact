@@ -1035,6 +1035,26 @@ pub(crate) struct Prepared {
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
 }
 
+fn has_constant_arm(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some())
+    })
+}
+
+fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> bool {
+    called
+        .iter()
+        .skip(1)
+        .any(|c| keep.contains(&c.name) && has_constant_arm(c))
+}
+
+impl Prepared {
+    /// A shared body reads a parameter where the full expansion saw a literal.
+    pub(crate) fn has_constant_condition(&self) -> bool {
+        has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)
+    }
+}
+
 /// Select pure display components with two or more uses reachable from the entry,
 /// retaining every `(component, ContextKey)` variant with `>= 2` uses (capped at 2
 /// variants per component) while selectively inlining singleton or tainted uses.
@@ -1785,12 +1805,8 @@ fn prune_elements(
         return None;
     }
     // Shared bodies can fold conditions independently of the expanded root.
-    for c in called.iter().skip(1).filter(|c| keep.contains(&c.name)) {
-        if Node::walk(&c.view)
-            .any(|n| matches!(n, Node::When {cond, ..} if settled(cond).is_some()))
-        {
-            return None;
-        }
+    if shared_constant(&called, keep) {
+        return None;
     }
     let mut written = BTreeMap::new();
     for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {

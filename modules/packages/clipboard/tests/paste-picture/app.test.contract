@@ -1,0 +1,7 @@
+test "a pasted picture shows, and the clipboard can hold none":
+  answer call "readImage" with {"path":"assets/map.jpg","type":"image/png","width":240,"height":160}
+  tap "paste"
+  expect text "status" == "240 by 160"
+  answer call "readImage" with {"path":null,"type":null,"width":null,"height":null}
+  tap "paste"
+  expect text "status" == "0 by 0"

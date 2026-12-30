@@ -346,13 +346,16 @@ fn calls<'a>(
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
         .chain((plan.sources.iter()).filter_map(|s| {
-            (plan.str(s.name) == exact_plan::SHARE_SEND).then(|| exact_plan::SHARE_SEND.into())
+            let name = plan.str(s.name);
+            (exact_plan::NAMED_SENDS.iter())
+                .any(|&(_, own)| own == name)
+                .then(|| name.into())
         }))
 }
 
 /// The plan's name of each module operation that the compiler had to rename, by the exported name
 /// that a test uses. An exported name that another source has, or that two renamed operations
-/// share, names neither. The built-in `share` that a mutation sends has another name there too.
+/// share, names neither. The sends of [`exact_plan::NAMED_SENDS`] have another name there too.
 pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
     let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
     let mut names: HashMap<&str, Option<&str>> = HashMap::new();
@@ -366,8 +369,10 @@ pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
                 .or_insert(Some(name));
         }
     }
-    if sources.contains(exact_plan::SHARE_SEND) && !sources.contains("share") {
-        names.insert("share", Some(exact_plan::SHARE_SEND));
+    for (written, own) in exact_plan::NAMED_SENDS {
+        if sources.contains(own) && !sources.contains(written) {
+            names.insert(written, Some(own));
+        }
     }
     (names.into_iter())
         .filter_map(|(exported, name)| Some((exported, name?)))

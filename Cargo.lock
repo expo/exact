@@ -1513,7 +1513,9 @@ dependencies = [
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
+ "exact-data-seam",
  "exact-engine-api",
+ "exact-engine-carrier",
  "exact-engine-origin",
  "exact-grants",
  "exact-js-api",
@@ -3286,6 +3288,9 @@ name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
  "exact-grants",
+ "oxc_allocator",
+ "oxc_parser",
+ "oxc_span",
  "serde_json",
  "tempfile",
  "toml",

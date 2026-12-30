@@ -147,6 +147,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "fixtures.json",
     "canvas-drawers.json",
     "ExactModules.json",
+    "ExactPhone.json",
     "app.ibc",
     "delivery.json",
     "delivery-assets.json",
@@ -862,6 +863,13 @@ impl Entitlements {
         self.extension(manifest, "widgets", groups.collect())
     }
 
+    pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "widgets", Vec::new())
+        }
+    }
+
     /// The watch app keeps its state in its own container.
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
@@ -1077,10 +1085,11 @@ pub(crate) fn render_host_privacy_manifest(
             .or_default()
             .insert("C617.1".into());
     }
-    if grants
-        .iter()
-        .any(|g| g.starts_with("secret.") || g.starts_with("auth."))
-    {
+    if grants.iter().any(|g| {
+        g.starts_with("secret.")
+            || g.starts_with("auth.")
+            || *g == exact_module_schema::local::ALARMS
+    }) {
         merged
             .entry("NSPrivacyAccessedAPICategoryUserDefaults".into())
             .or_default()

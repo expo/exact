@@ -72,13 +72,13 @@ impl Voices {
             Some(Transport::Playing(t)) => Some(t),
             _ => None,
         };
-        let mut edit = None;
+        let mut edit = false;
         if let Some(t) = playing.as_mut().filter(|t| t.pattern != pattern) {
             t.pattern = pattern.clone();
             t.until = t.until.min(now);
             midi.issued.retain(|(_, at)| *at <= now);
             self.retract(now, Cut::Edit, ops);
-            edit = Some(now);
+            edit = true;
         }
         for heard in heard {
             match heard {
@@ -115,7 +115,7 @@ impl Voices {
         let end = midi.horizon.max(playing.until);
         // An edit can move a step to another place in its track, so it leaves out what has started
         // by the beat alone.
-        let started = midi.issued.iter().filter(|_| edit.is_some());
+        let started = midi.issued.iter().filter(|_| edit);
         let started = started.map(|((beat, _), _)| *beat);
         let started = started.fold(f64::NEG_INFINITY, f64::max);
         let mut hits = playing.hits(playing.until, end, None)?;
