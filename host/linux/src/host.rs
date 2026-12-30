@@ -1021,6 +1021,21 @@ impl<
                         .map(|item| (node, item.node.generation))
                 })
             });
+            // Compare the displayed generation with the new one before applying the revision.
+            if let Some(next) = &companion {
+                self.typed.retain(|&node, _| {
+                    let Some(meta) = next.nodes.get(&node) else {
+                        return false;
+                    };
+                    meta.value.is_none()
+                        && self.snapshot.item(node).is_some_and(|old| {
+                            self.engine.node_generation(node) == Some(old.node.generation)
+                                && (Kind::of(old.node.kind) != Some(Kind::File)
+                                    || self.companion.node(node).and_then(|m| m.id.as_ref())
+                                        == meta.id.as_ref())
+                        })
+                });
+            }
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -1045,11 +1060,6 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it;
-            // drop entries for unmounted fields and scrollers.
-            let held = &self.companion.nodes;
-            self.typed
-                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
             self.scroll.retain(|&node, offset| {
                 let Some(item) = self.snapshot.item(node) else {
                     return false;
@@ -1303,6 +1313,15 @@ impl<
     /// A native editor sees the same outstanding draft as a painted field.
     pub fn field_text(&self, node: u32) -> &str {
         field_value(&self.snapshot, &self.companion, &self.typed, node)
+    }
+
+    /// Show the host's draft or file selection until the app supplies a value.
+    #[cfg(any(feature = "native-fields", feature = "toggles"))]
+    pub fn show_draft(&mut self, node: u32, text: &str) {
+        if self.field_text(node) != text {
+            self.typed.insert(node, text.to_owned());
+            self.stale = true;
+        }
     }
 
     /// Give the field `node` the text `text`, as typing it would. A native editor calls this

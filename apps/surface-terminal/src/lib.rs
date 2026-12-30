@@ -118,12 +118,23 @@ impl Terminal {
             }
             self.grid.set(row, 0, &cells);
         }
-        if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            self.grid.set(shown - 1, 0, &self.prompt(columns));
+        if self.top.is_none() {
+            let mut column = 0;
+            if !self.line.is_empty() || !self.draft.is_empty() {
+                let (cells, end) = self.prompt(columns);
+                self.grid.set(shown - 1, 0, &cells);
+                column = end;
+            }
+            let x = (column as u32 * width).min(view.size[0].saturating_sub(1));
+            let y = (shown as u32 - 1) * height;
+            self.waker.set_text_cursor(
+                [x as f32 / view.scale, y as f32 / view.scale],
+                height as f32 / view.scale,
+            );
         }
     }
 
-    fn prompt(&self, columns: usize) -> Vec<Cell> {
+    fn prompt(&self, columns: usize) -> (Vec<Cell>, usize) {
         let mut cells = vec![Cell::default(); columns];
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
@@ -132,7 +143,8 @@ impl Terminal {
             (letter, marked)
         });
         let line = "$ ".chars().chain(self.line.chars());
-        let skip = (line.clone().count() + self.draft.chars().count()).saturating_sub(columns);
+        let length = line.clone().count() + self.draft.chars().count();
+        let skip = length.saturating_sub(columns);
         let letters = line.map(|c| (c, false)).chain(draft).skip(skip);
         for (cell, (letter, marked)) in cells.iter_mut().zip(letters) {
             cell.glyph = letter.into();
@@ -141,7 +153,7 @@ impl Terminal {
                 cell.flags = exact_gpu_cells::cell_flag::UNDERLINE;
             }
         }
-        cells
+        (cells, length.min(columns))
     }
 
     /// The prompt stays at the end of the line, so a forward delete has no target.
@@ -397,7 +409,9 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let cells = stage.surface().prompt(3);
+        let (cells, end) = stage.surface().prompt(3);
+        assert_eq!(end, 3);
+        assert_eq!(stage.surface().prompt(10).1, 6);
         assert_eq!(cells[0].glyph, '🙂' as u32);
         assert_eq!(cells[1].glyph, 'é' as u32);
         assert_eq!(cells[2].glyph, 'b' as u32);
@@ -405,6 +419,37 @@ mod tests {
             cells.iter().map(|c| c.flags).collect::<Vec<_>>(),
             [0, exact_gpu_cells::cell_flag::UNDERLINE, 0]
         );
+    }
+
+    #[test]
+    fn typing_after_scrolling_places_the_caret_in_canvas_points() {
+        let link = Link::new(Arc::new(|| {}));
+        let mut terminal = Runner::<Terminal>::new(|| {}, link.clone(), || Box::new(Boxes))
+            .unwrap()
+            .surface;
+        let view = View {
+            size: [120, 95],
+            scale: 3.0,
+            time: SECOND,
+            focused: true,
+            read: false,
+        };
+        for _ in 0..10 {
+            terminal.source.log.lock().unwrap().add("x".into());
+        }
+        terminal.fill(&view, [12, 24]);
+        terminal.scroll(-12.);
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 12.);
+        terminal.edit(&Edit::Compose {
+            text: "にほん".into(),
+            marked: [0, 3],
+        });
+        terminal.fill(&view, [12, 24]);
+        assert_eq!(terminal.grid.offset, 0.);
+        assert_eq!(link.text_cursor(), Some([20., 16., 8.]));
+        terminal.fill(&view, [30, 42]);
+        assert_eq!(link.text_cursor(), Some([119. / 3., 14., 14.]));
     }
 
     #[test]
