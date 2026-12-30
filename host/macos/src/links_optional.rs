@@ -530,7 +530,6 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     ]);
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
-        optional(selected.archive_plan.mac_sidebar_content, include_str!("../swift/SidebarContent.swift")),
         if selected.archive_plan.mac_sidebar_sections {
             include_str!("../swift/SidebarSections.swift")
         } else {

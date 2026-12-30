@@ -135,20 +135,11 @@ fn sidebar_content_scrolls_above_account() {
         r#"{"app":{"name":"Decks","id":"org.exact.decks"}}"#,
     )
     .unwrap();
-    let source = include_str!("../../../../apps/duo-lab/favorites.contract")
-        .replace(
-            "text `Opened ${accounts}`",
-            "text `Opened ${accounts}` testId=\"opened\"",
-        )
-        .replace(
-            "button \"Account\"",
-            "button \"Account\" testId=\"account\" font-size=42",
-        )
-        .replace(
-            "text (renamed ? \"Synced\" : \"Last sync today\")",
-            "text (renamed ? \"Synced\" : \"Last sync today\") font-size=42",
-        );
-    fs::write(app.path().join("app.contract"), source).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("decks.contract"),
+    )
+    .unwrap();
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-sidebar-content"),

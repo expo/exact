@@ -210,6 +210,9 @@ component App:
         .product_rustflags()
         .contains(&"exact_sidebar_content"));
     assert!(emit_links(&selected).1.contains("class SidebarContent"));
+    let mut origin = selected;
+    origin.origin = true;
+    assert!(!emit_links(&origin).1.contains("class SidebarContent"));
 }
 
 #[test]

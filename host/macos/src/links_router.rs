@@ -86,6 +86,9 @@ pub(crate) fn emit_router_and_href_links(
             || selected.archive_plan.mac_sidebar_content)
     {
         crate::links_desktop::emit_route_owners(selected, header, swift);
+        swift_sources!(swift; selected.tab_sidebar && selected.archive_plan.mac_sidebar_content => [
+            include_str!("../swift/SidebarContent.swift")
+        ]);
         swift_sources!(swift; selected.dialog_sheets => [include_str!("../swift/DialogOwner.swift")]);
     } else {
         swift.push_str(

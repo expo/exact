@@ -24,6 +24,7 @@ private final class SidebarContent: NSView {
   private let scroll: NSScrollView
   private let list: NSOutlineView
   private var panes: [SidebarSlot: AppRoutePane] = [:]
+  private var duplicates: [UInt32: UInt32] = [:]
   private weak var host: SessionView?
 
   init(_ scroll: NSScrollView, _ list: NSOutlineView) {
@@ -37,9 +38,26 @@ private final class SidebarContent: NSView {
 
   required init?(coder: NSCoder) { nil }
 
+  func pane(at point: NSPoint) -> NSView? {
+    panes.values.first {
+      !$0.isHiddenOrHasHiddenAncestor
+        && $0.visibleContentBounds.contains($0.convert(point, from: nil))
+    }
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    if let host, host.pointerRoot === host, pane(at: event.locationInWindow) != nil {
+      host.rightMouseDown(with: event)
+    } else {
+      super.rightMouseDown(with: event)
+    }
+  }
+
   func sync(_ host: SessionView, _ scene: Snapshot, _ bar: UInt32?) {
     self.host = host
-    var remaining = panes
+    let previous = duplicates
+    duplicates.removeAll()
+    var next: [SidebarSlot: AppRoutePane] = [:]
     if let bar, let parent = UInt32(exactly: scene.parent(bar)) {
       for column in scene.children(parent) where column != bar {
         for node in scene.children(column) {
@@ -48,15 +66,20 @@ private final class SidebarContent: NSView {
             let view = host.views[node]
           else { continue }
           let id = ExactContentOwnerId(node: node, generation: root.generation)
+          guard next[slot] == nil else {
+            duplicates[node] = id.generation
+            view.removeFromSuperview()
+            continue
+          }
           let pane = panes[slot] ?? AppRoutePane()
-          remaining[slot] = nil
+          next[slot] = pane
           if pane.superview == nil {
             let parent: NSView = slot == .bottom ? self : document
             parent.addSubview(pane)
-            panes[slot] = pane
+            host.trackPointer(in: pane, activity: .activeInKeyWindow)
           }
           if host.routeOwners.pane(node, root.generation) !== pane {
-            if let old = pane.splitOwner { releasePane(old, host) }
+            releasePane(pane, host, scene)
             pane.splitOwner = id
             host.routeOwners.mount(pane, for: id)
             pane.onLayout = { [weak host, weak pane] in
@@ -75,16 +98,36 @@ private final class SidebarContent: NSView {
         }
       }
     }
-    for (slot, pane) in remaining {
-      if let id = pane.splitOwner { releasePane(id, host) }
+    for (slot, pane) in panes where next[slot] == nil {
+      releasePane(pane, host, scene)
       pane.removeFromSuperview()
-      panes[slot] = nil
     }
+    for (node, generation) in previous where duplicates[node] == nil {
+      if scene.node(node)?.generation == generation, host.views[node]?.superview == nil {
+        restore(node, host, scene)
+      }
+    }
+    panes = next
     needsLayout = true
   }
 
-  private func releasePane(_ id: ExactContentOwnerId, _ host: SessionView) {
-    host.routeOwners.mounts[id.node] = nil
+  private func restore(_ node: UInt32, _ host: SessionView, _ scene: Snapshot) {
+    guard let view = host.views[node] else { return }
+    host.placement(node, in: scene).parent.addSubview(view)
+    host.place(node, in: scene)
+  }
+
+  private func releasePane(_ pane: AppRoutePane, _ host: SessionView, _ scene: Snapshot) {
+    guard let id = pane.splitOwner else { return }
+    pane.splitOwner = nil
+    pane.onLayout = nil
+    if host.routeOwners.pane(id.node, id.generation) === pane {
+      host.routeOwners.mounts[id.node] = nil
+    }
+    if let view = host.views[id.node], view.superview === pane, scene.node(id.node) != nil {
+      restore(id.node, host, scene)
+    }
+    for view in pane.subviews { view.removeFromSuperview() }
     host.routeOwners.stopMeasuring(id)
     DispatchQueue.main.async { [weak host] in
       guard let host, host.routeOwners.pane(id.node, id.generation) == nil else { return }
@@ -93,6 +136,10 @@ private final class SidebarContent: NSView {
   }
 
   func resize(_ scene: Snapshot) {
+    // An ordinary page placement can reattach a skipped root between tab revisions.
+    for (node, generation) in duplicates where scene.node(node)?.generation == generation {
+      host?.views[node]?.removeFromSuperview()
+    }
     for pane in panes.values {
       if let id = pane.splitOwner, let node = scene.node(id.node),
         pane.frame.height != max(1, ceil(CGFloat(node.height)))
@@ -123,6 +170,14 @@ private final class SidebarContent: NSView {
     list.frame = NSRect(x: 0, y: top, width: width, height: rows)
     panes[.footer]?.frame = NSRect(x: 0, y: top + rows, width: width, height: foot)
   }
+}
+
+@MainActor func sidebarHitRoot(_ host: SessionView, _ point: NSPoint) -> NSView? {
+  guard let sidebar = host.window?.contentViewController as? MacTabSidebar,
+    let edge = sidebar.splitViewItems.first, !edge.isCollapsed,
+    let content = edge.viewController.view as? SidebarContent
+  else { return nil }
+  return content.pane(at: point)
 }
 
 @MainActor func sidebarContainer(_ scroll: NSScrollView, _ list: MacTabList) -> NSView {
