@@ -247,7 +247,7 @@ describe(engine, () => {
         if (key === 'fontSize') return getComputedStyle(text).fontSize !== expected + 'px';
         if (key === 'fontFamily') {
           return !text.style.fontFamily.includes(expected) ||
-            text.style.fontFamily.replaceAll('"', '') !== value.split(',').map(s => s.trim().replaceAll("'", '')).filter(Boolean).join(', ');
+            text.style.fontFamily.replaceAll('"', '') !== value.split(',').map(s => s.replaceAll("'", '').replaceAll('"', '').trim()).filter(Boolean).join(', ');
         }
         const pair = expected.split(',');
         return ['light', 'dark'].some((scheme, i) => {

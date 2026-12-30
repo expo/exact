@@ -138,7 +138,15 @@ final class Sentence: LocalReadingText_ReadingText {
   private var families: [String] = []
   private var size: ReadingSize?
   private var foreground: Ink?
-  private var preferred: BodyFont?
+  #if os(iOS)
+    private var preferred: UIContentSizeCategory?
+    private var textSize: UIContentSizeCategory {
+      page.traitCollection.preferredContentSizeCategory
+    }
+  #else
+    private var preferred: BodyFont?
+    private var textSize: BodyFont { page.bodyFont }
+  #endif
   private var body: BodyFont?
   private var label: (line: NSAttributedString, visible: Int)?
   private var reported = CGSize.zero
@@ -203,7 +211,7 @@ final class Sentence: LocalReadingText_ReadingText {
   private func style(replace: Bool, traitsChanged: Bool = false) {
     guard let document, let props else { return }
     let base = page.bodyFont
-    preferred = base
+    preferred = textSize
     var font = base
     if size != nil || props.fontFamily != nil {
       font = readingFont(families, size: size?.points ?? base.pointSize)
@@ -322,7 +330,7 @@ final class Sentence: LocalReadingText_ReadingText {
 
   func layout() {
     guard page.bounds.width > 0 else { return }
-    if (size == nil || size?.reference != nil) && preferred != page.bodyFont {
+    if (size == nil || size?.reference != nil) && preferred != textSize {
       style(replace: false, traitsChanged: true)
     }
     if let line = label?.line, let document, reported.width != page.bounds.width {

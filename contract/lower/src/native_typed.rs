@@ -85,12 +85,25 @@ pub(crate) fn local_font_prop<'a>(view: &DeclaredView, name: &'a str) -> &'a str
     }
 }
 
+pub(crate) fn authored_prop<'a>(view: &DeclaredView, field: &'a str) -> &'a str {
+    crate::tags::renamed(field)
+        .filter(|name| local_font_prop(view, name) == field)
+        .unwrap_or(field)
+}
+
 /// Whether the package view `tag` declares a prop named `name`.
-pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
-    cx.declared_views.get(tag).is_some_and(|v| {
+pub(crate) fn declares_prop(views: &BTreeMap<String, DeclaredView>, tag: &str, name: &str) -> bool {
+    views.get(tag).is_some_and(|v| {
+        if matches!(name, "class" | "gesture")
+            || crate::dataset::word(name).is_some()
+            || !crate::native::is_module_tag(tag)
+        {
+            return false;
+        }
         if v.extension.starts_with("local/") {
-            !matches!(name, "fontFamily" | "fontSize")
-                && (v.props.contains_key(local_font_prop(v, name)) || v.events.contains_key(name))
+            v.events.contains_key(name)
+                || (authored_prop(v, name) == name
+                    && v.props.contains_key(local_font_prop(v, name)))
         } else {
             v.props.contains_key(name) && crate::tags::renamed(name).is_none()
         }

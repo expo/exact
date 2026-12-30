@@ -1732,9 +1732,9 @@ component App:
   The web uses the browser’s font fallback list. Use a positive decimal
   size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
   follows the headline size curve on iOS and stays at 21 on macOS and
-  the web. Use `-exact-label`, `-exact-secondary-label` or the same color
-  forms as `highlightColor`. With no overrides, Apple uses the body font
-  and label color.
+  the web. For `color`, use `-exact-label`, `-exact-secondary-label`, a hex
+  color or two hex colors in `light-dark()`. With no overrides, Apple uses
+  the body font and label color.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and

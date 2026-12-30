@@ -762,6 +762,14 @@ fn lower_with_options(
     source: &str,
     options: contract_lower::LowerOptions,
 ) -> Result<Plan, Vec<LowerError>> {
+    lower_options_at_tier(source, options, contract_lower::ComponentTier::Inline)
+}
+
+fn lower_options_at_tier(
+    source: &str,
+    options: contract_lower::LowerOptions,
+    tier: contract_lower::ComponentTier,
+) -> Result<Plan, Vec<LowerError>> {
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
@@ -772,7 +780,7 @@ fn lower_with_options(
         false,
         Profile::Web,
         None,
-        contract_lower::ComponentTier::Inline,
+        tier,
         options,
         None,
     )
@@ -1433,32 +1441,5 @@ component Child(tell: action(string)):
     }
 }
 
-#[test]
-fn local_font_props_take_one_css_spelling() {
-    let check = |attrs: &str| {
-        package_view(
-            &format!("component App:\n  view:\n    audio-panel {attrs}\n"),
-            contract_lower::DeclaredView {
-                extension: "local/audio".into(),
-                props: ["fontSize", "fontFamily"]
-                    .map(|name| (name.into(), "string".into()))
-                    .into(),
-                ..Default::default()
-            },
-        )
-    };
-    check(r#"font-size="21px" font-family="Georgia""#).unwrap();
-    for (attrs, remedy) in [
-        (r#"fontSize="21px""#, "font-size"),
-        (r#"fontFamily="Georgia""#, "font-family"),
-        (r#"font-size="21px" fontSize="18px""#, "font-size"),
-    ] {
-        let errors = check(attrs).unwrap_err();
-        assert!(errors[0].message.contains(remedy), "{attrs}: {errors:?}");
-    }
-    let repeated = "component App:\n  view:\n    audio-panel font-size=12 font-size=18\n";
-    assert_eq!(
-        contract_syntax::parse(repeated).unwrap_err().id,
-        "syntax-duplicate-attr"
-    );
-}
+#[path = "local_typography.rs"]
+mod local_typography;

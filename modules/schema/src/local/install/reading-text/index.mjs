@@ -1,3 +1,6 @@
+const hex = '#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})';
+const readingColor = new RegExp(String.raw`^(?:${hex}|light-dark\(\s*${hex}\s*,\s*${hex}\s*\))$`);
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function ordered({ id, base, spans }, offset, edges) {
@@ -42,10 +45,12 @@ class ReadingText {
     const role = ink?.trim().toLowerCase();
     const foreground = role === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
       : role === '-exact-label' ? 'CanvasText' : ink;
-    if (foreground != null && (wide.test(role) || !CSS.supports('color', foreground))) throw Error('Give color a CSS color');
+    if (role != null && role !== '-exact-label' && role !== '-exact-secondary-label' && !readingColor.test(role)) {
+      throw Error('Give color a label role, a hex color or light-dark() with two hex colors.');
+    }
     if (fontFamily != null) {
       const generic = /^(serif|sans-serif|monospace|system-ui|cursive|fantasy|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|emoji|math|fangsong)$/i;
-      const names = fontFamily.split(',').map(name => name.trim().replace(/^['"]|['"]$/g, '').trim()).filter(Boolean);
+      const names = fontFamily.split(',').map(name => name.replace(/^[\s'"]+|[\s'"]+$/g, '')).filter(Boolean);
       const invalid = names.find(name => wide.test(name) || generic.test(name));
       if (invalid || !names.length) throw Error(`Give font-family installed font names. Received ${fontFamily}.`);
       fontFamily = names.map(name => JSON.stringify(name)).join(', ');

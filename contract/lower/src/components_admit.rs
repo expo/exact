@@ -876,9 +876,9 @@ pub(crate) fn prepare_with_expanded_tier(
             // it. Admission can refuse a constant one only if the prop is the number.
             let inputs = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, keyed.contains(c.name.as_str())),
                 &style_map,
@@ -932,9 +932,9 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             if let Some(mut inputs) = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, false),
                 &style_map,
