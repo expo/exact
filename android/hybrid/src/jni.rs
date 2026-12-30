@@ -196,6 +196,8 @@ const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
+#[cfg(any(exact_app_http, feature = "uniform"))]
+const FN_NEW_DIRECT_BYTE_BUFFER: usize = 229;
 
 // JNIInvokeInterface function table indices.
 const VM_ATTACH_CURRENT_THREAD: usize = 4;
@@ -205,6 +207,14 @@ const VM_GET_ENV: usize = 6;
 #[inline]
 unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
     *(*env).add(index)
+}
+
+/// A `ByteBuffer` over `data`, which must stay while the buffer is used.
+#[cfg(any(exact_app_http, feature = "uniform"))]
+pub(crate) unsafe fn lend(env: JNIEnv, data: &[u8]) -> JObject {
+    let lend: extern "C" fn(JNIEnv, *const u8, JLong) -> JObject =
+        std::mem::transmute(env_fn(env, FN_NEW_DIRECT_BYTE_BUFFER));
+    lend(env, data.as_ptr(), data.len() as JLong)
 }
 
 #[inline]

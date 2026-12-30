@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.fonts.Font
 import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Handler
@@ -67,7 +68,12 @@ internal object UniformNative {
 
 internal object UniformScenes {
     @JvmStatic external fun join(session: Long, view: Long, apply: Long)
+    @JvmStatic external fun file(face: Int): ByteBuffer
 }
+
+/** The bundled font that layout measured with, for what Android draws itself. */
+internal fun bundledFont(face: Int, size: Float): Font = Font.Builder(UniformScenes.file(face))
+    .setFontVariationSettings("'wght' ${face and 0xffff}, 'opsz' $size").build()
 
 internal fun uniformPage() = UniformPage()
 

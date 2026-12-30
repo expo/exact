@@ -1,7 +1,7 @@
 //! Gives each revision of the scene to the uniform renderer, whose library is beside this one
 //! (LLP 1172.023.007).
 use crate::core_engine::CoreEngine;
-use crate::jni::{JClass, JLong, JNIEnv};
+use crate::jni::{lend, JClass, JLong, JNIEnv, JObject};
 use crate::tier2_text::new_faces;
 use crate::Session;
 use exact_scene::{Array, Revision};
@@ -61,6 +61,16 @@ pub unsafe extern "C" fn Java_exact_android_UniformScenes_join(
         apply: unsafe { std::mem::transmute::<*const c_void, Apply>(apply as *const c_void) },
         faces: 0,
     });
+}
+
+/// The bundled file of a face, for text that Android draws itself.
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_UniformScenes_file(
+    env: JNIEnv,
+    _: JClass,
+    face: i32,
+) -> JObject {
+    lend(env, exact_uniform_text::Face::of(face as u32).bytes())
 }
 
 #[no_mangle]
