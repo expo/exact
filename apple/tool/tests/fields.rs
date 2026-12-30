@@ -540,6 +540,21 @@ fn decorations_follow_live_edits_and_assignments() -> Result<()> {
       header:
         input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
     );
+    let source = source.replace(
+        "  view:",
+        r#"  derive shown = "The quick brown fox"
+  derive found = TextDecorationSpan(name="tag", start=4, end=9)
+  derive paint = TextDecorations(value=shown, spans=step == 0 ? [found] : [])
+  view:"#,
+    );
+    let source = format!(
+        r#"{source}
+      column user-select="text" testId="group":
+        text shown decorations=paint testId="plain"
+      text "The **qui**ck brown fox" markup="markdown" text-transform="uppercase" decorations=paint testId="styled"
+      text "The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+"#
+    );
     let result = run_checks("field-decorations", "decorations", &source, &[])?;
     assert_eq!(result["steps"], 19);
     Ok(())

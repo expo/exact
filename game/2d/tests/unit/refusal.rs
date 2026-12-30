@@ -82,6 +82,11 @@ fn every_delivery_refusal_preserves_code_and_arguments() {
         ),
         data(|| mesh_index(1, 5, 4), "E0855", vec![U(1), U(5), U(4)]),
         data(|| mesh_point(1, 2), "E0856", vec![U(1), U(2)]),
+        data(|| mesh_masks(3), "E0857", vec![U(3)]),
+        data(|| mesh_mask_count(1, 9, 8), "E0858", vec![U(1), U(9), U(8)]),
+        data(|| mesh_mask_self(3), "E0859", vec![U(3)]),
+        data(|| mesh_mask_index(1, 5, 4), "E0860", vec![U(1), U(5), U(4)]),
+        data(|| mesh_mask_chain(1, 2), "E0861", vec![U(1), U(2)]),
     ];
     for case in cases {
         if cfg!(exact_2d_seed_refusal) {

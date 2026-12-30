@@ -1280,12 +1280,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
-    if matches!(
-        host,
-        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
-    ) && crate::animates_list(p)
-    {
-        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    if host == Some(AdmissionHost::Gtk) && crate::animates_list(p) {
+        return Err(
+            "This presenter cannot animate a transform list. Use translate, rotate and scale."
+                .into(),
+        );
     }
     if let Some(apple @ (AdmissionHost::UIKit | AdmissionHost::AppKit)) = host {
         check_apple_lists(p, apple == AdmissionHost::AppKit)?;
