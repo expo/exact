@@ -120,11 +120,13 @@ adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+In a development build, the first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
 
 ```
   element [63,373][1017,499] testId="save" text="Save"
 ```
+
+An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists the elements once the page has been still for a second, with each `testId` as the `resource-id`.
 
 The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
 
@@ -137,7 +139,7 @@ tap() {
 tap save
 ```
 
-`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
+`adb exec-out screencap -p > page.png` takes a screenshot.
 
 ## Diagnose a style refusal
 

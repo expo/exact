@@ -122,6 +122,7 @@ root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
     /*menus{*/left=relatedTarget?null:target;/*}else{*//*}menus*/
     queueMicrotask(()=>{
+        if(doc.activeElement===target)return;
         if(focused===target&&eligible(target))focused=null;
         const p=group(target);
         if(p&&rules[p.role].entry&&group(relatedTarget)!==p)update(p);
