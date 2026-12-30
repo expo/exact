@@ -29,16 +29,18 @@ pub(super) struct Post<T> {
     tx: Write<Queued<T>>,
     ordinary: Arc<AtomicUsize>,
     edits: Arc<AtomicUsize>,
+    wakes: Arc<AtomicUsize>,
     small_edit: fn(&T) -> bool,
 }
 pub(super) struct Receiver<T>(Read<Queued<T>>);
 
 pub(super) fn channel<T>(capacity: usize, small_edit: fn(&T) -> bool) -> (Sender<T>, Receiver<T>) {
-    let (tx, rx) = fifo(capacity + EDITS);
+    let (tx, rx) = fifo(capacity + EDITS + 1);
     let post = Post {
         tx,
         ordinary: Arc::new(AtomicUsize::new(capacity)),
         edits: Arc::new(AtomicUsize::new(EDITS)),
+        wakes: Arc::new(AtomicUsize::new(1)),
         small_edit,
     };
     (Arc::new(post), Receiver(rx))
@@ -51,6 +53,16 @@ impl<T> Post<T> {
         } else {
             &self.ordinary
         };
+        self.send(value, slots)
+    }
+
+    /// Send a message that only makes the receiver look at its mailboxes, unless one waits. So
+    /// answers that finish one by one neither fill the queue nor part a series of wheel turns.
+    pub(super) fn wake(&self, value: T) {
+        let _ = self.send(value, &self.wakes);
+    }
+
+    fn send(&self, value: T, slots: &Arc<AtomicUsize>) -> Result<(), TrySendError<T>> {
         // The channel publishes the message. Only the count is shared here.
         if slots
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))

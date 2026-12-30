@@ -161,14 +161,14 @@ fn android_refuses_a_field_command_without_its_presenter() {
 }
 
 #[test]
-fn android_draws_markdown_fields_without_pills() {
-    for (markup, field, refused) in [
-        ("", false, false),
-        (r#"markup="none""#, false, false),
-        (r#"markup="markdown""#, true, false),
-        (r#"markup=(styled ? "markdown" : "none")"#, true, false),
-        (r#"atoms="who" atomFaces=[]"#, false, false),
-        (r#"markup="markdown" atoms="who" atomFaces=[]"#, true, true),
+fn android_selects_markdown_independently_of_pills() {
+    for (markup, field) in [
+        ("", false),
+        (r#"markup="none""#, false),
+        (r#"markup="markdown""#, true),
+        (r#"markup=(styled ? "markdown" : "none")"#, true),
+        (r#"atoms="who" atomFaces=[]"#, false),
+        (r#"markup="markdown" atoms="who" atomFaces=[]"#, true),
     ] {
         let source = format!(
             r#"atom who link="who:"
@@ -184,13 +184,8 @@ component App:
         let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::plan_uses_markdown_field(&plan), field, "{markup}");
         let gaps: Vec<_> = crate::android_presenter_refusals(&plan).collect();
-        assert_eq!(gaps.len(), usize::from(refused), "{markup}");
-        if let Some(gap) = gaps.first() {
-            assert_eq!(gap.key, "prop.markup");
-            assert_eq!(gap.sites.len(), 1);
-            assert!(gap.message.contains("textarea") && gap.repair.contains("Remove"));
-        }
-        assert_eq!(crate::emit_android(&plan).is_err(), refused, "{markup}");
+        assert!(gaps.is_empty(), "{markup}");
+        crate::emit_android(&plan).unwrap();
     }
 }
 
