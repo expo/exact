@@ -241,3 +241,65 @@ fn a_native_button_follows_the_radius_back_and_stays_still_otherwise() {
         }
     }
 }
+
+#[test]
+fn a_floating_panel_follows_only_the_near_window_corners() {
+    let plan = compile(
+        r#"component App:
+  state gap = 8
+  action move:
+    gap = 96 - gap
+  view:
+    column viewport-fit="cover" height="100%":
+      button "Move" press=move testId="move"
+      view position="absolute" left=8 right=8 bottom=gap height=120 backgroundMaterial="glass" overflow="hidden" border-radius="max(24px, -exact-concentric)" testId="panel":
+        view height=120 border-radius="-exact-concentric" background-color="red" testId="inside"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 844.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut shown = Shown {
+        engine,
+        scene: Snapshot::default(),
+    };
+    shown.sync();
+    let minimum = [[24.; 2]; 4];
+    assert_eq!(shown.corners("panel"), minimum);
+    let frame = [0., 0., 390., 844.];
+    let radii = [0., 0., 52., 48.];
+    assert_eq!(
+        shown.engine.set_window_corners(frame, radii),
+        Verdict::Accepted
+    );
+    shown.sync();
+    let edge = [[24.; 2], [24.; 2], [44.; 2], [40.; 2]];
+    assert_eq!(shown.corners("panel"), edge);
+    assert_eq!(shown.engine.set_window_corners(frame, radii), Verdict::Idle);
+    assert_eq!(
+        shown.engine.set_window_corners(frame, [f32::NAN; 4]),
+        Verdict::AppRefused
+    );
+    let node = shown.node("move");
+    for corners in [minimum, edge] {
+        assert_eq!(
+            shown.engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(shown.engine.run(), Verdict::Accepted);
+        shown.sync();
+        for id in ["panel", "inside"] {
+            let frame = node_frame(&mut shown.engine, &shown.scene, id);
+            assert_eq!(shown.corners(id), corners, "{id} {frame:?}");
+        }
+    }
+    // A change in the window alone can leave just one corner near the panel.
+    assert_eq!(
+        shown.engine.set_window_corners([0., 0., 600., 844.], radii),
+        Verdict::Accepted
+    );
+    shown.sync();
+    assert_eq!(
+        shown.corners("panel"),
+        [[24.; 2], [24.; 2], [24.; 2], [40.; 2]]
+    );
+}
