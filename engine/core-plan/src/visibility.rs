@@ -160,7 +160,7 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
             b.is_prop(PropId::ToolbarPlacement)
                 || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("header")
         };
-        let outside = |n: &NodesRow| {
+        let outside = move |n: &NodesRow| {
             !crate::sites::button(p, n)
                 && !matches!(
                     NodeType::from_wire(n.node_type),
