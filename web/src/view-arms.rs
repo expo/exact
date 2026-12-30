@@ -335,13 +335,7 @@ pub(super) fn emit(
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
             let value = choose(joined && !key_arguments, "items[0]", item);
-            let simple = key_expr.strip_prefix(value).filter(|path| {
-                path.is_empty()
-                    || path
-                        .strip_prefix('[')
-                        .and_then(|s| s.strip_suffix(']'))
-                        .is_some_and(|field| field.parse::<u32>().is_ok())
-            });
+            let simple = super::range_rows::simple_key(&key_expr, value);
             // A single list outside a component has no other key function to share.
             let share = !census.development
                 && (joined || scope.component_def.is_some() || multiple_lists(plan));
