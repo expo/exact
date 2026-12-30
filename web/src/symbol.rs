@@ -462,7 +462,7 @@ pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
             format!("url(/{url}) center/var(--exact-mask-size) no-repeat"),
         )),
         content: format!(
-            r#"<image href="/{url}" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
+            r#"<image href="/{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
         ),
     }
 }

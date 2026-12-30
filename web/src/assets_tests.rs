@@ -226,7 +226,7 @@ component App:
         assert!(html.contains(&format!(
             r#"mask="url(/{asset}) center/var(--exact-mask-size) no-repeat""#
         )));
-        assert!(html.contains(&format!(r#"<image href="/{asset}""#)));
+        assert!(html.contains(&format!(r#"<image href="/{asset}" crossorigin="""#)));
         assert!(!html.contains("<circle"));
     }
     options.out = dir.path().join("refused");

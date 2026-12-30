@@ -613,7 +613,11 @@ component App:
         image (other ? "stamp" : "seal") width=32 height=16
 `, false, files);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
-  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+  const html = readFileSync(join(out, 'index.html'), 'utf8');
+  const [stampPath] = html.match(/\/assets\/stamp\.[a-f0-9]{12}\.svg/);
+  const preload = `<link rel="preload" as="image" href="${stampPath}" crossorigin>`;
+  let requests = 0;
+  await visit(html.replace('</head>', preload + '</head>'), async (page, url) => {
     await page.goto(url.href);
     const choose = page.getByRole('button', {name: 'Choose'});
     const change = page.getByRole('button', {name: 'Change'});
@@ -630,6 +634,7 @@ component App:
     };
     const green = [0, 128, 0], red = [255, 0, 0], blue = [0, 0, 255], pink = [255, 0, 255];
     await expectInks(green, green, pink);
+    expect(requests).toBe(1);
     await change.click();
     await expectInks(red, blue, pink);
     await choose.click();
@@ -638,7 +643,10 @@ component App:
     await expectInks(green, green, pink);
     expect(await choose.locator(':scope > svg').getAttribute('aria-hidden')).toBe('true');
     expect(await page.getByRole('img', {name: 'Badge'}).count()).toBe(1);
-  }, path => file(out, path));
+  }, path => {
+    if (path === stampPath) requests++;
+    return file(out, path);
+  });
 
   // With a portable icon, a name that exists only at run time can be a template, an icon or a URL.
   const names = build('badge-names-' + engine, `component App:

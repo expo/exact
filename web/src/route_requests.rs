@@ -282,7 +282,7 @@ pub(crate) fn document(
     let name = quote(name);
     let top = optional(reads_route, || {
         format!(
-            "const top=[,{name},entry.url,,paramNames.map(n=>entry.params[n])],routeTop=()=>top;"
+            "const top=[,{name},entry.url,,paramNames.map(n=>entry.params[n]||'')],routeTop=()=>top;"
         )
     });
     let helpers = if needs_request_helpers {

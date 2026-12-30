@@ -169,7 +169,22 @@ pub(crate) fn instances(
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);
-    head.push_str(&select_template(&runtime, "route-locals", locals));
+    let mut runtime = select_template(&runtime, "route-locals", locals);
+    // read() copies every slot. For wide pages, pay that cost once per view
+    // with new rows. Outside a view (false), actions still read live state.
+    let share = !development
+        && reached.len() >= 64
+        && !plan.direct_local_defaults()
+        && runtime.contains("read()[slot]")
+        && plan.regions.iter().any(|r| r.kind == RegionKind::Each);
+    if share {
+        head.push_str("let defaults=false;");
+        runtime = runtime.replace(
+            "read()[slot]",
+            "(defaults===false?read():(defaults??=read()))[slot]",
+        );
+    }
+    head.push_str(&runtime);
     head.push_str(&crate::visit_inputs::runtime(
         plan,
         own,
@@ -192,5 +207,11 @@ pub(crate) fn instances(
         "new Set()"
     };
     let covered = covered::before_view(plan);
-    Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
+    if share {
+        Ok(format!(
+            "{{{covered}routeSeen={scope};defaults=null;try{{return {view}}}finally{{defaults=false}}}}"
+        ))
+    } else {
+        Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
+    }
 }
