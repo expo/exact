@@ -418,7 +418,7 @@ fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
            /*{}*/"#,
         "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
     );
-    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"]).unwrap();
+    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"], true).unwrap();
     crate::tests::run_js(&format!(
         r#"const k='item',$$0=3,writes=[];
 const routeLocal=slot=>({{value:slot}}),finite=(v,label)=>label==='count#1'?v:0;

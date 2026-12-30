@@ -65,6 +65,27 @@ pub(crate) struct Boot {
 }
 
 impl Boot {
+    pub(crate) fn expand(&mut self, expansion: &crate::expr::fns::LiteralExpansion, end: usize) {
+        let at = |offset| expansion.position(offset);
+        let root = crate::expr::SCRIPT_START.len();
+        let session = root + self.session;
+        self.nav = self.nav.map(|offset| at(session + offset) - at(session));
+        self.session_len = at(session + self.session_len) - at(session);
+        self.session = at(session) - root;
+        self.remove = self.remove.map(|offset| at(root + offset) - root);
+        if let Some(split) = self.split {
+            let loader = end - split - crate::region_tx::TX_BOOT_MARK.len();
+            self.writer
+                .map_offsets(|distance| at(loader) - at(loader - distance));
+        }
+        for distance in [&mut self.split, &mut self.tail_remove, &mut self.startup]
+            .into_iter()
+            .flatten()
+        {
+            *distance = at(end) - at(end - *distance);
+        }
+    }
+
     pub fn extend_tail(&mut self, len: usize) {
         if let Some(at) = &mut self.startup {
             *at += len;

@@ -27,23 +27,17 @@ fn a_relative_block_as_wide_as_its_content_takes_the_fast_path() {
         };
         let work = |page: &Node| solve_and_charge(page, u32::MAX).1;
         let least = work(&page(Position::Static, [auto; 4]));
-        for (inset, [x, y], fast) in [
-            ([auto; 4], [0., 0.], true),
-            ([px(4.), auto, auto, px(10.)], [10., 4.], true),
-            ([auto, px(6.), px(8.), auto], [-6., -8.], true),
-            ([px(4.), px(6.), px(8.), px(10.)], [10., 4.], true),
-            ([percent(0.1), auto, auto, auto], [0., 10.], true),
-            ([auto, auto, auto, percent(0.1)], [32., 0.], false),
-            (
-                [auto, percent(0.25), percent(0.5), auto],
-                [-80., -50.],
-                false,
-            ),
+        for (inset, [x, y]) in [
+            ([auto; 4], [0., 0.]),
+            ([px(4.), auto, auto, px(10.)], [10., 4.]),
+            ([auto, px(6.), px(8.), auto], [-6., -8.]),
+            ([px(4.), px(6.), px(8.), px(10.)], [10., 4.]),
+            ([percent(0.1), auto, auto, auto], [0., 10.]),
+            ([auto, auto, auto, percent(0.1)], [32., 0.]),
+            ([auto, percent(0.25), percent(0.5), auto], [-80., -50.]),
         ] {
             let page = page(Position::Relative, inset);
-            if fast {
-                assert_eq!(work(&page), least, "{inset:?}");
-            }
+            assert_eq!(work(&page), least, "{inset:?}");
             let beside = match direction {
                 FlexDirection::Row => [125., 0., 50., 10.],
                 _ => [0., 50., 50., 10.],

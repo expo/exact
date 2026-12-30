@@ -219,7 +219,11 @@ fn dead_links(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
             })
         })
     };
-    let reader = if target == "ios" { "iOS" } else { "macOS" };
+    let (reader, host) = if target == "ios" {
+        ("iOS", exact_core_plan::AdmissionHost::UIKit)
+    } else {
+        ("macOS", exact_core_plan::AdmissionHost::AppKit)
+    };
     let mut uses = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let find = |test: &dyn Fn(&exact_plan::BindingsRow) -> bool| {
@@ -232,16 +236,18 @@ fn dead_links(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
         }
         let asks =
             find(&|b| b.is_prop(PropId::Dataset) && holds(b, "markdown-links") && holds(b, "true"));
-        let selects = find(&|b| exact_core_plan::selection_binding(plan, b)).is_some();
+        let node = NodesId(index as u32);
+        if asks.is_some() && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, node, host) {
+            continue;
+        }
         let written =
             find(&|b| b.is_prop(PropId::Text) && (holds(b, "](http://") || holds(b, "](https://")));
         let id = match (asks, written) {
-            (Some(_), _) if selects => continue,
             (Some(id), _) | (None, Some(id)) => id,
             _ => continue,
         };
         uses.push((
-            AdmissionSite::NodeBinding(NodesId(index as u32), id),
+            AdmissionSite::NodeBinding(node, id),
             format!("{reader} shows a link in this Markdown as plain words that cannot be pressed. To make it a link, write `user-select=\"text\" data-markdown-links=\"true\"` on the `text` and add \"markdown-links\" to `data` in app.json."),
         ));
     }

@@ -26,6 +26,7 @@ mod rollback;
 mod standing;
 mod state;
 mod unfinished;
+pub use state::compare::baseline_is_read;
 pub(crate) use unfinished::{finished, in_turn};
 
 /// Summary of one incremental revalidation pass.
@@ -165,7 +166,7 @@ const CHUNK: usize = 64;
 
 /// The levels a revalidation walks above a box for one charge, and the boxes of a held
 /// boundary's chain a commit or a rollback takes back or puts back for one record.
-/// Each of the five charged walks keeps its place across the checkpoint, so none
+/// Each of the six charged walks keeps its place across the checkpoint, so none
 /// grows a poll with the depth of the tree; a refusal of the chain is one walk with
 /// no charge, in the poll that asks the root (LLP 1186 §3.4). A tree less deep takes
 /// no charge for a walk.
@@ -848,6 +849,16 @@ impl LayoutJob {
         self.state.txn.undo.push(TxnUndo::Fields { key, snapshot });
     }
 
+    /// Boxes whose layouts have old baselines count as restyled, so that no patch takes those from
+    /// their earlier layouts. A resumed column reads its items' baselines again.
+    fn lay_out_read_anew(&mut self) {
+        while let Some(node) = self.tree.read_anew.pop() {
+            self.save_fields(node, false);
+            self.tree.touch_style(node);
+            self.state.txn.mark_dirty(node);
+        }
+    }
+
     pub fn txn_set_style(&mut self, key: NodeKey, style: BoxStyle) {
         self.txn_set_shared_style(key, alloc::rc::Rc::new(style));
     }
@@ -905,6 +916,7 @@ impl LayoutJob {
             prev_size,
             Some(&mut |anc| txn.mark_dirty(anc)),
         );
+        self.lay_out_read_anew();
         if change != crate::style::StyleChangeKind::SelfOnly {
             self.child_changed(key);
         }
@@ -1111,6 +1123,7 @@ impl LayoutJob {
         let txn = &mut self.state.txn;
         self.tree
             .reparent_inner(key, parent, index, Some(&mut |anc| txn.mark_dirty(anc)));
+        self.lay_out_read_anew();
         self.state.txn.mark_dirty(parent);
         if let Some(op) = old_parent {
             if op != parent {

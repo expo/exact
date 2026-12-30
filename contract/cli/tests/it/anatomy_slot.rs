@@ -149,6 +149,9 @@ fn the_slot_is_placed_once_unconditionally_never_forwarded() {
     ] {
         let all = build(&format!("place-{name}"), &card(body), true, true);
         let got = with(&all, id);
+        if matches!(name, "if" | "match" | "forwarded") {
+            assert!(got.iter().any(|e| e.message.contains("@content: view")), "{name}: {all:?}");
+        }
         assert!(
             got.iter().any(|e| e.message.contains(said)),
             "{name}: {all:?}"
