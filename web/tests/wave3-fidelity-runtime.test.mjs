@@ -7,8 +7,10 @@ import { implementation as pageBrowser } from '../../modules/packages/in-app-bro
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
-const modulesRs = readFileSync(resolve(root, 'web/src/modules.rs'), 'utf8');
-const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)].map(m => m[1]);
+const modulesRs = readFileSync(resolve(root, 'web/src/modules/runtime.rs'), 'utf8');
+const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)]
+  // A page that orders its copies waits for the answer.
+  .flatMap(m => ['', 'return '].map(answer => m[1].replace('ANSWER', answer)));
 const motionRs = readFileSync(resolve(root, 'web/src/motion.rs'), 'utf8');
 const motionRuntimeJs = readFileSync(resolve(root, 'web/src/motion-runtime.js'), 'utf8');
 const routesRs = readFileSync(resolve(root, 'web/src/routes.rs'), 'utf8');
@@ -348,7 +350,7 @@ test('modules.js command tells its caller that a loader rejects permanently (REQ
 });
 
 test('modules.rs inline moduleCommand catches rejected $modReady without unhandled rejection (REQ-L3-14.1)', async () => {
-  expect(commands).toHaveLength(3);
+  expect(commands).toHaveLength(6);
   let unhandled = null;
   const onUnhandled = (reason) => {
     unhandled = reason;
@@ -369,22 +371,25 @@ test('modules.rs inline moduleCommand catches rejected $modReady without unhandl
 });
 
 test('a file command cannot cross a fence while its TypeScript host loads', async () => {
-  const source = commands.find(js => js.includes('accountGen'));
-  const calls = [];
-  const ready = Promise.resolve({command: (...args) => calls.push(args)});
-  const run = new Function('$modReady', `
-    let accountGen = 1, accountHold = true;
-    ${source}
-    const save = name => moduleCommand(['app', 'saveFile', [name]]);
-    save('held');
-    accountHold = false;
-    save('A');
-    accountGen++;
-    save('B');
-  `);
-  run(ready);
-  await ready;
-  expect(calls).toEqual([['app', 'saveFile', ['B']]]);
+  const sources = commands.filter(js => js.includes('accountGen'));
+  expect(sources).toHaveLength(2);
+  for (const source of sources) {
+    const calls = [];
+    const ready = Promise.resolve({command: (...args) => calls.push(args)});
+    const run = new Function('$modReady', `
+      let accountGen = 1, accountHold = true;
+      ${source}
+      const save = name => moduleCommand(['app', 'saveFile', [name]]);
+      save('held');
+      accountHold = false;
+      save('A');
+      accountGen++;
+      save('B');
+    `);
+    run(ready);
+    await ready;
+    expect(calls).toEqual([['app', 'saveFile', ['B']]]);
+  }
 });
 
 test('motion-runtime.js engine() retries transient 5xx / network fetch failures on motion.wasm (REQ-L3-14.5)', async () => {

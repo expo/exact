@@ -30,6 +30,8 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(any(not(exact_core_product), exact_mac_key_groups, target_os = "linux"))]
+pub mod recovery;
 pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
@@ -91,13 +93,13 @@ pub mod ibex_carrier;
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
 pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
-#[cfg(exact_canvas_capture)]
+#[cfg(any(not(exact_core_product), exact_canvas_capture))]
 mod canvas_capture;
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
 pub mod forms;
-#[cfg(exact_canvas_capture)]
+#[cfg(any(not(exact_core_product), exact_canvas_capture))]
 pub use canvas_capture::CanvasCapture;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;

@@ -2,7 +2,6 @@
 //! definite inline size and fixed/flexible columns (no auto-repeat, no
 //! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
-mod patch_env;
 mod placer;
 mod room;
 pub(crate) mod support;
@@ -185,8 +184,7 @@ fn ratio_gives_height(style: &BoxStyle) -> bool {
         && [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3]
 }
 
-/// The initial layout and a patch must agree on which items can be
-/// solved without measuring intrinsic keywords or reviewing columns.
+/// Which items the grid's own layout and the edit in place can solve.
 pub(crate) struct ItemSolvers {
     block: bool,
     flex: bool,
@@ -740,7 +738,7 @@ pub(crate) fn try_answer_cold_grid(
             let shared = || cols[c0..c1].iter().filter(shares).count() > 1;
             let asked = c1 - c0 == 1 && any_auto_col || c1 - c0 > 1 && !shared();
             if !asked {
-                check_auto_min_col(ctx, it.node, c0, c1, cols, col_gap, sp.env, cold, budget, 0)?;
+                check_auto_min_col(ctx, it.node, c0, c1, cols, col_gap, sp.env, cold, budget)?;
             }
         }
     }
@@ -1011,6 +1009,14 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
 
+    // The share of the content, which gives the grid its height.
+    let share = |row: &Track| {
+        let height = i64::from(row.limit().raw());
+        FrRemainder::default().expand(height, factor, factor, row.base)
+    };
+    if let Some(row) = flexible {
+        rows[row].limit = Some(share(&rows[row]));
+    }
     if let Some(row) = fills {
         let gaps = i64::from(row_gap.raw()) * (nrows as i64 - 1);
         let content = gaps + rows.iter().map(|t| i64::from(t.limit().raw())).sum::<i64>();
@@ -1026,12 +1032,14 @@ pub(crate) fn try_answer_cold_grid(
         }
         rows[row].limit = Some(unit(height));
     }
-    if let Some(row) = flexible {
-        let row = &mut rows[row];
-        let height = i64::from(row.limit().raw());
-        let share = FrRemainder::default().expand(height, factor, factor, row.base);
-        // What the rounding leaves goes to the automatic rows, not to this one.
-        (row.base, row.limit, row.max) = (share, Some(share), Breadth::Fixed(share));
+    // The row takes its share of that height again. What this rounds off goes to the rows that
+    // stretch, which no longer differ from the others here.
+    if let Some(row) = flexible.map(|row| &mut rows[row]) {
+        if share(row) < row.limit() {
+            cold.note_misfit(node);
+            return None;
+        }
+        row.base = row.limit();
     }
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).

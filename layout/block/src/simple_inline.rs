@@ -339,7 +339,7 @@ fn try_answer_cold_block_inner(
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
         let mut fitted = None;
-        if cs.fits_content() && !cinfo.children.is_empty() {
+        if cs.fits_content() && !cinfo.children.is_empty() || crate::button_fits(cs) {
             let child = (ch, cinfo);
             fitted = fit_width(child, &mut child_space, ctx, cold, budget, depth);
             if fitted.is_none() {
@@ -637,6 +637,7 @@ fn recorded_widths(
         if widths.len() == 8
             || cs.uses_ratio()
             || cs.size[0].is_intrinsic_keyword()
+            || crate::button_fits(cs)
             || cinfo.deps.reads_basis(0, false)
             || cinfo.hints.intrinsic_depends_on_block != 0
             || simple_child(tree, ch, &cinfo, cold).is_none()

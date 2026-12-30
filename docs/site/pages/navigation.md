@@ -270,19 +270,26 @@ On iOS 16 and later, `button "Done" toolbarPlacement="pinned-trailing" press=don
 
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
 
-To let iOS collapse related header buttons into one menu when space is short, put them in a named group. The menu takes its title from the `aria-label`:
+In a route’s native header on iOS and macOS, put related buttons in a named row. When space is short, the system can replace the buttons with one menu named by the row’s `aria-label`.
 
 ```text
 header:
   h2 "Article"
   row role="group" aria-label="Text size":
-    button "Smaller" press=smaller
+    button "Smaller" disabled=(size <= 12) press=smaller
+    button "Reset" press=resetSize
     button "Larger" press=larger
 ```
 
+On macOS the buttons share a segmented control. Each press runs one action and leaves no segment selected. Smaller stays disabled at the minimum size, even in the toolbar’s overflow menu. AppKit uses the highest visibility priority among the buttons for the whole group.
+
 Add `toolbarPlacement="menu"` to the `row` to show the menu at every width. Write this value and the `aria-label` as literals. Put only action buttons directly in the group, without an `if` or `for` around them.
 
-The other hosts refuse `toolbarPlacement="menu"`. On macOS, Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
+On macOS, the buttons stay separate if the row contains a link, a button with `contextPopover` or a button showing a `progress` spinner. To keep the group compact, move those items outside the row. Put a Return-default button directly in the header.
+
+Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
+
+The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
@@ -665,7 +672,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | --- | --- |
 | Web | Drag the divider. |
 | iPadOS 26 or later | Drag the edge between two columns in a regular-width window. |
-| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
+| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. The main window and each named window remember the width for each split across launches. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
 On iPad, `exact dev ios` and apps stamped by `exact build ios` show both columns when the window is wide enough. Dragging the edge between columns on iPad requires a [standalone build](platforms/ios.md#link-the-whole-app-from-a-checkout). If Exact warns that an older host lacks the split presenter, [update the host pack](platforms/ios.md#build-the-app).
@@ -718,7 +725,7 @@ component Article:
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
 - On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
-- Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
+- Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. If your app calls `hidePane` or `showPane`, it must save that choice itself to keep it across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
