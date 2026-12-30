@@ -751,7 +751,16 @@ fn simulator_kits_verify_each_host_object_they_carry() {
         }
         let index = Index::read(&dir, &host).unwrap();
         assert_eq!(index.files.contains_key("ExactHost.o"), published);
-        assert!(index.files.contains_key(PREVIEW_HOST));
+        assert_eq!(index.host_object(true).unwrap(), PREVIEW_HOST);
+        if published {
+            assert_eq!(index.host_object(false).unwrap(), "ExactHost.o");
+        } else {
+            let error = index.host_object(false).unwrap_err().to_string();
+            assert!(
+                error.contains("ExactHost.o") && error.contains("install"),
+                "{error}"
+            );
+        }
         fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
         checked_dir(temp.path(), &host).unwrap();
         fs::write(&preview, "changed").unwrap();

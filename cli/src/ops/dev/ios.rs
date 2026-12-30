@@ -350,15 +350,14 @@ pub(super) fn publish(
     let save = edit(next.path, true)?;
     send_edit(dir, &save)?;
     if next.path.join("preview.json").is_file() {
-        publish_display(dir, next.path)?;
+        publish_display(dir, &std::fs::read(next.path.join("preview.json"))?)?;
     }
     *running = built;
     Ok(())
 }
 
-pub(super) fn publish_display(dir: &Path, bundle: &Path) -> Result<()> {
-    let display = std::fs::read(bundle.join("preview.json"))?;
-    preview(dir, &serde_json::from_slice(&display)?)?;
+pub(super) fn publish_display(dir: &Path, display: &[u8]) -> Result<()> {
+    preview(dir, &serde_json::from_slice(display)?)?;
     Ok(())
 }
 

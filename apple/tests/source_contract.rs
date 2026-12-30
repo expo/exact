@@ -48,6 +48,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "phone",
     "pointer",
     "press",
+    "preview",
     "quick-actions",
     "reader",
     "restart",

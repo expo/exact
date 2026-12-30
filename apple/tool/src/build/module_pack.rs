@@ -35,6 +35,18 @@ struct Index {
 }
 
 impl Index {
+    fn host_object(&self, preview: bool) -> Result<&'static str> {
+        Ok(if preview {
+            reject_if!(!self.files.contains_key(PREVIEW_HOST) =>
+                "For a preview with setup, install an iOS Simulator SDK with preview display support.");
+            PREVIEW_HOST
+        } else {
+            reject_if!(!self.files.contains_key("ExactHost.o") =>
+                "This module kit lacks ExactHost.o. Rebuild the kit for the app or install the full iOS Simulator SDK.");
+            "ExactHost.o"
+        })
+    }
+
     fn read(dir: &Path, manifest: &HostPackManifest) -> Result<Self> {
         let mut files = BTreeMap::new();
         let preview = manifest.target == SdkTarget::Simulator.artifact_target()
@@ -310,13 +322,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let simulator = request.sdk == SdkTarget::Simulator;
     let app = request.app_dir;
     let (dir, index) = checked_dir(request.host_pack_dir, host)?;
-    let object = if map.preview_launch().is_some() {
-        reject_if!(!index.files.contains_key(PREVIEW_HOST) =>
-            "For a preview with setup, install an iOS Simulator SDK with preview display support.");
-        PREVIEW_HOST
-    } else {
-        "ExactHost.o"
-    };
+    let object = index.host_object(map.preview_launch().is_some())?;
     crate::admit::admit_ios_plan(plan, app, false).map_err(|errs| {
         errs.into_iter()
             .map(|e| e.message)

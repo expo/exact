@@ -12,6 +12,7 @@ pub(super) enum Target<'a> {
 
 pub(super) struct Store {
     setup: String,
+    pub(super) display: Option<Vec<u8>>,
     pub(super) folder: TempDir,
 }
 
@@ -95,6 +96,7 @@ impl Store {
         }
         Ok(Self {
             setup: setup.to_owned(),
+            display: None,
             folder,
         })
     }
@@ -269,6 +271,22 @@ func threeWords(_ folder: URL) throws {
         assert_eq!(initial["dark"], true);
         assert_eq!(initial["font"], 24);
         assert_eq!(initial["reducedMotion"], true);
+        let socket = three.listener.as_ref().unwrap().path().join("edit");
+        {
+            use std::io::{BufRead, BufReader, Write};
+            use std::os::unix::net::UnixStream;
+            let mut client = UnixStream::connect(&socket).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            client.write_all(b"{\"preview\":true}\nextra").unwrap();
+            let mut line = String::new();
+            BufReader::new(client).read_line(&mut line).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()["width"],
+                320
+            );
+        }
         let mut edit = |options: &str| {
             write("words.contract", &source.replace(settings, options));
             three.reload(Some(&save("words.contract"))).unwrap();
@@ -289,6 +307,17 @@ func threeWords(_ folder: URL) throws {
         for key in ["width", "height", "dark", "font", "reducedMotion"] {
             assert_eq!(restored[key], initial[key], "{key}: {restored}");
         }
+        // Disconnect the display socket. A no-op needs no connection, but a
+        // display change must now reopen the preview with the same data.
+        fs::remove_file(&socket).unwrap();
+        fs::write(&socket, "").unwrap();
+        three.reload(Some(&save("words.contract"))).unwrap();
+        assert_eq!(three.launched_pid, Some(launched));
+        fs::remove_file(original.join("seen")).unwrap();
+        write("words.contract", &source.replace("320", "300"));
+        three.reload(Some(&save("words.contract"))).unwrap();
+        assert_ne!(three.launched_pid, Some(launched));
+        assert_eq!(seen(&three, "2 two,three"), original);
         fs::remove_file(original.join("seen")).unwrap();
         write(
             "words.contract",
@@ -323,6 +352,7 @@ func threeWords(_ folder: URL) throws {
         let app = tempfile::tempdir().unwrap();
         let store = Store {
             setup: "words/empty".into(),
+            display: None,
             folder: tempfile::tempdir().unwrap(),
         };
         let edit = |setup, reset, explicit| {

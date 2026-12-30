@@ -391,6 +391,22 @@ fn the_first_app_keeps_the_name() {
 }
 
 #[test]
+fn a_display_listener_cannot_take_session_commands() {
+    use super::super::{make_listener, IosRunner};
+
+    let folder = Folder::new();
+    let mut runner = IosRunner::new(folder.dir.path().to_owned());
+    runner.sharing = Some(folder.sharing());
+    runner.listener = make_listener(true).unwrap();
+    runner.share_current();
+    folder.refuses("show ios", NO_LISTENER);
+    assert_eq!(
+        runner.sharing.as_mut().unwrap().toggle_input().unwrap_err(),
+        NO_LISTENER
+    );
+}
+
+#[test]
 fn an_app_that_no_command_can_read_is_refused_by_the_reason() {
     let folder = Folder::new();
     let mut sharing = folder.sharing();
@@ -439,7 +455,8 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let host = ios.choose(Some(&sim), false, None).unwrap();
     ios.stamp_and_launch(host).unwrap();
     folder.shows(0);
-    check_source(7);
+    let line = APP.lines().position(|row| row.contains("text(")).unwrap() as u32 + 1;
+    check_source(line);
     ios.sharing.as_mut().unwrap().toggle_input().unwrap();
     assert_eq!(folder.passes("press ios more")["through"], "platform");
     folder.shows(1);
@@ -450,7 +467,7 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     ios.reload(None).unwrap();
     assert_eq!(folder.passes("show ios more")["texts"], json!(["Add one"]));
     folder.shows(1);
-    check_source(8);
+    check_source(line + 1);
     folder.passes("close ios");
     assert!(super::super::pid_alive(pid));
 
