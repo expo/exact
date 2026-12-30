@@ -943,7 +943,7 @@ component MacPanel:
     text `${info.cores}`
 "#;
     let valid_rs = r#"#![deny(warnings)]
-use exact_app::Error;
+use exact_app::{Error, Table};
 use exact_types::{MacInfo, Note};
 
 exact_app::export!(App: notes, addNote, macInfo);
@@ -952,8 +952,8 @@ exact_app::export!(App: notes, addNote, macInfo);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
-        Ok(vec![Note { id: "1".into(), title: "ok".into() }])
+    async fn notes(&self) -> Result<Table<Note>, Error> {
+        Ok([Note { id: "1".into(), title: "ok".into() }].into_iter().collect())
     }
 
     async fn add_note(&self, title: String) -> Result<Note, Error> {
@@ -1009,10 +1009,10 @@ impl App {
         (
             "wrong result",
             valid_rs.replace(
-                "async fn notes(&self) -> Result<Vec<Note>, Error> {\n        Ok(vec![Note { id: \"1\".into(), title: \"ok\".into() }])\n    }",
+                "async fn notes(&self) -> Result<Table<Note>, Error> {\n        Ok([Note { id: \"1\".into(), title: \"ok\".into() }].into_iter().collect())\n    }",
                 "async fn notes(&self) -> Result<String, Error> { Ok(String::new()) }",
             ),
-            "Vec<Note>",
+            "Table<Note>",
         ),
         (
             "missing method",
@@ -1025,8 +1025,8 @@ impl App {
         (
             "non-async method",
             valid_rs.replace(
-                "async fn notes(&self) -> Result<Vec<Note>, Error>",
-                "fn notes(&self) -> Result<Vec<Note>, Error>",
+                "async fn notes(&self) -> Result<Table<Note>, Error>",
+                "fn notes(&self) -> Result<Table<Note>, Error>",
             ),
             "future",
         ),

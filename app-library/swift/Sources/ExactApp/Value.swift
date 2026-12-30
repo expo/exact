@@ -10,11 +10,27 @@ public enum Value: Equatable, Sendable {
   indirect case option(Value?)
   case list([Value])
   case record([Value])
+  /// Owned IBSL v1 table bytes handed over to Exact without a copy via `EXACT_ANSWER_VIEW`
+  /// and freed when Exact calls `drop_view`.
+  case table([UInt8])
+  /// Incoming turn `Table` handle passed through to Exact without a copy via `EXACT_ANSWER_HANDLE`.
+  case tableHandle(UInt64)
+  /// Incoming `Kept` table passed through to Exact without a copy via `EXACT_ANSWER_HANDLE`
+  /// and released immediately afterwards in the same batch.
+  case keptTable(Kept)
 
   public static let none: Value = .option(nil)
 
   public static func some(_ value: Value) -> Value {
     .option(value)
+  }
+
+  public static func passThrough(_ table: Table) -> Value {
+    .tableHandle(table.handle)
+  }
+
+  public static func passThrough(_ kept: Kept) -> Value {
+    .keptTable(kept)
   }
 
   public var text: String? {
@@ -81,6 +97,8 @@ public enum Value: Equatable, Sendable {
       return appendItems(UInt8(EXACT_LIST), items, depth: depth, to: &out)
     case .record(let items):
       return appendItems(UInt8(EXACT_RECORD), items, depth: depth, to: &out)
+    case .table, .tableHandle, .keptTable:
+      return false
     }
   }
 

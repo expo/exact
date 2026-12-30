@@ -93,13 +93,15 @@ pub(super) fn stage(
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
+    let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
         drawn(plan)?;
-    } else if !testing
+    } else if !custom_sidebar
+        && !testing
         && !modules
         && plan.surfaces.is_empty()
         && queries.is_none()
@@ -108,6 +110,7 @@ pub(super) fn stage(
         return Ok(None);
     }
     let mut stage = Stage::default();
+    stage.custom_sidebar = custom_sidebar;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -312,14 +315,7 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    let needs_clang = matches!(
-        runner,
-        api::Runner::Script | api::Runner::ScriptAppCode | api::Runner::ScriptAppCodeHttp
-    ) || (matches!(
-        runner,
-        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
-    ) && script);
-    if needs_clang && clang().is_none() {
+    if needs_clang(runner, script) && clang().is_none() {
         missing.push(&set_clang);
     }
     let cargo = cargo
@@ -327,6 +323,20 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+/// Whether the program has the engine of app.ts, whose C++ needs clang-cl.
+fn needs_clang(runner: api::Runner, script: bool) -> bool {
+    matches!(
+        runner,
+        api::Runner::Script
+            | api::Runner::ScriptAppCode
+            | api::Runner::ScriptAppCodeHttp
+            | api::Runner::Video
+    ) || (matches!(
+        runner,
+        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
+    ) && script)
 }
 
 fn missing_tools(missing: &[&str]) -> String {
@@ -620,11 +630,15 @@ fn program_for(
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
+        api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    if stage.custom_sidebar {
+        feature.push_str(r#", "custom-sidebar""#);
+    }
     if let Some((script, http)) = app_code {
         if !matches!(
             runner,

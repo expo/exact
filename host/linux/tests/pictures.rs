@@ -489,6 +489,50 @@ fn native_picture_uses_each_images_ink_and_preserves_the_source() {
 }
 
 #[test]
+fn a_tint_draws_like_a_source_filled_with_the_ink() {
+    const INK: u32 = 0x649b_cfaa;
+    let source: Vec<u32> = (0..48u32).map(|i| i.wrapping_mul(0x1bce_3457)).collect();
+    let fill = |rgba: &u32| (INK & !255) | (((rgba & 255) * (INK & 255) + 127) / 255);
+    let filled: Vec<u32> = source.iter().map(fill).collect();
+    let draw = |tint: &str, pixels: &[u32], smooth: bool| {
+        let page = format!(
+            r##"component App
+  view
+    column gap=2
+      image "mask" width=8 height=6 {tint}
+      image "mask" width=19 height=17 opacity=0.6 {tint}
+      image "mask" width=12 height=12 border-radius=6 background-color="#ff0000a0" {tint}
+      box width=9 height=3 overflow="hidden"
+        image "mask" width=16 height=12 {tint}
+"##
+        );
+        let (mut host, _) = boot(&page);
+        let mut next = Some(Picture {
+            width: 8,
+            height: 6,
+            pixels: pixels.to_vec(),
+        });
+        let give = Box::new(move |_: &str| next.take());
+        #[cfg(feature = "smooth-pictures")]
+        if smooth {
+            host.smooth_pictures_with(give);
+            return host.frame().unwrap().clone();
+        }
+        assert!(!smooth);
+        host.pictures_with(give);
+        host.frame().unwrap().clone()
+    };
+    for smooth in [false, true] {
+        if smooth && !cfg!(feature = "smooth-pictures") {
+            continue;
+        }
+        let tinted = draw(r##"-exact-tint-color="#649bcfaa""##, &source, smooth);
+        assert!(tinted == draw("", &filled, smooth), "smooth: {smooth}");
+        assert!(tinted != draw("", &source, smooth));
+    }
+}
+
+#[test]
 fn native_picture_resolves_roles_in_the_images_scope() {
     let (mut host, drawn) = boot(
         r##"component App
