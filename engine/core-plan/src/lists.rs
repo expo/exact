@@ -58,6 +58,7 @@ pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
 const RAMP_LIMIT: f64 = 1.5;
 const FAST_LEAD: f64 = 1.35;
+const MAX_LEAD: f64 = 3.2;
 
 pub(crate) fn jumps_window(step: f64, height: f64) -> bool {
     step.abs() > height * 3.
@@ -65,13 +66,27 @@ pub(crate) fn jumps_window(step: f64, height: f64) -> bool {
 
 // A coalesced report just over the threshold grows the forward buffer
 // continuously from one viewport before switching to the fling lead.
-pub(crate) fn directional_lead(step: f64, height: f64) -> Option<[f64; 2]> {
+pub(crate) fn directional_lead(
+    step: f64,
+    height: f64,
+    previous: f64,
+    maximum: f64,
+) -> Option<[f64; 2]> {
     let threshold = height * JUMP_THRESHOLD;
     if step.abs() < threshold {
         return None;
     }
     let ramp = (step.abs() / threshold).min(RAMP_LIMIT);
-    let lead = (step.abs() / height * FAST_LEAD).clamp(ramp, 3.2);
+    // A second equal step will need a report even at maximum lead.
+    // Keep its viewport mounted while the worker prepares that reply.
+    let lead = if cfg!(all(target_os = "linux", not(exact_host_appkit)))
+        && step.abs() > height * (MAX_LEAD - QUIET_MARGIN)
+        && (previous == 0. || previous == maximum)
+    {
+        step.abs() / height
+    } else {
+        (step.abs() / height * FAST_LEAD).clamp(ramp, MAX_LEAD)
+    };
     Some(if step > 0. { [1., lead] } else { [lead, 1.] })
 }
 
@@ -97,7 +112,7 @@ pub fn fixed_row_interval(
     if page <= 0. || row <= 0. || jumps_window(step, page) {
         return None;
     }
-    let [above, below] = directional_lead(step, page).unwrap_or([1., 1.]);
+    let [above, below] = directional_lead(step, page, previous, extent - page).unwrap_or([1., 1.]);
     let start = ((offset - above * page) / row).floor() * row;
     let end = ((offset + page + below * page) / row).ceil() * row;
     let guard = page * QUIET_MARGIN;

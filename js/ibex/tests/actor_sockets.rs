@@ -364,9 +364,22 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
         } else {
             "AgAAAAAAAAA="
         };
+        let mut start = "AAAAAAAAAAA=";
+        if attempt != 0 {
+            // A deployment confirms a token this way, before it has run the queries.
+            let confirmed = serde_json::json!({
+                "type": "Transition",
+                "startVersion": {"querySet":0,"ts":start,"identity":0},
+                "endVersion": {"querySet":0,"ts":ts,"identity":0},
+                "modifications": []
+            });
+            h.0.hear_socket(id, message(text(&confirmed.to_string())));
+            assert!(h.0.take_replies().is_empty(), "answered = {answered}");
+            start = ts;
+        }
         let reply = serde_json::json!({
             "type": "Transition",
-            "startVersion": {"querySet":0,"ts":"AAAAAAAAAAA=","identity":0},
+            "startVersion": {"querySet":0,"ts":start,"identity":0},
             "endVersion": {"querySet":1,"ts":ts,"identity":0},
             "modifications": [{"type":"QueryUpdated","queryId":0,"value":[value],"logLines":[],"journal":null}]
         });

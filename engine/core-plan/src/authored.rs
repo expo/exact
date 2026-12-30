@@ -101,11 +101,7 @@ pub(crate) fn settle(
     clear: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
 ) -> Result<(), CoreFault> {
     let column = UNREAD | style;
-    let unread = match written {
-        Err(CoreFault::MalformedStyle) => true,
-        Err(CoreFault::InvalidPlan) => matches!(field, Field::HostStyle(_) | Field::Border { .. }),
-        _ => false,
-    };
+    let unread = crate::field::unread(field, written);
     if unread {
         clear(turn)?;
     } else {

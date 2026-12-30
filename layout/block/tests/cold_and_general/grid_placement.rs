@@ -1032,3 +1032,62 @@ fn a_square_over_several_rows_makes_them_as_high_as_itself() {
     ];
     assert_boxes(node(grid, vec![node(square, vec![]), clipped]), &boxes);
 }
+
+/// A grid of a width with gaps of 5, whose columns of at least 20 repeat between others.
+fn repeating(
+    width: f32,
+    [before, after]: [&[GridTrackSize]; 2],
+    fit: bool,
+    items: &[BoxStyle],
+) -> Node {
+    let mut root = grid(GridPacking::Sparse, items);
+    root.0.size[0] = px(width);
+    root.0.gap[0] = px(5.);
+    root.0.grid.columns = [before, after].concat();
+    root.0.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+        at: before.len(),
+        tracks: vec![at_least_20()],
+        fit,
+    });
+    root
+}
+
+fn at_least_20() -> GridTrackSize {
+    let least = GridTrackSize::Length(px(20.));
+    GridTrackSize::MinMax(Box::new((least, GridTrackSize::Fr(1.))))
+}
+
+/// `auto-fill` gives a grid the columns that fit, as if they were written out, and `-1` is the line
+/// after the last.
+#[test]
+fn a_repeat_of_columns_that_fills_the_grid_costs_what_the_columns_do() {
+    let given = |width| vec![GridTrackSize::Length(px(width))];
+    let items = [column(-2), span(1), span(2), column(1), span(1)];
+    // Three of 20 and the gaps between them take 70, and four 95.
+    for (width, count) in [(94., 3), (95., 4), (300., 12)] {
+        for (beside, [before, after]) in [(0., [vec![], vec![]]), (25., [given(10.), given(5.)])] {
+            let filled = repeating(width + beside, [&before, &after], false, &items);
+            let mut written = repeating(width + beside, [&[], &[]], false, &items);
+            written.0.grid_container.auto_repeat[0] = None;
+            written.0.grid.columns = [before, vec![at_least_20(); count], after].concat();
+            assert!(takes_fast_path(&filled, &written), "{width}");
+            assert_eq!(places(&solve(&filled, 1)), places(&solve(&written, 1)));
+        }
+    }
+}
+
+/// `auto-fit` leaves no width for a column without an item. A column that the grid adds is as wide as
+/// its items, and there can be more columns than the fast path counts.
+#[test]
+fn both_solvers_give_repeated_columns_the_same_boxes() {
+    let first_row = item([GridLine::Auto; 2], [GridLine::Line(1), GridLine::Auto]);
+    let added = [vec![span(1)], vec![first_row; 4]].concat();
+    for (width, fit, items) in [
+        (94., true, &[column(-2)][..]),
+        (94., false, &added[..]),
+        (7_500., false, &[column(-2)]),
+    ] {
+        let root = repeating(width, [&[], &[]], fit, items);
+        takes_fast_path(&root, &root);
+    }
+}

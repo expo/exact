@@ -71,10 +71,11 @@ fn a_shrinking_reallocation_is_refused_as_any_request_is() {
 
 #[test]
 fn a_refused_order_reservation_preserves_the_turn() {
-    // A shared leaf's first growth doubles its copied buffer. A full block
-    // splits 33 entries into 16 and 17. Each entry has a tagged u64 and two counts.
+    // A shared leaf's first growth doubles its copied buffer, and the turn that fills
+    // that copy doubles it again. A full block splits 33 entries into 16 and 17. Each
+    // entry has a tagged u64 and two counts.
     // The receipt may reserve the same number of bytes before the order does.
-    for (n, entries) in [(7, 14), (32, 17)] {
+    for (n, added, entries) in [(7, 1, 14), (7, 8, 28), (32, 1, 17)] {
         for at in 0.. {
             let (mut s, p) = common::mount(false);
             common::apply(&mut s, p, (0..n).map(|i| common::insert(i, i)).collect());
@@ -91,7 +92,7 @@ fn a_refused_order_reservation_preserves_the_turn() {
                         dest_after_removal: 0,
                     });
                 }
-                edits.push(common::insert(n, n));
+                edits.extend((n..n + added).map(|i| common::insert(i, i)));
                 exact_core::keyed::KeyedReceipt {
                     base: before,
                     edits,
@@ -125,7 +126,7 @@ fn a_refused_order_reservation_preserves_the_turn() {
             assert!(s.take_revision().is_none());
             s.turn(|t| t.apply_keyed(receipt())).unwrap();
             let collection = s.collection(p).unwrap();
-            assert_eq!(collection.order().len(), n + 1);
+            assert_eq!(collection.order().len(), n + added);
             let mut prefix = expected;
             if n == 32 {
                 prefix.swap(0, 1);
@@ -331,39 +332,43 @@ fn row_storage_borrows_plain_labels_from_the_receipt() {
 fn a_position_label_reservation_can_refuse_after_an_insertion() {
     use exact_core::keyed::RowBinding;
     const BYTES: usize = 4109;
-    let (mut s, p) = common::mount_with_binding(RowBinding::positioned(1, |text, _, rank| {
-        let mut label = String::new();
-        label.try_reserve_exact(if rank == 1 { BYTES } else { text.len() })?;
-        label.push_str(text);
-        Ok(label)
-    }));
-    common::apply(&mut s, p, vec![common::insert(0, 0)]);
-    common::settle(&mut s);
-    let base = s.collection(p).unwrap().base();
-    let first = s.collection(p).unwrap().order().select_logical(0).unwrap();
-    let before = s.reader();
-    let insert = || exact_core::keyed::KeyedReceipt {
-        base,
-        edits: vec![common::insert(0, 1)],
-    };
-    let receipt = insert();
-    let (result, reached) = refuse(BYTES, 0, || s.turn(|t| t.apply_keyed(receipt)));
-    assert!(reached);
-    assert_eq!(
-        result,
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::AllocationRefused
-        )))
-    );
-    assert_eq!(s.collection(p).unwrap().base(), base);
-    assert_eq!(s.reader().epoch(), before.epoch());
-    assert_eq!(s.reader().get(first), before.get(first));
-    assert!(s.take_revision().is_none());
-    s.turn(|t| t.apply_keyed(insert())).unwrap();
-    assert_eq!(
-        s.collection(p).unwrap().order().select_logical(1),
-        Ok(first)
-    );
+    // Inserted first, the new row moves the held one to the refused position. Inserted
+    // second, it takes that position itself.
+    for at in [0, 1] {
+        let (mut s, p) = common::mount_with_binding(RowBinding::positioned(1, |text, _, rank| {
+            let mut label = String::new();
+            label.try_reserve_exact(if rank == 1 { BYTES } else { text.len() })?;
+            label.push_str(text);
+            Ok(label)
+        }));
+        common::apply(&mut s, p, vec![common::insert(0, 0)]);
+        common::settle(&mut s);
+        let base = s.collection(p).unwrap().base();
+        let first = s.collection(p).unwrap().order().select_logical(0).unwrap();
+        let before = s.reader();
+        let insert = || exact_core::keyed::KeyedReceipt {
+            base,
+            edits: vec![common::insert(at, 1)],
+        };
+        let receipt = insert();
+        let (result, reached) = refuse(BYTES, 0, || s.turn(|t| t.apply_keyed(receipt)));
+        assert!(reached);
+        assert_eq!(
+            result,
+            Err(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::AllocationRefused
+            )))
+        );
+        assert_eq!(s.collection(p).unwrap().base(), base);
+        assert_eq!(s.reader().epoch(), before.epoch());
+        assert_eq!(s.reader().get(first), before.get(first));
+        assert!(s.take_revision().is_none());
+        s.turn(|t| t.apply_keyed(insert())).unwrap();
+        assert_eq!(
+            s.collection(p).unwrap().order().select_logical(1 - at),
+            Ok(first)
+        );
+    }
 }
 
 #[cfg(debug_assertions)]
