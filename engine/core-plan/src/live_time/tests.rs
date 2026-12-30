@@ -229,3 +229,43 @@ fn preview_countdown_holds_across_turns_without_scheduling_a_wake() {
     assert_eq!(session.reader().get(clock).unwrap().text, "00:03");
     assert!(session.due().is_none());
 }
+
+#[test]
+fn fixed_preview_holds_countdown_and_progress_without_a_wake() {
+    let mut core = exact_core::CoreSession::new(1);
+    let (clock, bar) = core
+        .turn(|t| Ok((t.create_text("")?, t.create_text("")?)))
+        .unwrap();
+    let mut live = LiveTimes::new(&crate::COLUMNS, None);
+    live.preview_now = Some(2000.);
+    live.nodes.insert(
+        clock,
+        LiveNode {
+            is_time: true,
+            datetime: Some(5000.),
+            format: Some(format_index("countdown")),
+            ..Default::default()
+        },
+    );
+    Rc::make_mut(&mut live.intervals).insert(
+        bar,
+        Interval {
+            start: Some(0.),
+            end: Some(5000.),
+            ..Default::default()
+        },
+    );
+    let mut names = exact_core::scene_names::Names::default();
+    for (elapsed, epoch_at_zero) in [(0., 2000.), (6000., 1000.)] {
+        let context = TimeContext {
+            epoch_at_zero,
+            ..Default::default()
+        };
+        (live, _) = core
+            .turn(|t| live.stage(t, &mut names, elapsed, &context))
+            .unwrap();
+        assert_eq!(core.reader().get(clock).unwrap().text, "00:03");
+        assert_eq!(live.intervals[&bar].value, Some(0.4));
+        assert_eq!(live.due(), None);
+    }
+}

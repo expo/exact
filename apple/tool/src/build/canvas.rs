@@ -234,8 +234,6 @@ impl Configuration {
                 ..
             }
         );
-        // The resident session sets its clock itself.
-        config.wall_clock &= matches!(host, Host::Standalone { .. });
         config
     }
 

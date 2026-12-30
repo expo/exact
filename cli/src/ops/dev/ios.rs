@@ -641,6 +641,16 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
 }
 
 #[test]
+fn ios_preview_reopens_when_only_the_date_changes() {
+    let bundle = tempfile::tempdir().unwrap();
+    let date = bundle.path().join("preview.now");
+    std::fs::write(&date, "1799999999999").unwrap();
+    let before = resources(bundle.path()).unwrap();
+    std::fs::write(date, "1800000000000").unwrap();
+    assert_ne!(before, resources(bundle.path()).unwrap());
+}
+
+#[test]
 fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
     use std::fs;
     let temp = tempfile::tempdir().unwrap();

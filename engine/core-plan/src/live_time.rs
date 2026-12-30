@@ -331,7 +331,7 @@ impl Interval {
 /// Staged with the turn so a refusal preserves the committed presentation and deadlines.
 #[derive(Clone)]
 pub(crate) struct LiveTimes {
-    #[cfg(exact_preview_clock)]
+    #[cfg(any(test, exact_preview_clock))]
     preview_now: Option<f64>,
     pub(crate) context: Rc<TimeContext>,
     pub(crate) context_changed: bool,
@@ -350,6 +350,8 @@ impl LiveTimes {
         Self {
             #[cfg(exact_preview_clock)]
             preview_now: facts.and_then(|facts| facts.preview_now),
+            #[cfg(all(test, not(exact_preview_clock)))]
+            preview_now: None,
             context_changed: false,
             context: Rc::new(context),
             columns,
@@ -360,7 +362,7 @@ impl LiveTimes {
     }
 
     pub(crate) fn due(&self) -> Option<f64> {
-        #[cfg(exact_preview_clock)]
+        #[cfg(any(test, exact_preview_clock))]
         if self.preview_now.is_some() {
             return None;
         }
@@ -395,7 +397,7 @@ impl LiveTimes {
         if !cfg!(exact_live_time) {
             return Err(CoreFault::InvalidPlan);
         }
-        #[cfg(exact_preview_clock)]
+        #[cfg(any(test, exact_preview_clock))]
         let now_ms = self
             .preview_now
             .map_or(now_ms, |now| now - context.epoch_at_zero);

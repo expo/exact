@@ -591,7 +591,28 @@ fn preview_seconds(epoch: f64) -> i64 {
 fn preview_offset_uses_the_second_containing_the_instant() {
     assert_eq!(preview_seconds(-86_400_000.), -86_400);
     assert_eq!(preview_seconds(-0.5), -1);
+    #[cfg(unix)]
+    assert!(local::utc_offset(preview_seconds(-0.5))
+        .unwrap()
+        .is_finite());
     assert_eq!(preview_seconds(999.5), 0);
+}
+
+#[cfg(any(test, all(exact_preview_clock, exact_wall_clock)))]
+fn parse_preview_clock(value: &str) -> Result<Option<f64>, &'static str> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| exact_core_plan::live_time::instant(*v))
+        .map(Some)
+        .ok_or("invalid preview.now")
+}
+
+#[test]
+fn preview_clock_reads_contract_dates() {
+    assert_eq!(parse_preview_clock("-1\n"), Ok(Some(-1.)));
+    assert_eq!(parse_preview_clock("1e30"), Err("invalid preview.now"));
 }
 
 #[cfg(all(exact_preview_clock, exact_wall_clock))]
@@ -603,12 +624,7 @@ fn preview_clock() -> Result<Option<f64>, &'static str> {
     match std::fs::read_to_string(root.join("preview.now")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err("cannot read preview.now"),
-        Ok(value) => value
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .map(Some)
-            .ok_or("invalid preview.now"),
+        Ok(value) => parse_preview_clock(&value),
     }
 }
 
