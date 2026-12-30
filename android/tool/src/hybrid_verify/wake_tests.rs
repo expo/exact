@@ -235,7 +235,7 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
     let files: &[_] = &["FileInputHost"];
-    let drops: &[_] = &["FileInputHost", "DropHost"];
+    let drops: &[_] = &["DropHost"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),

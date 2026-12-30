@@ -168,11 +168,7 @@ fn bridge_classes(
         ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
-        (
-            "FileInputHost",
-            needs_file_picker(plan) || exact_core_plan::needs_file_drops(plan),
-            &[],
-        ),
+        ("FileInputHost", needs_file_picker(plan), &[]),
         ("DropHost", exact_core_plan::needs_file_drops(plan), &[]),
         ("FileDropsStubKt", false, &[]),
         ("FilePickerStubKt", false, &[]),
