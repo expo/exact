@@ -71,6 +71,7 @@ extension ExactMacAppDelegate {
     check("The")
     precondition(first.selectedRange().length == 0)
     for count in [2, 3] {
+      last.selectAll(nil)
       NSApp.postEvent(event(.leftMouseUp, first, 5, count: count), atStart: true)
       first.mouseDown(with: event(.leftMouseDown, first, 5, count: count))
       check(count == 2 ? "first" : first.string)

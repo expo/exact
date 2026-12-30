@@ -571,11 +571,21 @@ fn appkit_admits_literal_user_select_none_on_unselectable_nodes() {
     for body in [
         "    input aria-label=\"Field\" user-select=\"none\"",
         "    column user-select=(on ? \"none\" : \"text\"):\n      text \"Hello\"",
-        "    column hover=toggle user-select=\"text\":\n      text \"Hello\"",
-        "    row press=toggle user-select=\"text\":\n      text \"Hello\"",
+        "    column hover=track user-select=\"text\":\n      text \"Hello\"",
+        "    row tabindex=0 user-select=\"text\":\n      text \"Hello\"",
         "    button press=toggle:\n      text \"Press\" user-select=\"text\"",
     ] {
-        let plan = compile(&format!("component App:\n  state on = true\n  action toggle():\n    on = !on\n  view:\n{body}\n"));
+        let plan = compile(&format!(
+            "component App:
+  state on = true
+  action toggle():
+    on = !on
+  action track(hovered: bool):
+    on = hovered
+  view:
+{body}
+"
+        ));
         assert!(
             exact_core_link::emit_appkit(&plan, false, false, true, false).is_err(),
             "{body}"
