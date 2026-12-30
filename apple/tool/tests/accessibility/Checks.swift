@@ -407,7 +407,7 @@ final class AccessibilityChecks {
       }
       // With a display:none ancestor, layout reports the document coordinates directly.
       let position = saved.convert(saved.bounds, to: host).origin
-      let expected = CGPoint(x: host.contentRect.minX + 15, y: host.contentRect.minY + 105)
+      let expected = CGPoint(x: 15, y: 105)
       if position != expected { failures.append("Saved at \(position), expected \(expected)") }
       tap("saved")
       tap("options")
