@@ -59,3 +59,29 @@ fn paste_hands_over_files_and_types_text() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "copies and pastes cards with the system commands on an owned iPad"]
+fn focused_lists_paste_cards() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let source = fixture.path().join("app.contract");
+    fs::write(&source, include_str!("paste/cards.contract"))?;
+    fs::copy(
+        exact_apple_tool::root().join("modules/packages/clipboard/tests/copy/app.json"),
+        fixture.path().join("app.json"),
+    )?;
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "cards",
+        &source,
+    )?;
+    let device = Simulator::pad("f3-list-paste-items")?;
+    observer::install(&device.id, &product.bundle)?;
+    let test = include_str!("paste/Cards.swift").replace("BUNDLE_ID", &product.identifier);
+    observer::observe(&device.id, fixture.path(), &test, "CardTests")?;
+    Ok(())
+}

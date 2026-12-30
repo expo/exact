@@ -28,7 +28,7 @@ import AppKit
 /// `NSScrollView` hands the focus to its document view, so a list is a Tab stop as that view.
 @MainActor func macListKeyView(_ view: NSView) -> NSView? {
   let document = view as? FlippedDocumentView ?? (view as? SceneScrollView)?.flippedDoc
-  return document?.selects == true ? document : nil
+  return document?.acceptsFirstResponder == true ? document : nil
 }
 
 /// A list keeps the focus when the app ends selecting. Tab goes on from its place in the page.
@@ -60,7 +60,7 @@ extension FlippedDocumentView {
     }
   }
 
-  override var acceptsFirstResponder: Bool { selects }
+  override var acceptsFirstResponder: Bool { selects || hearsPaste }
 
   /// The list has `delete=` and a selection.
   private var deletes: Bool {
@@ -71,6 +71,7 @@ extension FlippedDocumentView {
   // Edit > Select All and Edit > Delete look for the first responder that has the method.
   override func responds(to selector: Selector!) -> Bool {
     switch selector {
+    case #selector(NSText.paste(_:)): return offersPaste
     case #selector(selectAll(_:)): return selects
     case #selector(NSText.delete(_:)): return deletes
     default: return offersListEdit(selector) ?? super.responds(to: selector)

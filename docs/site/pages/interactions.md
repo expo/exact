@@ -1650,9 +1650,44 @@ component App:
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
 - On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
-On macOS, put `button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C"` in the list’s menu. Leave off `-exact-menu`. The standard **Edit > Copy** item and Command-C run `action copyCards(e: ListActionEvent)` with the selected keys in list order. Use `Meta+X` for Cut. Each command needs an enabled button and a selection in the focused list. A focused text field keeps its editing commands.
+On macOS and iPad, put `aria-keyshortcuts="Meta+C"` on an enabled menu button that takes a `ListActionEvent`. Leave off `-exact-menu`. With the list focused, Command-C gives the button the selected keys in list order. On macOS, **Edit > Copy** does the same. Use `Meta+X` on macOS for Cut and remove the cards only after the write succeeds.
 
-The action writes the copy. For several cards, pass one [clipboard item](../../@main/modules/PACKAGES.md) per key to `writeItems`. Remove cut cards only after the write succeeds. On iPad, use an explicit Copy button. Neither host delivers typed items to a list on Paste.
+To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Focus the first list below its two selected rows and press Command-C. Focus the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
+
+```contract
+use writeItems, ClipboardItem from "@exact/clipboard"
+
+component App:
+  state chosen: string[2] = ["Two", "One"]
+  state selected: string[256] = []
+  state deck: ClipboardItem[256] = []
+  state note = ""
+  mutation copied as shape bool
+  action copyCards(e: ListActionEvent):
+    let cards = e.keys.slice(0, 2).map(k => ClipboardItem(text=`${k} = ${k == "One" ? "1" : "2"}`, type="x-exact/card", data=`${k}:${k == "One" ? "1" : "2"}`))
+    send copied = writeItems(items=cards)
+  action receive(e: ClipboardEvent):
+    let cards = e.items.slice(0, 256).filter(item => item.type == "x-exact/card")
+    if cards.length > 0:
+      deck = cards
+      selected = []
+      note = ""
+    else:
+      note = e.text
+  view:
+    column padding=24:
+      column id="actions" role="menu" popover="auto":
+        button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C" popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=chosen contextPopover="actions" height=160 estimated-item-height=56:
+        for key in ["One", "Two"] key=key:
+          button key height=56
+      list virtualized=true bind=selected paste=receive height=160 estimated-item-height=56:
+        for card in deck key=card.data:
+          button card.text height=56
+      text note
+```
+
+Each [clipboard item](../../@main/modules/PACKAGES.md) gives other apps readable `text`. Only the session that called `writeItems` can receive the original `type` and `data` through `e.items`. After another copy, even of identical text, the list gets an empty `e.items` and the public text in `e.text`. Handle that case to accept text from another app.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 

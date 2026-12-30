@@ -458,6 +458,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let copy = exact_core_plan::lists::uses_menu(plan) && selection::shortcuts(plan);
+    sources.swift(copy, "list-selection/ListCopy");
+    sources.swift(
+        copy || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;

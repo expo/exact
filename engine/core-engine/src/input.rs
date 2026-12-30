@@ -1272,24 +1272,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_paste_html))]
-                let record =
-                    controls::clipboard_event(value, exact_core_plan::relative_paths(&self.plan))
-                        .filter(|_| request == 0);
-                #[cfg(exact_paste_html)]
-                let record = controls::clipboard_html_event(
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let generation = (cfg!(exact_paste_items)
+                    && exact_core_plan::paste_items_required(&self.plan))
+                .then(|| {
+                    self.receiver
+                        .epoch
+                        .construction(self.view.scene.session())
+                        .generation
+                });
+                let record = controls::clipboard_event(
                     value,
                     request,
-                    exact_core_plan::paste_html_required(&self.plan),
+                    cfg!(exact_paste_html) && exact_core_plan::paste_html_required(&self.plan),
+                    generation,
                     exact_core_plan::relative_paths(&self.plan),
                 );
                 let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
-                match listener(event_kind) {
-                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
-                    None => Verdict::Dropped,
-                }
+                self.deliver_action(id, event_kind, Some(record), writes)
             }
             NativeEvent::Key => self.dispatch_native_key(target, request, value, writes),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {

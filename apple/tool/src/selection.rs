@@ -767,7 +767,7 @@ pub(crate) fn composition_start(plan: &Plan) -> bool {
 }
 
 /// Whether a text field hands pasted text and files to the app.
-pub(crate) fn paste(plan: &Plan) -> bool {
+pub fn paste(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Paste)
 }
 

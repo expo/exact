@@ -1,0 +1,26 @@
+use writeItems, ClipboardItem from "@exact/clipboard"
+component App:
+  state chosen: string[2] = ["Two", "One"]
+  state selected: string[] = []
+  state cards: ClipboardItem[256] = []
+  state log = "-"
+  mutation copied as shape bool
+  action copyCards(e: ListActionEvent):
+    send copied = writeItems(items=e.keys.slice(0, 2).map(k => ClipboardItem(text=`${k} = ${k == "One" ? "1" : "2"}`, type="x-exact/card", data=`${k}:${k == "One" ? "1" : "2"}`)))
+  action receive(e: ClipboardEvent):
+    log = e.items.length == 0 ? e.text : e.items.map(item => `${item.type} ${item.data} ${item.text}`).join("|")
+    cards = e.items
+  view:
+    column padding=24:
+      text log testId="log"
+      text chosen.join(",") testId="chosen"
+      column id="actions" role="menu" popover="auto":
+        button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C" popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=chosen contextPopover="actions" testId="source" height=180 estimated-item-height=64:
+        for key in ["One", "Two"] key=key:
+          row height=64 testId=key:
+            text key
+            input aria-label=key testId=`edit${key}` value="draft" width="10rem"
+      list virtualized=true bind=selected paste=receive testId="target" height=180 estimated-item-height=64:
+        for card in cards key=card.data:
+          button card.text height=64

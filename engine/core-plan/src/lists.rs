@@ -183,6 +183,12 @@ pub fn uses_pins(p: &Plan) -> bool {
         .any(|id| enabled(p, id) && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted)))
 }
 
+pub fn uses_paste(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| selection(p, &n).is_some() && crate::handles(p, &n, EventKind::Paste))
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }

@@ -772,6 +772,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some();
         if pasted {
             let mut fields = vec![Value::str(data), Value::list(vec![])];
+            if exact_core_plan::paste_items_required(&self.plan) {
+                fields.push(Value::list(vec![]));
+            }
             if exact_core_plan::paste_html_required(&self.plan) {
                 fields.push(Value::NONE);
             }

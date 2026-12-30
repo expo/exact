@@ -43,6 +43,8 @@ paths = [
     "apple/scene/PasteHTML.swift",
     "apple/scene/PasteOrder.swift",
     "apple/scene/PastePlain.swift",
+    "apple/scene/PrivatePaste.swift",
+    "apple/tool/tests/paste/cards.contract",
     "contract/corpus/shared-elements.contract",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",

@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
 fn sends(target: &str, record: &str, field: &str) -> bool {
+    if record == "ClipboardEvent" {
+        return matches!(target, "macos" | "ios");
+    }
     if field == "samples" {
         return target == "ios";
     }
@@ -18,6 +21,7 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
 
 fn remedy(record: &str, field: &str) -> &'static str {
     match (record, field) {
+        ("ClipboardEvent", "items") => "Read the public text with `e.text`.",
         ("KeyboardEvent", "target") => "Use `keydown` on the element itself and bind its name, as in `keydown=pressed(\"title\")`.",
         (_, "target") => "Put the handler on the element itself and bind its name, as in `press=choose(\"title\")`.",
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
@@ -53,6 +57,7 @@ pub(super) fn refusals(
         }
         if !sends(target, record, field) {
             let hosts = match record {
+                "ClipboardEvent" => "macOS or iOS",
                 "PointerEvent" if field == "samples" => "web or iOS",
                 "PointerEvent" => "web, macOS or Linux",
                 _ => "web, macOS, iOS, Android or Linux",
