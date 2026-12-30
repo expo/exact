@@ -1149,6 +1149,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LineRoomStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldDecorationsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldToolbarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MarkdownFieldStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactBackdropBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
@@ -1293,6 +1294,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
         std::fs::remove_file(prod_classes.join("exact/android/AtomsStubKt.class")).unwrap();
         std::fs::remove_file(prod_classes.join("exact/android/FieldDecorationsStubKt.class"))
             .unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/FieldToolbarStubKt.class")).unwrap();
         std::fs::remove_file(prod_classes.join("exact/android/MarkdownFieldStubKt.class")).unwrap();
         // D8 keeps field reads even when every backdrop has a null gradient.
         let plan = jdk

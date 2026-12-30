@@ -163,6 +163,25 @@ fn tab_moves_the_focus_in_the_pages_order_and_shift_tab_back() {
 }
 
 #[test]
+fn tab_takes_positive_tab_indexes_first_and_stops_at_a_group_before_its_controls() {
+    let mut host = boot(
+        r#"component App
+  view
+    column
+      box tabindex=0 testId="group"
+        column
+          button "Inner" testId="inner"
+      button "Second" tabindex=2 testId="second"
+      button "First" tabindex=1 testId="first"
+"#,
+    );
+    let order = ["first", "second", "group", "inner", "first"];
+    assert_eq!(order.map(|_| tab(&mut host)), order);
+    chord(&mut host, SHIFT, TAB);
+    assert_eq!(focused(&host), "inner");
+}
+
+#[test]
 fn tab_from_a_focus_that_is_no_stop_goes_on_from_its_place() {
     let mut host = boot(FORM);
     focus(&mut host, "off");

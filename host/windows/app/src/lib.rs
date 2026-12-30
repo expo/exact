@@ -196,6 +196,13 @@ impl Calls for Standard {
         }
     }
 
+    #[cfg(feature = "reminders")]
+    fn flush_reminders(&mut self) {
+        if let Some(modules) = &mut self.modules {
+            modules.flush_reminders();
+        }
+    }
+
     #[cfg(feature = "app-code")]
     fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
         if let Some(app_code) = &mut self.app_code {
