@@ -582,9 +582,10 @@ selection_flags! {
         status_items: true,
         status_panels: true,
         search_menu: true,
-        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, false),
+        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
+        page_menus: true from menu_popovers(plan, menus::Placement::Page),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
-        menu_groups: true => "macMenuGroups" from menu_groups(plan),
+        menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -894,9 +895,17 @@ impl SelectedPlan {
             || (self.picked_files && self.archive_plan.paste)
     }
 
+    /// Whether a button of the page can open a pull-down menu.
+    pub(crate) fn opens_page_menus(&self) -> bool {
+        self.page_menus && self.dialogs && self.native_hints
+    }
+
     pub(crate) fn collects_menu_rows(&self) -> bool {
         self.native_hints
-            && (self.context_menus || self.menu_submenus || (self.status_items && self.dialogs))
+            && (self.context_menus
+                || self.page_menus
+                || self.menu_submenus
+                || (self.status_items && self.dialogs))
     }
 
     pub(crate) fn worker_needs_faces(&self) -> bool {
@@ -1369,7 +1378,7 @@ pub(crate) fn select_with_modules(
     s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
     s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
-    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, true);
+    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, menus::Placement::Status);
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =

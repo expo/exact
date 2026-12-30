@@ -2,8 +2,8 @@
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
 use super::window::{owner_wake, JniCallback};
 use super::{
-    clear_exception, delete_local_ref, env_fn, JBoolean, JClass, JLong, JMethodId, JNIEnv, JObject,
-    JValue, ScopedEnv,
+    clear_exception, delete_local_ref, env_fn, lend, JBoolean, JClass, JLong, JMethodId, JNIEnv,
+    JObject, JValue, ScopedEnv,
 };
 use crate::app_http::Step;
 use crate::Session;
@@ -11,7 +11,6 @@ use std::ptr;
 use std::sync::Arc;
 
 const FN_CALL_OBJECT_METHOD_A: usize = 36;
-const FN_NEW_DIRECT_BYTE_BUFFER: usize = 229;
 
 /// Call `fun step(step: Int, id: Long, data: ByteBuffer): ByteArray?`. The buffer lends `data`, so
 /// a large body leaves no array for each of its parts to the collector.
@@ -20,9 +19,7 @@ unsafe fn step(client: &JniCallback, step: Step, id: u64, data: &[u8]) -> Option
     let env = thread.raw();
     let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
         std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
-    let lend: extern "C" fn(JNIEnv, *const u8, JLong) -> JObject =
-        std::mem::transmute(env_fn(env, FN_NEW_DIRECT_BYTE_BUFFER));
-    let data = lend(env, data.as_ptr(), data.len() as JLong);
+    let data = lend(env, data);
     let mut result = ptr::null_mut();
     if !data.is_null() {
         let arguments = [

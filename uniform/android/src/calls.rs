@@ -83,6 +83,17 @@ pub extern "system" fn Java_exact_android_UniformNative_apply(_: EnvUnowned, _: 
     apply as *const () as jlong
 }
 
+/// Begins to open what [`Java_exact_android_UniformNative_open`] waits for, on any thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_exact_android_UniformNative_prepare(
+    mut env: EnvUnowned,
+    _: JClass,
+    cache: JString,
+) {
+    let cache = env.with_env(|env| cache.try_to_string(env));
+    View::prepare(cache.resolve::<LogErrorAndDefault>().into());
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_exact_android_UniformNative_open(
     mut env: EnvUnowned,

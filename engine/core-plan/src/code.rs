@@ -67,8 +67,8 @@ pub fn bubbling_keys(
         .collect()
 }
 
-/// Distinct action bodies that native hosts can invoke. Contract inlines calls
-/// between actions. Component action arguments retain their target row.
+/// Distinct action bodies that native hosts can invoke. An action that only another action
+/// calls has no commands or requests. Component action arguments retain their target row.
 pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {

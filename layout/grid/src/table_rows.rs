@@ -18,14 +18,25 @@ struct Row {
     /// Whether a cell over several rows starts here.
     starts_wide: bool,
     caption: bool,
+    /// The row's own height, unless it is a percentage.
+    own: Option<LayoutUnit>,
 }
 
 struct Group {
     rows: Range<usize>,
     part: BoxPart,
     share: Option<Share>,
-    sized: bool,
+    own: Option<LayoutUnit>,
     height: i64,
+}
+
+/// A row or row group that contains positioned boxes or moves its contents.
+pub(crate) struct Holder {
+    pub rows: Range<usize>,
+    /// Its place among the table's children.
+    pub at: usize,
+    /// How far the insets of the row and its group move what is in it.
+    pub shift: LayoutPoint,
 }
 
 #[derive(Default)]
@@ -41,6 +52,8 @@ pub(crate) struct TableRows {
     pub contents: BTreeMap<NodeKey, LayoutUnit>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
+    /// Row groups, and rows, in the order of the table's grid.
+    pub holders: [Vec<Holder>; 2],
 }
 
 impl TableRows {
@@ -71,13 +84,16 @@ impl TableRows {
                 rows: range,
                 part,
                 share,
-                sized: height.is_some(),
+                own: height,
                 height: height.map_or(0, |h| h.raw().into()),
             });
             return Ok(false);
         }
         let row = &mut self.rows[range.start];
         row.caption |= style.part == Some(BoxPart::TableCaption);
+        if style.part == Some(BoxPart::TableRow) {
+            row.own = height;
+        }
         if range.len() == 1 {
             row.sized |= height.is_some();
             row.share = row.share.max(share);
@@ -85,6 +101,29 @@ impl TableRows {
             row.starts_wide = true;
         }
         Ok(true)
+    }
+
+    /// The height that percentages of a cell in `row` refer to, or those of the row itself.
+    pub fn own_height(&self, row: usize, of_group: bool) -> Option<LayoutUnit> {
+        if !of_group {
+            return self.rows[row].own;
+        }
+        let group = self.groups.partition_point(|g| g.rows.start <= row);
+        let group = &self.groups[group.checked_sub(1)?];
+        group.own.filter(|_| group.rows.contains(&row))
+    }
+
+    /// The positioned row around a part that starts in `row`, then the row group, but only
+    /// the first `levels` of row group and row.
+    pub fn around(&self, row: usize, levels: usize) -> impl Iterator<Item = &Holder> {
+        self.holders[..levels]
+            .iter()
+            .rev()
+            .filter_map(move |parts| {
+                let after = parts.partition_point(|part| part.rows.start <= row);
+                let part = &parts[after.checked_sub(1)?];
+                part.rows.contains(&row).then_some(part)
+            })
     }
 
     pub fn add(&mut self, range: Range<usize>, height: LayoutUnit) {
@@ -128,6 +167,16 @@ impl TableRows {
         true
     }
 
+    /// The height that the captions of a table without rows add to its own.
+    pub fn captions_alone(&self, gap: LayoutUnit) -> Option<LayoutUnit> {
+        let outside = if self.captions_inside {
+            0
+        } else {
+            height(&self.heights, gap.raw().into())
+        };
+        self.groups.is_empty().then(|| unit(outside))
+    }
+
     /// Rows outside any group share one with their neighbours. A group is as high as its
     /// rows or its own height, without what cells over several rows need.
     fn measure_groups(&mut self, gap: i64) {
@@ -142,7 +191,7 @@ impl TableRows {
                     rows: first..first + between.count(),
                     part: BoxPart::TableBody,
                     share: None,
-                    sized: false,
+                    own: None,
                     height: 0,
                 });
             }
@@ -213,7 +262,7 @@ impl TableRows {
             &mut heights,
             left,
             &weights,
-            &[&|i| shared(i) && !groups[i].sized, &shared, &|i| {
+            &[&|i| shared(i) && groups[i].own.is_none(), &shared, &|i| {
                 is_body(i) == bodies
             }],
         );

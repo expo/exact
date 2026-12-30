@@ -45,9 +45,6 @@ impl<'a> Primitive<'a> {
                 return Err(format!("{other} {why}")).within("mode");
             }
         };
-        if !p.get("targets").absent() {
-            return Err("morph targets are unsupported").within("targets");
-        }
         let attributes = p.get("attributes");
         for name in ["JOINTS_0", "WEIGHTS_0"] {
             if !animated && !attributes.get(name).absent() {
@@ -166,7 +163,7 @@ impl<'a> Primitive<'a> {
             position: self.position(row)?,
             normal: match self.normal {
                 Some(_) => or(self.normal, [0.0; 4], "NORMAL")?,
-                None => self.face(vertex / 3)?,
+                None => self.face(vertex / 3, None)?,
             },
             colour: or(self.colour, [1.0; 4], "COLOR_0")?,
             uv: or(self.uv, [0.0; 4], "TEXCOORD_0")?,
@@ -188,13 +185,38 @@ impl<'a> Primitive<'a> {
         self.indices.map_or(at, |a| a.index(at) as usize)
     }
 
-    /// The flat normal of a face. A face without area has no direction and
-    /// takes positive Z.
-    fn face(&self, triangle: usize) -> Located<[f32; 4]> {
+    /// What a morph target adds to a baked vertex's unit normal at weight 1.
+    /// glTF 2.0 section 3.7.2.2 gives a target its own flat normals where the
+    /// primitive has none, whatever the target's NORMAL.
+    pub fn turn(
+        &self,
+        vertex: usize,
+        by: Option<Accessor<'_>>,
+        normals: Option<Accessor<'_>>,
+    ) -> Located<[f32; 3]> {
+        let Some(normal) = self.normal else {
+            let [from, to] = [None, by].map(|by| self.face(vertex / 3, by));
+            let (from, to) = (from?, to?);
+            return Ok([0, 1, 2].map(|i| to[i] - from[i]));
+        };
+        let Some(normals) = normals else {
+            return Ok([0.0; 3]);
+        };
+        // The record's normals are unit length, whatever the file's are.
+        let length = (normal.vector(vertex)?[..3].iter().map(|n| n * n)).sum::<f32>();
+        let [x, y, z, _] = normals.vector(vertex)?;
+        Ok([x, y, z].map(|n| n / length.sqrt()))
+    }
+
+    /// The flat normal of a face whose vertices `by` moves. A face without area
+    /// has no direction and takes positive Z.
+    fn face(&self, triangle: usize, by: Option<Accessor<'_>>) -> Located<[f32; 4]> {
         let mut at = [[0.0f64; 3]; 3];
         for (corner, at) in at.iter_mut().enumerate() {
-            let [x, y, z, _] = self.position(self.corner(triangle, corner))?;
-            *at = [x, y, z].map(f64::from);
+            let row = self.corner(triangle, corner);
+            let from = self.position(row)?;
+            let by = by.map_or(Ok([0.0; 4]), |a| a.vector(row))?;
+            *at = [0, 1, 2].map(|i| f64::from(from[i]) + f64::from(by[i]));
         }
         let [a, b] = [1, 2].map(|i| [0, 1, 2].map(|j| at[i][j] - at[0][j]));
         let cross = [
