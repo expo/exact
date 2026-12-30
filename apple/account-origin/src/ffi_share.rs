@@ -16,6 +16,7 @@ pub(super) fn refresh(
     turn: u64,
     carrier: Arc<dyn Carrier>,
     end: Instant,
+    mut wait: impl FnMut(Duration),
 ) -> Option<()> {
     let (auth, _, profile, second) = read_provider(record).ok()?;
     let profile = profile.map(|url| (auth.issuer.clone(), url));
@@ -25,20 +26,15 @@ pub(super) fn refresh(
         login = login.with_second_client(&client, &resource).ok()?;
     }
     login.load_initial().ok()?;
-    if login.committed() != revision || login.turn() < turn || Instant::now() >= end {
-        return None;
-    }
-    if login.turn() == turn {
+    while login.committed() == revision && login.turn() == turn && Instant::now() < end {
+        // Joined sends nothing. Try the lease again in case the app failed without
+        // rotating. The controller checks the turn under the lease before sending.
         match login.refresh_access().ok()? {
-            Refreshed::Committed | Refreshed::Superseded => {}
             Refreshed::Joined => {
-                // Another process owns this turn. Only a newer turn can release the POST.
-                while login.committed() == revision && login.turn() == turn {
-                    let left = end.checked_duration_since(Instant::now())?;
-                    std::thread::sleep(left.min(Duration::from_millis(50)));
-                    login.load_initial().ok()?;
-                }
+                let left = end.checked_duration_since(Instant::now())?;
+                wait(left.min(Duration::from_millis(50)));
             }
+            Refreshed::Committed | Refreshed::Superseded => break,
             _ => return None,
         }
     }
@@ -103,7 +99,16 @@ pub unsafe extern "C" fn exact_share_refresh(
         return false;
     };
     let carrier = Arc::new(Sheet { send, end });
-    refresh(&store, &super::text(record), revision, turn, carrier, end).is_some()
+    refresh(
+        &store,
+        &super::text(record),
+        revision,
+        turn,
+        carrier,
+        end,
+        std::thread::sleep,
+    )
+    .is_some()
 }
 
 /// # Safety

@@ -165,6 +165,7 @@ fn a_share_joins_the_apps_turn_and_never_follows_a_new_login() {
             turn,
             host.carrier.clone(),
             Instant::now() + budget,
+            std::thread::sleep,
         )
     };
     let Prepared::Send(held) = app.begin_refresh().unwrap() else {
@@ -183,5 +184,47 @@ fn a_share_joins_the_apps_turn_and_never_follows_a_new_login() {
     assert_eq!(world.provider().refreshes(), 2);
     world.sign_out_elsewhere();
     assert!(attempt(2, budget).is_none());
+    assert_eq!(world.provider().refreshes(), 2);
+}
+
+#[test]
+fn a_share_can_refresh_after_the_apps_request_fails() {
+    use exact_auth_test_idp::FaultConfig;
+    let world = support::World::new();
+    let mut host = world.launch(crate::Startup::Active);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in("acct-a");
+    assert!(!host.origin.refreshing());
+    world.provider().expire_access();
+    host.carrier.release();
+    host.carrier.hold_tokens.store(true, SeqCst);
+    host.settle();
+    assert!(host.origin.refreshing());
+    assert_eq!(host.carrier.held_tokens().len(), 1);
+
+    let result = share::refresh(
+        &world.backend(),
+        &crate::write_record(&world.auth(), &[]),
+        host.origin.snapshot().unwrap().generation,
+        0,
+        host.carrier.clone(),
+        Instant::now() + std::time::Duration::from_secs(10),
+        |_| {
+            // Let the app's refresh fail only once the sheet has joined it.
+            assert!(
+                host.origin.refreshing(),
+                "the app already released its refresh"
+            );
+            world.provider().set_faults(FaultConfig {
+                http_500_token: true,
+                ..Default::default()
+            });
+            host.carrier.release();
+            host.settle();
+            world.provider().set_faults(Default::default());
+        },
+    );
+    assert!(!host.origin.refreshing());
+    assert!(result.is_some());
     assert_eq!(world.provider().refreshes(), 2);
 }
