@@ -213,6 +213,14 @@ pub(super) fn stage(
         ));
         stage.queries = Some((selected, names));
     }
+    stage.provider_images = !stage.libraries.is_empty()
+        && plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    if stage.provider_images {
+        identity.push_str(" images");
+    }
     let digest = match uniform {
         true => stage.identity(&format!("{identity} uniform")),
         false => stage.identity(&identity),
@@ -403,21 +411,13 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
-    let images = plan
-        .nodes
-        .iter()
-        .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
     let mut libraries = Vec::new();
     for library in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
         let bytes = std::fs::read(folder.join(&file)).map_err(|e| format!("{file}: {e}"))?;
-        let decoder = if images {
-            library.image_decoder(&bytes)
-        } else {
-            None
-        };
+        let decoder = library.image_decoder(&bytes);
         libraries.push((file, Sha256::digest(&bytes).into(), decoder));
     }
     let source = source()?;
@@ -569,7 +569,7 @@ fn program(
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
     }
     let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
-    if !decoders.is_empty() {
+    if stage.provider_images && !decoders.is_empty() {
         feature.push_str(r#", "provider-images""#);
         extra_args.push_str(&format!(", &{decoders:?}"));
     }

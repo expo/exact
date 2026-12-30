@@ -754,11 +754,10 @@ module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`.
 
 ```rust
-use super::api::{Context, Operations, PictureArgs, picture::{ImageDecoder, Srgb}};
-use heic_rs::{DecodeOptions, PixelLayout, decode};
+use super::api::{Context, Operations, PictureArgs};
 use std::fs;
 
 #[derive(Default)]
@@ -776,8 +775,12 @@ impl Operations for Provider {
         Ok(format!("app:/data/modules/photo/{name}"))
     }
 
-    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, _target| {
-        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1") {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
+        use super::api::picture::Srgb;
+        use heic_rs::{DecodeOptions, PixelLayout, decode};
+
+        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypmiaf") {
             return None;
         }
         let options = DecodeOptions::default()
