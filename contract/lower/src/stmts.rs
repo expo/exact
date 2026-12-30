@@ -31,6 +31,9 @@ pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::M
     Some(exact_plan::MutationsId(index as u32))
 }
 
+/// The prefix of the locals that hold the fields of merged updates.
+const FIELD: &str = "@field";
+
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
 pub fn merge_updates<'a>(
@@ -94,7 +97,7 @@ pub fn merge_updates<'a>(
                 let Expr::NamedArg(key, value, site) = arg else {
                     unreachable!()
                 };
-                let name = format!("@field{i}_{}", at.len());
+                let name = format!("{FIELD}{i}_{}", at.len());
                 at.push(Stmt::Let {
                     name: name.clone(),
                     expr: *value.clone(),
@@ -173,8 +176,7 @@ impl Lowerer<'_> {
             sites.current_action = None;
         }
         result?;
-        // Merging record updates can add locals. Never refuse for those alone.
-        if !self.held.fits() && !calls::cost(body).fits() {
+        if !self.held.fits() && calls::has_call(body) {
             return Err(self.oversized(action));
         }
         let code = self.b.code(asm);
@@ -213,6 +215,7 @@ impl Lowerer<'_> {
         call_params: Option<usize>,
     ) -> Result<(), LowerError> {
         // The enclosing block already considered every expanded call.
+        let source = stmts;
         let stmts = match call_params {
             Some(_) => Cow::Borrowed(stmts),
             None => merge_updates(stmts, &self.types.shapes, |name| {
@@ -220,8 +223,15 @@ impl Lowerer<'_> {
             }),
         };
         let params = call_params.unwrap_or(0);
-        self.held.bindings += params;
-        self.held.statements += stmts.len() - params;
+        let (mut bindings, mut fields) = (params, 0);
+        if let Cow::Owned(merged) = &stmts {
+            // A merge opens calls, whose parameters stay bindings, and adds locals for fields.
+            bindings = calls::straight_bindings(source) - calls::straight_bindings(merged);
+            let field = |s: &&Stmt| matches!(s, Stmt::Let { name, .. } if name.starts_with(FIELD));
+            fields = merged.iter().filter(field).count();
+        }
+        self.held.bindings += bindings;
+        self.held.statements += stmts.len() - bindings - fields;
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
@@ -1228,7 +1238,7 @@ impl Lowerer<'_> {
             ),
         };
         if self.shares_actions() {
-            message += " A call to an action of at least 16 statements that only writes state counts as one.";
+            message += " A call to an action of at least 16 statements counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event.";
         }
         LowerError {
             id: "syntax-call-size",

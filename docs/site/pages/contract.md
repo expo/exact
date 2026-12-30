@@ -487,7 +487,7 @@ component App:
 
 - `let` names a value. It cannot be assigned again (`type-let-reassign`), and each branch of an `if` has its own `let` names.
 - An action can call another action, as `reset` calls `add`. No action can call itself, directly or through others (`syntax-call-cycle`).
-- An action holds at most 1,024 statements, with a copy of each action that it calls (`syntax-call-size`). A call to an action of 16 statements or more that only writes state is not copied and counts as one statement, so 100 cases can each call the same large action.
+- An action that calls others holds at most 1,024 statements, with a copy of each action that it calls (`syntax-call-size`). A call to an action of 16 statements or more that only writes state is not copied and counts as one statement, so 100 cases can each call the same large action. The called action is still copied if it leads a chain of more than eight actions, if one of its parameters or a state can hold a keyboard, mouse, pointer or focus event, or if the app has a synced collection.
 - `if`, `elif`, `else` and `match` choose which statements run.
 
 ### Keep a setting across launches

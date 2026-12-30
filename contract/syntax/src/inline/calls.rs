@@ -110,6 +110,21 @@ pub fn cost(body: &[Stmt]) -> Cost {
     cost
 }
 
+/// Whether `body` calls an action. Only then does [`LIMIT`] apply.
+pub fn has_call(body: &[Stmt]) -> bool {
+    any_call(body, &mut |s| matches!(s, Stmt::Call { .. }))
+}
+
+/// The parameter bindings of the calls that [`straight_line`] opens in `body`.
+pub fn straight_bindings(body: &[Stmt]) -> usize {
+    body.iter()
+        .map(|stmt| match stmt {
+            Stmt::Call { args, body, .. } => args.len().min(body.len()) + straight_bindings(body),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// The statements executed in sequence after hygiene, including each
 /// call's argument bindings. A branch stays intact and owns its arms.
 pub fn straight_line(body: &[Stmt]) -> impl Iterator<Item = &Stmt> {
@@ -445,21 +460,20 @@ pub fn oversized(
 ) -> Option<SyntaxError> {
     let records = BTreeSet::new();
     let mut cx = Cx::new(actions, Calls::Expanded, &records);
+    let mut stored = BTreeSet::new();
     for action in actions {
         let mut budget = Budget::default();
-        let mut bindings = 0;
         budget.cost.charge(&action.body, &mut |stmt| {
-            let Stmt::Call { args, .. } = stmt else {
-                return false;
-            };
-            if shared(stmt) {
-                bindings += args.len();
-                return true;
+            let call = cx.edge(&mut budget.calls, stmt);
+            if call && shared(stmt) {
+                stored.extend(budget.calls.last().map(|&(i, _)| i));
             }
-            cx.edge(&mut budget.calls, stmt)
+            call
         });
-        budget.cost.bindings += bindings;
         cx.budgets.push(budget);
+    }
+    for i in stored {
+        cx.budgets[i].stored = true;
     }
     cx.check_sizes(root..root + 1, LIMIT).err()
 }
@@ -651,6 +665,8 @@ fn dedup(errors: &mut Vec<SyntaxError>) {
 #[derive(Default)]
 struct Budget {
     expand: bool,
+    /// Whether lowering stores the body once, so that callers do not hold it.
+    stored: bool,
     cost: Cost,
     calls: Vec<(usize, Span)>,
     write: Option<Span>,
@@ -799,13 +815,14 @@ impl<'a> Cx<'a> {
                     Visit::Done => {}
                 }
                 *next += 1;
-                let child = self.budgets[j].cost;
+                let child = self.added(j);
                 let cost = &mut self.budgets[i].cost;
                 cost.statements = cost.statements.saturating_add(child.statements);
-                cost.bindings = cost
-                    .bindings
-                    .saturating_add(child.bindings)
-                    .saturating_add(self.actions[j].params.len());
+                cost.bindings = cost.bindings.saturating_add(child.bindings);
+            }
+            // The bounds are on what calls add. An action without one can have any length.
+            if self.budgets[root].calls.is_empty() {
+                continue;
             }
             // Report in declaration order, independent of traversal order.
             let cost = self.budgets[root].cost;
@@ -816,13 +833,24 @@ impl<'a> Cx<'a> {
                 if own > LIMIT {
                     *sum = sum.saturating_add(own);
                     if *sum > most {
-                        let together = (most != LIMIT).then_some(*sum);
-                        return Err(self.size_error(root, statements, together));
+                        return Err(self.size_error(root, statements, *sum, most));
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// What a call of the action at `i` adds to its caller, besides the call itself.
+    fn added(&self, i: usize) -> Cost {
+        let budget = &self.budgets[i];
+        let mut cost = if budget.stored {
+            Cost::default()
+        } else {
+            budget.cost
+        };
+        cost.bindings = cost.bindings.saturating_add(self.actions[i].params.len());
+        cost
     }
 
     fn cycle(&self, stack: &[(usize, usize)], target: usize, span: Span) -> SyntaxError {
@@ -862,6 +890,7 @@ impl<'a> Cx<'a> {
         &self,
         root: usize,
         total: usize,
+        excess: usize,
         unit: &str,
         per_call: impl Fn(usize) -> usize,
     ) -> Option<String> {
@@ -877,13 +906,15 @@ impl<'a> Cx<'a> {
             for &(target, _) in &self.budgets[caller].calls {
                 if parents[target].is_none() {
                     parents[target] = Some(caller);
-                    pending.push(target);
+                    if !self.budgets[target].stored {
+                        pending.push(target);
+                    }
                 }
                 *sites.entry(target).or_default() += 1;
             }
             for (target, count) in sites {
                 let score = (count - 1).saturating_mul(per_call(target));
-                if score >= total - LIMIT {
+                if score >= excess {
                     best = best.max(Some((score, caller, target, count)));
                 }
             }
@@ -911,23 +942,28 @@ impl<'a> Cx<'a> {
         ))
     }
 
-    /// The call at which the action at `root` passes [`LIMIT`], or its declaration.
-    fn first_over(&self, root: usize, own: usize, per_call: impl Fn(usize) -> usize) -> Span {
+    /// The call at which the action at `root`, which holds `total`, passes `most`.
+    fn first_over(
+        &self,
+        root: usize,
+        total: usize,
+        most: usize,
+        per_call: impl Fn(usize) -> usize,
+    ) -> Span {
         let calls = &self.budgets[root].calls;
         let called = calls
             .iter()
             .fold(0_usize, |sum, &(i, _)| sum.saturating_add(per_call(i)));
-        let mut held = own.saturating_sub(called);
+        let mut held = total.saturating_sub(called);
         let over = calls.iter().find(|&&(i, _)| {
             held = held.saturating_add(per_call(i));
-            held > LIMIT
+            held > most
         });
         over.map_or(self.actions[root].span, |&(_, span)| span)
     }
 
-    /// Refuse the action at `root`. `together` is what the actions past
-    /// [`LIMIT`] hold, if that is the bound that it breaks.
-    fn size_error(&self, root: usize, statements: bool, together: Option<usize>) -> SyntaxError {
+    /// Refuse the action at `root`, which brings `sum` past the bound `most`.
+    fn size_error(&self, root: usize, statements: bool, sum: usize, most: usize) -> SyntaxError {
         let action = &self.actions[root];
         let budget = &self.budgets[root];
         let (total, unit) = if statements {
@@ -939,14 +975,14 @@ impl<'a> Cx<'a> {
         let mut message = if total == usize::MAX {
             format!("`{caller}` expands past the limit of {WORK} {unit}. ")
         } else {
-            match together {
-                None => format!("`{caller}` holds {total} {unit}. The limit is {LIMIT}. "),
-                Some(sum) if sum == total => {
-                    format!("`{caller}` expands to {total} {unit}. The limit is {WORK}. ")
-                }
-                Some(sum) => format!(
+            if most == LIMIT {
+                format!("`{caller}` holds {total} {unit}. The limit is {LIMIT}. ")
+            } else if sum == total {
+                format!("`{caller}` expands to {total} {unit}. The limit is {WORK}. ")
+            } else {
+                format!(
                     "`{caller}` expands to {total} {unit}. With the actions before it that expand past {LIMIT}, that makes {sum}. The limit is {WORK}. "
-                ),
+                )
             }
         };
         let mut sites = BTreeMap::<usize, usize>::new();
@@ -954,17 +990,20 @@ impl<'a> Cx<'a> {
             *sites.entry(i).or_default() += 1;
         }
         let per_call = |i: usize| {
-            let cost = self.budgets[i].cost;
-            if statements {
-                cost.statements
-            } else {
-                cost.bindings.saturating_add(self.actions[i].params.len())
+            let cost = self.added(i);
+            match (statements, self.budgets[i].stored) {
+                // The call is all that its caller holds.
+                (true, true) => 1,
+                (true, false) => cost.statements,
+                (false, _) => cost.bindings,
             }
         };
-        let span = self.first_over(root, total, per_call);
+        let excess = sum - most;
+        let span = self.first_over(root, total, total - excess, per_call);
         let repeated = sites
             .into_iter()
             .filter(|&(i, n)| n > 1 && per_call(i) > 0)
+            .filter(|&(i, n)| !self.budgets[i].stored || n.saturating_mul(per_call(i)) >= excess)
             .max_by_key(|&(i, n)| n.saturating_mul(per_call(i)));
         if let Some((i, n)) = repeated {
             let target = &self.actions[i].name;
@@ -979,12 +1018,14 @@ impl<'a> Cx<'a> {
                 message += &format!(
                     "Select the argument with `match` and call `{name}` once when a case matches."
                 );
+            } else if statements && self.budgets[i].stored {
+                message += &format!("Call `{name}` from fewer places.");
             } else if statements {
                 message += &format!("Call `{name}` from fewer places or shorten its body.");
             } else {
                 message += &format!("Call `{name}` from fewer places or pass fewer arguments.");
             }
-        } else if let Some(detail) = self.nested_repeat(root, total, unit, per_call) {
+        } else if let Some(detail) = self.nested_repeat(root, total, excess, unit, per_call) {
             message += &detail;
         } else {
             message += "Shorten the call chain or reduce the work in its actions.";

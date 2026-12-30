@@ -694,8 +694,8 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
         // A body compiled once copies each action that it calls, which can be too much to hold.
-        if instance != 0 && (calls::joins_record_edits(action) || !calls::cost(&action.body).fits())
-        {
+        let copies = || calls::has_call(&action.body) && !calls::cost(&action.body).fits();
+        if instance != 0 && (calls::joins_record_edits(action) || copies()) {
             inline_edits.insert(&expanded.instances[instance as usize].component);
         }
     }

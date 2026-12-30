@@ -835,6 +835,14 @@ fn an_action_that_grows_past_the_bound_is_refused_before_it_is_built() {
         let (over, next) = (levels - 12, levels - 11);
         assert_eq!(error.message, format!("`a{over}` expands to 12286 statements. With the actions before it that expand past 1024, that makes 23032. The limit is 16384. The 2 calls to `a{next}` add 6142 each. Call `a{next}` from fewer places or shorten its body."));
     }
+
+    // No link of this chain passes the bound alone. The first 15 pass it together.
+    let links: String = (0..1100)
+        .map(|i| format!("  action a{i}\n    a{}()\n", i + 1))
+        .collect();
+    let src = format!("component App\n  state n = 0\n{links}  action a1100\n    n = 1\n  view\n    button press=a0\n      text \"go\"\n");
+    let error = contract::compile(&src).unwrap_err();
+    assert_eq!(error.message, "`a14` expands to 1087 statements. With the actions before it that expand past 1024, that makes 16410. The limit is 16384. Shorten the call chain or reduce the work in its actions.");
 }
 
 #[test]

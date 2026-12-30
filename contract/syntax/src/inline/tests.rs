@@ -925,7 +925,7 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),
-            Some("      move(7)")
+            Some("      move(259)")
         );
         assert!(error.message.contains("18900 statements"), "{error:?}");
         assert!(error.message.contains("300 calls to `move`"), "{error:?}");
@@ -1071,6 +1071,19 @@ component Pair:
                 && clear == "clear#1" && none.is_empty()),
         "{presses:?}"
     );
+}
+
+#[test]
+fn a_nested_repeat_explains_the_exhausted_expansion_budget() {
+    let source = format!(
+        "component App\n  state n = 0\n  action run\n{}    all()\n  action all\n{}  action leaf\n{}  view\n    button press=run\n      text \"go\"\n",
+        "    n = 0\n".repeat(1200),
+        "    leaf()\n".repeat(250),
+        "    n = 1\n".repeat(61),
+    );
+    let file = crate::parse(&source).unwrap();
+    let (_, errors) = super::calls::expand_file(&file);
+    assert_eq!(errors[0].message, "`run` expands to 16701 statements. The limit is 16384. On `run` → `all`, the 250 calls to `leaf` add 61 statements each.");
 }
 
 #[test]

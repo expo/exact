@@ -876,7 +876,7 @@ fn a_call_that_is_copied_counts_every_statement() {
     contract::compile(&dispatcher(16, "App", haptic)).unwrap();
     let error = contract::compile(&dispatcher(20, "App", haptic)).unwrap_err();
     assert_eq!(error.id, "syntax-call-size");
-    assert_eq!(error.message, "`run` holds 1240 statements. The limit is 1024. The 20 calls to `move` add 60 each. Select the argument with `match` and call `move` once when a case matches. A call to an action of at least 16 statements that only writes state counts as one.");
+    assert_eq!(error.message, "`run` holds 1240 statements. The limit is 1024. The 20 calls to `move` add 60 each. Select the argument with `match` and call `move` once when a case matches. A call to an action of at least 16 statements counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event.");
 
     // Updates of one record merge into the caller, which opens the calls that make them.
     let steps: String = (0..60).map(|i| format!("    let n{i} = {i}\n")).collect();
@@ -896,4 +896,90 @@ fn a_call_that_is_copied_counts_every_statement() {
         error.message.contains("Update the record in one place."),
         "{error}"
     );
+}
+
+#[test]
+fn an_action_without_calls_can_have_any_length() {
+    let steps = "    n = 1\n".repeat(1025);
+    for (uses, other) in [
+        (1, ""),
+        (1, "  action b:\n    c()\n  action c:\n    n = 2\n"),
+        (2, ""),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n{}component Pad:\n  state n = 0\n  action a:\n{steps}{other}  view:\n    button \"Go\" press=a\n",
+            "      Pad()\n".repeat(uses)
+        );
+        let plan = contract::compile(&source).unwrap();
+        // Two uses of the component still share its one body.
+        assert!(plan.encode().len() < 20_000, "{}", plan.encode().len());
+    }
+}
+
+#[test]
+fn calls_to_a_shared_action_that_pass_too_much_name_it() {
+    let refusal = |arms: usize, params: &str, args: &str| {
+        let steps: String = (0..16).map(|i| format!("    let v{i} = {i}\n")).collect();
+        let arms: String = (0..arms)
+            .map(|i| format!("    if k == \"c{i}\":\n      move({args})\n"))
+            .collect();
+        let source = format!("component App:\n  state n = 0\n  action move({params}):\n{steps}    n = a\n  action run(k: string):\n{arms}  view:\n    column keydown=run:\n      text `${{n}}`\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-call-size");
+        let line = source.lines().nth(error.span.line as usize - 2).unwrap();
+        (error.message, line.trim().to_string())
+    };
+    let (message, line) = refusal(400, "a: number, b: number, c: number", "1, 2, 3");
+    assert!(message.starts_with("`run` holds 1200 argument bindings. The limit is 1024. The 400 calls to `move` add 3 each. Call `move` from fewer places or pass fewer arguments."), "{message}");
+    assert_eq!(line, "if k == \"c341\":");
+    let (message, line) = refusal(600, "a: number", "1");
+    assert!(message.starts_with("`run` holds 1200 statements. The limit is 1024. The 600 calls to `move` add 1 each. Select the argument with `match`"), "{message}");
+    assert_eq!(line, "if k == \"c424\":");
+}
+
+#[test]
+fn the_locals_of_merged_record_updates_are_not_counted() {
+    let types: String = (0..22).map(|i| format!("  f{i}: number,\n")).collect();
+    let fields: Vec<_> = (0..22).map(|i| format!("f{i}=0")).collect();
+    let fields = fields.join(", ");
+    let steps: String = (0..60).map(|i| format!("    let v{i} = {i}\n")).collect();
+    let own: String = (0..1010).map(|i| format!("    let w{i} = {i}\n")).collect();
+    // Out of declaration order, so each merged field needs a local.
+    let updates: String = (0..4)
+        .rev()
+        .map(|g| {
+            let fields: Vec<_> = (0..5).map(|i| format!("f{}: m", g * 5 + i)).collect();
+            format!("    r = r with {{ {} }}\n", fields.join(", "))
+        })
+        .collect();
+    let params: Vec<_> = (0..8).map(|i| format!("p{i}: number")).collect();
+    let sets: String = (20..22)
+        .map(|i| {
+            format!(
+                "  action set{i}({}):\n    r = r with {{ f{i}: p7 }}\n",
+                params.join(", ")
+            )
+        })
+        .collect();
+    // `go` has 1,017 statements and calls `move`, whose copy would pass the limit. Merging its
+    // updates of `r` adds 22 locals for fields and 16 for parameters.
+    let args = "1, 2, 3, 4, 5, 6, 7, 8";
+    let source = format!("type R = {{\n{types}}}\ncomponent App:\n  state n = 0\n  state m = 2\n  state r = R({fields})\n  action move(by: number):\n{steps}    n = by\n{sets}  action go:\n{own}    move(1)\n    set21({args})\n    set20({args})\n{updates}  view:\n    button \"Go\" press=go\n");
+    contract::compile(&source).unwrap();
+}
+
+#[test]
+fn a_chain_of_eight_large_actions_is_shared() {
+    let steps: String = (0..16).map(|i| format!("    let v{i} = {i}\n")).collect();
+    let arms: String = (0..60)
+        .map(|i| format!("    if k == \"c{i}\":\n      a0()\n"))
+        .collect();
+    let compile = |actions: usize| {
+        let chain: String = (0..actions - 1)
+            .map(|i| format!("  action a{i}:\n{steps}    a{}()\n", i + 1))
+            .collect();
+        contract::compile(&format!("component App:\n  state n = 0\n{chain}  action a{}:\n{steps}    n = 1\n  action run(k: string):\n{arms}  view:\n    column keydown=run:\n      text `${{n}}`\n", actions - 1))
+    };
+    compile(8).unwrap();
+    assert_eq!(compile(9).unwrap_err().id, "syntax-call-size");
 }
