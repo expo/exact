@@ -568,7 +568,7 @@ fn row_choice(
         i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
     });
     let mut item = ops.next()?;
-    let mut fields = String::new();
+    let mut fields = Vec::new();
     // A name for a field of this same row leaves the item's depth unchanged.
     if item.op == LoadDerive {
         let source = &plan.derives[item.args[0] as usize];
@@ -577,12 +577,12 @@ fn row_choice(
             return None;
         }
         item = row;
-        fields = format!("[{}]", field.args[0]);
+        fields.push(field.args[0]);
     }
     match item.op {
         LoadItem => {
             while let Some(field) = ops.next_if(|i| i.op == Field) {
-                fields.push_str(&format!("[{}]", field.args[0]));
+                fields.push(field.args[0]);
             }
             if fields.is_empty() {
                 return None;
@@ -632,7 +632,12 @@ fn row_choice(
     let row = if item.op == LoadIndex {
         owner.index(plan, item.args[0])?
     } else {
-        format!("{}{fields}", owner.row_item(plan, item.args[0])?)
+        owner.record_outer_item_read(plan, item.args[0], fields.first().copied());
+        let mut value = owner.item(plan, item.args[0])?;
+        for field in fields {
+            value.push_str(&format!("[{field}]"));
+        }
+        value
     };
     let consumed = ops.next()?.pc as u32;
     Some((

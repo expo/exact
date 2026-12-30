@@ -386,7 +386,7 @@ impl Scope {
         }
     }
 
-    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
+    pub(crate) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
         if !plan.facts.flat_view.get() {
             return;
         }

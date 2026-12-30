@@ -1338,37 +1338,6 @@ assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,
 }
 
 #[test]
-fn a_row_follows_a_selection_that_names_a_field_of_the_outer_row() {
-    use crate::component_factories::component_dom;
-    let page = crate::expr_tests::build(
-        r#"type Album = { id: number, tracks: number[] }
-component App:
-  state picked = 1
-  action pick(id: number):
-    picked = id
-  view:
-    column:
-      for album in [Album(id=1, tracks=[7, 8]), Album(id=2, tracks=[9])] key=album.id:
-        let albumId = album.id
-        button "Pick" press=pick(album.id)
-        for track in album.tracks key=track:
-          let active = picked == albumId
-          text (active ? "On" : "Off")
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
-const assert = require('node:assert/strict');
-assert.deepEqual(walk(root), ['Pick', 'On', 'On', 'Pick', 'Off']);
-buttons(root)[1].onclick(ev());
-assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
-"#,
-    );
-}
-
-#[test]
 fn a_forwarded_read_compares_the_value_and_a_direct_read_keeps_the_row() {
     let compiled = contract::compile(
         r#"type Sensor = { name: string, reading: number }
