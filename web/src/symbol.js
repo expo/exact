@@ -3,20 +3,21 @@ function $symbolSource(value){
   return /^symbol:/.test(value)?['0 0 1 1','']:$image(value);
 }
 function $symbolRow(row,tinted){
-  const {src,alt,...attrs}=row.attrs;
+  const old=row.attrs,{src,alt}=old;
   if(!Array.isArray(src)){
     if(tinted)throw Error('tint-color needs a portable symbol');
-    row.attrs={loading:attrs.fetchpriority==='high'?'eager':'lazy',decoding:'async',...row.attrs};
+    row.attrs={loading:old.fetchpriority==='high'?'eager':'lazy',decoding:'async',...old};
     return row;
   }
   row.tag='svg';
   row.ns='http://www.w3.org/2000/svg';/*methods*/
-  // The keyed writer must replace an HTML image if its namespace changes.
   row.key='svg:'+row.key;
+  const out=row.attrs={viewBox:src[0],width:'1em',height:'1em',role:'img',/*mask*/};
+  for(const k in old)if(k!=='src'&&k!=='alt'&&Object.hasOwn(old,k))out[k]=old[k];
   if(alt!=null){
-    attrs['aria-label']=alt;
-    if(!attrs.role&&attrs['aria-hidden']==null)attrs['aria-hidden']=alt==='';
+    out['aria-label']=alt;
+    if(!old.role&&out['aria-hidden']==null)out['aria-hidden']=alt==='';
   }
-  row.attrs={viewBox:src[0],width:'1em',height:'1em',role:'img',/*mask*/...attrs,'data-symbol':src[1]};
+  out['data-symbol']=src[1];
   return row;
 }

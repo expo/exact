@@ -18,7 +18,11 @@ use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+    thread::JoinHandle,
+};
 
 /// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
 /// the pictures of a page that opens.
@@ -106,6 +110,8 @@ pub struct View {
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
+    /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
+    moved: bool,
 }
 
 impl Surface {
@@ -179,8 +185,25 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
     looks
 }
 
+/// The thread that [`View::prepare`] has started.
+static PREPARES: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
 impl View {
-    pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+    /// Makes the GPU's device and its pipelines on another thread and drops them, while the app starts. Metal
+    /// keeps what it takes long for, the process's connection to the GPU and the compiled shaders, so
+    /// [`Self::open`] is quick after that. It takes as long as before where this was not called.
+    pub fn prepare() {
+        let thread = std::thread::spawn(|| {
+            wanted_soon();
+            // What fails here fails in `open` too, which says why.
+            if let Ok(mut gpu) = Self::gpu() {
+                gpu.prepare_display();
+            }
+        });
+        *PREPARES.lock().unwrap() = Some(thread);
+    }
+
+    fn gpu() -> Result<Gpu, String> {
         let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
         let shaders =
             exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
@@ -195,7 +218,14 @@ impl View {
         let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
         let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
-        let mut gpu = Gpu::open(device, used, asked);
+        Ok(Gpu::open(device, used, asked))
+    }
+
+    pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+        if let Some(thread) = PREPARES.lock().unwrap().take() {
+            let _ = thread.join();
+        }
+        let mut gpu = Self::gpu()?;
         let tiles = gpu.tiles();
         Ok(Self {
             gpu,
@@ -212,6 +242,7 @@ impl View {
             looks: vec![],
             states: vec![],
             said: HashSet::new(),
+            moved: false,
         })
     }
 
@@ -382,6 +413,7 @@ impl View {
     /// Says how far a scroller has scrolled. Whether that asks for a refresh: a view that moves its
     /// content asks for none while the page has the tiles to show.
     pub fn scroll(&mut self, node: u32, to: [f32; 2]) -> bool {
+        self.moved = true;
         let scroller = self.scrollers.entry(node).or_default();
         scroller.by = to;
         if scroller.layer.is_none() {
@@ -433,7 +465,9 @@ impl View {
     pub fn tidy(&mut self) -> bool {
         self.end_closed();
         let done = self.gpu.poll();
-        let mut is_drawing = !self.closing.is_empty();
+        // A scroll takes back at once what is let go in the middle of it.
+        let moves = std::mem::take(&mut self.moved);
+        let mut is_drawing = moves || !self.closing.is_empty();
         for surface in self.surfaces.values_mut() {
             surface.layers.hear(&mut surface.tiles, done);
             is_drawing |= surface.layers.is_drawing();
@@ -444,7 +478,7 @@ impl View {
                 self.gpu.take_back(surface.tiles.returned());
             }
         }
-        let waits = self.gpu.tidy(is_drawing) || !self.closing.is_empty();
+        let waits = self.gpu.tidy(is_drawing) || moves || !self.closing.is_empty();
         if !waits {
             for surface in self.surfaces.values_mut() {
                 surface.tiles.trim();
@@ -484,6 +518,7 @@ impl View {
         if self.scene.header.revision == 0 {
             return Again::No;
         }
+        self.moved = true;
         self.end_closed();
         if self.gpu.show_on(display) {
             for surface in self.surfaces.values() {
@@ -751,9 +786,22 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
     refresh(&mut view);
     view.scroll(1, [0., 10.]);
     while refresh(&mut view) == Again::Next {}
-    assert_eq!(view.gpu.lent.len(), 1);
+    assert!(view.tidy());
+    // A step of a scroll is no rest either, though nothing is refreshed for it.
+    view.scroll(1, [0., 11.]);
+    assert!(view.tidy());
+    assert_eq!(view.gpu.lent.len(), 1, "the page moved a moment ago");
     while view.tidy() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert!(!view.gpu.waits());
+    assert!(view.gpu.lent.is_empty());
+}
+
+#[test]
+fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
+    View::prepare();
+    for _ in 0..2 {
+        View::open(CALayer::new()).unwrap();
+        assert!(PREPARES.lock().unwrap().is_none());
+    }
 }

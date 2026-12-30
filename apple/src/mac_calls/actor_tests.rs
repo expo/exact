@@ -50,9 +50,8 @@ struct Host {
 }
 
 fn plan() -> Vec<u8> {
-    let mut plan = PlanBuilder::from_plan(
-        contract::compile(
-            r#"
+    probed(
+        r#"
 routes nav:
   home "/"
 component App:
@@ -61,9 +60,12 @@ component App:
   view:
     text `${a} ${b}`
 "#,
-        )
-        .unwrap(),
-    );
+    )
+}
+
+/// The plan of `source` with the operation `wait` of `local/probe`.
+fn probed(source: &str) -> Vec<u8> {
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
     let number = plan.primitive(TypeKind::Number);
     let wait = plan.source("wait", &[], number);
     plan.module(
@@ -1076,6 +1078,80 @@ export function notes(mode) {
     press_read(&mut session, "reset");
     worker.pump(&mut session).unwrap();
     check(&mut session, &mut worker, 0, "single0/false/false");
+}
+
+#[test]
+fn a_mutation_ends_after_the_values_that_were_ready_before_it() {
+    let plan = probed(
+        r#"
+component App:
+  state saw = "nothing"
+  resource line = notes() as shape string else empty()
+  mutation sent as shape string then look
+  action send:
+    send sent = add()
+  action look:
+    saw = line
+  view:
+    column:
+      text saw testId="line"
+      button "Send" press=send testId="send"
+"#,
+    );
+    // The answer and the second row come while the window has not yet taken the first row.
+    let module = compile_module(
+        "app.ts",
+        r#"
+const ready = ["row0"];
+const turns = new Map(), run = id => turns.get(id)();
+const at = (delay, turn) => turns.set(__exact_turn_host("@actor.set", delay, false, run), turn);
+let wake;
+const put = row => { ready.push(row); wake?.(); };
+export function notes() {
+  return { async next() {
+    if (!ready.length) await new Promise(resolve => { wake = resolve; });
+    return {value: ready.shift()};
+  }};
+}
+export function add() {
+  return new Promise(resolve => {
+    at(1, () => put("row1"));
+    at(2, () => { put("row2"); resolve("sent"); });
+    at(3, () => __exact_turn_host("local/probe#wait", "{}"));
+  });
+}
+export function __exactLocalPump() { return false; }
+"#,
+    )
+    .unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    let engine = crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let (wake, rx) = signal();
+    let mut worker = Worker::start(
+        BootBytes::from(plan.as_slice()),
+        module.bytes,
+        String::new(),
+        wake,
+        actor::Sources("notes\nadd"),
+    )
+    .unwrap();
+    worker.pump(&mut session).unwrap();
+    while !worker.idle() {
+        rx.recv_timeout(limit).unwrap();
+        worker.pump(&mut session).unwrap();
+    }
+    press_read(&mut session, "send");
+    worker.pump(&mut session).unwrap();
+    // The module call of the last timer follows both.
+    worker.nested.recv_timeout(limit).unwrap();
+    while read_status(&mut session) == "nothing" {
+        worker.pump(&mut session).unwrap();
+        if read_status(&mut session) == "nothing" {
+            rx.recv_timeout(limit).unwrap();
+        }
+    }
+    assert_eq!(read_status(&mut session), "row2");
 }
 
 const GUARDED_READ: &str = r#"routes nav:

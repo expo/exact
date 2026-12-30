@@ -335,7 +335,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
 | `web.rust-bake-tool` | Build `exact-web-bake` beside `exact` (`cargo build --release -p exact-web-bake`) or point `EXACT_WEB_BAKE` at it. A release installs it as the `web-bake` part when the app selects a Rust source for publication. |
 | `web.rust-bake-protocol` | Check the reported failure in the exchange with `exact-web-bake`, such as a missing or malformed reply. |
-| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
+| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. Keep the Rust that it uses in the file that defines the type, because no other file of the crate is compiled. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
 | `web.rust-bake-build` | Fix the reported error building the generated Wasm crate. |
 | `web.rust-bake-wasm` | The compiled data module must be valid WebAssembly of at most 16 MiB. |
 | `web.rust-bake-imports` | The compiled data module must import nothing. The message names its imports. |
@@ -352,6 +352,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.repeated-sheet` (warning) | The route line already declares this sheet. Remove `navigationPresentation` or `navigationDetent` from the outer element, as the message says. |
 | `web.canvas-keyboard` (warning) | A phone browser opens its keyboard only for a field, so a `canvas` with `inputMode` gets keys from a hardware keyboard alone. Add an `input` for typing on a phone. |
+| `web.shake-off` (warning) | A game takes a shake, but the app lacks the `device.motion` grant, so the page's `Permissions-Policy` turns motion off. Add `"device.motion purpose.motion"` to `grants` in `app.json`. See [shakes](../game/guide/WEB.md#ask-from-an-app-written-in-contract). |
 | `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
@@ -1222,9 +1223,15 @@ Offsets, box dimensions, flex basis, flex factors and scale can also read
 continuous numbers. Each number must be finite. Offsets and scale allow
 negative values. Sizes and flex factors must be nonnegative.
 
+A component that a page calls more than once can also use a numeric prop in
+any other style that takes a number, such as `opacity`, `letter-spacing` or
+`border-top-width`. The page writes the number as it writes the literal, and
+keeps the last valid style at a number that the literal refuses, such as a
+fraction for `z-index`.
+
 A line height must be nonnegative. Use `line-height=n` to multiply the font
-size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
-for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write
+`aspect-ratio=n` for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
 be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
@@ -1238,7 +1245,8 @@ function that returns `` `${round(progress)}%` ``. The page checks the number
 before applying the unit.
 
 In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies a complete
-number before `px` or `%`, or a unitless factor or divisor. For example,
+number before `%` or a length unit such as `px`, `rem` or `vw`, or a unitless
+factor or divisor. For example,
 `` width=`calc(${span} * (100% - ${gap}px) / ${columns})` `` sizes a grid
 item and `` left=`calc(${at}% - 2px)` `` positions a slider thumb.
 

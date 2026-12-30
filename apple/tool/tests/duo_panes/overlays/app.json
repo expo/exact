@@ -1,0 +1,5 @@
+{
+  "app": { "id": "org.example.duo-overlays", "name": "Duo Overlays" },
+  "hatches": { "arranged-panes": ["ios"] },
+  "host": { "ios": {} }
+}

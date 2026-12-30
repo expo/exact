@@ -1081,6 +1081,7 @@ tap "id" mediasession "play" expect refusal
             "release emit first",
             "answer socket \"wss://a.test/\"",
             "expect sent \"wss://a.test/\"",
+            "expect sound",
         ];
         if matches!(
             case.steps[0],
@@ -1088,6 +1089,7 @@ tap "id" mediasession "play" expect refusal
                 | Step::ReleaseEmit { .. }
                 | Step::AnswerSocket { .. }
                 | Step::ExpectSocket { .. }
+                | Step::ExpectSound { .. }
         ) {
             assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
