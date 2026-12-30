@@ -808,13 +808,15 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     !snapshot.inert(node.node) || snapshot.acceptsTarget(node.node, generation: node.generation)
   }
 
-  private func liveContext(_ request: UInt64) -> Snapshot? {
+  private func liveContext(_ request: UInt64, page: Bool = false) -> Snapshot? {
     guard request == menuRequest, let context, let host, !host.retired,
       let snapshot = host.snapshot, let owner = snapshot.node(context.owner),
       owner.generation == context.generation, owner.flags & SceneFlag.disabled == 0,
       reachable(owner, snapshot),
       snapshot.node(context.menu)?.generation == context.version,
-      snapshotContextMenuTarget(snapshot, context.owner) == context.menu
+      (page
+        ? macInvokedMenu(snapshot, context.owner)
+        : snapshotContextMenuTarget(snapshot, context.owner)) == context.menu
     else { return nil }
     return snapshot
   }
@@ -875,18 +877,19 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private struct MenuLink {
     let request: UInt64
     let generation, menu, version: UInt32
-    let destructive, checkable: Bool
+    let destructive, checkable, page: Bool
   }
 
-  private func buildMenu(
-    _ id: UInt32, _ snapshot: Snapshot, _ request: UInt64, _ ancestors: Set<UInt32>
+  func buildMenu(
+    _ id: UInt32, _ snapshot: Snapshot, _ request: UInt64, _ ancestors: Set<UInt32>,
+    page: Bool = false
   ) -> NSMenu {
     let menu = NSMenu(title: "")
     menu.autoenablesItems = false
     guard let root = snapshot.node(id) else { return menu }
     let path = ancestors.union([id])
     let items = collectAppContextMenuItems(snapshot, id, submenus: true)
-    if ancestors.isEmpty { host?.lastContextMenuItems = items }
+    if !page && ancestors.isEmpty { host?.lastContextMenuItems = items }
     var group: UInt32?
     for entry in items {
       if entry.title == "-" && entry.nodeId == 0 {
@@ -904,10 +907,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       item.representedObject = MenuLink(
         request: request, generation: node.generation, menu: id, version: root.generation,
         destructive: entry.destructive,
-        checkable: role == .menuitemcheckbox || role == .menuitemradio)
+        checkable: role == .menuitemcheckbox || role == .menuitemradio, page: page)
       // A row that toggles an open menu closes it and stays a choice.
       if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
-        item.submenu = buildMenu(target, snapshot, request, path)
+        item.submenu = buildMenu(target, snapshot, request, path, page: page)
       }
       if macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId) {
         item.isEnabled = false
@@ -955,7 +958,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
     guard sender.submenu == nil, let leaf = sender.representedObject as? MenuLink,
-      let snapshot = liveContext(leaf.request), let context, let id = UInt32(exactly: sender.tag)
+      let snapshot = liveContext(leaf.request, page: leaf.page), let context,
+      let id = UInt32(exactly: sender.tag)
     else { return }
     // Recheck every invoker. A submenu can outlive the button that opened it.
     var item = sender

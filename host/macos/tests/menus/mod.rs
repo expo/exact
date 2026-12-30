@@ -1184,6 +1184,14 @@ fn message_submenu_links_require_a_placed_menu_opener() {
             "{change}"
         );
     }
+    let page = include_str!("page.contract");
+    assert!(links_for(page).contains("func beginPageMenu("));
+    for panel in [
+        page.replace("role=\"menu\"", ""),
+        page.replace("popover=\"auto\"", "popover=\"manual\""),
+    ] {
+        assert!(!links_for(&panel).contains("func beginPageMenu("));
+    }
     let both = source.replace(
         r#"popovertarget="folders""#,
         r#"popovertarget="folders" commandfor="message-menu" command="hide-popover""#,
@@ -1225,4 +1233,29 @@ fn popover_source_rect() {
         run_window(&home, "WordPopover", ["--exact-background"]);
         run_window(&home, "WordPopover", []);
     }
+}
+
+#[test]
+#[ignore = "tracks a page menu in an AppKit window"]
+fn page_menu() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("page.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Repro","app":{"id":"com.example.repro","name":"Repro"}}"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-page-menu"),
+        "Repro",
+        include_str!("PageMenuWindow.swift"),
+        WindowMode::Visible,
+    );
+    run_window(&home, "Repro", ["--exact-background"]);
+    run_window(&home, "Repro", []);
 }

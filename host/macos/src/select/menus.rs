@@ -56,8 +56,9 @@ pub(super) fn toolbar_groups(plan: &Plan) -> bool {
     })
 }
 
-pub(super) fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan)
+pub(super) fn menu_groups(plan: &Plan, page: bool) -> bool {
+    (page
+        || selection::menu_commands(plan)
         || plan_uses_menu_placement(plan, "status")
         || selection::native_property(plan, &[PropId::ContextPopover]))
         && role_inside(plan, "group", "menu")
@@ -78,23 +79,36 @@ pub(super) fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
     })
 }
 
+pub(super) enum Placement {
+    Bar,
+    Status,
+    Page,
+}
+
 // Match literal targets at build time. A computed id can name any mounted menu.
-pub(super) fn menu_popovers(plan: &Plan, status: bool) -> bool {
+pub(super) fn menu_popovers(plan: &Plan, placement: Placement) -> bool {
     use exact_apple_stamp::popovers::last_prop;
     use PropId::*;
-    if !status && (!selection::menu_commands(plan) || !selection::has_role(plan, &["menu"])) {
+    let status = matches!(placement, Placement::Status);
+    if (matches!(placement, Placement::Bar) && !selection::menu_commands(plan))
+        || (!status && !selection::has_role(plan, &["menu"]))
+    {
         return false;
     }
     plan.nodes.iter().any(|node| {
         let prop = |id| last_prop(plan, &node, id);
-        let Some(placement) = prop(MenuPlacement).and_then(|b| b.direct_text(plan)) else {
-            return false;
-        };
-        if status {
-            if placement.trim() != "status" {
+        let place = prop(MenuPlacement)
+            .and_then(|b| b.direct_text(plan))
+            .unwrap_or_default();
+        if matches!(placement, Placement::Page) {
+            if !exact_core_plan::button(plan, &node) {
                 return false;
             }
-        } else if !placement.split_whitespace().any(|word| {
+        } else if status {
+            if place.trim() != "status" {
+                return false;
+            }
+        } else if !place.split_whitespace().any(|word| {
             !matches!(
                 word,
                 "none" | "status" | "dock" | "search" | "separator" | "selection" | "only"
@@ -125,19 +139,19 @@ pub(super) fn menu_popovers(plan: &Plan, status: bool) -> bool {
         };
         plan.nodes.iter().any(|candidate| {
             let prop = |id| last_prop(plan, &candidate, id);
-            prop(Popover).is_some()
-                && if status {
-                    !prop(AccessibilityRole)
-                        .and_then(|role| role.direct_text(plan))
-                        .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
-                } else {
-                    can_have_role(plan, &candidate, "menu")
-                }
-                && prop(Id).is_some_and(|b| {
-                    b.direct_text(plan)
-                        .zip(target.direct_text(plan))
-                        .is_none_or(|(a, b)| a == b)
-                })
+            prop(Popover).is_some_and(|b| {
+                !matches!(placement, Placement::Page) || b.direct_text(plan) != Some("manual")
+            }) && if status {
+                !prop(AccessibilityRole)
+                    .and_then(|role| role.direct_text(plan))
+                    .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
+            } else {
+                can_have_role(plan, &candidate, "menu")
+            } && prop(Id).is_some_and(|b| {
+                b.direct_text(plan)
+                    .zip(target.direct_text(plan))
+                    .is_none_or(|(a, b)| a == b)
+            })
         })
     })
 }

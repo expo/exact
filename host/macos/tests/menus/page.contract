@@ -1,0 +1,21 @@
+component App:
+  state sort = "Name"
+  action by(value: string):
+    sort = value
+  view:
+    column padding=24 align-items="flex-start":
+      button `Sort by ${sort}` popovertarget="sort" testId="sort-button"
+      column id="sort" popover="auto" role="menu":
+        for s in ["Name", "Date", "Size"] key=s:
+          button s role="menuitemradio" aria-checked=(sort == s) press=by(s)
+      button "Options" popovertarget="options" testId="options"
+      column id="options" popover="auto" role="menu":
+        column role="group" aria-label="Actions":
+          button "Reset" disabled=true press=by("Name")
+          button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button "Size" press=by("Size")
+      button "Details" popovertarget="details" testId="details"
+      column id="details" popover="auto" role="menu":
+        text "Keep this explanation"
+        button "Reset" press=by("Name")

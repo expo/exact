@@ -492,6 +492,7 @@ final class MacDialogHost {
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
     if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
+    if cmd == 4 && showPageMenu(host, current, buttonId, tgt) { return true }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
   }
