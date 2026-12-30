@@ -283,10 +283,16 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - A hardware presenter can supply the ground for a nonempty batch. In that case an empty pixel buffer represents the uniform ground. Pixel reads, export and scaling see that colour. A CPU write initializes the surface before drawing. An empty scene or a fallback draw produces a complete CPU image, including the prefix of accepted fills (`seeded_hardware_batch_uses_no_cpu_surface_and_falls_back_completely`).
   - An app can translate a node by whole pixels and replace the colour of its background for one presentation. Move the origin before snapping edges and clipping. Descendants, focus, scroll ports and input targets inherit the translated coordinates. The parent clip stays fixed. The scene and its layout remain unchanged. Compare against a scene laid out at the destination, including a clipped corner and a fill that sends the frame to the CPU.
   - The snapshot gives node membership. A plain, opaque box with no control or scroll flags needs no companion entry. An opacity-only change can create or retire that entry. Check both directions while keeping a named sibling and the matching revision (`seeded_plain_box_gains_and_loses_opacity_without_a_geometry_change`).
-  - Walk the paint table alongside the current snapshot. Consume the next
-    paint only when its key matches the visited node. Otherwise read by
-    node number, including after clipping, a change of stacking order or
-    a menu overlay. Start again for each frame. Resolve text ink where
+  - For a long paint walk, index the current frame's controls, fills,
+    clips and text colour and visibility flags by node number. Wait until
+    the walk reaches 128 nodes or one eighth of the scene, whichever is
+    larger. A covered page can end the walk early. Use the index only for
+    scenes with at least 256 nodes and a companion entry for at least a
+    quarter of them. Allow one slot per live node plus slot zero. Look up
+    larger ids in the original tables. Check the last fill and all 257
+    targets before and after a scroll
+    (`seeded_long_walk_keeps_the_last_fill_and_every_target`).
+  - Resolve text ink where
     a label or descendant needs it. In a light scope with no color roles
     the stored light colors are final. Check skipped fills, reordered
     siblings and a dark subtree

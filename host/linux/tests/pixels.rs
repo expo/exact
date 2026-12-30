@@ -869,6 +869,28 @@ fn seeded_sparse_fills_follow_their_nodes_across_a_rank_change() {
 }
 
 #[test]
+fn seeded_long_walk_keeps_the_last_fill_and_every_target() {
+    let mut page =
+        String::from("component App:\n  view:\n    scroll width=32 height=32 testId=\"page\":\n");
+    page.push_str(&"      view width=8 height=2 tabindex=0\n".repeat(256));
+    page.push_str(
+        "      view width=8 height=2 tabindex=0 testId=\"last\" background-color=\"#102030\"\n",
+    );
+    let host: Host = Host::boot(contract::compile(&page).unwrap(), "/", (), (), (32, 32)).unwrap();
+    let last = host.find("last").unwrap();
+    for offset in [0, 482] {
+        let scroll = [(host.find("page").unwrap(), offset as f32)].into();
+        let mut view = host.view();
+        view.scroll = &scroll;
+        let painted = exact_linux::paint::paint(&view);
+        assert_eq!(painted.controls.len(), 257);
+        let target = painted.controls.last().unwrap();
+        assert_eq!((target.node, target.rect.y), (last, 512 - offset));
+        assert_eq!(painted.frame.pixel(4, 31) == Some(0xff102030), offset != 0);
+    }
+}
+
+#[test]
 fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
     use exact_linux::Rect;
 
