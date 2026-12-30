@@ -17,8 +17,7 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
         ['End', 'help'], ['ArrowLeft', 'color']);
       assert.equal(await canceled(p, 'ArrowDown', 'color'), false, 'Down belongs to the page');
       assert.equal(await canceled(p, 'End', 'color', 2), false, 'Control and End belongs to the page');
-      await moves(p, ['Tab', 'fruit'], ['Tab', 'color', 8]);
-      await key(p, 'Enter', 'color');
+      await moves(p, ['Tab', 'fruit'], ['Tab', 'color', 8], ['Enter', 'color']);
       await settle(p);
       assert.equal(await p.evaluate(`${node('color')}.textContent`), 'Color 1');
       await reverse(p, 'color');
@@ -39,8 +38,7 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
       await focus(p, 'italic');
       await key(p, 'Enter', 'wrap');
       assert.equal(await p.evaluate(node('italic')), null);
-      await key(p, 'ArrowLeft', 'bold');
-      await key(p, 'Enter', 'wrap');
+      await moves(p, ['ArrowLeft', 'bold'], ['Enter', 'wrap']);
       await walk(p, 'before', 'wrap', 'fruit');
     },
     async 'a toolbar can become a grid before the next observer callback'(p) {
@@ -54,8 +52,7 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
       await focus(p, 'before');
       await focus(p, 'day-4');
       await moves(p, ['ArrowLeft', 'day-3'], ['ArrowRight', 'day-4'], ['ArrowUp', 'day-1'], ['ArrowUp', 'Tu'],
-        ['ArrowRight', 'We'], ['ArrowDown', 'day-2']);
-      await key(p, 'ArrowDown', 'day-8');
+        ['ArrowRight', 'We'], ['ArrowDown', 'day-2'], ['ArrowDown', 'day-8']);
       for (const name of ['ArrowRight', 'ArrowDown']) assert.equal(await canceled(p, name, 'day-8'), false, name);
       await moves(p, ['Home', 'day-6'], ['End', 'day-8'], ['Home', 'Mo', 2], ['End', 'day-8', 2]);
       assert.equal(await canceled(p, 'End', 'day-8'), true, 'End at the last cell does not scroll the page');
@@ -77,8 +74,7 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
     },
     async 'Tab enters a grid at the selected cell'(p) {
       await focus(p, 'day-7');
-      await key(p, 'Tab', 'name-alpha');
-      await key(p, 'Tab', 'day-4', 8);
+      await moves(p, ['Tab', 'name-alpha'], ['Tab', 'day-4', 8]);
       await focus(p, 'day-7');
       await key(p, 'Enter', 'day-7');
       await settle(p);
@@ -108,9 +104,7 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
     },
     async 'a removed row gives the focus to the same column of the next'(p) {
       await focus(p, 'delete-beta');
-      await key(p, 'Enter', 'delete-gamma');
-      await key(p, 'Enter', 'delete-alpha');
-      await key(p, 'Home', 'name-alpha');
+      await moves(p, ['Enter', 'delete-gamma'], ['Enter', 'delete-alpha'], ['Home', 'name-alpha']);
     },
     async 'an arrow and a new text leave the other cells unread'(p) {
       await focus(p, 'day-3');
