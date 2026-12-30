@@ -520,6 +520,7 @@ impl Host {
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
+                (super::hover_look::pointer(plan), "exact_hover_pointer"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -669,6 +670,13 @@ impl Host {
                     .then_some(include_str!("../../../display-corner/DisplayCorner.swift")),
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
+        }
+        if hooks.hover {
+            super::hover_look::link_records(plan, false, files);
+            if super::hover_look::pointer(plan) && plan.names_character() {
+                files.swift(true, "selection/CharacterRange");
+                super::swift_link::link_label_layout(files);
+            }
         }
         if exact_core_plan::hover_looks(plan) {
             super::hover_look::emit(false, header, swift);

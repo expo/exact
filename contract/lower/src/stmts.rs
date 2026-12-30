@@ -730,8 +730,10 @@ impl Lowerer<'_> {
                     }
                 }
                 if let Some(sites) = &mut self.sites {
-                    if crate::sites::carries("FocusEvent", &have, &self.types.shapes) {
-                        sites.focus_stores.insert(action);
+                    for event in ["FocusEvent", "PointerEvent"] {
+                        if crate::sites::carries(event, &have, &self.types.shapes) {
+                            sites.event_stores.entry(event).or_default().insert(action);
+                        }
                     }
                     sites.writes.push((u64::from(asm.position()), *span));
                 }

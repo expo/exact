@@ -675,7 +675,7 @@ fn lower_expanded<'a>(
     }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
-        sites.connect_saved_focus(&plan);
+        sites.connect_saved_events(&plan);
     }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.

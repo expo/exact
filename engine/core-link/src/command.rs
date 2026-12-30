@@ -242,6 +242,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-video-poster", native_tables::video_poster),
+    ("--has-video-start", native_tables::video_start),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--has-window-requests", features::window_requests_required),

@@ -450,6 +450,8 @@ impl Session {
     /// Apply any sibling `auth-fence` broadcast at `now_ms` and pump loader cancellations/work.
     pub fn sync_auth_fence_at(&mut self, now_ms: u64) -> bool {
         let changed = self.engine.sync_auth_fence();
+        #[cfg(exact_app_library)]
+        self.sync_app_libraries_account(changed);
         if changed {
             self.pump_loader(now_ms);
         }

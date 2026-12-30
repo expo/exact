@@ -16,8 +16,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent;
         let event_kind = EventKind::Hover;
         let entered = kind == NativeEvent::HoverEnter;
-        #[cfg(exact_host_appkit)]
-        let value = if exact_core_plan::EVENT_FACTS {
+        #[cfg(any(exact_host_appkit, exact_hover_pointer, test))]
+        let value = if cfg!(exact_hover_pointer) || exact_core_plan::EVENT_FACTS {
             let (bounds, pointer) = value
                 .split_once('|')
                 .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)));
@@ -26,9 +26,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .handler_row(id, event_kind)
                 .is_some_and(|h| self.plan.hover_pointer(&h))
             {
-                let Some(mut args) = pointer.and_then(|sample| {
+                #[cfg(exact_host_appkit)]
+                let args = pointer.and_then(|sample| {
                     self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
-                }) else {
+                });
+                #[cfg(not(exact_host_appkit))]
+                let args = {
+                    // A cancelled recognizer has no place. A real exit can be outside the box.
+                    let sample = pointer
+                        .or_else(|| (!entered && value.is_empty()).then_some("0,0,0,0,0,0,0"));
+                    sample.and_then(|sample| self.hover_pointer_args(id, kind, sample))
+                };
+                let Some(mut args) = args else {
                     return Verdict::AppRefused;
                 };
                 args.insert(0, Value::Bool(entered));
@@ -51,7 +60,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     feature = "contact-input",
     all(
         exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+        any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        )
     )
 ))]
 pub(crate) fn pointer_record(

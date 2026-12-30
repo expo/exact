@@ -161,6 +161,7 @@ VideoAlphaStubKt.class
 VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
+VideoStartStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WidgetValuesStubKt.class
