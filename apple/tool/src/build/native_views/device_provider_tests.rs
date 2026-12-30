@@ -1362,7 +1362,6 @@ fn face_tracking_delivers_native_frames() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compiles the installed provider against the iOS SDK"]
 fn face_tracking_builds_for_ios() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

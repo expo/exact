@@ -1007,9 +1007,13 @@ fn face_tracking_requires_an_ios_camera_purpose() {
     for (path, source) in install::files("face-tracking").unwrap() {
         app.file(&format!("modules/face-tracking/{path}"), &source);
     }
-    let mut doc = serde_json::json!({"packages":[id],"grants":["media.camera"]});
-    app.file("app.json", &doc.to_string());
+    let mut doc = serde_json::json!({"packages":[id],"grants":[]});
     let record = || release_for(&app.0, Target::Ios, "avatar", &[id]);
+    app.file("app.json", &doc.to_string());
+    let error = record().unwrap_err();
+    assert!(error.contains("Add media.camera to app.json"), "{error}");
+    doc["grants"] = serde_json::json!(["media.camera"]);
+    app.file("app.json", &doc.to_string());
     assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
     doc["apple"] =
         serde_json::json!({"permissions":{"NSCameraUsageDescription":"Animate your avatar."}});

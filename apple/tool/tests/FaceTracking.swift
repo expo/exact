@@ -89,9 +89,25 @@ struct ARFaceAnchor {
     func start() async throws -> Bool {
       try await module.startFaceTracking(context: CallContext(), args: .init())
     }
-    module.context.allowed = false
-    let denied = try await start()
-    precondition(!denied && module.capture == nil)
+    func overlappingStarts(allowed: Bool) async throws {
+      module.context.allowed = allowed
+      var second: Task<Bool, Error>?
+      module.context.beforeReply = {
+        precondition(second == nil, "Duplicate permission request")
+        await withCheckedContinuation { ready in
+          second = Task { @MainActor in
+            ready.resume()
+            return try await start()
+          }
+        }
+      }
+      let firstResult = try await start()
+      let secondResult = try await second!.value
+      precondition(firstResult == allowed && secondResult == allowed, "Start results disagree")
+      precondition((module.capture != nil) == allowed)
+      module.context.beforeReply = nil
+    }
+    try await overlappingStarts(allowed: false)
     module.context.allowed = true
     module.context.beforeReply = {
       try await module.stopFaceTracking(context: CallContext(), args: .init())
@@ -107,22 +123,10 @@ struct ARFaceAnchor {
     } catch is CancellationError {
       precondition(module.capture == nil)
     }
-    var requests = 0
-    module.context.beforeReply = {
-      requests += 1
-      if requests == 1 {
-        let overlapping = try await start()
-        precondition(overlapping)
-      } else {
-        throw CancellationError()
-      }
-    }
-    let started = try await start()
-    let repeated = try await start()
-    precondition(repeated && requests == 1)
-    module.context.beforeReply = nil
+    try await overlappingStarts(allowed: true)
     let first = module.capture!
-    precondition(started && first.running)
+    let repeated = try await start()
+    precondition(repeated && first.running && module.capture === first)
     let delegate = first.delegate as! FaceReader
     var anchor = ARFaceAnchor()
     for (i, key) in ARFaceAnchor.BlendShapeLocation.allCases.enumerated() {
@@ -155,6 +159,7 @@ struct ARFaceAnchor {
     anchor.leftEyeTransform = ARFaceAnchor.rotation(1)
     anchor.isTracked = false
     update(3)
+    update(3.25)
     precondition(module.latest == nil && module.renderer.resets == 1)
     anchor.isTracked = true
     update(3.5)

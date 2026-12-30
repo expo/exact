@@ -225,9 +225,9 @@ call fails or the user declines.
 - Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
-  A second start returns true while permission is pending or capture is active.
-  Use the first call’s result to check whether capture started. Offer manual
-  controls on unsupported devices or after denial.
+  Starts that overlap a permission request wait for the same result.
+  Starting again during capture returns true. Offer manual controls on
+  unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
 - Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
