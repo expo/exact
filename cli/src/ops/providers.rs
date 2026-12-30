@@ -28,6 +28,7 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
     /// The providers that the program loads.
     pub libraries: Vec<Library>,
@@ -205,7 +206,20 @@ impl Sdk<'_> {
             fs::write(path, content).map_err(io)?;
         }
         fs::write(cwd.join("Cargo.toml"), self.manifest).map_err(io)?;
-        fs::write(cwd.join("Cargo.lock"), self.lock).map_err(io)?;
+        if let Some((query, _)) = &stage.queries {
+            use exact_engine_carrier::{environment, Inputs};
+            let inputs = Inputs::read(
+                &query.data,
+                self.root,
+                environment(query.supply),
+                query.supply,
+                self.manifest.into(),
+                String::from_utf8(self.lock.to_vec()).map_err(|e| e.to_string())?,
+            )?;
+            inputs.lock(cwd, self.builds)?;
+        } else {
+            fs::write(cwd.join("Cargo.lock"), self.lock).map_err(io)?;
+        }
         fs::write(cwd.join("rust-toolchain.toml"), toolchain).map_err(io)?;
         let (target, _lease) =
             exact_native_cache::workspace(self.builds, self.key, 4).map_err(io)?;

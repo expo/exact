@@ -61,6 +61,7 @@ bench = false
 test = false
 
 [features]
+queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
 clipboard-image = ["modules", "exact-windows/clipboard-image"]
 portable = ["modules", "dep:tempfile"]
@@ -81,6 +82,7 @@ sockets = ["streams", "exact-windows/socket-streams"]
 standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/scales", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
+exact-linux = { path = "../../linux", optional = true }
 tempfile = { version = "3", optional = true }
 exact-core-plan = { path = "../../../engine/core-plan", optional = true }
 exact-plan = { path = "../../../plan" }

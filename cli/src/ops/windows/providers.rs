@@ -1,4 +1,4 @@
-//! Compile a program of its own for an app with native modules (LLP 1271.008) or with the uniform
+//! Compile a program for an app with Rust queries or modules (LLP 1271.008) or with the uniform
 //! renderer (LLP 1172.023.007 D19).
 use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
 use exact_core_plan::{vocab::StyleId, BindingKey};
@@ -68,11 +68,12 @@ pub(super) fn collect(
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
+    let queries = queries(root, plan)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
         drawn(plan)?;
-    } else if !modules && plan.surfaces.is_empty() {
+    } else if !modules && plan.surfaces.is_empty() && queries.is_none() {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -156,12 +157,66 @@ pub(super) fn collect(
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }
+    let mut identity = app.id.clone();
+    if let Some(selected) = queries {
+        let names = exact_core_plan::app_sources(plan);
+        // An edit to the data crate replaces the program even when the plan stays the same.
+        let mut hash = Sha256::new();
+        for path in exact_engine_carrier::contents(&selected.data) {
+            if path.is_file() {
+                let name = path.strip_prefix(&selected.data).unwrap();
+                hash.update(Sha256::digest(name.as_os_str().as_encoded_bytes()));
+                hash.update(digest(&path)?);
+            }
+        }
+        identity.push_str(&format!(
+            " {:?} {:?} {names:?} {:x}",
+            selected.package,
+            selected.constructor,
+            hash.finalize()
+        ));
+        stage.queries = Some((selected, names));
+    }
     let digest = match uniform {
-        true => stage.identity(&format!("{} uniform", app.id)),
-        false => stage.identity(&app.id),
+        true => stage.identity(&format!("{identity} uniform")),
+        false => stage.identity(&identity),
     };
-    app.providers = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+    let mut stamp = exact_delivery::encode_hex(digest);
+    if stage.queries.is_some() {
+        stamp.insert_str(0, "queries:");
+    }
+    app.providers = Some(stamp);
     Ok(Some(stage))
+}
+
+fn queries(
+    root: &Path,
+    plan: &Plan,
+) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
+    use exact_engine_carrier::live;
+    if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
+        return Ok(None);
+    }
+    let manifest = contract::Manifest::read(root)?;
+    let Some(package) = manifest
+        .json
+        .pointer("/rust/module/package")
+        .and_then(|v| v.as_str())
+    else {
+        return Ok(None);
+    };
+    let names = exact_core_plan::app_sources(plan).join(", ");
+    if !manifest.data_actor().is_empty() {
+        return Err(format!(
+            "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
+        ));
+    }
+    if let Some(grant) = contract::data_grants(root)?.lines().next() {
+        return Err(format!("Windows cannot serve `{grant}` to rust.module.package `{package}`. Remove the grant or export {names} from app.ts."));
+    }
+    live::resource_queries(root, package, plan, false)
+        .map(Some)
+        .map_err(|why| format!("Windows cannot answer {names}. {why}"))
 }
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
@@ -198,7 +253,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
         format!(
-            "An app with native modules, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
+            "An app with native modules, Rust queries, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
     })?;
@@ -239,7 +294,7 @@ fn source() -> Result<PathBuf, String> {
         files.iter().all(|file| source.join(file).is_file())
     };
     sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
+        "Native modules, Rust queries, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
         installed.display()
     ))
 }
@@ -303,14 +358,6 @@ pub(super) fn link(
         let hash = digest(&folder.join(&file))?;
         libraries.push((file, hash));
     }
-    if !stage.libraries.is_empty() {
-        // Cargo read the app's own files.
-        let mut now = app.clone();
-        collect(root, plan, &mut now)?;
-        if now.providers != app.providers {
-            return Err("a module changed during the build. Build again.".into());
-        }
-    }
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
@@ -364,6 +411,13 @@ pub(super) fn link(
             format!("-Ctarget-feature=+crt-static {more}").trim_end(),
         );
     })?;
+    if stage.queries.is_some() || !stage.libraries.is_empty() {
+        let mut now = app.clone();
+        collect(root, plan, &mut now)?;
+        if now.providers != app.providers {
+            return Err("A Rust provider changed during the build. Build again.".into());
+        }
+    }
     Ok(built_surface)
 }
 
@@ -424,13 +478,35 @@ fn program(
         feature.push_str(r#", "clipboard-image""#);
         extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
+    let mut dependencies = String::new();
+    if let Some((query, names)) = &stage.queries {
+        if query.sdk.canonicalize().ok() != source.canonicalize().ok() {
+            return Err("Build with the Windows CLI from the same checkout as exact-data-seam and exact-logic-abi.".into());
+        }
+        feature.push_str(r#", "queries""#);
+        let make = exact_engine_carrier::construct(&query.constructor);
+        extra_args.push_str(&format!(
+            ", &{names:?}, || exact_windows_app::modules::Queries::linked(|| {make})"
+        ));
+        dependencies = format!(
+            "app-data = {{ package = {}, path = {} }}\nexact-engine-carrier = {{ path = {} }}\n",
+            toml::Value::String(query.package.clone()),
+            quoted(&query.data)?,
+            quoted(&source.join("engine/carrier"))?
+        );
+    }
     let manifest = MANIFEST
         .replace("RUNNER", &feature)
         .replace(
             "BUILDPATH",
             &quoted(&source.join("host/windows/manifest.rs"))?,
         )
-        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
+        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?)
+        .replace("[dependencies]", &format!("[dependencies]\n{dependencies}"));
+    let manifest = match &stage.queries {
+        Some((query, _)) => manifest + &exact_engine_carrier::app_patches(&query.data, source)?,
+        None => manifest,
+    };
     let (mut modules, mut packages) = (String::new(), String::new());
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
