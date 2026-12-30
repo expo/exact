@@ -1029,8 +1029,7 @@ pub(super) fn back_control<T>(
                 return Some(control);
             }
         }
-        let order = reader.child_order(slot);
-        stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
+        reader.append_children(slot, &mut stack).reverse();
     }
     None
 }
