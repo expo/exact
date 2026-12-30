@@ -485,6 +485,10 @@ Here Exact follows Chromium and not the specification. This is not settled.
   row 20px high, and in a second `tbody` a cell 12px high over two empty rows, the first row is 29px high here. The
   browsers have different reasons: the table is 25px high in Chromium, which has no height to share out, and Firefox
   counts the cell first (LLP 1186.000 S12.3 has both rules). The table is 38px high in Firefox and here.
+- In a column, a table with a height of its own keeps it, whatever its ratio: its automatic minimum is at most that
+  height (CSS Flexbox 1 §4.5). With `width: 70px; height: 30px; aspect-ratio: 1/2` in a column with
+  `align-items: flex-start`, around two words of 40px, it is 30px high here, 92px in Chromium and 140px in Firefox.
+  With `max-height: 50px` it is 50px high in both. In a block it is 30px high in all three.
 
 ## Out of an app's reach
 

@@ -12,6 +12,8 @@ pub(crate) const METHODS: [&str; 28] = [
     "refresh", "rest", "scroll", "shown", "still", "tile", "wanted", "whole", "window",
 ];
 
+pub(crate) const DECODER: (&str, &[&str]) = ("DecoderNative", &["decode", "open", "sampled"]);
+
 /// Whether app.json names the renderer.
 pub(crate) fn draws(manifest: &Manifest) -> bool {
     manifest.json["renderer"] == "uniform"
@@ -32,7 +34,10 @@ pub(crate) fn check(
             "{LIB} disagrees with the renderer in app.json. Rebuild the APK.");
     }
     match library {
-        Some(library) => check_host_library(LIB, &[(CLASS, &METHODS)], library, tools),
+        Some(library) => {
+            let classes: [(&str, &[&str]); 2] = [DECODER, (CLASS, &METHODS)];
+            check_host_library(LIB, &classes, library, tools)
+        }
         None => Ok(()),
     }
 }
