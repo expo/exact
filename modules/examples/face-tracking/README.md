@@ -42,7 +42,7 @@ The model takes 3,758,596 bytes and the arm64 native library takes
 13,038,992 bytes before compression, plus the JVM classes and dependencies.
 Only the app that copies the example needs these inputs. MediaPipe publishes
 its [source](https://github.com/google-ai-edge/mediapipe/blob/v0.10.21/LICENSE)
-and [models](https://github.com/google-ai-edge/mediapipe/issues/6355)
+and [models](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker#models)
 under Apache 2.0 unless marked otherwise. Include the license and applicable
 notices when distributing the app. Review the
 [SDK privacy notice](https://ai.google.dev/edge/mediapipe/solutions/privacy)
