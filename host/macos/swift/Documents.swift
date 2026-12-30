@@ -165,7 +165,9 @@ extension MacWorkspace: NSWindowDelegate {
     return review == .terminateNow
   }
 
-  static func review(windows: [ExactWindow], completion: @escaping @MainActor (Bool) -> Void)
+  static func review(
+    windows: [ExactWindow], quitting: Bool = false, completion: @escaping @MainActor (Bool) -> Void
+  )
     -> NSApplication.TerminateReply
   {
     // A window with a document has its own review.
@@ -174,7 +176,7 @@ extension MacWorkspace: NSWindowDelegate {
     }
     .compactMap(\.sessionView?.workspace)
     guard !workspaces.contains(where: \.waitingForReview) else { return .terminateCancel }
-    return review(workspaces, deadline: .now() + 2, completion: completion)
+    return review(workspaces, quitting: quitting, deadline: .now() + 2, completion: completion)
   }
 
   // AppKit can hold the main dispatch queue while it waits for a quit reply.
@@ -186,7 +188,7 @@ extension MacWorkspace: NSWindowDelegate {
   }
 
   private static func review(
-    _ workspaces: [MacWorkspace], deadline: DispatchTime,
+    _ workspaces: [MacWorkspace], quitting: Bool, deadline: DispatchTime,
     completion: @escaping @MainActor (Bool) -> Void
   ) -> NSApplication.TerminateReply {
     // A keystroke can be in flight before the first unsaved indicator appears.
@@ -200,7 +202,8 @@ extension MacWorkspace: NSWindowDelegate {
         retry {
           for host in candidates { host.take() }
           for workspace in workspaces { workspace.waitingForReview = false }
-          let result = review(workspaces, deadline: deadline, completion: completion)
+          let result = review(
+            workspaces, quitting: quitting, deadline: deadline, completion: completion)
           if result != .terminateLater { completion(result == .terminateNow) }
         }
         return .terminateLater
@@ -238,17 +241,12 @@ extension MacWorkspace: NSWindowDelegate {
       return .terminateCancel
     }
     // The sheets block new edits in every reviewed window, including the clean ones.
-    let sheets = windows.map { window -> NSPanel in
-      let sheet = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 230, height: 58),
-        styleMask: [.titled], backing: .buffered, defer: false)
-      let label = NSTextField(
-        labelWithString: choices.saves.isEmpty ? "Discarding changes…" : "Saving changes…")
-      label.frame = NSRect(x: 24, y: 18, width: 182, height: 22)
-      sheet.contentView?.addSubview(label)
+    let sheets = windows.map { window in
+      let sheet = ReviewSheet(saving: !choices.saves.isEmpty)
       window.beginSheet(sheet)
       return sheet
     }
+    func cancelled() -> Bool { sheets.contains(where: \.cancelled) }
     func finish(_ failure: String?) {
       for (window, sheet) in zip(windows, sheets) { window.endSheet(sheet) }
       if let failure {
@@ -257,19 +255,28 @@ extension MacWorkspace: NSWindowDelegate {
         warning.messageText = failure
         warning.informativeText = "The window will stay open. Save your changes or try again."
         warning.runModal()
+        completion(false)
+      } else if cancelled() {
+        resumeEditing()
+        completion(false)
       } else {
-        // A later quit check can keep the app open. Resume surviving windows only
-        // when AppKit leaves the modal loop, so a discarded draft cannot autosave on exit.
-        RunLoop.main.perform(inModes: [.default]) {
-          MainActor.assumeIsolated { resumeEditing() }
+        completion(true)
+        if quitting {
+          // A discarded draft must not autosave while AppKit finishes quitting.
+          RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { resumeEditing() }
+          }
+        } else {
+          resumeEditing()
         }
       }
-      completion(failure == nil)
     }
-    save(choices.saves) { saved in
+    save(choices.saves, cancelled: cancelled) { saved in
+      if cancelled() { return finish(nil) }
       guard saved && stillOpen() else { return finish("Couldn’t save this draft") }
       var remaining = choices.discards.count
       guard remaining > 0 else { return finish(nil) }
+      for sheet in sheets { sheet.discarding() }
       var success = true
       for host in choices.discards {
         discardMacDraft(host) { ok in
@@ -282,15 +289,50 @@ extension MacWorkspace: NSWindowDelegate {
     return .terminateLater
   }
 
-  static func save(_ hosts: [SessionView], completion: @escaping @MainActor (Bool) -> Void) {
+  private final class ReviewSheet: NSPanel {
+    private let label = NSTextField(labelWithString: "Saving changes…")
+    private(set) var cancelled = false
+
+    init(saving: Bool) {
+      super.init(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 62),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      label.frame = NSRect(x: 20, y: 20, width: 174, height: 22)
+      contentView?.addSubview(label)
+      if saving {
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(stopSaving))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.frame = NSRect(x: 194, y: 15, width: 90, height: 32)
+        contentView?.addSubview(cancel)
+      } else {
+        discarding()
+      }
+    }
+
+    @objc private func stopSaving() { cancelled = true }
+
+    func discarding() {
+      label.stringValue = "Discarding changes…"
+      for button in contentView?.subviews ?? [] where button is NSButton {
+        button.removeFromSuperview()
+      }
+    }
+  }
+
+  static func save(
+    _ hosts: [SessionView], cancelled: @escaping @MainActor () -> Bool = { false },
+    completion: @escaping @MainActor (Bool) -> Void
+  ) {
     guard !hosts.isEmpty else { return completion(true) }
-    let limit = DispatchTime.now() + 2
     var started = [(SessionView, UInt64)]()
     func settle() {
       for (host, _) in started { host.take() }
-      let settled = started.allSatisfy { macLocalTurnsSettled($0.0) }
-      if !settled && DispatchTime.now() < limit { return retry(settle) }
-      var saved = settled && started.count == hosts.count
+      var saved =
+        started.count == hosts.count && !cancelled()
+        && !started.contains { workspaceSaveStopped($0.0) }
+      if saved && !started.allSatisfy({ workspaceSaveSettled($0.0) }) {
+        return retry(settle)
+      }
       for (host, revision) in started {
         let ok = endWorkspaceSave(host)
         saved =

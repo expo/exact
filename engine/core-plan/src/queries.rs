@@ -456,6 +456,9 @@ pub fn workspace_save<'a>(plan: &'a Plan, button: &str, indicator: &str) -> Opti
         let node = nodes.next()?;
         nodes.next().is_none().then_some(node)
     };
+    if button == indicator {
+        return None;
+    }
     unique(indicator)?;
     let node = unique(button)?;
     if !crate::sites::button(plan, &node)
@@ -470,11 +473,12 @@ pub fn workspace_save<'a>(plan: &'a Plan, button: &str, indicator: &str) -> Opti
         .map(|id| plan.handler(id))
         .find(|h| h.event == EventKind::Press)?;
     let code = plan.read_code_at(plan.action(press.action).body);
-    let mut sends = Scan::instructions(&code.0).filter(|i| i.op == Opcode::Send);
-    let send = sends.next()?;
+    let mut writes = Scan::instructions(&code.0)
+        .filter(|i| matches!(i.op, Opcode::Send | Opcode::CallActionProp));
+    let send = writes.next().filter(|i| i.op == Opcode::Send)?;
     let mutation = plan.mutations.get(send.args[0] as usize)?;
     let source = plan.str(StrId(send.args[1] as u32));
-    (sends.next().is_none() && app_source_names(plan).any(|name| name == source))
+    (writes.next().is_none() && app_source_names(plan).any(|name| name == source))
         .then(|| [plan.str(mutation.name), source])
 }
 

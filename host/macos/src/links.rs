@@ -198,9 +198,7 @@ class MacMenuView: SceneSelectView {
     }
     let vectors = selected.vectors || selected.template_icons;
     updates::emit(&mut swift, delivery, ibex, framed, vectors);
-    if delivery {
-        updates::emit_workspace_check(selected, &mut header, &mut swift);
-    }
+    updates::emit_workspace_check(selected, delivery, &mut header, &mut swift);
     crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
     if selected.menu_titles && selected.menu_languages {

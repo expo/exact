@@ -2478,10 +2478,14 @@ object or a live session on the worker.
 During workspace review (LLP 1115.002), suspend edits and cancel timer
 wakes in each window. When the workspace binds Save, also hold the live
 clock at its last sample so the button press cannot trigger an autosave.
-A window saving a draft still pumps its worker replies.
+Start tracking the write only when both the app worker and its libraries
+are idle. A window saving a draft still pumps its worker replies. End the
+review if the worker stops or its connection closes.
 Run the review in AppKit's modal loop as well as the normal run loop.
-AppKit may hold the main dispatch queue until the quit reply arrives.
-If AppKit returns to normal event processing, resume each surviving window.
+Resume editing as soon as a reviewed window declines to close. During
+quit, AppKit may hold the main dispatch queue until the quit reply arrives.
+Resume surviving windows when normal event processing returns so a
+discarded draft cannot autosave during shutdown.
 
 The Fieldbook editor keeps its key when a new note receives its store ID
 (LLP 1254). Two notes with equal text have distinct undo histories.

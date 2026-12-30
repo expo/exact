@@ -1144,6 +1144,27 @@ extension ExactMacAppDelegate {
     precondition(window.isDocumentEdited && find("save-error") != nil)
     precondition(
       [journal, otherJournal].allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    // Leave the save in progress until after Cancel. Its eventual failure must
+    // still reach the editor, and the other window must keep its recovery file.
+    let lock = try! FileHandle(forUpdating: library.appendingPathComponent("library.lock"))
+    func holdWrites() { precondition(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0) }
+    func releaseWrites() { precondition(flock(lock.fileDescriptor, LOCK_UN) == 0) }
+    holdWrites()
+    approved = nil
+    app.choices = ["Discard", "Save"]
+    let pending = MacWorkspace.review(windows: [second, window]) { approved = $0 }
+    precondition(pending == .terminateLater && approved == nil)
+    let panel = window.attachedSheet!.contentView!
+    let stop = descendant(NSButton.self, panel)!
+    precondition(
+      stop.title == "Cancel"
+        && descendant(NSTextField.self, panel)?.stringValue == "Saving changes…")
+    stop.performClick(nil)
+    until { approved != nil }
+    precondition(approved == false && !workspace.waitingForReview && window.isDocumentEdited)
+    precondition(FileManager.default.fileExists(atPath: otherJournal.path))
+    releaseWrites()
+    until { macDraftReady(host) && find("save-error") != nil }
     try! backup.write(to: generation)
 
     precondition(window.makeFirstResponder(draftEditor))
@@ -1169,9 +1190,17 @@ extension ExactMacAppDelegate {
     precondition(!clean.isDocumentEdited && clock != nil)
     app.choices = ["Save", "Save"]
     app.focusDuringReview = second
+    holdWrites()
     let quit = applicationShouldTerminate(app)
     precondition(quit == .terminateLater && app.replies.isEmpty)
     precondition(second.attachedSheet != nil && third.attachedSheet != nil)
+    // Both writes outlast the two seconds allowed for draining the edit before review.
+    let release = Date().addingTimeInterval(3)
+    while Date() < release && app.replies.isEmpty {
+      _ = RunLoop.main.run(mode: .modalPanel, before: release)
+    }
+    precondition(app.replies.isEmpty && second.attachedSheet != nil && third.attachedSheet != nil)
+    releaseWrites()
     let deadline = Date().addingTimeInterval(5)
     while app.replies.isEmpty && Date() < deadline {
       _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
@@ -1187,6 +1216,33 @@ extension ExactMacAppDelegate {
       fatalError("clean windows needed another review")
     }
     precondition(again == .terminateNow)
+    // The caller declines to close the approved window and stays in a modal loop.
+    fresh.deliverFieldText(nodeId: field, value: "Still open")
+    until { third.isDocumentEdited && macDraftReady(fresh) }
+    app.choices = ["Save"]
+    approved = nil
+    let refused = MacWorkspace.review(windows: [third]) { approved = $0 }
+    precondition(refused == .terminateLater)
+    let limit = Date().addingTimeInterval(10)
+    while approved == nil && Date() < limit {
+      _ = RunLoop.main.run(mode: .modalPanel, before: limit)
+    }
+    precondition(approved == true && !third.isDocumentEdited)
+    precondition((fresh.workspaceStorage as! MacWorkspace).waitingForReview == false)
+    precondition((fresh.callsStorage as! MacCalls).draft == .editing)
+    until { macDraftReady(fresh) }
+
+    fresh.deliverFieldText(nodeId: field, value: "Lost worker")
+    until { third.isDocumentEdited && macDraftReady(fresh) }
+    holdWrites()
+    app.choices = ["Save", "OK"]
+    approved = nil
+    let disconnected = MacWorkspace.review(windows: [third]) { approved = $0 }
+    precondition(disconnected == .terminateLater)
+    fresh.callsStorage = nil
+    until { approved != nil }
+    precondition(approved == false && !fresh.retired && third.isDocumentEdited)
+    releaseWrites()
     clean.close()
     second.close()
     third.close()

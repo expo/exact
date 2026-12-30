@@ -25,7 +25,21 @@ fn staged_workspace_save_keeps_the_button_indicator_and_write() {
         }
     };
     assert!(accepts(source));
+    let plan = contract::compile(source).unwrap();
+    assert!(exact_core_plan::workspace_save(&plan, "save", "save").is_none());
+
+    // A large helper stays a call in the plan. Smaller helpers can be inlined.
+    let body: String = (0..16).map(|n| format!("    let x{n} = {n}\n")).collect();
+    let shared = source.replace(
+        "  action save:",
+        &format!("  action prepare:\n{body}  action save:\n    prepare()"),
+    );
+    assert!(!accepts(&shared), "press called a second action");
     for (old, new) in [
+        (
+            "  view:",
+            "    another()\n  action another:\n    send extra = writeNote()\n  view:",
+        ),
         ("dirty", "changed"),
         ("writeNote", "discardDraft"),
         ("saved", "deleted"),

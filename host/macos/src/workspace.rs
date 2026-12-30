@@ -60,7 +60,7 @@ impl MacosAppConfig {
         let indicator = w.unsaved_indicator.as_deref().unwrap_or_default();
         let [target, source] = exact_core_plan::workspace_save(plan, button, indicator).ok_or_else(|| {
             let key = "host.macos.workspace.saveButton";
-            keyed(key, format!("{key} {button:?} requires a unique literal button testId. Give its press action one send to an app source and mount one unsavedIndicator {indicator:?} while dirty."))
+            keyed(key, format!("{key} {button:?} requires a unique literal button testId. Put exactly one send to an app source in the press action. Call no other action. Mount one unsavedIndicator {indicator:?} while dirty."))
         })?;
         Ok(Some([button, indicator, target, source].join("\0")))
     }

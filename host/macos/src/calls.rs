@@ -272,20 +272,22 @@ void exact_mac_calls_close(void *);
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
-    if let Some(binding) = &selected.workspace_save {
-        header.push_str("bool exact_mac_calls_begin_save(void *, const uint8_t *, size_t);\nbool exact_mac_calls_end_save(void *);\n");
-        writeln!(
-            swift,
-            "let macSaveBinding: [UInt8] = {:?}",
-            binding.as_bytes()
-        )
-        .unwrap();
+    if selected.workspace_save.is_some() {
+        header.push_str("bool exact_mac_calls_begin_save(void *, const uint8_t *, size_t);\nbool exact_mac_calls_save_answered(void *);\nbool exact_mac_calls_end_save(void *);\n");
         swift.push_str(r#"let macSaveButton: String? = String(decoding: macSaveBinding.prefix { $0 != 0 }, as: UTF8.self)
 @MainActor func beginWorkspaceSave(_ host: SessionView) -> Bool {
   guard let worker = host.callsStorage as? MacCalls else { return false }
   guard exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count) else { return false }
   worker.draft = .saving
   return true
+}
+@MainActor func workspaceSaveStopped(_ host: SessionView) -> Bool {
+  host.retired || host.session == nil || (host.callsStorage as? MacCalls)?.draft != .saving
+}
+@MainActor func workspaceSaveSettled(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls, macEditsSettled(host) else { return false }
+  // A successful write can start a refresh. A press that sent nothing also settles.
+  return exact_mac_calls_save_answered(worker.raw) || exact_mac_calls_idle(worker.raw)
 }
 @MainActor func endWorkspaceSave(_ host: SessionView) -> Bool {
   guard let worker = host.callsStorage as? MacCalls else { return false }
@@ -297,6 +299,8 @@ void exact_mac_calls_close(void *);
         swift.push_str(
             r#"let macSaveButton: String? = nil
 @inline(__always) func beginWorkspaceSave(_ host: SessionView) -> Bool { false }
+@inline(__always) func workspaceSaveStopped(_ host: SessionView) -> Bool { true }
+@inline(__always) func workspaceSaveSettled(_ host: SessionView) -> Bool { false }
 @inline(__always) func endWorkspaceSave(_ host: SessionView) -> Bool { false }
 "#,
         );

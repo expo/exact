@@ -42,6 +42,7 @@ final class MacCalls: AppWorker {
       return
     }
     if let session = host.session, !pumpMacSessionCalls(raw, session) {
+      if draft == .saving { draft = .paused }
       host.presentRefusal("The app worker stopped. Reopen this window.")
     }
   }

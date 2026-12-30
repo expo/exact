@@ -148,11 +148,20 @@ pub(crate) fn record_host(
 
 pub(super) fn emit_workspace_check(
     selected: &super::SelectedPlan,
+    delivery: bool,
     header: &mut String,
     swift: &mut String,
 ) {
     use std::fmt::Write;
-    if !selected.archive_plan.mac_table && selected.workspace_save.is_none() {
+    if let Some(binding) = &selected.workspace_save {
+        writeln!(
+            swift,
+            "let macSaveBinding: [UInt8] = {:?}",
+            binding.as_bytes()
+        )
+        .unwrap();
+    }
+    if !delivery || (!selected.archive_plan.mac_table && selected.workspace_save.is_none()) {
         return;
     }
     swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
@@ -403,6 +412,10 @@ fn seeded_mac_updates_keep_the_workspace_save_binding() {
         assert!(selected.archive_plan.ibex_carrier);
         let (header, swift) = super::emit_with_updates(&selected, true, true, true);
         assert!(header.contains("exact_mac_save_matches"));
+        assert_eq!(swift.matches("let macSaveBinding:").count(), 1);
+        let mut check = String::new();
+        emit_workspace_check(&selected, true, &mut String::new(), &mut check);
+        assert!(check.contains("let macSaveBinding:"));
         assert_eq!(swift.matches("func deliverySessionRefusal(").count(), 1);
         assert!(swift.contains("exact_mac_save_matches(bytes.baseAddress"));
         assert_eq!(swift.contains("return macTableRefusal(plan)"), table);
