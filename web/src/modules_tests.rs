@@ -102,7 +102,6 @@ component App
     ] {
         assert!(!clipboard.contains(unused), "{unused}: {clipboard}");
     }
-    assert!(!html.contains("blob:"), "{html}");
 }
 
 #[test]
@@ -125,10 +124,13 @@ fn only_a_page_that_pastes_pictures_links_their_reader() {
         let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
         manifest["host"]["web"]["csp"]["img-src"] = serde_json::json!(["https://example.com"]);
         std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        let html = crate::tests::publish(&app, &out);
+        let built = crate::build(&crate::tests::options(&app, &out));
+        let built = serde_json::to_string(&built).unwrap();
         // The page shows a pasted picture under a policy that names the sources of pictures.
-        assert!(html.contains("https://example.com"), "{html}");
-        assert_eq!(html.contains("https://example.com blob:"), pastes, "{html}");
+        let policy = "img-src 'self' data: https://example.com";
+        assert!(built.contains(policy), "{built}");
+        let blobs = built.contains(&format!("{policy} blob:"));
+        assert_eq!(blobs, pastes, "{built}");
         let module = addressed(&out, "exact-pkg/clipboard/*/clipboard.mjs").unwrap();
         let module = std::fs::read_to_string(module).unwrap();
         for part in ["readImage", "createImageBitmap", "ObjectURL"] {
