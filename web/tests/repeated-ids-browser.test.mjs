@@ -119,9 +119,10 @@ const selects = `component App:
 `;
 
 // Opens a page whose `#a` and `#b` each hold the app, and gives the second one to `check`.
-async function mounted({site}, {shadow, fragment}, check) {
-  const html = fragment ? readFileSync(join(site, 'index.html'), 'utf8') : '';
-  const body = fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
+// With `alone` the app is the page.
+async function mounted({site}, {shadow, fragment, alone}, check) {
+  const html = fragment || alone ? readFileSync(join(site, 'index.html'), 'utf8') : '';
+  const body = alone ? html : fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
     : `<div id="a"></div><div id="b"></div><script type="module">
       import {mount} from '/index.js';
       for (const host of [a, b]) mount(host, {shadow: ${shadow}});
@@ -136,7 +137,7 @@ async function mounted({site}, {shadow, fragment}, check) {
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.goto(server.url.href);
-    await check(page.locator('#b'), page);
+    await check(page.locator(alone ? 'body' : '#b'), page);
     expect(errors).toEqual([]);
   } finally {
     await page.context().close();
@@ -226,7 +227,9 @@ const reads = `component App:
       box id="pad" aria-label="Pad" role="group" width=40 height=20 pointerdown=down
       button "Find" press=find
       for name in ["x", "y"] key=name:
-        button name id="row" press=pressed
+        column:
+          button name id="row" press=pressed
+          box id="spot" aria-label=\`Spot \${name}\` role="group" width=40 height=20 pointerdown=down
       scroll testId="shelf" width=200 height=40 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
         row:
           box id="one" width=200 height=30 flex-shrink=0 scroll-snap-align="start"
@@ -241,9 +244,13 @@ const reads = `component App:
             box reorderFor="order" width=40 height=40 touch-action="none" aria-label=i
             text i
 `;
-for (const shadow of [false, true]) test(`an app reads the ids that it wrote in an embed ${shadow ? 'in' : 'without'} a shadow root`, async () => {
+for (const [name, flags, mode] of [
+  ['an embed in a shadow root', ['--embed'], {shadow: true}],
+  ['an embed without one', ['--embed'], {shadow: false}],
+  ['a page of its own', [], {alone: true}],
+]) test(`an app reads the ids that it wrote in ${name}`, async () => {
   place('reads', files);
-  await mounted(publish('reads', reads, '--embed'), {shadow}, async (second, page) => {
+  await mounted(publish('reads', reads, ...flags), mode, async (second, page) => {
     const said = second.getByTestId('said'), heard = [];
     // Keeps what the app says next.
     const hear = async act => {
@@ -259,6 +266,7 @@ for (const shadow of [false, true]) test(`an app reads the ids that it wrote in 
     await hear(() => second.getByLabel('Pad').click());
     await hear(() => second.getByRole('button', {name: 'Find'}).click());
     await hear(() => second.getByRole('button', {name: 'y'}).click());
+    await hear(() => second.getByLabel('Spot y').click());
     await hear(() => second.getByTestId('shelf').evaluate(node => node.scrollTo(200, 0)));
     await second.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
     await second.getByTestId('handle').hover();
@@ -272,7 +280,7 @@ for (const shadow of [false, true]) test(`an app reads the ids that it wrote in 
     await page.mouse.move(to.x + 4, to.y + 2, {steps: 12});
     await hear(() => page.mouse.up());
     expect(heard).toEqual(['focus other from none', 'focus field from other', 'key field', 'press press',
-      'down pad', 'found field', 'press row', 'snap two', 'photo moved', 'c before a in order and order']);
+      'down pad', 'found field', 'press row', 'down spot', 'snap two', 'photo moved', 'c before a in order and order']);
   });
 }, 120000);
 
