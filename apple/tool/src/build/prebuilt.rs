@@ -305,6 +305,7 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (development, "exact_preview_clock"),
             (app.update_refusals, "exact_update_refusals"),
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
@@ -894,6 +895,9 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     if let Some(launch) = map.preview_launch() {
+        if let Some(now) = launch.now {
+            fs::write(bundle.join("preview.now"), now.to_string())?;
+        }
         fs::write(
             bundle.join("preview.json"),
             serde_json::to_vec(&launch.display)?,
