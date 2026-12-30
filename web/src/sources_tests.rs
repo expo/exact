@@ -249,6 +249,8 @@ component App:
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
     let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    // Required scalars share the validator even beside an optional field and a default.
+    assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
     let script = format!(
         r#"{}{}

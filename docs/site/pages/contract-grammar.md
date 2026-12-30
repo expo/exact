@@ -659,7 +659,7 @@ preview "Dark" (scheme="dark"):
 
 An `assert` runs when the file compiles. A false top-level assertion fails with `assert-failed`, a false `expect` in a component scenario fails with `assert-state-failed`, and a type mismatch fails with `type-assert-mismatch`. `===` is valid only in `assert` and scenario `expect` lines. `assert Component(…)` names an uppercase component with `prop=expr` arguments (no positional arguments), and `do action` can omit `()`.
 
-A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
+A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md), `setup="words/threeWords"` seeds a private folder for Swift providers. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
 
 ## Components and actions
 

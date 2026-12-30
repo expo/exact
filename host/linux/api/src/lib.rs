@@ -680,7 +680,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             if presenter == Provider::Regions
                 || (root
-                    && (kind != NodeType::View
+                    && (!matches!(kind, NodeType::View | NodeType::ScrollView)
                         || !literal(PropId::Popover, "auto")
                         || !literal(PropId::AccessibilityRole, "menu")
                         || prop_value(PropId::Id).is_none()))

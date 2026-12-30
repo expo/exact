@@ -968,15 +968,22 @@ pub(super) fn link(
         key: version,
     };
     let built = ("exact-linux-provider", &*output.join("app"));
-    sdk.build(&sources.stage, "cargo".as_ref(), release, built, |cargo| {
-        cargo.arg("--locked");
-        if let Some(digest) = shaders {
-            cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
-            cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
-        } else if !plan.views.is_empty() {
-            cargo.env("RUSTFLAGS", "--cfg exact_native");
-        }
-    })?;
+    sdk.build(
+        &sources.stage,
+        "cargo".as_ref(),
+        release,
+        built,
+        |cargo, _, _| {
+            cargo.arg("--locked");
+            if let Some(digest) = shaders {
+                cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
+                cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+            } else if !plan.views.is_empty() {
+                cargo.env("RUSTFLAGS", "--cfg exact_native");
+            }
+            Ok(())
+        },
+    )?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))
 }
 

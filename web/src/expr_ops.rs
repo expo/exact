@@ -91,8 +91,12 @@ pub(super) fn lower_ops(
     };
     let store_input = |stack: &mut Slots, out: &mut String| -> Checked<Entry> {
         let mut value = pop(stack)?;
-        // An ordered temporary already holds the value until the writes run.
-        if defer_writes && (!ordered || temporary_id(&value.js).is_none()) {
+        // A literal has no reads or checks to preserve before the writes.
+        // A known value can still wrap a check.
+        if defer_writes
+            && (!ordered || temporary_id(&value.js).is_none())
+            && serde_json::from_str::<serde::de::IgnoredAny>(&value.js).is_err()
+        {
             save(&mut value, out);
         }
         Ok(value)
@@ -1234,14 +1238,15 @@ pub(super) fn lower_ops(
             statements.insert_str(0, &declarations);
         }
         match (statements.is_empty(), stack.len()) {
+            // Every input can be a literal, leaving only the deferred writes.
+            (_, 0) if straight_stores => {
+                statements.extend(deferred_stores);
+                Ok(entry(statements, false))
+            }
             // Writes and effects emit statements. Ordered lowering also emits
             // each required check before a local can discard its value.
             (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
-            (false, 0) if straight_stores => {
-                statements.push_str(&deferred_stores.concat());
-                Ok(entry(statements, false))
-            }
             (false, 0) if defer_writes => Ok(entry(
                 format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
                 false,
