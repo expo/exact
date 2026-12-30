@@ -51,6 +51,8 @@ pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
+#[cfg(feature = "pasted")]
+pub use images::pasted;
 #[cfg(feature = "photos")]
 pub use images::{copied_png, copied_raster};
 pub use images::{

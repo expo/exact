@@ -593,7 +593,10 @@ impl Renderer {
             #[cfg(all(target_arch = "wasm32", not(exact_baked_shaders)))]
             (time.shader)(&mut shader.text);
         }
-        let images = !registered.textures.is_empty();
+        for geometry in &mut registered.geometry {
+            geometry.replay();
+        }
+        let queued = !registered.textures.is_empty() || !registered.geometry.is_empty();
         self.slots.push(Slot {
             producer,
             shader,
@@ -603,8 +606,8 @@ impl Renderer {
             moved: Vec::new(),
             registered,
         });
-        if images {
-            self.gpu.queue_images(&self.slots);
+        if queued {
+            self.gpu.queue_images(&mut self.slots);
         }
         #[cfg(not(target_arch = "wasm32"))]
         return Ok(());

@@ -484,6 +484,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
+                file_name,
                 app_rs,
                 module,
             }) => {
@@ -492,7 +493,7 @@ fn prepare_inner(
                         app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(exact_library_build::FILE.into(), app_rs);
+                inputs.insert(file_name.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -532,7 +533,11 @@ fn prepare_inner(
         plan.facts.route_options.restored = drop;
     }
     if standalone {
-        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+        let compact = (plan.routes.iter())
+            .filter(|route| routes::split::compact_sheet(route))
+            .map(|route| plan.str(route.name).to_owned());
+        let sheets = map.declared_modals().iter().cloned().chain(compact);
+        plan.facts.route_options.sheets = sheets.collect();
     }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
@@ -583,7 +588,7 @@ fn prepare_inner(
     if !app_module.fetch_origins.is_empty() {
         collected.head_sources.connect(&app_module.fetch_origins);
     }
-    if plan.has_pictures() {
+    if plan.has_pictures() || modules::pastes_pictures(&plan) {
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);

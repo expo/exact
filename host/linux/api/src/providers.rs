@@ -199,6 +199,8 @@ impl WindowServices {
             && (presenter::commands(plan).open_window || origin::commands(plan))
         {
             "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
+        } else if self.features.contains(&"account") && images::pastes(plan) {
+            "readImage"
         } else if presenter::commands(plan).open_window {
             "openWindow"
         } else if !plan.views.is_empty()

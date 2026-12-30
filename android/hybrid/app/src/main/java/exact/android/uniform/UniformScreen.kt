@@ -141,6 +141,16 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** Whether the window has nothing to draw on `canvas`, because a whole frame shows the page. */
     fun covers(canvas: Canvas) = shows && canvas !== nowhere && canvas.isHardwareAccelerated && !host.recordsPage
 
+    /**
+     * Paints the window's own background, while it has one, where Android cuts out the place of this view. It does that as
+     * soon as there is a surface, which is black until the first whole frame, and at a start the window can show before
+     * its copy of the splash screen is in it:
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/core/java/android/app/ActivityThread.java
+     */
+    fun fill(canvas: Canvas) {
+        host.rootView.background?.draw(canvas)
+    }
+
     /** The window system has a whole frame, before the window's next one. */
     fun show() {
         shows = true

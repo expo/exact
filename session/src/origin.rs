@@ -1016,6 +1016,9 @@ impl<D: Door> Carries for Collected<D> {
     fn collected(&mut self) {
         self.pump();
     }
+    fn collection_waits(&self) -> bool {
+        self.started.outstanding != 0
+    }
     fn fixed(&self) -> Option<&'static str> {
         Some(NO_REMAKE)
     }
