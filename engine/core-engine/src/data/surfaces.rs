@@ -2,12 +2,33 @@ use super::*;
 #[cfg(not(exact_core_no_std))]
 use exact_core_plan::SurfaceColour;
 
+/// Keep the capability with its canvas until the host drains the turn.
+pub(crate) enum SurfaceCommand {
+    Post(SurfaceMessage),
+    #[cfg(exact_world_motion)]
+    Motion {
+        canvas: Option<(u32, u32)>,
+        capability: Box<Capability>,
+    },
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
-    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
-        core::mem::take(&mut self.window.surface_messages)
+    fn posts(&mut self) -> impl Iterator<Item = SurfaceMessage> + '_ {
+        self.window
+            .surface_messages
+            .extract_if(.., |c| matches!(c, SurfaceCommand::Post(_)))
+            .map(|command| match command {
+                SurfaceCommand::Post(message) => message,
+                #[cfg(exact_world_motion)]
+                SurfaceCommand::Motion { .. } => unreachable!(),
+            })
+    }
+
+    /// Drains queued `postMessage(text, target)` commands in FIFO order (LLP 1221.000 D4.3).
+    pub fn take_surface_messages(&mut self) -> Vec<SurfaceMessage> {
+        self.posts().collect()
     }
 
     /// The arguments that a mounted canvas passes its surface now: for each its name, its type
@@ -205,11 +226,69 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
     pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
-        if self.window.surface_messages.is_empty() {
-            None
-        } else {
-            Some(self.window.surface_messages.remove(0))
+        self.posts().next()
+    }
+
+    #[cfg(exact_world_motion)]
+    pub(crate) fn collect_motion(&mut self) {
+        if !DATA || self.authored_test() {
+            return;
         }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        for issued in session.take_calls_to(exact_plan::PERMISSION_SEND) {
+            let canvas = match Value::from_bytes(&issued.call.args) {
+                Ok(Value::List(args)) => args.get(1).and_then(Value::as_str).and_then(|name| {
+                    self.shown_surfaces()
+                        .into_iter()
+                        .find(|row| row.2 == name)
+                        .map(|(node, generation, _, _)| (node, generation))
+                }),
+                _ => None,
+            };
+            let capability = Box::new(self.capability(issued.capability));
+            self.window
+                .surface_messages
+                .push(SurfaceCommand::Motion { canvas, capability });
+        }
+    }
+
+    /// The next request and its live canvas. A missing canvas still needs a failure reply.
+    #[cfg(exact_world_motion)]
+    pub fn motion_target(&self) -> Option<Option<u32>> {
+        self.window.surface_messages.iter().find_map(|command| {
+            let SurfaceCommand::Motion { canvas, .. } = command else {
+                return None;
+            };
+            Some(canvas.and_then(|(node, generation)| {
+                (self.node_generation(node) == Some(generation)).then_some(node)
+            }))
+        })
+    }
+
+    /// Called synchronously by the world host. Only the browser can return a denial.
+    #[cfg(exact_world_motion)]
+    pub fn answer_motion(&mut self, available: Option<bool>) -> bool {
+        let Some(target) = self.motion_target() else {
+            return false;
+        };
+        let request = self
+            .window
+            .surface_messages
+            .extract_if(.., |c| matches!(c, SurfaceCommand::Motion { .. }))
+            .next();
+        let Some(SurfaceCommand::Motion { capability, .. }) = request else {
+            unreachable!()
+        };
+        let result = match target.and(available) {
+            Some(found) => Ok(Value::str(if found { "granted" } else { "unavailable" }).to_bytes()),
+            None => Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                "The game canvas is not mounted.",
+            )),
+        };
+        self.deliver(&capability, Reply::Called(result)) == Verdict::Accepted
     }
 
     /// Update or clear one `exactSurface(name)` JSON record.
@@ -232,19 +311,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
             return Verdict::Accepted;
         }
+        let current = self
+            .host
+            .facts
+            .as_deref()
+            .or_else(|| self.session.as_ref()?.host_facts());
+        if current
+            .and_then(|f| f.surfaces.get(name))
+            .map(String::as_str)
+            == json
+        {
+            return Verdict::Accepted;
+        }
         if let Some(text) = json {
             if !exact_core_plan::host_facts::validate_surface_record(self.plan.as_ref(), name, text)
             {
                 return Verdict::AppRefused;
             }
         }
-        self.update_host_facts(|facts| match json {
-            Some(text) => {
-                facts.surfaces.insert(name.into(), text.into());
-            }
-            None => {
-                facts.surfaces.remove(name);
-            }
-        })
+        // Preserve the other facts from boot without refreshing their readers.
+        let initial = current
+            .filter(|_| self.host.facts.is_none())
+            .cloned()
+            .map(Box::new);
+        let changed = match self.session.as_mut() {
+            Some(session) => match session.set_surface_record(name, json) {
+                Ok(changed) => changed,
+                Err(_) => return Verdict::CommitRefused,
+            },
+            None => false,
+        };
+        self.host
+            .facts
+            .get_or_insert_with(|| initial.unwrap_or_default())
+            .replace_surface(name, json.map(String::from));
+        if changed {
+            self.publish_turn(false);
+        }
+        Verdict::Accepted
     }
 }

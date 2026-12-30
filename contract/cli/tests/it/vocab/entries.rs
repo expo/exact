@@ -375,13 +375,21 @@ fn diagnostics_and_recipes_name_no_retired_exact_mjs_tooling() {
 }
 
 #[test]
-fn web_push_lookup_names_registration_and_page_events() {
-    for name in ["subscribePush", "unsubscribePush", "pushEvents"] {
+fn push_lookup_names_registration_and_delivery() {
+    for name in [
+        "subscribePush",
+        "unsubscribePush",
+        "pushEvents",
+        "pushmessage",
+    ] {
         let answer = stdout(&vocab(&[name]));
         for word in [
             "notifications.push",
             "web.vapidPublicKey",
             "pushEvents",
+            "remote-notification",
+            "pushmessage",
+            "PushMessage",
             "APNs",
         ] {
             assert!(answer.contains(word), "{answer}");
