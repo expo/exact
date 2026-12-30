@@ -50,7 +50,7 @@ abstract class PointerCanvas(context: Context) : ControlCanvas(context) {
 }
 
 /** Tells an element about the finger, pen or mouse button that went down on it, up to its one end. */
-internal class PointerHold(private val view: PointerCanvas) {
+internal class PointerHold(private val view: PointerCanvas) : Runnable {
     /** A whole scene uses its nodes again for other elements, so a press keeps none of them. */
     private class Press(val id: Int, val generation: Int, val document: Int, val pointer: Int, val type: Int) {
         var place = ""
@@ -61,7 +61,7 @@ internal class PointerHold(private val view: PointerCanvas) {
     private val scene get() = canvas.scene
     private var press: Press? = null
 
-    private class Hover(val token: Any, val generation: Int, val revision: Long, val sample: String)
+    private class Hover(val token: Any, var sample: String)
     private var over = emptyMap<Int, Hover>()
     private var hoverX = 0f
     private var hoverY = 0f
@@ -85,17 +85,27 @@ internal class PointerHold(private val view: PointerCanvas) {
         if (type == 16) return false
         hoverX = event.x
         hoverY = event.y
-        val path = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) emptySet() else hoverPath()
-        val buttons = event.buttonState and 31
+        view.removeCallbacks(this)
+        val state = event.buttonState
+        var buttons = state and (MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_SECONDARY or
+            MotionEvent.BUTTON_TERTIARY or MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD)
+        if (state and MotionEvent.BUTTON_STYLUS_PRIMARY != 0) buttons = buttons or 2
+        if (state and MotionEvent.BUTTON_STYLUS_SECONDARY != 0) buttons = buttons or 4
+        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) buttons = buttons or 32
         fun sample(id: Int): String {
             val pressure = if (buttons == 0) "0" else event.contactPressure(0).toString()
             return "${canvas.pointerPlace(id, event.x, event.y)},$pressure,$buttons,${type or event.heldKeys}"
         }
+        if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+            for ((id, old) in over) old.sample = sample(id)
+            deferExit()
+            return false
+        }
         val next = linkedMapOf<Int, Hover>()
-        for (id in path) {
+        for (id in hoverPath()) {
             val node = scene.nodes[id] ?: continue
             if (!node.hearsHover()) continue
-            next[id] = Hover(node.inputIdentity(), node.generation, scene.revision, sample(id))
+            next[id] = Hover(node.inputIdentity(), sample(id))
         }
         val previous = over
         over = next
@@ -105,19 +115,24 @@ internal class PointerHold(private val view: PointerCanvas) {
         for ((id, now) in next.entries.reversed()) if (previous[id]?.token !== now.token) {
             canvas.commitGesture(id, HOVER_ENTER, now.sample)
         }
-        return next.isNotEmpty() || previous.isNotEmpty()
+        return next.isNotEmpty()
     }
 
     private inline fun leave(id: Int, old: Hover, sample: () -> String) {
         if (scene.nodes[id]?.inputToken === old.token) {
             canvas.commitGesture(id, HOVER_LEAVE, sample())
-        } else {
-            // A removed element's number may already belong to another mount.
-            canvas.onGestureCommit(old.revision, id, old.generation, HOVER_LEAVE, old.sample)
         }
     }
 
+    // Android sends exit just before a press and enter just after release, as in HoverLook.
+    private fun deferExit() {
+        if (over.isNotEmpty()) view.postDelayed(this, 60L)
+    }
+
+    override fun run() = clearHover()
+
     fun clearHover() {
+        view.removeCallbacks(this)
         val previous = over
         over = emptyMap()
         for ((id, old) in previous) leave(id, old) { old.sample }
@@ -134,8 +149,12 @@ internal class PointerHold(private val view: PointerCanvas) {
 
     /** Offer each later event of the touch, before the canvas scrolls with it or presses a button. */
     fun follow(event: MotionEvent) {
-        val held = press ?: return
         val action = event.actionMasked
+        if (over.isNotEmpty() && event.pointerType(0) != 16) {
+            view.removeCallbacks(this)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) deferExit()
+        }
+        val held = press ?: return
         val index = event.findPointerIndex(held.pointer)
         val lifts = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP && event.actionIndex == index
         // The system takes back a finger that turns out to be a palm.
@@ -155,12 +174,12 @@ internal class PointerHold(private val view: PointerCanvas) {
     fun recheck() {
         if (over.isNotEmpty()) {
             val path = hoverPath()
-            for ((id, old) in over) {
+            val previous = over
+            over = previous.filter { (id, old) ->
                 val node = scene.nodes[id]
-                if (id in path && node != null && node.inputToken === old.token && node.hearsHover()) continue
-                over = over - id
-                leave(id, old) { old.sample }
+                id in path && node != null && node.inputToken === old.token && node.hearsHover()
             }
+            for ((id, old) in previous) if (id !in over) leave(id, old) { old.sample }
         }
         val held = press ?: return
         val live = isCanvasTargetLive(scene, held.id, held.generation, canvas.renderRootOverride)
