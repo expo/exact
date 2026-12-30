@@ -28,11 +28,12 @@ for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 
   published(`a keyed reveal keeps scroll-padding clear: ${kind}`, `padding-${kind.replaceAll(' ', '-')}`, page(row, behavior), '/', async page => {
     for (const [i, [block, top]] of cases.entries()) {
       await page.getByRole('button', {name: `to${block}`}).click();
-      let at;
-      for (let tries = 0; tries < 60; tries++) {
-        at = await place(page, 300 + i * 150);
-        if (Math.abs(at - top) < 1) break;
+      let at, last;
+      // A smooth scroll passes near the place before it rests there.
+      for (let tries = 0; tries < 60 && !(at === last && Math.abs(at - top) < 1); tries++) {
         await page.waitForTimeout(50);
+        last = at;
+        at = await place(page, 300 + i * 150);
       }
       expect(Math.round(at), block).toBe(top);
     }

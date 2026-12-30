@@ -886,7 +886,17 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
     axis.set_value(next);
 }
 
+/// The adjustment data that holds the tick callback of its last glide.
+const GLIDE: &str = "exact-glide";
+
+/// End a fling or a glide of a port.
 fn stop_kinetic(port: &Viewport) {
+    for axis in port.hadjustment().into_iter().chain(port.vadjustment()) {
+        // SAFETY: only `glide` sets this key, with this type.
+        if let Some(glide) = unsafe { axis.steal_data::<gtk4::TickCallbackId>(GLIDE) } {
+            glide.remove();
+        }
+    }
     if let Some(window) = port
         .parent()
         .and_downcast::<ScrolledWindow>()
@@ -984,9 +994,10 @@ fn glide(port: &Viewport, axis: &Adjustment, to: f64) {
     if from == to || !port.is_mapped() || !port.settings().is_gtk_enable_animations() {
         return axis.set_value(to);
     }
-    let axis = axis.clone();
+    let moved = axis.clone();
     let (last, start) = (Cell::new(from), Cell::new(None));
-    port.add_tick_callback(move |_, clock| {
+    let glide = port.add_tick_callback(move |_, clock| {
+        let axis = &moved;
         if axis.value() != last.get() {
             return glib::ControlFlow::Break;
         }
@@ -1002,6 +1013,8 @@ fn glide(port: &Viewport, axis: &Adjustment, to: f64) {
             glib::ControlFlow::Break
         }
     });
+    // SAFETY: `stop_kinetic` reads this key with the same type.
+    unsafe { axis.set_data(GLIDE, glide) };
 }
 
 pub(super) fn reveal(widget: &Widget, focus: bool) {

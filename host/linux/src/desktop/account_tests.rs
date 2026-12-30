@@ -844,6 +844,39 @@ fn open_first(input: &Sender<Action>, pages: &mut Pages, list: &Frame) -> Frame 
 }
 
 #[test]
+fn seeded_an_account_window_gets_the_scroll_commands() {
+    use crate::host::Aimed;
+    let source = fixture::NOTES
+        .replace(
+            "  action add:",
+            r#"  action down:
+    scrollBy("rows", 0, 40)
+    scrollIntoView("rows", 30, block="end")
+  action add:"#,
+        )
+        .replace(
+            r#"button "Add note" press=add testId="add""#,
+            r#"button "Down" press=down
+          list id="rows" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20:
+            for n in range(40) key=n:
+              text `Row ${n}` height=20"#,
+        );
+    signed_in(&source, |input, pages, shown, _, _| {
+        input.send(Action::Presented(shown.receipt.id)).unwrap();
+        let down = target(&shown, "Down").unwrap();
+        input.send(Action::Press(down)).unwrap();
+        let moved = wait_for(input, pages, |f| !f.aim.is_empty());
+        let [(first, Aimed::ScrollBy(by)), (second, Aimed::ScrollWithin(aim))] = moved.aim[..]
+        else {
+            panic!("{:?}", moved.aim);
+        };
+        assert_eq!((first, by), (second, [0., 40.].map(f32::to_bits)));
+        assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
+        assert!(target(&moved, "Row 30").is_some());
+    });
+}
+
+#[test]
 fn seeded_back_cannot_pop_a_later_visit_to_the_same_note() {
     signed_in(fixture::NOTES, |input, pages, list, retired, _| {
         let send = |action| input.send(action).unwrap();

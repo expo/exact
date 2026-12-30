@@ -209,6 +209,8 @@ fn seeded_an_element_reveal_follows_its_options() {
     scrollIntoView("target", block="center", inline="center")
   action glide
     scrollIntoView("target", block="start", behavior="smooth")
+  action turn
+    scrollIntoView("target", block="end", behavior="smooth")
   view
     column width=300
       row
@@ -216,6 +218,7 @@ fn seeded_an_element_reveal_follows_its_options() {
         button "End" press=end
         button "Center" press=center
         button "Glide" press=glide
+        button "Turn" press=turn
       scroll height=200 width=300
         column width=900
           column height=600
@@ -246,6 +249,15 @@ fn seeded_an_element_reveal_follows_its_options() {
             press(&hand, "Glide");
             rests(&hand, &port, "Target", 0).await;
             assert!(steps.get() > 2, "{} steps", steps.get());
+            // A second glide takes over from the first one on the way.
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            while steps.get() < 3 {
+                glib::timeout_future(std::time::Duration::from_millis(5)).await;
+            }
+            press(&hand, "Turn");
+            rests(&hand, &port, "Target", 160).await;
             hand.0.close();
         },
     );

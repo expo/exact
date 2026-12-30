@@ -42,7 +42,11 @@ fn seeded_collection_reads_where_a_scroller_is() {
     });
 }
 
-const COMMANDS: &str = r#"  action down
+const COMMANDS: &str = r#"  state late = false
+  action unfold
+    late = true
+    scrollIntoView("late", 30, block="start")
+  action down
     scrollBy("feed", 0, 40)
     scrollBy(5, 6)
   action element
@@ -53,6 +57,7 @@ const COMMANDS: &str = r#"  action down
 const SCROLLERS: &str = r#"button "Down" press=down
         button "Element" press=element
         button "Row" press=row
+        button "Open" press=unfold
         scroll document id="feed" height=60 flex-shrink=0
           column height=500 flex-shrink=0
           text "Last" id="last" height=20 flex-shrink=0
@@ -62,7 +67,11 @@ const SCROLLERS: &str = r#"button "Down" press=down
           list id="rows" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20
             for n in range(40) key=n
               text `Row ${n}` height=20
-          column height=300 flex-shrink=0"#;
+          column height=300 flex-shrink=0
+        if late
+          list id="late" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20
+            for n in range(40) key=n
+              text `Late ${n}` height=20"#;
 
 #[test]
 fn seeded_collection_hands_scrolls_to_its_window() {
@@ -80,7 +89,8 @@ fn seeded_collection_hands_scrolls_to_its_window() {
                 let button = target(&shown, name).unwrap();
                 input.send(Action::Press(button)).unwrap();
                 shown = wait_for(input, pages, |f| !f.aim.is_empty());
-                (std::mem::take(&mut shown.aim), target(&shown, "Row 30"))
+                let rows = ["Row 30", "Late 30"].map(|row| target(&shown, row));
+                (std::mem::take(&mut shown.aim), rows)
             };
             let (aims, _) = act("Down");
             let by = |x: f32, y: f32| Aimed::ScrollBy([x, y].map(f32::to_bits));
@@ -94,11 +104,18 @@ fn seeded_collection_hands_scrolls_to_its_window() {
             };
             assert_eq!((align.block, align.smooth), (Edge::Center, true));
             // The frame that asks for the row also shows it.
-            let (aims, row) = act("Row");
+            let (aims, [row, _]) = act("Row");
             let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
                 panic!("{aims:?}");
             };
             assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
+            assert!(row.is_some());
+            // So does the frame that brings the list.
+            let (aims, [_, row]) = act("Open");
+            let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
+                panic!("{aims:?}");
+            };
+            assert_eq!(aim.within.map(f64::from_bits), [30. * 20.; 2]);
             assert!(row.is_some());
         },
     );
@@ -129,6 +146,9 @@ fn seeded_a_collection_window_scrolls() {
         let outer = list.parent().unwrap();
         let outer = outer.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
         rests(&hand, &outer.downcast().unwrap(), "Row 30", 60).await;
+        press(&hand, "Open");
+        hand.shows("Late 30").await;
+        rests(&hand, &port_of(&hand, "Late 30"), "Late 30", 0).await;
         hand.0.close();
     };
     let source = format!(
