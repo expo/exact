@@ -142,6 +142,7 @@ impl ViewFunctions {
         if bytes <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
+        let large = bytes >= crate::chunk_api::HOIST_THRESHOLD_BYTES;
         let action = plan.action(action);
         let uses = self.action_uses.get_or_insert_with(|| {
             let mut uses = HashMap::new();
@@ -154,12 +155,12 @@ impl ViewFunctions {
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && (!scope.flat || bytes < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
+        if count < 2 && (!scope.flat || !large) {
             return Ok(body);
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required)?;
+        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 

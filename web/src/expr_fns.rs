@@ -1136,6 +1136,10 @@ impl LiteralExpansion<'_> {
     }
 }
 
+/// The bytes that a shared constant has to save. Compression removes most of a repeated literal
+/// but not a declaration, so a smaller saving can make the compressed page larger.
+const GAIN: usize = 64;
+
 pub(crate) fn definitions(
     plan: &Plan,
     script: &mut String,
@@ -1199,14 +1203,19 @@ pub(crate) fn definitions(
     }
     let mut out = String::new();
     let mut literals = HashMap::new();
+    // Each script declares its own constants, so a number is enough.
+    let mut shared = 0;
     for (name, literal) in tables {
         let value = expand(literal, &literals, |_, _| {});
         let uses = counts[name];
-        if uses * value.len() <= 8 + value.len() + (uses + 1) * name.len() {
+        let short = format!("$k{shared}");
+        if uses * value.len() <= GAIN + 8 + value.len() + (uses + 1) * short.len() {
             literals.insert(name, value);
         } else {
             use std::fmt::Write;
-            write!(out, "const {name}={value};").unwrap();
+            write!(out, "const {short}={value};").unwrap();
+            literals.insert(name, short);
+            shared += 1;
         }
     }
     for (name, def) in definitions {
@@ -1239,7 +1248,7 @@ fn definitions_emits_topological_const_tables() {
         &plan,
         r#""a long repeated constant string literal for testing""#,
     );
-    let outer = intern_const_table(&plan, &format!("[{inner},{inner},{inner},{inner}]"));
+    let outer = intern_const_table(&plan, &format!("[{}]", [inner.as_str(); 20].join(",")));
     plan.facts.printed_fns.borrow_mut().insert(
         "f7".into(),
         Function {
@@ -1251,12 +1260,8 @@ fn definitions_emits_topological_const_tables() {
     );
     let mut script = format!("const r = [f7(0), f7(1), {outer}, {outer}];");
     let defs = definitions(&plan, &mut script, |_| {});
-    let pos_inner = defs
-        .find(&format!("const {inner}="))
-        .expect("inner emitted");
-    let pos_outer = defs
-        .find(&format!("const {outer}="))
-        .expect("outer emitted");
+    let pos_inner = defs.find("const $k0=\"a long").expect("inner emitted");
+    let pos_outer = defs.find("const $k1=[$k0,").expect("outer emitted");
     let pos_fn = defs.find("function f7(").expect("f7 emitted");
     assert!(
         pos_inner < pos_outer,
@@ -1280,7 +1285,7 @@ fn inline_singleton_const_tables_keeps_repeated_and_inlines_singleton_outside_st
     );
     let protected = format!(r#"const pattern=/['"]{single}/;/* {single} */const t=`{single}`;"#);
     let mut script = format!(
-        r#"{protected}const msg = "{single}"; const a = {single}; const b = [{multi}, {multi}];"#
+        r#"{protected}const msg = "{single}"; const a = {single}; const b = [{multi}, {multi}, {multi}];"#
     );
     definitions(&plan, &mut script, |_| {});
     assert!(script.starts_with(&protected));
@@ -1293,8 +1298,8 @@ fn inline_singleton_const_tables_keeps_repeated_and_inlines_singleton_outside_st
         "singleton inlined: {script}"
     );
     assert_eq!(
-        script.matches(&multi).count(),
-        2,
+        script.matches("$k0").count(),
+        3,
         "repeated table kept interned: {script}"
     );
 }
@@ -1462,9 +1467,12 @@ fn shared_strings_in_view_and_action_are_counted_together() {
         r#""a long string shared by the action and the view that pays for a binding""#,
     );
     let mut script =
-        format!("const view=()=>render({both});function action(){{write({once},{both})}}");
+        format!("const view=()=>render({both});function action(){{write({once},{both},{both})}}");
     let defs = definitions(&plan, &mut script, |_| {});
-    assert!(defs.contains(&both));
-    assert!(!defs.contains(&once), "{defs}");
+    assert!(
+        defs.starts_with("const $k0=\"a long string shared"),
+        "{defs}"
+    );
+    assert!(!defs.contains("only used once"), "{defs}");
     assert!(script.contains("only used once"));
 }
