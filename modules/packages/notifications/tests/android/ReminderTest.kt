@@ -283,3 +283,20 @@ fun main() {
     check(leave(true) == listOf("stays", "directed")) { leave(true) }
     check(leave(false) == listOf("stays", "goes", "directed")) { leave(false) }
 }
+
+object ReminderClicksTest {
+    @JvmStatic fun main(args: Array<String>) {
+        val app = Session()
+        app.send("gate", "Visitor", body = "Outside").getOrThrow()
+        app.send("route", tapUrl = "/imports/42").getOrThrow()
+        app.android.isFinishing = true
+        (app.calls as AutoCloseable).close()
+        val open = app.post("gate").tap
+        check(open.flags and PendingIntent.FLAG_IMMUTABLE != 0)
+        check(open.intent.activity == "exact.android.ReminderTap")
+        check(open.intent.getStringArrayExtra("reminder")?.toList() == listOf("gate", "Visitor", "Outside"))
+        val route = app.post("route")
+        route.opens("/imports/42")
+        check(route.tap.intent.getStringArrayExtra("reminder") == null)
+    }
+}
