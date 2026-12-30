@@ -5508,6 +5508,13 @@ grow = [
 ]
 
 [[piece]]
+path = "game/glb"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-glb"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-glb seeded_"
+interface = "game/glb/src/lib.rs"
+ceiling = 3850
+
+[[piece]]
 path = "game/web"
 check = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture seeded_"

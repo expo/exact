@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 pub(crate) fn read(bytes: &[u8]) -> Located<(Json, Cow<'_, [u8]>)> {
     if bytes.starts_with(b"glTF") {
-        let (json, bin) = crate::gltf_accessor::chunks(bytes)?;
+        let (json, bin) = crate::gltf_accessor::chunks(bytes, usize::MAX)?;
         return Ok((json, Cow::Borrowed(bin)));
     }
     let json = crate::gltf_json::parse(bytes)?;
