@@ -733,17 +733,7 @@ impl Census {
     }
     pub fn drops(&self, _key: &str) -> bool {
         #[cfg(test)]
-        return self.omit.as_deref().is_some_and(|omit| {
-            omit == _key
-                || omit
-                    .strip_prefix("binding ")
-                    .and_then(|id| {
-                        _key.strip_prefix("binding ")?
-                            .split_once(':')
-                            .map(|(_, bid)| bid == id)
-                    })
-                    .unwrap_or(false)
-        });
+        return self.omit.as_deref() == Some(_key);
         #[cfg(not(test))]
         false
     }
@@ -899,6 +889,7 @@ fn handler_place(plan: &Plan, site: usize, id: exact_plan::HandlersId) -> String
     }
 }
 
+/// Nodes can share a binding range, so a binding is accounted for at each node.
 pub(crate) fn binding_key(node: exact_plan::NodesId, id: exact_plan::BindingsId) -> String {
     format!("binding {}:{}", node.0, id.0)
 }
@@ -908,11 +899,7 @@ pub(crate) fn sites(
     node: &exact_plan::NodesRow,
 ) -> impl Iterator<Item = String> + '_ {
     let handlers = node.handlers.iter().map(|id| format!("handler {}", id.0));
-    handlers.chain(
-        node.bindings
-            .iter()
-            .map(move |id| binding_key(node_id, id)),
-    )
+    handlers.chain(node.bindings.iter().map(move |id| binding_key(node_id, id)))
 }
 
 #[cfg(test)]

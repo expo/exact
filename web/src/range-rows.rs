@@ -409,7 +409,11 @@ pub(crate) fn sole_text(
         && label.bindings.len == 1
         && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
-    label.bindings.iter().find(|&id| text(id)).map(|id| (child, id))
+    label
+        .bindings
+        .iter()
+        .find(|&id| text(id))
+        .map(|id| (child, id))
 }
 
 // A fixed range under conditions has no enclosing item. The viewport
