@@ -3,7 +3,7 @@ use super::diagnostics::{diagnostics, App};
 
 #[test]
 fn assignment_diagnostics_underline_only_the_identifier_in_text() {
-    let app = App::new("assignment-text");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  action change\n    missing = 123\n  view\n    text \"ok\"\n",
@@ -20,7 +20,7 @@ fn assignment_diagnostics_underline_only_the_identifier_in_text() {
 
 #[test]
 fn assignment_diagnostics_keep_the_identifier_end_col_in_json() {
-    let app = App::new("assignment-json");
+    let app = App::new();
     app.write(
         "app.contract",
         "component App\n  action change\n    missing = 123\n  view\n    text \"ok\"\n",

@@ -1,6 +1,7 @@
 //! Where `-exact-menu` places a command: the menu of the app's icon (LLP 1133.023 D1), and the place
 //! of another command (LLP 1253.001 D1).
 
+use crate::folder::Folder;
 use exact_core_plan::{native_tables::literal_string, BindingKey};
 use exact_kernel_style::{PropId, StyleId};
 
@@ -75,8 +76,7 @@ component Notes:
 
 #[test]
 fn collections_accept_icon_and_dock_on_both_apple_hosts() {
-    let dir = std::env::temp_dir().join(format!("exact3-icon-menu-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let check = |place: &str, host: &str| {
         std::fs::write(&path, NOTES.replace("PLACE", place)).unwrap();
@@ -89,7 +89,6 @@ fn collections_accept_icon_and_dock_on_both_apple_hosts() {
     for place in ["dock", "menu(My icon)"] {
         check(place, "ios").unwrap();
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A view of buttons on `host`, or why it is refused.
@@ -99,16 +98,10 @@ fn compiled(view: &str, host: &str) -> Result<exact_plan::Plan, String> {
         "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    column:\n{}",
         lines.collect::<String>()
     );
-    let dir = std::env::temp_dir().join(format!(
-        "exact3-placed-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_ported_for_target(&path, host);
-    std::fs::remove_dir_all(&dir).unwrap();
     match compiled {
         Ok(contract::PortCompiled::Ordinary(plan, _)) => Ok(plan),
         Ok(_) => unreachable!("no collection"),

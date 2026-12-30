@@ -1015,6 +1015,55 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
 }
 
 #[test]
+fn account_actor_requires_one_development_window() {
+    use super::compile_presented_app;
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_with(dir, "draftText = \"again\"");
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    fs::write(manifest, json.to_string()).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "let n = 0; export function visit(draft: string): number { return ++n }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(&path).unwrap()
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()");
+    fs::write(&path, &source).unwrap();
+    let compiled = compile_presented_app(dir, None, false).unwrap();
+    assert!(compiled.account.is_some());
+    let mut config = super::MacosAppConfig::load(dir).unwrap();
+    let mut selected = compiled.select(&mut config, false);
+    selected.archive_plan.data_actor = vec!["visit".into()];
+    assert!(!super::host_sources(&selected, dir, false)
+        .iter()
+        .any(|p| p.ends_with("ActorHTTP.swift")));
+    let manifest = contract::Manifest::read(dir).unwrap();
+    assert!(
+        super::admit_manifest(manifest, &compiled.plan, false, true, true)
+            .unwrap_err()
+            .contains("dataActor")
+    );
+    fs::write(
+        path,
+        source.replace(
+            "draftText = \"again\"",
+            "openWindow(path(\"notes\"), reuse=false)",
+        ),
+    )
+    .unwrap();
+    let error = compile_presented_app(dir, None, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("single window"), "{error}");
+}
+
+#[test]
 fn local_window_records_use_the_collection_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let app = tempfile::tempdir().unwrap();

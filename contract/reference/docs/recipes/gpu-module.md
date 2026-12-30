@@ -395,9 +395,9 @@ that picks one.
 | `Input` | What it says |
 |---|---|
 | `Pointer(p)` | A finger, a pen or the mouse: `p.kind`, `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android, iOS and macOS fill `w.modifiers`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android, iOS and macOS fill `k.key` and `k.modifiers`. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -439,11 +439,12 @@ F1 also give no text. When Option selects a character such as `ø`, `k.modifiers
 so `k.text()` returns that character. On iOS, UIKit removes Shift from the comparison text.
 Exact uses uppercase letters and the US shifted symbols to distinguish Shift from Option.
 Moving the keyboard to another view releases held keys. A late key-up passes on.
-A dead key gives `Dead`. The keyboard layout supplies the composed character. On Linux,
-Windows and the web, read `k.code`. Those hosts leave `k.key` empty and key modifiers unset.
+
+An accent key arrives as `Dead`, and the next character has the accent, such as `é`. A character
+that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
 
 For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
-both have `p.contact == 0`. iOS and macOS identify the device. Handle `Unknown` for other hosts.
+both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
 Control and the wheel can zoom even if a plain scroll arrives in the same frame.
 
 ```rust
@@ -462,6 +463,10 @@ fn action(input: Input<'_>) -> &'static str {
     }
 }
 ```
+
+Shift turns a wheel with steps sideways, so that turn is in `w.delta[0]`. In a browser a wheel with
+Control arrives as `Pinch`, because a trackpad's pinch looks the same there. Handle both to zoom
+everywhere.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the

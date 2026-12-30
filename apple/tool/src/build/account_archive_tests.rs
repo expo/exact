@@ -220,11 +220,18 @@ fn account_actor_archives_distinguish_source_lists() {
         )
         .unwrap();
         let at = args.iter().position(|s| s == "--target-dir").unwrap();
-        (args[at + 1].clone(), args)
+        let plan = CoreArchivePlan {
+            piece: "account-origin".into(),
+            data_actor: origin.account_actor.clone(),
+            ..Default::default()
+        };
+        let mac = origin_product::target_directory(app.path(), origin.archive, false, &plan, &[]);
+        (args[at + 1].clone(), args, mac)
     };
     let first = command("add");
     let second = command("remove");
     assert_ne!(first.0, second.0);
+    assert_ne!(first.2, second.2);
     for (args, name) in [(first.1, "add"), (second.1, "remove")] {
         assert!(args.contains(&format!("env.EXACT_DATA_ACTOR.value=\"visit\\n{name}\"")));
         assert!(args.contains(&"env.EXACT_DATA_ACTOR.force=true".into()));

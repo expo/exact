@@ -222,14 +222,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     let menu: ExactSceneMenuCommand? = snapshot.row(id, .menucommand)
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && "#,
-        match (selected.menu_shortcuts, selected.search_menu) {
-            (false, false) => "!snapshot.inert(id)",
-            (true, false) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node))",
-            (false, true) => "(!snapshot.inert(id) || macHeaderSearchCommand(snapshot, node))",
-            (true, true) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node) || macHeaderSearchCommand(snapshot, node))",
-        },
-        r#"
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && menuHost.reachable(node, snapshot)
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }

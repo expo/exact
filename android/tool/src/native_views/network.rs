@@ -12,6 +12,7 @@ use std::path::Path;
 
 /// The name in `AppHttp.kt`. `.invalid` never resolves (RFC 6761 §6.4).
 const NAME: &str = "plain-http.exact.invalid";
+const LOOPBACK: &str = "127.0.0.1";
 const RESOURCE: &str = "@xml/exact_network";
 pub(super) const FILE: &str = "res/xml/exact_network.xml";
 
@@ -98,19 +99,32 @@ pub(super) fn omit_permissions(
     Ok(())
 }
 
+/// MediaPlayer reads a reordered HLS master once from IPv4 loopback (LLP 1042).
+pub(crate) fn with_video(mut http: PlainHttp, start: bool) -> PlainHttp {
+    if let PlainHttp::Hosts(hosts) = &mut http {
+        if start {
+            hosts.insert(LOOPBACK.into());
+        }
+    }
+    http
+}
+
 /// The configuration that an app needs, or none if all of its plain HTTP stays closed.
 pub(super) fn config(relay: bool, app_code: &PlainHttp) -> Option<String> {
     let opened = match app_code {
         PlainHttp::LocalNetwork => "<base-config cleartextTrafficPermitted=\"true\"/>".to_owned(),
         PlainHttp::Hosts(hosts) if relay || !hosts.is_empty() => {
-            let relay = relay.then(|| format!("<domain includeSubdomains=\"true\">{NAME}</domain>"));
+            let relay =
+                relay.then(|| format!("<domain includeSubdomains=\"true\">{NAME}</domain>"));
             let hosts = hosts.iter().map(|host| format!("<domain>{host}</domain>"));
             let domains: String = relay.into_iter().chain(hosts).collect();
             format!("<domain-config cleartextTrafficPermitted=\"true\">{domains}</domain-config>")
         }
         PlainHttp::Hosts(_) => return None,
     };
-    Some(format!("<network-security-config>{opened}</network-security-config>"))
+    Some(format!(
+        "<network-security-config>{opened}</network-security-config>"
+    ))
 }
 
 /// Put the configuration beside the app's other small resources and name it in `manifest`.
@@ -136,10 +150,17 @@ pub(crate) fn verify(
     allow_cleartext: bool,
     read: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    verify_with_app_code(tree, entries, module, &PlainHttp::NONE, allow_cleartext, read)
+    verify_with_app_code(
+        tree,
+        entries,
+        module,
+        &PlainHttp::NONE,
+        allow_cleartext,
+        read,
+    )
 }
 
-/// An APK has the configuration exactly when its code may send plain HTTP, and it opens what
+/// An APK has the configuration exactly when it needs plain HTTP, and it opens what
 /// [`config`] says. An APK that permits all plain HTTP for local development has none,
 /// because Android would obey only the configuration. `read` returns the text of a compiled XML
 /// file.
@@ -161,9 +182,9 @@ pub(crate) fn verify_with_app_code(
     let named = named.is_some_and(|values| !values.is_empty());
     if (named, entries.contains_key(FILE)) != (needed, needed) {
         return Err(if needed {
-            format!("app code may send plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
+            format!("the app needs plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
         } else {
-            "the APK has a network security configuration that its app code does not need. Rebuild the APK.".into()
+            "the APK has a network security configuration that the app does not need. Rebuild the APK.".into()
         });
     }
     if let Some(config) = config {
@@ -176,7 +197,11 @@ pub(crate) fn verify_with_app_code(
         });
         let ours = roxmltree::Document::parse(&config).map_err(|e| e.to_string())?;
         let ours = ours.root_element().descendants();
-        let ours = ours.map(|node| node.text().filter(|_| node.is_text()).unwrap_or(node.tag_name().name()));
+        let ours = ours.map(|node| {
+            node.text()
+                .filter(|_| node.is_text())
+                .unwrap_or(node.tag_name().name())
+        });
         if !parts.eq(ours) {
             return Err(format!(
                 "{FILE} in the APK is not the one that Exact writes:\n{text}"

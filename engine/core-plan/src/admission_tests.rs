@@ -1143,7 +1143,7 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
 }
 
 #[test]
-fn appkit_and_gtk_admit_the_pointer_on_native_hover() {
+fn native_hover_pointer_admission() {
     let plan = contract::compile(
         r#"component App:
   state x = 0
@@ -1167,8 +1167,51 @@ component Pad(hear: action(bool, PointerEvent)):
         let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
         assert_eq!(
             missing.contains_key("handlers.hover-pointer"),
-            !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk),
+            !matches!(
+                host,
+                AdmissionHost::UIKit
+                    | AdmissionHost::AppKit
+                    | AdmissionHost::Gtk
+                    | AdmissionHost::AndroidCanvas
+            ),
             "{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn android_hover_pointer_requires_a_canvas_box() {
+    let mut plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action over(inside: bool, e: PointerEvent):
+    x = e.clientX
+  view:
+    text:
+      text "word" hover=over
+"#,
+    )
+    .unwrap();
+    for kind in [
+        NodeType::TextInput,
+        NodeType::NativeView,
+        NodeType::WebView,
+        NodeType::Text,
+    ] {
+        let source = plan
+            .nodes
+            .to_mut()
+            .iter_mut()
+            .find(|node| node.handlers.len != 0)
+            .unwrap();
+        source.node_type = kind as u8;
+        let missing = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert!(
+            missing.contains_key("handlers.pointer-source"),
+            "{kind:?} {missing:?}"
         );
     }
 }
