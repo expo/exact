@@ -24,7 +24,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.command_target(&name.id, &name.scope)
     }
 
-    fn targets(
+    pub(super) fn targets(
         &self,
         only: Option<&str>,
         scope: &[String],
