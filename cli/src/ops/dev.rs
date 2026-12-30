@@ -882,7 +882,7 @@ impl IosRunner {
                             drop(publication);
                             let _ = fs::remove_dir_all(gen_dir);
                             return Err(format!(
-                                "{why} Press r or restart `exact dev ios` to rebuild."
+                                "{why} The app keeps running without this save. Press r to open it again with the save."
                             )
                             .into());
                         }
