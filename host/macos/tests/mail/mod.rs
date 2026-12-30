@@ -1443,7 +1443,7 @@ fn focused_lists_paste_cards() {
         exercise_list_fixture(
             worker,
             "Paste",
-            include_str!("../../../../apple/tool/tests/paste/cards.contract"),
+            include_str!("../../../../modules/packages/clipboard/tests/cards.contract"),
             include_str!("ListPasteWindow.swift"),
         );
     }

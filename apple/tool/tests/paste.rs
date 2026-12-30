@@ -65,7 +65,10 @@ fn paste_hands_over_files_and_types_text() -> Result<()> {
 fn focused_lists_paste_cards() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let source = fixture.path().join("app.contract");
-    fs::write(&source, include_str!("paste/cards.contract"))?;
+    fs::write(
+        &source,
+        include_str!("../../../modules/packages/clipboard/tests/cards.contract"),
+    )?;
     fs::copy(
         exact_apple_tool::root().join("modules/packages/clipboard/tests/copy/app.json"),
         fixture.path().join("app.json"),

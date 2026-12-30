@@ -87,7 +87,8 @@ pub(in super::super) fn exercise_list_fixture(
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
     if case == "Paste" {
-        manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
+        manifest["packages"] =
+            serde_json::json!([exact_module_schema::local::clipboard::PACKAGE_ID]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
     if case == "OpenURL" {
