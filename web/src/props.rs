@@ -903,7 +903,15 @@ pub(crate) fn expression_scoped(
 ) -> Result<String, String> {
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
-        return Ok(format!("'{}':{}", id.name(), retained()?));
+        if value.is_empty() {
+            return Ok("...{}".into());
+        }
+        let expr = retained()?;
+        return Ok(if expr.is_empty() {
+            "...{}".into()
+        } else {
+            format!("'{}':{expr}", id.name())
+        });
     }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
