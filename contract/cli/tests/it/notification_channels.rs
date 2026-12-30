@@ -1,12 +1,11 @@
 //! The channels of `host.android.notificationChannels` and the reminders that name one.
+use crate::folder::Folder;
 use contract::Manifest;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-fn folder(name: &str) -> PathBuf {
-    let name = format!("contract-channels-{name}-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    let _ = fs::remove_dir_all(&dir);
+fn folder() -> Folder {
+    let dir = Folder::new();
     fs::create_dir_all(dir.join("assets")).unwrap();
     dir
 }
@@ -34,7 +33,7 @@ component App:
 #[test]
 fn a_literal_channel_is_one_that_the_app_declares() {
     let channels = r#"[{"id":"alarms","name":"Alarms"}]"#;
-    let dir = folder("literal");
+    let dir = folder();
     let compile = |channels: &str, call: &str| {
         write(&dir, channels, call);
         contract::compile_path(&dir.join("app.contract"))
@@ -65,12 +64,11 @@ fn a_literal_channel_is_one_that_the_app_declares() {
         assert!(error.message.contains("Pass `group`"), "{error:?}");
         compile(channels, &format!(r#"{call}, group="trip""#)).unwrap();
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_reminder_has_one_time_that_a_clock_shows() {
-    let dir = folder("time");
+    let dir = folder();
     let compile = |call: &str| {
         write(&dir, "[]", call);
         contract::compile_path(&dir.join("app.contract"))
@@ -90,12 +88,11 @@ fn a_reminder_has_one_time_that_a_clock_shows() {
         assert!(error.message.contains(r#"as in "08:30""#), "{error:?}");
         assert_eq!((error.span.line, error.span.col), (6, 44), "{error:?}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn an_android_build_needs_the_file_of_the_notification_icon() {
-    let dir = folder("icon");
+    let dir = folder();
     fs::write(dir.join("assets/bell.png"), "PNG").unwrap();
     let read = |path: &str| {
         let json = format!(
@@ -121,12 +118,11 @@ fn an_android_build_needs_the_file_of_the_notification_icon() {
         let error = read(path).unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn an_android_build_reads_each_channel_and_its_sound() {
-    let dir = folder("read");
+    let dir = folder();
     fs::write(dir.join("assets/ring.ogg"), "OggS").unwrap();
     let read = |channels: &str| {
         write(&dir, channels, "");
@@ -184,5 +180,4 @@ fn an_android_build_reads_each_channel_and_its_sound() {
         let error = read(channels).unwrap_err();
         assert!(error.contains(reason), "{reason}: {error}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
