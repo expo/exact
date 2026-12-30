@@ -8,7 +8,7 @@ use crate::sizing::TrackFit;
 use crate::table_columns::{CellWidths, TableColumns};
 use crate::table_rows::{Holder, TableRows};
 use crate::tracks::{Contribution, Track};
-use crate::{GridFrame, MAX_GRID_TRACKS};
+use crate::{box_geometry::BoxGeometry, GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
 use exact_sort::SmallSort;
 
@@ -199,6 +199,7 @@ impl TableTracks {
         count: usize,
         ctx: &StepContext<'_>,
         kind: &QuestionKind,
+        geometry: &BoxGeometry,
         again: bool,
     ) -> Box<Self> {
         let style = ctx.tree.style(ctx.node);
@@ -231,7 +232,12 @@ impl TableTracks {
                 || style.aspect_ratio.is_some();
             let children = ctx.tree.children(ctx.node).iter();
             let empty = children.filter(|_| sized).filter(is_empty_group).count();
-            Self::Rows(TableRows::new(count, inside, empty))
+            let mut rows = TableRows::new(count, inside, empty);
+            rows.given = given.filter(|_| !again).map(|(height, _)| {
+                let height = (height - geometry.edges[1]).max(LayoutUnit::ZERO);
+                (height, geometry.repeat_limits[1])
+            });
+            Self::Rows(rows)
         })
     }
 
@@ -240,12 +246,17 @@ impl TableTracks {
         match self {
             Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
             Self::Rows(rows) => {
-                let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
-                if rows.empty_groups > 0 {
-                    fit.keep_below(LayoutUnit::ZERO);
+                if let Some((height, limits)) = rows.given.take() {
+                    let captions = rows.captions(fit.gap);
+                    let [min, max] = limits;
+                    let max = if fit.intrinsic_bounds[1] { min } else { max };
+                    fit.set_height((height - captions).max(min).min(max) + captions);
+                } else if fit.intrinsic_bounds[1] {
+                    fit.set_height(fit.min);
                 }
-                if let Some(captions) = rows.captions_alone(fit.gap).filter(|_| done) {
-                    fit.keep_below(captions);
+                let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
+                if done && rows.may_leave_height() {
+                    fit.keep_below(rows.captions_outside(fit.gap));
                 }
                 done
             }

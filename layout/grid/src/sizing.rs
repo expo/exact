@@ -1049,12 +1049,18 @@ impl TrackFit {
         }
     }
 
+    /// Replaces the height that the container of a table gives it.
+    pub fn set_height(&mut self, height: LayoutUnit) {
+        self.basis = self.basis.map(|_| height);
+        (self.min, self.max) = (height, height);
+    }
+
     /// Leaves what the tracks do not fill free below them. The container's own height comes on
     /// top of `extent`, the height of its captions (CSS Tables 3 §3.2).
     pub fn keep_below(&mut self, extent: LayoutUnit) {
         self.align = ContentAlign::Start;
         self.basis = self.basis.map(|basis| basis + extent);
-        self.min = self.min + extent;
+        (self.min, self.max) = (self.min + extent, self.max + extent);
     }
 
     fn gap_sum(&self) -> i64 {

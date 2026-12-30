@@ -389,7 +389,7 @@ impl GridFrame {
         // Cyclic percentages resolve against the size from the first
         // pass. The resolved tracks cannot change that size a second time.
         if axis == 1 && retry.is_none() {
-            sizing.fit.intrinsic_bounds = intrinsic_row_bounds(style, &self.kind);
+            sizing.fit.intrinsic_bounds = intrinsic_row_bounds(style, &self.kind, calc);
         }
         // GRIDMIN and the row minimums take precedence over the table's
         // preferred size and maximum (CSS Tables 3 §3.9–10).
@@ -400,6 +400,7 @@ impl GridFrame {
                 sizing.count(),
                 ctx,
                 &self.kind,
+                geometry,
                 retry.is_some(),
             ));
         }

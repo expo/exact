@@ -50,10 +50,13 @@ pub(crate) struct TableRows {
     next: Option<usize>,
     /// The heights of the cells before they fill their rows, in a table with a height.
     pub contents: BTreeMap<NodeKey, LayoutUnit>,
+    /// The height that a flex container or a grid gives the table with its captions, and the
+    /// table's own limits, which hold without them.
+    pub given: Option<(LayoutUnit, [LayoutUnit; 2])>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
     /// How many row groups have no visible row.
-    pub empty_groups: usize,
+    empty_groups: usize,
     /// Row groups, and rows, in the order of the table's grid.
     pub holders: [Vec<Holder>; 2],
 }
@@ -170,14 +173,29 @@ impl TableRows {
         true
     }
 
-    /// The height that the captions of a table without rows add to its own.
-    pub fn captions_alone(&self, gap: LayoutUnit) -> Option<LayoutUnit> {
-        let outside = if self.captions_inside {
-            0
+    /// The height of the captions and of the spacing between them and the rows.
+    pub fn captions(&self, gap: LayoutUnit) -> LayoutUnit {
+        let gap = i64::from(gap.raw());
+        let captions = self.rows.iter().zip(&self.heights);
+        let captions = captions.filter(|(row, _)| row.caption);
+        let sum = captions.map(|(_, height)| height + gap).sum::<i64>();
+        let alone = self.rows.iter().all(|row| row.caption);
+        unit(if alone { (sum - gap).max(0) } else { sum })
+    }
+
+    /// What the captions add to the height that the rows share.
+    pub fn captions_outside(&self, gap: LayoutUnit) -> LayoutUnit {
+        if self.captions_inside {
+            LayoutUnit::ZERO
         } else {
-            height(&self.heights, gap.raw().into())
-        };
-        self.groups.is_empty().then(|| unit(outside))
+            self.captions(gap)
+        }
+    }
+
+    /// Whether the rows can be lower than the height of the table: it has none, or a row group
+    /// without one takes some of it.
+    pub fn may_leave_height(&self) -> bool {
+        self.groups.is_empty() || self.empty_groups > 0
     }
 
     /// Rows outside any group share one with their neighbours. A group is as high as its

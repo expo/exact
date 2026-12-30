@@ -446,11 +446,13 @@ impl Item {
         let [i, j] = c.sides(a);
         i64::from(self.margin[i].raw()) + i64::from(self.margin[j].raw())
     }
-    pub fn stretched(&self, c: &Container, line: U) -> U {
-        self.metrics.clamp(
-            1 - self.axis,
-            unit(i64::from(line.raw()) - self.margin_sum(c, 1 - c.main)),
-        )
+    pub fn stretched(&self, s: &BoxStyle, c: &Container, line: U) -> U {
+        let room = unit(i64::from(line.raw()) - self.margin_sum(c, 1 - c.main));
+        // A table's height limits leave out its captions, so it applies them itself.
+        if self.axis == 0 && s.display == Display::Table {
+            return room.max(ZERO);
+        }
+        self.metrics.clamp(1 - self.axis, room)
     }
     /// The line can be larger than the container used to measure the item.
     /// Reapply its limits to the preferred size before placing it on that line.
@@ -495,7 +497,7 @@ impl Item {
             space.stretch_fit[b] = self.cross_offer(c);
         }
         let cross = self.cross.or_else(|| {
-            stretch_line(c, self.stretch, self.single_line).map(|line| self.stretched(c, line))
+            stretch_line(c, self.stretch, self.single_line).map(|line| self.stretched(s, c, line))
         });
         if let Some(v) = cross {
             space.fixed[b] = Some((v, Definite(true)));
@@ -1171,7 +1173,9 @@ impl Item {
         // at the assigned height while child percentages stay indefinite.
         let refit = self.fits_column_at_height();
         space.ignore_own_size[a] = refit;
-        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a) || refit;
+        // In a column the limits hold for a table with its captions, and `main` is within them.
+        let table = a == 1 && s.display == Display::Table;
+        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a) || refit || table;
         if a == 1 && c.main == 0 && s.has_content_block_limits() {
             // Replay the original basis only when the intrinsic limit
             // determined the distributed size. Flexing can change it.
@@ -1184,7 +1188,7 @@ impl Item {
         }
         let fitted = self.transferred_cross(s, c, main);
         let cross = if let Some((line, definite)) = stretch {
-            Some((self.stretched(c, line), Definite(definite)))
+            Some((self.stretched(s, c, line), Definite(definite)))
         } else if let Some(size) = fitted {
             Some((size, Definite(true)))
         } else {
