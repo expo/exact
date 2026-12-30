@@ -2,8 +2,7 @@
 //! representable step a tick toward its goal there, and snaps only inside its rest
 //! tolerance. At ordinary coordinates every shot is the bits it was.
 
-#[macro_use]
-mod common;
+use crate::common;
 
 use common::script::{hash_shot, Aim, Focus, Wall};
 use common::*;

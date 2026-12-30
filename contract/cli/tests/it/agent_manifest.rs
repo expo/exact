@@ -241,7 +241,7 @@ fn a_destroys_tool_reaches_the_web_only_with_a_question() {
 
 #[test]
 fn a_face_that_cannot_ask_is_refused_with_the_remedy() {
-    let app = crate::diagnostics::App::new("tool-confirmation");
+    let app = crate::diagnostics::App::new();
     let main = app.write("app.contract", APP_SOURCE);
     let compile = |tool: &str, face: &str| {
         app.write("app.json", &format!(r#"{{"app":{{"id":"com.example.notes","name":"Notes"}},"intents":{{"tools":{{"{tool}":{{"title":"T",{face}}}}}}}}}"#));

@@ -1245,7 +1245,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub(super) fn record_reset(&mut self) -> bool {
         let guarded = !self.plan.route_guards.is_empty();
-        #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(exact_data_actor, exact_app_library, not(exact_core_product))
+        ))]
         if !guarded || self.window.app.is_none() {
             self.window.navigation_epoch += 1;
         }
