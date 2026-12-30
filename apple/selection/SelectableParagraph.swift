@@ -1,7 +1,15 @@
 import UIKit
 
-@MainActor private func paragraphType(_: some UIView, _: UIView.Type) -> UIView.Type {
+@MainActor private func paragraphType(_: some UIView, _: UInt32, _: UIView.Type) -> UIView.Type {
   SelectableParagraph.self
+}
+
+// UIKit resizes the container with the view. A rounded height can discard the last line.
+private final class ParagraphContainer: NSTextContainer {
+  override var size: CGSize {
+    get { super.size }
+    set { super.size = CGSize(width: newValue.width, height: .greatestFiniteMagnitude) }
+  }
 }
 
 @MainActor class SelectableParagraph: UITextView {
@@ -46,7 +54,16 @@ import UIKit
   }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
-    super.init(frame: frame, textContainer: textContainer)
+    if let textContainer {
+      super.init(frame: frame, textContainer: textContainer)
+    } else {
+      let storage = NSTextContentStorage()
+      let layout = NSTextLayoutManager()
+      storage.addTextLayoutManager(layout)
+      layout.textContainer = ParagraphContainer(size: frame.size)
+      super.init(frame: frame, textContainer: layout.textContainer)
+      withExtendedLifetime(storage) {}
+    }
     isAccessibilityElement = true
     accessibilityTraits = .staticText
     isEditable = false
@@ -72,7 +89,7 @@ import UIKit
 {
   let text: ExactSceneText? = host.snapshot?.row(id, .text)
   guard (text?.selectable ?? 0) != 0 else { return type }
-  return paragraphType(host, type)
+  return columnReader(host, paragraphType(host, id, type))
 }
 
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
@@ -101,7 +118,7 @@ import UIKit
       font, height, alignment, mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue,
       tightening: tightens(row?.numeric ?? 0) ?? false)
-    attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
+    attributes.merge(textDecoration((row?.decoration ?? 0) & 3)) { _, new in new }
     attributes[.foregroundColor] = host.labelInk(ink)
     markLineInk(&attributes, host, id)
     markLanguage(&attributes, snapshot, id)
@@ -130,3 +147,7 @@ import UIKit
 @inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
 
 @inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}
+
+@inline(__always) private func columnReader(_: some UIView, _ type: UIView.Type) -> UIView.Type {
+  type
+}

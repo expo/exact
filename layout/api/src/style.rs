@@ -509,7 +509,7 @@ pub enum BoxPart {
     /// percentages of its columns.
     NestedTable,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct BoxStyle {
     pub display: Display,
     pub writing: Writing,
@@ -566,6 +566,11 @@ pub struct BoxStyle {
     pub inset_credit: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
+}
+impl PartialEq for BoxStyle {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_ignoring(other, false, false)
+    }
 }
 impl Default for BoxStyle {
     #[inline]
@@ -1300,7 +1305,7 @@ impl SimpleTree {
         self.reparent_inner(k, p, index, None::<&mut fn(NodeKey)>);
     }
     pub fn remove(&mut self, k: NodeKey) {
-        self.detach_parent(k, None::<&mut fn(NodeKey)>);
+        self.detach_parent(k, None);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
             pending.extend(self.retire_node_slot(key).children);

@@ -10,12 +10,17 @@ struct Textures<'a> {
     next: &'a mut u32,
     aside: &'a mut HashSet<u32>,
     takes: bool,
+    keeps: i64,
     made: Vec<Command>,
     /// Each new one, and its height.
     sides: Vec<(u32, u32)>,
 }
 
 impl Memory for Textures<'_> {
+    fn keeps(&self) -> i64 {
+        self.keeps
+    }
+
     fn target(&mut self, [width, height]: [u32; 2]) -> Handle<TextureView> {
         *self.next += 1;
         let handle = Handle::new(*self.next, 1);
@@ -57,6 +62,8 @@ struct Window {
     /// Those that the system may take, and whether it does.
     aside: HashSet<u32>,
     takes: bool,
+    /// How many pixels of them are kept.
+    keeps: i64,
     layers: Vec<Layer>,
     parts: Vec<Place>,
     wanted: Vec<RasterKey>,
@@ -78,6 +85,7 @@ impl Window {
             textures: 0,
             aside: HashSet::new(),
             takes: false,
+            keeps: 12 << 20,
             layers: vec![],
             parts: vec![],
             wanted: vec![],
@@ -92,6 +100,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         });
@@ -106,6 +115,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         };
@@ -217,6 +227,10 @@ fn clipper(node: u32, clip: (f32, f32, f32, f32), content: f32) -> Clipper {
 /// Boxes 40 high with 10 between them, in node 5, which scrolls and is as large as the screen,
 /// and `over` it.
 fn rows(count: usize, over: &[Drawing]) -> Page {
+    rows_in(640., count, over)
+}
+
+fn rows_in(height: f32, count: usize, over: &[Drawing]) -> Page {
     let row = |at| Drawing {
         rectangle: (8., at as f32 * 50., 200., 40.),
         within: Some(5),
@@ -224,7 +238,7 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
     };
     let mut drawings: Vec<_> = (0..count).map(row).collect();
     drawings.extend_from_slice(over);
-    let list = clipper(5, (0., 0., 256., 640.), count as f32 * 50.);
+    let list = clipper(5, (0., 0., 256., height), count as f32 * 50.);
     lower(
         &drawings,
         &[list],
@@ -464,6 +478,30 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
         [false, true, false, false, false]
     );
+}
+
+#[test]
+fn a_list_that_the_keyboard_shortens_keeps_its_tiles() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    let drawn = |window: &mut Window, height| {
+        window.tiles.show(&rows_in(height, 100, &[])).unwrap();
+        window.rest(0)
+    };
+    for step in 1..=30 {
+        assert_eq!(drawn(&mut window, 640. - step as f32 * 10.), 0, "{step}");
+    }
+    for step in 1..=30 {
+        drawn(&mut window, 340. + step as f32 * 10.);
+    }
+    let long = |window: &Window| {
+        let [_, top, _, bottom] = window.layers[0].tiles[0].edges;
+        bottom - top
+    };
+    assert_eq!(long(&window), TILE);
+    // Less than half as long as a tile.
+    drawn(&mut window, 70.);
+    assert_eq!(long(&window), 70);
 }
 
 #[test]
@@ -945,8 +983,8 @@ fn textures_come_free_when_a_page_goes() {
 #[test]
 fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     let mut window = Window::new(&rows(1200, &[]));
-    // Four tiles show, two are ahead and one is behind. A screen this small keeps 12 Mi pixels.
-    let most = 4 + 1 + 2 + 1 + (12 << 20) / (256 * TILE as usize);
+    // Four tiles show, two are ahead and one is behind. The system has room for more than 12 screens.
+    let most = 4 + 1 + 2 + 1 + window.keeps as usize / (256 * TILE as usize);
     window.rest(0);
     let mut go = |to: i32| {
         let mut drawn = 0;

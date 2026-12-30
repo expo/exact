@@ -66,6 +66,8 @@ fn transfer_html_checks_the_escaped_utf8_length() {
 
 #[test]
 fn replace_all_is_javascripts_with_get_substitution() {
+    assert_eq!(replace_all_opt("🌲", "🌳", "$&!", 4), Ok(None));
+    assert_eq!(replace_all_opt("🌲", "🌳", "$&!", 3), Err(TooLong));
     for (s, find, with, want) in [
         ("aXbXc", "X", "-", "a-b-c"),
         ("aaa", "aa", "b", "ba"),

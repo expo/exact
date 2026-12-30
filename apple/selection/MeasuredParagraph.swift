@@ -1,6 +1,6 @@
 import UIKit
 
-@MainActor func paragraphType(_ host: SessionView, _ base: UIView.Type) -> UIView.Type {
+@MainActor func paragraphType(_ host: SessionView, _: UInt32, _ base: UIView.Type) -> UIView.Type {
   base == GlyphTextView.self ? MeasuredParagraph.self : SelectableParagraph.self
 }
 

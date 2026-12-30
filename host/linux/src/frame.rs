@@ -454,6 +454,24 @@ fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> 
     channel(24) | channel(16) | channel(8) | ((coverage + scale / 2) / scale)
 }
 
+#[cfg(feature = "smooth-pictures")]
+fn thumbnail(samples: [u32; 64]) -> u32 {
+    // Two 16-bit lanes hold 64 * 255 + 32 each, including rounding.
+    // Only a fully opaque block can reach the maximum alpha sum.
+    let sum = |shift: u32| {
+        samples
+            .iter()
+            .map(|p| (p >> shift) & 0x00ff_00ff)
+            .sum::<u32>()
+    };
+    let green_alpha = sum(0);
+    if green_alpha & 0xffff == 255 * 64 {
+        let mean = |p: u32| ((p + 0x0020_0020) >> 6) & 0x00ff_00ff;
+        return (mean(sum(8)) << 8) | mean(green_alpha);
+    }
+    filtered(samples, [1; 64], 64)
+}
+
 /// Centre the fitted picture in its box, before snapping to display pixels.
 pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] {
     let (w, h) = (f64::from(w), f64::from(h));
@@ -603,15 +621,14 @@ impl Frame {
                     // Where the inner curves cross, the row has no hole, and the sides meet halfway.
                     let split = from.min(from.midpoint(to));
                     let split = split.clamp(inner.x, inner.x + inner.w);
-                    for (x, pixel) in (x..).zip(row) {
-                        if !(from..to).contains(&x) {
-                            let mut inked = *pixel;
-                            blend(&mut inked, if x < split { left } else { right });
-                            // The rim blends later, so this is the border's share of the box alone.
-                            let whole = shape.share(x).max(1);
-                            let border = whole.saturating_sub(hole.share(x));
-                            rim::mix(pixel, inked, border * 255 / whole);
-                        }
+                    for column in rim::edges(x, x + row.len() as i32, (from, to)) {
+                        let pixel = &mut row[(column - x) as usize];
+                        let mut inked = *pixel;
+                        blend(&mut inked, if column < split { left } else { right });
+                        // The rim blends later, so this is the border's share of the box alone.
+                        let whole = shape.share(column).max(1);
+                        let border = whole.saturating_sub(hole.share(column));
+                        rim::mix(pixel, inked, border * 255 / whole);
                     }
                     return;
                 }
@@ -689,19 +706,14 @@ impl Frame {
         let mut under = Vec::new();
         for y in area.y..area.y + area.h {
             let rim = rim::Rim::new(shapes, y);
-            let ((from, to), (left, right)) = (rim.touched(), rim.filled());
+            let (from, to) = rim.touched();
             if from == to {
                 continue;
             }
             let row = &mut self.pixels[y as usize * self.width as usize..];
             let row = &mut row[from as usize..to as usize];
-            let edge = |x: &i32| !(left..right).contains(x);
             under.clear();
-            under.extend(
-                (from..to)
-                    .filter(edge)
-                    .map(|x| (x, row[(x - from) as usize])),
-            );
+            under.extend(rim::edges(from, to, rim.filled()).map(|x| (x, row[(x - from) as usize])));
             paint(from, y, row);
             for &(x, before) in &under {
                 let pixel = &mut row[(x - from) as usize];
@@ -998,8 +1010,11 @@ impl Frame {
                 let rows = taps(src.height, dest.h, j).map(|y| y * w);
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
-                    let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64], 65536), i, j);
+                    let mut samples = [0; 64];
+                    for (row, base) in samples.chunks_exact_mut(8).zip(rows) {
+                        row.copy_from_slice(&columns.map(|x| src.pixels[base + x]));
+                    }
+                    paint(pixel, thumbnail(samples), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);

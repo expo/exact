@@ -172,6 +172,15 @@ fn seeded_a_held_button_needs_the_same_id_until_release() {
     host.pointer_up(x, y).unwrap();
     host.frame().unwrap();
     assert_eq!(text(&host, "count"), "2");
+
+    host.touch_down(1, x, y);
+    for key in ["ArrowDown", "ArrowUp"] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+    }
+    host.touch_up(1).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
 }
 
 #[test]
@@ -337,6 +346,19 @@ fn a_tap_that_drifts_inside_the_slop_still_presses_at_its_lift() {
         ("under;", "under")
     );
     assert!(!ringed(&host, "under"));
+}
+
+#[test]
+fn a_tap_cannot_press_a_button_that_scrolled_away() {
+    let mut host = boot();
+    let (x, y) = centre(&host, "row1");
+    host.touch_down(1, x, y);
+    host.wheel(x, y, 80.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (0., 80.));
+    host.touch_up(1).unwrap();
+    assert_eq!(text(&host, "log"), "");
+    assert_eq!(host.focus(), None);
 }
 
 #[test]

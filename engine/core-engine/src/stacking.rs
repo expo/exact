@@ -88,21 +88,22 @@ pub(super) fn read(
 ) -> Inputs {
     let layout = row.layout;
     let positioned = layout.is_some_and(|l| l.relative());
-    let item = layout
-        .and_then(|l| l.parent)
-        .and_then(|p| core.with_row(p, |row| row.layout))
-        .flatten()
-        .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
     let paint = core.paint(site.declaration, row, [0.; 2]);
+    let z = paint.as_ref().and_then(|p| p.z_index);
+    let order = order(row);
+    let item = (order != 0 || !positioned && z.is_some())
+        && layout
+            .and_then(|l| l.parent)
+            .and_then(|p| core.with_row(p, |row| row.layout))
+            .flatten()
+            .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
     let kind = NodeType::from_wire(site.node_type);
     let tint = paint.as_ref().is_some_and(|p| p.tint.is_some());
     let symbol = row
         .properties
         .string(StringProperty::ImageSource)
         .is_some_and(|s| s.starts_with("symbol:"));
-    let z = paint
-        .as_ref()
-        .and_then(|p| p.z_index)
+    let z = z
         .filter(|_| positioned || item)
         .map(|z| z.clamp(-Z_MAX, Z_MAX));
     let authored = z.is_some()
@@ -144,7 +145,7 @@ pub(super) fn read(
             stacks: authored || host_policy,
             policy: host_policy && !authored,
             outside,
-            order: if item { order(row) } else { 0 },
+            order: if item { order } else { 0 },
         }
     };
     Inputs(

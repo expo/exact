@@ -649,4 +649,8 @@ pub enum ControlSample {
     Field,
     /// A pop-up menu.
     Select,
+    /// A native switch.
+    Switch,
+    /// A checkbox without a title.
+    Checkbox,
 }

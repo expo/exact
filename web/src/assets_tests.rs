@@ -784,3 +784,19 @@ fn image_sources_share_one_arithmetic_scan() {
         assert_eq!(plan.facts.guarded.get(), None);
     }
 }
+
+#[test]
+fn a_symbol_row_copies_the_authored_attributes_over_its_defaults() {
+    crate::tests::run_js(&format!(
+        r#"{}
+const art=['0 0 24 24','<path/>'];
+const attrs=a=>$symbolRow({{key:'n',attrs:Object.freeze({{src:art,...a}})}},false).attrs;
+const expect=(a,want)=>{{const got=JSON.stringify(attrs(a));
+  if(got!==JSON.stringify({{viewBox:art[0],width:'1em',height:'1em',role:'img',...want,'data-symbol':art[1]}}))throw Error(got);}};
+expect({{alt:'Sun',width:'20',style:'a:b'}},{{width:'20',style:'a:b','aria-label':'Sun','aria-hidden':false}});
+expect({{alt:''}},{{'aria-label':'','aria-hidden':true}});
+expect({{alt:'',role:'button'}},{{role:'button','aria-label':''}});
+expect({{alt:'','aria-hidden':false}},{{'aria-hidden':false,'aria-label':''}});"#,
+        include_str!("symbol.js")
+    ));
+}

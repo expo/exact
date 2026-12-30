@@ -111,6 +111,81 @@
   }
 #endif
 
+/// Rows that change direction keep their control, whose keys and clicks follow the eye.
+@MainActor private func checkDirections(
+  _ window: NSWindow, _ host: SessionView, _ press: (String) -> Void
+) {
+  func strip(_ name: String) -> NSSegmentedControl? {
+    let id = host.snapshot!.order.first { host.snapshot!.name($0) == name }!
+    return host.views[id]!.subviews.compactMap { $0 as? NSSegmentedControl }.first
+  }
+  func arrow(_ control: NSSegmentedControl, left: Bool) {
+    let key = left ? "\u{f702}" : "\u{f703}"
+    control.keyDown(
+      with: NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: left ? 123 : 124)!)
+  }
+  func click(_ control: NSSegmentedControl, right: Bool) {
+    let x = right ? control.bounds.maxX - 20 : 20
+    let point = control.convert(NSPoint(x: x, y: control.bounds.midY), to: nil)
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    NSApp.postEvent(event(.leftMouseUp), atStart: false)
+    window.sendEvent(event(.leftMouseDown))
+    while let next = NSApp.nextEvent(
+      matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true)
+    {
+      NSApp.sendEvent(next)
+    }
+  }
+  // AppKit tracks a click only in a window that is ordered in.
+  let origin = window.frame.origin
+  window.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+  window.orderFrontRegardless()
+  defer {
+    window.orderOut(nil)
+    window.setFrameOrigin(origin)
+  }
+  let names = ["Mode", "Modes", "Wide"]
+  let controls = names.map { strip($0)! }
+  for mirrored in [false, true, false] {
+    for (name, control) in zip(names, controls) {
+      func places() -> [CGFloat] {
+        let items = strip(name)?.cell?.accessibilityChildren() as? [NSAccessibilityProtocol]
+        return items?.map { $0.accessibilityFrame().minX } ?? []
+      }
+      expect(
+        places().count == 3
+          && places() == places().sorted(by: mirrored ? { $0 > $1 } : { $0 < $1 }),
+        "\(name) mirrored \(mirrored): \(places())")
+      expect(strip(name) === control, "\(name) lost its control, mirrored \(mirrored)")
+      expect(control.selectedSegment == 1, "\(name) starts at \(control.selectedSegment)")
+      let group = control.superview!
+      expect(
+        control.frame.minX >= -1 && control.frame.maxX <= group.bounds.maxX + 1,
+        "\(name) at \(control.frame) leaves \(group.bounds)")
+      let (left, right) = mirrored ? (2, 0) : (0, 2)
+      arrow(control, left: true)
+      expect(control.selectedSegment == left, "Left in \(name), mirrored \(mirrored)")
+      arrow(control, left: false)
+      expect(control.selectedSegment == 1, "Right in \(name), mirrored \(mirrored)")
+      click(control, right: true)
+      expect(control.selectedSegment == right, "a click in \(name), mirrored \(mirrored)")
+      arrow(control, left: true)
+      expect(control.selectedSegment == 1, "Left from the end of \(name)")
+    }
+    if mirrored { _ = try! host.captureSnapshotPNG(to: URL(fileURLWithPath: "mirrored.png")) }
+    press("Mirror")
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     // AppKit's concurrent tracking reads the trackpad and ignores the events of a test.
@@ -183,17 +258,46 @@ extension ExactMacAppDelegate {
     expect(strip == nil && ids.allSatisfy { !host.views[$0]!.isHidden })
     press("Lose")
     expect(strip != nil && names() == ["List", "Grid"])
+    let mode = scene.order.first { scene.name($0) == "Mode" }!
+    func picker() -> NSSegmentedControl {
+      let strips = host.views[mode]!.subviews.compactMap { $0 as? NSSegmentedControl }
+      expect(strips.count == 1, "expected one Mode picker")
+      return strips[0]
+    }
+    let original = picker()
+    let tookFocus = window.makeFirstResponder(original)
+    expect(tookFocus)
+    let regular = original.frame.height
+    for size in [NSControl.ControlSize.small, .large, .regular] {
+      press("Resize")
+      expect(
+        original.controlSize == size,
+        "expected \(size), got \(original.controlSize), frame \(original.frame), intrinsic \(original.intrinsicContentSize)"
+      )
+      expect(picker() === original && window.firstResponder === original)
+      expect(original.selectedSegment == 1)
+      expect(
+        original.font?.pointSize == NSFont.systemFontSize(for: size),
+        "wrong caption font for \(size)")
+      if size == .regular {
+        expect(original.frame.height == regular)
+      } else {
+        expect(size == .large ? original.frame.height > regular : original.frame.height < regular)
+      }
+    }
     let flags = scene.order.last { scene.role($0) == .radiogroup }!
     let flagged = scene.children(flags).compactMap { host.views[$0] as? SceneControlView }
     expect(flagged.count == 2 && flagged.allSatisfy { $0.symbol != nil && !$0.isHidden })
     expect(!host.views[flags]!.subviews.contains { $0 is NSSegmentedControl })
-    for (name, segments) in [("Speed", 0), ("Range", 2), ("Own range", 0)] {
+    for (name, segments) in [("Mixed", 0), ("Speed", 0), ("Range", 2), ("Own range", 0)] {
       let id = scene.order.first { scene.name($0) == name }!
       let strips = host.views[id]!.subviews.compactMap { $0 as? NSSegmentedControl }
       expect((strips.first?.segmentCount ?? 0) == segments, "\(name): \(strips)")
       let shown = scene.children(id).filter { !host.views[$0]!.isHidden }
       expect(shown.count == 2 - segments, "\(name) shows \(shown.count) buttons")
     }
+
+    checkDirections(window, host, press)
 
     func find(_ testId: String) -> NSView {
       host.views[host.testIds.first { $0.value == testId }!.key]!

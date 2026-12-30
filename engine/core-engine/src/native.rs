@@ -161,6 +161,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
+        self.view.forget_frames();
         self.view.covered.clear();
     }
 
