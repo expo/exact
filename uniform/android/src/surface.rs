@@ -331,7 +331,7 @@ impl Gpu {
         };
         // Compiled now, as the first frame of the page is to come.
         let mut frame = ends([].into_iter());
-        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT);
+        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.copier.create(&mut frame);
         gpu.give(frame, vec![]);
         Ok(gpu)

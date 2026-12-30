@@ -968,9 +968,7 @@ impl Links {
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
             #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-            if host == AdmissionHost::UIKit
-                && self.native.is_some_and(|t| t.sequence_observer)
-                && (key == "table.sequences" || key.starts_with("sequences."))
+            if host == AdmissionHost::UIKit && self.native.is_some_and(|t| t.sequence_metadata(key))
             {
                 return Some(Lower::Metadata);
             }
