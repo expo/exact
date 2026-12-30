@@ -44,7 +44,10 @@ extension SessionView {
   func contentHit(at point: NSPoint, in pane: NSView? = nil) -> NSView? {
     var root = pane ?? pointerRoot
     if !root.bounds.contains(root.convert(point, from: nil)) {
-      guard pane == nil, root === self, let sidebar = sidebarHitRoot(self, point) else {
+      guard pane == nil, root === self,
+        let sidebar = sidebarHitRoot(self, point) ?? macCustomSidebarPane(self),
+        sidebar.bounds.contains(sidebar.convert(point, from: nil))
+      else {
         return nil
       }
       root = sidebar

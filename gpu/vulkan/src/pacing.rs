@@ -472,7 +472,27 @@ impl<S: UpdateSource> VulkanFrameExecutor<S> {
         Ok(())
     }
 
-    fn set_rate_cap(&mut self, hz: NonZeroU32) {
+    /// End a generation's callbacks and rate cap. Keep an unread fault and
+    /// the measured display period for the first update on the new surface.
+    pub fn retire_display_updates(&mut self, until: Instant) -> Result<(), String> {
+        self.stop_source(until)?;
+        let mut retired = self.sink.0.lock().unwrap();
+        let fresh = State {
+            fault: retired.fault.take(),
+            #[cfg(any(target_os = "android", test))]
+            timeline: TimelineHistory {
+                period: retired.timeline.period,
+                ..TimelineHistory::default()
+            },
+            ..State::default()
+        };
+        drop(retired);
+        self.sink = UpdateSink(Arc::new(Mutex::new(fresh)));
+        Ok(())
+    }
+
+    /// Limit display updates without changing the native window's refresh rate.
+    pub fn set_rate_cap(&mut self, hz: NonZeroU32) {
         let mut state = self.sink.0.lock().unwrap();
         if state.rate != Some(hz) {
             state.rate = Some(hz);
@@ -687,19 +707,8 @@ impl<S: UpdateSource> FrameExecutor<PacedVulkanDevice> for VulkanFrameExecutor<S
             self.generation = previous;
             self.closing = Some(Closing::Native(Box::new(old)));
         }
-        self.stop_source(until).map_err(|why| refused(&why))?;
-        let mut retired = self.sink.0.lock().unwrap();
-        let fresh = State {
-            fault: retired.fault.take(),
-            #[cfg(any(target_os = "android", test))]
-            timeline: TimelineHistory {
-                period: retired.timeline.period,
-                ..TimelineHistory::default()
-            },
-            ..State::default()
-        };
-        drop(retired);
-        self.sink = UpdateSink(Arc::new(Mutex::new(fresh)));
+        self.retire_display_updates(until)
+            .map_err(|why| refused(&why))?;
         if mismatch {
             return Err(refused("generation mismatch"));
         }

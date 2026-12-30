@@ -561,7 +561,7 @@ pub(super) fn next_deadline(service: Option<&mut Service>, due: Option<f64>) -> 
     }
 }
 
-fn show(
+pub(super) fn show(
     Local {
         dev: development,
         name,
@@ -583,7 +583,7 @@ fn show(
         dev,
         activities: Some(display),
         hint_delays,
-        ..Default::default()
+        ..super::Options::of(&plan)
     };
     super::window(name, options, move |font, channels| {
         super::worker::work_session::<false, _>(

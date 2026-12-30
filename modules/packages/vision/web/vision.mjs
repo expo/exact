@@ -38,7 +38,7 @@ export function implementation(context) {
         file = await app?.__exactStoredFile?.(image);
       }
       if (!file) fail("NotFoundError", "Choose a picture that still exists.");
-      const png = await cropPNG(file instanceof Blob ? file : new Blob([file]), crop);
+      const png = await cropPNG(file, crop);
       signal?.throwIfAborted();
       if (closed) fail("Cancelled", "The page has closed.");
       const path = `app:/tmp/picked/${crypto.randomUUID()}/crop.png`;
