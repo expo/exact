@@ -40,6 +40,8 @@ pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
+    #[cfg(any(test, exact_list_transitions))]
+    transitions: std::collections::BTreeMap<u64, (exact_motion::engine::TransformTrack, String)>,
     engine: Engine,
     runtime: GestureRuntime,
     press: KneePress,
@@ -67,6 +69,8 @@ impl HybridGestureSession {
         let mut runtime = GestureRuntime::new();
         runtime.set_platform_feel(feel);
         Self {
+            #[cfg(any(test, exact_list_transitions))]
+            transitions: Default::default(),
             engine: Engine::new(),
             runtime,
             press: KneePress::default(),
@@ -405,6 +409,8 @@ impl HybridGestureSession {
         self.follows.remove(&node);
         #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
         self.lists.remove(&node);
+        #[cfg(any(test, exact_list_transitions))]
+        self.transitions.remove(&node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -439,9 +445,20 @@ impl HybridGestureSession {
         let height = value(Property::Height)
             .filter(|_| self.runtime.height_program_nodes().contains(&node))
             .map_or(f64::NAN, |v| v.x);
-        let active = STYLE_PROPERTIES
-            .iter()
-            .any(|p| self.engine.is_active(node, *p));
+        #[cfg(any(test, exact_list_transitions))]
+        let moving = self.transitions.get_mut(&node).is_some_and(|(track, _)| {
+            if self.engine.is_still() {
+                track.snap();
+            }
+            track.present(&self.engine);
+            track.underway().is_some()
+        });
+        #[cfg(not(any(test, exact_list_transitions)))]
+        let moving = false;
+        let active = moving
+            || STYLE_PROPERTIES
+                .iter()
+                .any(|p| self.engine.is_active(node, *p));
         #[cfg(any(test, exact_android_keyframes))]
         let active = active || {
             let (now, plays) = (self.engine.now(), self.engine.animation_plays(node));
@@ -458,8 +475,62 @@ impl HybridGestureSession {
         )
     }
 
-    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    #[cfg(any(test, exact_list_transitions))]
+    pub(crate) fn set_list(
+        &mut self,
+        node: u64,
+        text: String,
+        timing: Option<Transition>,
+        now: f64,
+    ) -> bool {
+        use exact_motion::{engine::TransformTrack, transform::TransformList};
+        // An empty row detaches the player. The identity target is spelled "none".
+        if text.is_empty() && timing.is_none() {
+            self.transitions.remove(&node);
+            return true;
+        }
+        let Some(list) = TransformList::parse(&text) else {
+            return false;
+        };
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
+        }
+        if self
+            .engine
+            .set_transitions(node, Transitions(timing.into_iter().collect()))
+            .is_err()
+        {
+            return false;
+        }
+        let (track, target) = self
+            .transitions
+            .entry(node)
+            .or_insert_with(|| (TransformTrack::new(list.clone()), String::new()));
+        track.present(&self.engine);
+        track.observe(&mut self.engine, node, list);
+        *target = text;
+        true
+    }
+
+    #[cfg(any(
+        test,
+        exact_list_transitions,
+        all(exact_box_transforms, exact_android_keyframes)
+    ))]
     pub(crate) fn sample_list(&self, node: u64) -> Option<[f64; 6]> {
+        #[cfg(any(test, exact_list_transitions))]
+        if let Some((track, _)) = self.transitions.get(&node) {
+            track.underway()?;
+            return Some(track.sample(&self.engine, node).matrix().map(f64::from));
+        }
+        #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+        return self.keyframe_list(node);
+        #[cfg(not(any(test, all(exact_box_transforms, exact_android_keyframes))))]
+        None
+    }
+
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    fn keyframe_list(&self, node: u64) -> Option<[f64; 6]> {
         let tracks = self.lists.get(&node)?;
         let plays = self.engine.animation_plays(node);
         tracks.iter().rev().find_map(|track| {

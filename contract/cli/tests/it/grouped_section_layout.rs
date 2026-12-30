@@ -3,6 +3,7 @@
 //! own layout other than the space above and below it and whether it shows,
 //! written on it or given by its class.
 
+use crate::folder::Folder;
 #[path = "../../../../plan/tests/support/digests.rs"]
 mod digests;
 
@@ -610,8 +611,7 @@ component Deck:
 "#
         )
     };
-    let dir = std::env::temp_dir().join(format!("exact-mac-sidebar-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let compile = |style: &str, host: &str| {
         std::fs::write(&path, source(style)).unwrap();
@@ -649,5 +649,4 @@ component Deck:
         assert!(compile("sidebar", host).is_err(), "{host}");
         assert!(compile("inset-grouped", host).is_ok(), "{host}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

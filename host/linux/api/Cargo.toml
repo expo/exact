@@ -68,6 +68,8 @@ http = "1"
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
 jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
+zune-core = { version = "0.5", default-features = false }
+zune-jpeg = "0.5.15"
 sha2 = "0.10"
 
 [dev-dependencies]
