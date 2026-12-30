@@ -952,3 +952,45 @@ impl List {
         stretches.filter(|[top, bottom]| top < bottom)
     }
 }
+
+#[test]
+fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
+    let mut section = Section::new(&Value::Number(0.), 0, ROW);
+    let mut rows = Loop::new("rows");
+    let len = WHOLE + 1;
+    rows.take(Occurrences {
+        len,
+        keyed: (0..len)
+            .map(|i| {
+                let key = Value::Number(i as f64);
+                let row = Keyed {
+                    identity: i.to_string(),
+                    key: key.clone(),
+                    item: key,
+                    bytes: 0,
+                    own: true,
+                };
+                (i, row)
+            })
+            .collect(),
+        runs: None,
+    });
+    rows.measure(0, 40.);
+    rows.measure(1, 0.);
+    rows.index(ROW);
+    assert!(rows.indexed);
+    section.loops.push(rows);
+    assert_eq!(section.row_at(40.), Some((0, 2)));
+    assert_eq!(section.sum(0, 1..3), ROW);
+
+    let mut next = section.clone();
+    let rows = &mut next.loops[0];
+    rows.measure(0, 40.);
+    assert!(Rc::ptr_eq(&rows.extents, &section.loops[0].extents));
+    rows.measure(0, 40.1);
+    assert!(!rows.indexed);
+    rows.index(ROW);
+    assert!(!rows.indexed);
+    assert_eq!(next.row_at(40.), Some((0, 0)));
+    assert_eq!(section.row_at(40.), Some((0, 2)));
+}
