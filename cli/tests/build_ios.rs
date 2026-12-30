@@ -888,6 +888,84 @@ fn ios_app_groups_start_on_the_first_line_with_a_warning() {
 }
 
 #[test]
+fn standalone_plans_distinguish_the_app_and_widget_plists() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.forma"),
+        "forma probe\n\ntheme\n  AccentColor = light-dark(#c8102e, #ff453a)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"type Sample = { phase: number }
+type Entry = { date: number, props: Sample }
+component App:
+  state n = 0
+  derive samples = [Entry(date=0, props=Sample(phase=n))]
+  action tick:
+    n = n + 1
+  task t mount:
+    every(frame, tick)
+  view:
+    text `${n}`
+
+component Clock:
+  props:
+    phase: number
+  view:
+    text `${phase}`
+"#,
+    )
+    .unwrap();
+    let mut manifest = json!({
+        "app":{"id":"org.example.clock","name":"Clock"},
+        "widgets":[{"kind":"clock","title":"Clock","families":["systemSmall"],
+            "component":"Clock","props":"Sample","refresh":"samples","preview":{"phase":12}}]
+    });
+    for (minimum, widget) in [
+        (None, "17.0"),
+        (Some("16.0"), "17.0"),
+        (Some("18.2"), "18.2"),
+    ] {
+        if let Some(version) = minimum {
+            manifest["host"]["ios"]["minimumOS"] = version.into();
+        }
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        for command in [
+            "check ios",
+            "build ios --sdk simulator --plan",
+            "build ios --release --unsigned --plan",
+        ] {
+            let out = mobile(root, command, false);
+            assert_eq!(out["exit_code"], 0, "{command}: {out}");
+            let rows = &out["result"]["bundle_requirements"];
+            let phone = &rows["org.example.clock"]["info_plist"];
+            let extension = &rows["org.example.clock.widgets"]["info_plist"];
+            assert_eq!(
+                phone["MinimumOSVersion"],
+                minimum.unwrap_or("16.0"),
+                "{command}: {phone}"
+            );
+            assert_eq!(
+                extension["MinimumOSVersion"], widget,
+                "{command}: {extension}"
+            );
+            assert_eq!(phone["CADisableMinimumFrameDurationOnPhone"], true);
+            assert_eq!(
+                phone["ExactAccentColor"],
+                json!([0xc8102eff_u32, 0xff453aff_u32])
+            );
+            assert!(extension.get("ExactAccentColor").is_none());
+            assert!(extension
+                .get("CADisableMinimumFrameDurationOnPhone")
+                .is_none());
+        }
+    }
+}
+
+#[test]
 fn ios_app_groups_include_only_a_selected_alarm_countdown() {
     use serde_json::json;
     let app = TempDir::new().unwrap();
@@ -895,7 +973,7 @@ fn ios_app_groups_include_only_a_selected_alarm_countdown() {
     make_host_pack(&root.join("pack"), SdkTarget::Device);
     make_app(root);
     let doc = json!({
-        "app":{"id":"org.example.practice","name":"Practice"},
+        "app":{"id":"org.example.practice","name":"Practice Timer"},
         "packages":["local/alarms"], "grants":["device.alarms"],
         "host":{"ios":{"appGroups":["group.org.example.practice"]}},
         "apple":{"permissions":{"NSAlarmKitUsageDescription":"Ring when practice ends."}}
@@ -924,6 +1002,7 @@ component Practice:
     .unwrap();
     for args in [
         check,
+        "check ios --sdk device --host-pack pack",
         "build ios --sdk device --unsigned --plan --host-pack pack --allow-unpinned-host-pack",
     ] {
         let report = mobile(root, args, false);
@@ -939,6 +1018,14 @@ component Practice:
             "Ring when practice ends."
         );
         assert_eq!(phone["info_plist"]["ExactAlarmCountdown"], true);
+        if args.starts_with("build") {
+            assert_eq!(report["result"]["module_link"], true, "{report}");
+        }
+        assert_eq!(
+            phone["info_plist"]["CFBundleExecutable"], "PracticeTimer",
+            "{args}"
+        );
+        assert_eq!(phone["info_plist"]["MinimumOSVersion"], "17.0", "{args}");
         assert!(phone["grants"]
             .as_array()
             .unwrap()

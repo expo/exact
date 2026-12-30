@@ -342,6 +342,18 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn with_accent(mut self, plan: &Plan) -> Self {
+        self.app_accent = exact_core_link::app_accent(plan);
+        self.accent_follows_dial = exact_core_link::accent_follows_dial(plan);
+        self
+    }
+
+    pub fn with_module_link(mut self, manifest: &contract::Manifest) -> Self {
+        self.executable_name = sanitize_bundle_stem(&manifest.name);
+        self.url_schemes.clear();
+        self.with_url_schemes(manifest)
+    }
+
     pub fn with_handoff(
         mut self,
         manifest: &contract::Manifest,

@@ -245,7 +245,7 @@ pub(super) fn check_standalone(
                 || (flag("plan") || check_collection)
                     && exact_js_ts_build::Tools::resolve().is_ok());
         if kept || actor && (!windows_build || flag("plan")) {
-            if let Err(why) = exact_apple_tool::build::actor::check_module(plan, map, release) {
+            if let Err(why) = admit::check_module(plan, map, release, bundles.as_mut()) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
                 }

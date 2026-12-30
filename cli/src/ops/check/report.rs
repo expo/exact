@@ -564,13 +564,6 @@ pub(super) fn check_report(
                     }
                 }
                 Ok(advice) if from_source => {
-                    if let Some(bundles) = bundles.filter(|_| !findings.iter().any(is_error)) {
-                        match bundles.checked(map, &plan, watch.as_ref(), account, !release) {
-                            Ok(rows) => requirements = rows,
-                            Err(error) => findings
-                                .push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
-                        }
-                    }
                     findings.extend(advice.short.into_iter().map(|(field, message)| {
                         Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
                     }));
@@ -639,7 +632,7 @@ pub(super) fn check_report(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_module(&ctx, request));
+            findings.extend(admit::app_module(&ctx, request, bundles.as_mut()));
             findings.extend(admit::android_driver(&ctx, request.verb));
         }
         if host == "linux" {
@@ -940,7 +933,17 @@ pub(super) fn check_report(
         let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
         let admitted = host == "ios" && !findings.iter().any(is_error);
         if let Some(pack) = pack.filter(|_| admitted && request.verb == "check") {
-            findings.extend(release::check_host_pack(request, app_dir, pack));
+            findings.extend(release::check_host_pack(
+                request,
+                app_dir,
+                pack,
+                &mut requirements,
+            ));
+        } else if let Some(bundles) = bundles.filter(|_| admitted && from_source) {
+            match bundles.checked(map, &plan, watch.as_ref(), account, !release) {
+                Ok(rows) => requirements = rows,
+                Err(error) => findings.push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
+            }
         }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");

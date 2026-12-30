@@ -811,7 +811,11 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
         fs::write(dir.join("app.json"), app.to_string()).unwrap();
         let code = "export function load() { return ''; }";
         let module = exact_js_ibex_compile::compile_module("app.bundle.mjs", code).unwrap();
-        let bytes = module.with_secret_grants(&[grant.to_owned()]).bytes;
+        let origin = "net.fetch https://api.example.test";
+        let bytes = module
+            .with_fetch_grants(&[origin.into()])
+            .with_secret_grants(&[grant.to_owned()])
+            .bytes;
         fs::write(dir.join("app.ibc"), bytes).unwrap();
         for command in commands {
             let out = mobile(dir, command, false);
@@ -821,7 +825,15 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
                 assert!(out["findings"][0]["range"].is_null(), "{command}: {out}");
             }
             match reason {
-                None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
+                None => {
+                    assert_eq!(out["exit_code"], 0, "{command}: {out}");
+                    let app = &out["result"]["bundle_requirements"]["org.example.vault"];
+                    assert_eq!(
+                        app["grants"],
+                        serde_json::json!([origin, grant]),
+                        "{command}: {app}"
+                    );
+                }
                 Some(reason) => assert!(
                     out["exit_code"] == 1 && message.contains(reason),
                     "{command}, {grant}: {out}"

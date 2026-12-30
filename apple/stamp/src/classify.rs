@@ -371,7 +371,12 @@ fn classify_compiled(
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
     )?
     .with_handoff(&manifest, plan.publishes_handoff())?
-    .with_languages(req.app_dir, &manifest)?;
+    .with_languages(req.app_dir, &manifest)?
+    .with_accent(&plan);
+    plist.multiple_scenes = crate::plist::supports_multiple_scenes(&plan);
+    plist.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &plan);
+    // A prebuilt host opens the location it reads. An app without routes has only the root.
+    plist.start_location = plist.start_location.filter(|_| plan.router.is_some());
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
         &manifest,

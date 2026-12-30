@@ -210,14 +210,22 @@ fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diag
 }
 
 /// What the host pack that `exact check ios` names cannot hold of an app that iOS admits.
-pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<Diagnostic> {
+pub(super) fn check_host_pack(
+    request: &Request,
+    app: &Path,
+    pack: &str,
+    requirements: &mut serde_json::Value,
+) -> Vec<Diagnostic> {
     let sdk = request.string("sdk").unwrap_or("device");
     let pack = request.cwd.join(pack).to_string_lossy().into_owned();
     let argv = ["build", "ios", "--plan", "--sdk", sdk, "--host-pack", &pack].map(String::from);
-    let planned = crate::parse::parse(&crate::grammar(), &argv, app)
+    let mut planned = crate::parse::parse(&crate::grammar(), &argv, app)
         .map_or_else(Outcome::refused, |(op, plan)| (op.handler)(&plan));
     match serde_json::from_value::<Vec<NativeReason>>(planned.result["native_reasons"].clone()) {
-        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => Vec::new(),
+        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => {
+            *requirements = planned.result["bundle_requirements"].take();
+            Vec::new()
+        }
         Ok(reasons) => vec![pack_refusal(ids::CHECK_FINDING, &reasons, app, sdk)],
         Err(_) => (planned.findings.into_iter())
             .map(|refused| Diagnostic::new(ids::CHECK_FINDING, refused.message))

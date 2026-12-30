@@ -167,6 +167,7 @@ pub struct Bundles {
     sdk: SdkTarget,
     compiled: Vec<Compiled>,
     alarm: bool,
+    bytecode_grants: Option<Vec<String>>,
     manifest: contract::Manifest,
 }
 
@@ -209,11 +210,58 @@ impl Bundles {
             sdk,
             compiled,
             alarm,
+            bytecode_grants: None,
             manifest: match manifest {
                 std::borrow::Cow::Borrowed(_) => source,
                 std::borrow::Cow::Owned(m) => m,
             },
         }
+    }
+
+    /// Reuse the admitted module when a check compiles app.ts before reporting the bundles.
+    pub fn check_module(
+        &mut self,
+        plan: &exact_plan::Plan,
+        map: &contract::SourceMap,
+        release: bool,
+    ) -> std::result::Result<(), String> {
+        let bytes = app_bytecode::resolve(map.compiled_app_root(), plan, map, !release, false)?;
+        let lines = bytes
+            .as_deref()
+            .map(exact_js_ibex::grant_lines)
+            .transpose()
+            .map_err(|e| {
+                format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript.")
+            })?;
+        self.bytecode_grants = Some(lines.unwrap_or_default());
+        Ok(())
+    }
+
+    fn linked_plist(
+        &self,
+        root: &Path,
+        plan: &exact_plan::Plan,
+        versions: (String, String),
+    ) -> Result<PlistOptions> {
+        let manifest = &self.manifest;
+        let names = publication::ProductNames::for_build(manifest, false)?;
+        let mut opts = publication::plist_options(
+            &self.modules.app_id,
+            &names.product,
+            draws_with_gpu(manifest, plan) || crate::selection::frame_timers(plan),
+            signing::supports_multiple_scenes(plan),
+            signing::collect_bundled_fonts(root, plan),
+            manifest,
+        )?
+        .with_handoff(manifest, plan.publishes_handoff())
+        .and_then(|o| o.with_languages(root, manifest))
+        .map_err(|e| e.message)?
+        .with_accent(plan);
+        names.apply(&mut opts);
+        (opts.short_version, opts.build_version) = versions;
+        opts.minimum_os =
+            signing::minimum_os(manifest, Some(signing::LINKED_MINIMUM)).map_err(|e| e.message)?;
+        Ok(opts)
     }
 
     pub fn checked(
@@ -227,23 +275,17 @@ impl Bundles {
         let manifest = &self.manifest;
         let root = map.compiled_app_root();
         let id = &self.modules.app_id;
-        let names = publication::ProductNames::for_build(manifest, false)?;
-        let mut opts = publication::plist_options(
-            id,
-            &names.product,
-            false,
-            signing::supports_multiple_scenes(plan),
-            signing::collect_bundled_fonts(root, plan),
-            manifest,
-        )?
-        .with_handoff(manifest, plan.publishes_handoff())
-        .and_then(|o| o.with_languages(root, manifest))
-        .map_err(|e| e.message)?;
-        names.apply(&mut opts);
-        (opts.short_version, opts.build_version) = signing::BundleOverrides::default()
+        let versions = signing::BundleOverrides::default()
             .versions(manifest)
             .map_err(|e| e.message)?;
-        opts.minimum_os = signing::minimum_os(manifest, None).map_err(|e| e.message)?;
+        let mut opts = self.linked_plist(root, plan, versions)?;
+        if self.alarm {
+            // Only the module SDK can build a countdown, even when the check names no pack.
+            let sdk = exact_apple_stamp::host_manifest::SdkMetadata::default_for(self.sdk);
+            opts.minimum_os = signing::minimum_os(manifest, Some(&sdk.minimum_os_version))
+                .map_err(|e| e.message)?;
+            opts = opts.with_module_link(manifest);
+        }
         let activities = manifest.live_activities()?;
         if !activities.is_empty() {
             self.packages.show_activities(
@@ -291,6 +333,17 @@ impl Bundles {
         )
         .map_err(|errors| errors[0].message.clone())?;
         let development = compiled.classification.flavor == exact_apple_stamp::Flavor::Development;
+        let opts = if !development {
+            let versions = (
+                compiled.plist.short_version.clone(),
+                compiled.plist.build_version.clone(),
+            );
+            bundles.linked_plist(root, plan, versions)?
+        } else if compiled.classification.module_link {
+            compiled.plist.clone().with_module_link(manifest)
+        } else {
+            compiled.plist.clone()
+        };
         bundles.report(
             &compiled.map,
             plan,
@@ -298,12 +351,12 @@ impl Bundles {
             false,
             development,
             &compiled.entitlements,
-            compiled.plist.clone(),
+            opts,
         )
     }
 
     fn report(
-        self,
+        mut self,
         map: &contract::SourceMap,
         plan: &exact_plan::Plan,
         watch: Option<&watch::Product>,
@@ -312,6 +365,18 @@ impl Bundles {
         app: &Entitlements,
         mut opts: PlistOptions,
     ) -> Result<Json> {
+        let root = map.compiled_app_root();
+        if self.bytecode_grants.is_none() {
+            let selected = if root.join("app.ts").is_file() {
+                exact_core_plan::has_app_sources(plan)
+                    && exact_js_ts_build::Tools::resolve().is_ok()
+            } else {
+                root.join("app.ibc").is_file()
+            };
+            if selected && queries::package(root, &self.manifest).is_none() {
+                self.check_module(plan, map, !development)?;
+            }
+        }
         let manifest = &self.manifest;
         let simulator = self.sdk == SdkTarget::Simulator;
         let handler = share_target::handler(&manifest.json, map)?;
@@ -355,7 +420,9 @@ impl Bundles {
             if self.alarm {
                 signing.insert(widget.clone(), app.alarm_extension(manifest));
             }
-            info.insert(widget, widgets::extension_info(&opts, simulator));
+            let declared = widgets::declared::options(manifest, &opts);
+            let widget_opts = declared.as_ref().unwrap_or(&opts);
+            info.insert(widget, widgets::extension_info(widget_opts, simulator));
         }
         if let Some(entry) = manifest.watch()? {
             let mut e = app.watch_app(manifest);
@@ -380,7 +447,9 @@ impl Bundles {
             Ok(serde_json::to_value(plist)?)
         };
         info.insert(id.clone(), properties(signing::render_info_plist(&opts))?);
-        grants.insert(id.clone(), signing::derive_plan_grants(plan));
+        let mut app_grants = signing::derive_plan_grants(plan);
+        app_grants.extend(self.bytecode_grants.into_iter().flatten());
+        grants.insert(id.clone(), app_grants);
         signing.insert(id.clone(), app.clone());
         let mut rows = BTreeMap::new();
         for required in self.modules.requirements {

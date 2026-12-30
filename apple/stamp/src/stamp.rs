@@ -343,17 +343,9 @@ fn assemble_inner(
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
     let mut plist_opts = compiled.plist;
-    plist_opts.multiple_scenes = crate::plist::supports_multiple_scenes(&compiled.plan);
-    plist_opts.app_accent = exact_core_link::app_accent(&compiled.plan);
-    plist_opts.accent_follows_dial = exact_core_link::accent_follows_dial(&compiled.plan);
-    // A prebuilt host opens the location it reads, and an app without routes has only the root.
-    let routed = compiled.plan.router.is_some();
-    plist_opts.start_location = plist_opts.start_location.filter(|_| routed);
     if let Some(linker) = link {
         fs::create_dir(&bundle_path).map_err(|e| StampError::new("stamp.io", e.to_string()))?;
-        plist_opts.executable_name = stem.clone();
-        plist_opts.url_schemes.clear();
-        plist_opts = plist_opts.with_url_schemes(&compiled.manifest);
+        plist_opts = plist_opts.with_module_link(&compiled.manifest);
         linker(LinkInput {
             request: req,
             host: &verified.manifest,
@@ -429,7 +421,6 @@ fn assemble_inner(
     if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
-    plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
 
     let write = |name: &str, bytes: &[u8]| write_file_mode(&bundle_path.join(name), bytes, false);
     if let Some(pairing) = pairing {
