@@ -39,6 +39,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         node: u32,
         of: Typeset<'_>,
     ) -> Result<(), String> {
+        #[cfg_attr(
+            any(target_os = "android", target_os = "ios", exact_no_scene_colours),
+            allow(unused_variables)
+        )]
         let Typeset {
             kind,
             #[cfg(exact_typography)]
