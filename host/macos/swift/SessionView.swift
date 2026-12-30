@@ -166,6 +166,7 @@ final class SessionView: SessionViewBase {
 
   private func retirePointerAndSheets() {
     windowPage.stop()
+    stopMacURLQueries(self)
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)

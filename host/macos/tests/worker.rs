@@ -490,6 +490,8 @@ fn open_url_links_independently_of_anchors_and_window_controls() {
             answers && !queries
         );
         assert_eq!(swift.contains("SceneNativeEvent.urlresult"), answers);
+        assert_eq!(swift.contains("class MacWindowPage"), queries);
+        assert!(!swift.contains("window_page("));
         assert_eq!(
             swift.contains("NSWorkspace.shared.urlForApplication"),
             queries

@@ -22,10 +22,12 @@ extension ExactMacAppDelegate {
     until { find("show") != nil }
     precondition(find("again") == nil)
     precondition(host.performAccessiblePress(find("show")!))
-    until { opened.count >= 2 }
-    precondition(host.performAccessiblePress(find("again")!))
     until { opened.count >= 3 }
-    let expected = ["https://example.test/%E5%B1%B1", "mailto:inbox@example.test", "tel:1234"]
+    precondition(host.performAccessiblePress(find("again")!))
+    until { opened.count >= 4 }
+    let expected = [
+      "https://example.test/%E5%B1%B1", "mailto:inbox@example.test", "reader://book/1", "tel:1234",
+    ]
     precondition(opened == expected)
 
     func start(_ url: String) -> [(UInt32, UInt32)] {
@@ -46,11 +48,10 @@ extension ExactMacAppDelegate {
     precondition(opened == expected)
 
     var installed = false
-    var checks = 0
+    var checks: [String] = []
     var handoffs = 0
     host.externalLinks.queries.canOpen = { url in
-      precondition(url.absoluteString == "reader://book/1")
-      checks += 1
+      checks.append(url.absoluteString)
       return installed
     }
     host.externalLinks.handoff = { url, complete in
@@ -61,21 +62,32 @@ extension ExactMacAppDelegate {
     func press(_ name: String) {
       precondition(host.performAccessiblePress(find(name)!))
     }
-    func expect(_ value: String) {
-      until { find("result").flatMap { host.snapshot?.text($0) } == value }
+    func expect(_ value: String, _ name: String = "result") {
+      until { find(name).flatMap { host.snapshot?.text($0) } == value }
     }
-    func returnToApp(_ available: Bool) {
+    func returnToApp(_ available: Bool, whileAway: () -> Void = {}) {
       let center = NotificationCenter.default
       center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+      whileAway()
       installed = available
       center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
     }
     press("check")
     expect("unavailable")
-    host.externalLinks.queries.visibilityChanged(hidden: true)
-    returnToApp(true)
-    host.externalLinks.queries.visibilityChanged(hidden: false)
-    precondition(checks == 1)
+    window.orderFrontRegardless()
+    precondition(window.isVisible)
+    window.orderOut(nil)
+    precondition(!window.isVisible)
+    returnToApp(false)
+    precondition(checks.count == 1)
+    window.orderFrontRegardless()
+    precondition(window.isVisible)
+    returnToApp(false) {
+      window.orderOut(nil)
+      publishWindowPage(host)
+      window.orderFrontRegardless()
+    }
+    precondition(checks.count == 1)
     returnToApp(true)
     expect("available")
     installed = false
@@ -91,6 +103,26 @@ extension ExactMacAppDelegate {
     press("undeclared")
     expect("unavailable")
     returnToApp(true)
-    precondition(checks == 3 && handoffs == 2 && opened == expected)
+    precondition(checks == Array(repeating: "reader://book/1", count: 3))
+    precondition(handoffs == 2 && opened == expected)
+
+    press("both")
+    expect("available")
+    expect("available", "second")
+    checks.removeAll()
+    returnToApp(false)
+    expect("unavailable")
+    expect("unavailable", "second")
+    precondition(checks.sorted() == ["reader://book/1", "reader://book/2"])
+    press("remove")
+    until { find("both") == nil }
+    let queries = host.externalLinks.queries
+    precondition(queries.requests.count == 1)
+    checks.removeAll()
+    returnToApp(true)
+    expect("available")
+    precondition(checks == ["reader://book/1"])
+    host.retireWindow()
+    precondition(queries.requests.isEmpty)
   }
 }

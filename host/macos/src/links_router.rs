@@ -191,6 +191,7 @@ extension RangeClipView {
     ]);
     hooks! { swift, selected.url_queries;
         @MainActor "pruneMacURLQueries(_ host: SessionView, _ scene: Snapshot, _ removed: [UInt32], _ whole: Bool)" => "host.externalLinks.queries.prune(scene, removed, whole)";
+        @MainActor "stopMacURLQueries(_ host: SessionView)" => "host.externalLinks.queries.stop()";
     }
     swift_sources!(swift; commands => [
         include_str!("../../../apple/url-result/URLPolicy.swift"),

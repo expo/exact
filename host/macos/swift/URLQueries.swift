@@ -3,9 +3,15 @@
 @MainActor final class MacURLQueries: NSObject {
   var canOpen: (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
   private weak var host: SessionView?
-  private var requests: [UInt32: (generation: UInt32, url: URL)] = [:]
-  private enum Visibility { case visible, inactive, hidden }
-  private var visibility = Visibility.visible
+  private(set) var requests: [UInt32: (generation: UInt32, url: URL)] = [:]
+  private var refreshOnActivation = false
+
+  func stop() {
+    NotificationCenter.default.removeObserver(self)
+    host = nil
+    requests.removeAll()
+    refreshOnActivation = false
+  }
 
   func check(_ host: SessionView, _ id: UInt32, _ url: URL?, _ report: (String) -> Void) {
     guard let url, let node = host.snapshot?.node(id) else {
@@ -34,17 +40,25 @@
     }
   }
 
-  func visibilityChanged(hidden: Bool) {
-    visibility = hidden ? .hidden : .visible
+  func cancelRefresh() {
+    refreshOnActivation = false
+  }
+
+  private var visibleHost: SessionView? {
+    guard let host, !host.retired, host.window?.isVisible == true,
+      !host.windowPage.sample(host).hidden
+    else { return nil }
+    return host
   }
 
   @objc private func resign() {
-    if visibility == .visible { visibility = .inactive }
+    refreshOnActivation = !requests.isEmpty && visibleHost != nil
   }
 
   @objc private func activate() {
-    guard visibility == .inactive, let host, !host.retired else { return }
-    visibility = .visible
+    guard refreshOnActivation else { return }
+    refreshOnActivation = false
+    guard let host = visibleHost else { return }
     for (id, request) in requests where host.snapshot?.node(id)?.generation == request.generation {
       answerMacURL(host, id, request.url, true)
     }
