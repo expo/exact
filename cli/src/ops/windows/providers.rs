@@ -162,6 +162,17 @@ pub(super) fn stage(
                     Target::Windows,
                 )?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.clipboard_kinds = schema.slice(local::clipboard::KINDS).is_some();
+                stage.clipboard_read_text = schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == local::clipboard::READ_TEXT);
+                stage.clipboard_rich = schema.operations.iter().any(|op| {
+                    matches!(
+                        op.name.as_str(),
+                        local::clipboard::WRITE_HTML | local::clipboard::WRITE_URL
+                    )
+                });
                 stage.clipboard_read_image = schema.slice(local::clipboard::PASTE).is_some();
                 stage.clipboard_write_image = schema.slice(local::clipboard::IMAGE).is_some();
                 stage.files.insert(
@@ -754,6 +765,15 @@ fn program_for(
         feature.push_str(r#", "clipboard-rgba""#);
     }
     if stage.files.contains_key(IMAGE) {
+        if stage.clipboard_kinds {
+            feature.push_str(r#", "clipboard-kinds""#);
+        }
+        if stage.clipboard_read_text {
+            feature.push_str(r#", "clipboard-read-text""#);
+        }
+        if stage.clipboard_rich {
+            feature.push_str(r#", "clipboard-rich""#);
+        }
         if stage.clipboard_read_image {
             feature.push_str(r#", "clipboard-read-image""#);
         }

@@ -296,18 +296,18 @@ pub fn schema() -> ModuleSchema {
                     let supported = t != Target::Tvos;
                     let (served, refusal) = match t {
                         Target::Tvos => (None, Some("tvOS has no system pasteboard")),
-                        Target::Linux => (
+                        Target::Linux | Target::Windows => (
                             Some(vec![CORE, LINK, KINDS, IMAGE, PASTE]),
-                            Some("hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds."),
+                            Some("hasProbableWebURL works on iOS and macOS. On Linux and Windows, clipboardKinds tells what the clipboard holds."),
                         ),
                         Target::Web => (
                             Some(vec![CORE, LINK, IMAGE, PASTE]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
                         Target::Ios | Target::Macos => (None, None),
-                        Target::Android | Target::Windows => (
+                        Target::Android => (
                             Some(vec![CORE, IMAGE, PASTE]),
-                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
+                            Some("writeUrl works on iOS, macOS, Linux, Windows and the web, clipboardKinds on iOS, macOS, Linux and Windows, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {

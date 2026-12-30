@@ -7,7 +7,7 @@ mod isolated;
 mod process;
 
 use exact_windows::{
-    clipboard::{self, Pictures},
+    clipboard::{self, ClipboardService},
     Artwork,
 };
 use std::{cell::Cell, fs};
@@ -111,7 +111,9 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
         art.folder = Some(data_dir.clone());
         let asset = "assets/dots.png";
         art.pictures.insert(asset.into(), bytes.clone());
-        let mut pictures = Pictures::new(art.into());
+        let mut pictures = ClipboardService::new(art.into());
+        #[cfg(all(feature = "clipboard-read-text", feature = "clipboard-rich"))]
+        text_formats(window, &mut pictures)?;
         #[cfg(feature = "clipboard-rgba")]
         {
             let pixels = [255, 0, 0, 255, 0, 0, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0];
@@ -240,5 +242,86 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
         }
         DestroyWindow(window)?;
     }
+    Ok(())
+}
+
+#[cfg(all(feature = "clipboard-read-text", feature = "clipboard-rich"))]
+unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<()> {
+    use exact_windows_editor::{tsf::Store, AfterReplacement, Document, Field};
+    let html = "<b>Thé 🍵</b>";
+    let fields = [
+        (
+            "html".into(),
+            format!("{html}<script>bad()</script>").into(),
+        ),
+        ("text".into(), "Tea".into()),
+    ]
+    .into();
+    assert_eq!(
+        service.rich(window, "writeHtml", &fields, || true).unwrap(),
+        html
+    );
+    #[cfg(feature = "clipboard-kinds")]
+    assert_eq!(
+        clipboard::kinds::snapshot(),
+        serde_json::json!({"text":true,"url":false,"html":true,"image":false})
+    );
+    OpenClipboard(Some(window))?;
+    assert_eq!(
+        service.read_text(window, || true).unwrap_err(),
+        "UNAVAILABLE"
+    );
+    let block = HGLOBAL(GetClipboardData(RegisterClipboardFormatW(w!("HTML Format")))?.0);
+    let data = std::ffi::CStr::from_ptr(GlobalLock(block).cast())
+        .to_str()
+        .unwrap();
+    assert!(data.contains(html) && !data.contains("script"));
+    let _ = GlobalUnlock(block);
+    CloseClipboard()?;
+    let pasted = service.read_text(window, || true).unwrap();
+    assert_eq!(pasted["text"], "Tea");
+    let mut doc = Document::new(
+        Field {
+            session: 1,
+            generation: 1,
+            node: 1,
+        },
+        1,
+        "aXb",
+    )
+    .unwrap();
+    doc.select(1..2).unwrap();
+    let store = Store::new(window, doc);
+    store.enable_history();
+    assert!(store.replace_range(
+        0,
+        None,
+        pasted["text"].as_str().unwrap(),
+        AfterReplacement::End
+    )?);
+    assert_eq!(store.value()?, "aTeab");
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, "aXb");
+    assert!(!store.undo()?);
+    let url = "https://example.org/tea";
+    let fields = [("url".into(), url.into())].into();
+    service.rich(window, "writeUrl", &fields, || true).unwrap();
+    #[cfg(feature = "clipboard-kinds")]
+    assert_eq!(
+        clipboard::kinds::snapshot(),
+        serde_json::json!({"text":true,"url":true,"html":false,"image":false})
+    );
+    OpenClipboard(Some(window))?;
+    let block =
+        HGLOBAL(GetClipboardData(RegisterClipboardFormatW(w!("UniformResourceLocatorW")))?.0);
+    assert_eq!(
+        windows_core::PCWSTR(GlobalLock(block).cast())
+            .to_string()
+            .unwrap(),
+        url
+    );
+    let _ = GlobalUnlock(block);
+    CloseClipboard()?;
+    assert_eq!(service.read_text(window, || true).unwrap()["text"], url);
     Ok(())
 }

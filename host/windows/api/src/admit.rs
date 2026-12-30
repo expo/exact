@@ -1107,6 +1107,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
+        let name = if exact_core_plan::clipboard_command(plan, name) {
+            "copyText"
+        } else {
+            name
+        };
         outside |= matches!(
             (name, arity),
             (
@@ -1282,7 +1287,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     #[cfg(feature = "modules")]
     for row in plan.modules.iter() {
         let package = plan.str(row.package);
-        if !package.starts_with("local/") {
+        if !package.starts_with("local/") && !exact_core_plan::clipboard_module(plan, &row) {
             let message = format!("Windows does not have the native package `{package}` yet.");
             report.refuse(message, None);
         }

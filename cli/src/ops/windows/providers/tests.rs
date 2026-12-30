@@ -1100,3 +1100,75 @@ fn seeded_only_a_program_that_runs_typescript_needs_clang() {
     assert!(!super::needs_clang(Runner::Sockets, false));
     assert!(!super::needs_clang(Runner::Standard, false));
 }
+
+#[test]
+fn clipboard_text_guide_links_only_the_text_reader() {
+    let source = contract::root::checkout();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        guide_block("use readText, ClipboardText"),
+    )
+    .unwrap();
+    fs::copy(
+        source.join("modules/packages/clipboard/tests/paste-picture/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (_, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "text",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("clipboard-read-text"));
+    assert!(!manifest.contains("clipboard-read-image"));
+}
+
+#[test]
+fn clipboard_guide_pastes_at_the_selection_and_copies_both_formats() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    for (start, grant, read, rich, kinds) in [
+        (
+            "use readText, ClipboardText, clipboardKinds",
+            "clipboard.read",
+            true,
+            false,
+            true,
+        ),
+        (
+            "use writeHtml, writeUrl from",
+            "clipboard.write",
+            false,
+            true,
+            false,
+        ),
+        ("use clipboardKinds, ClipboardKinds", "", false, false, true),
+    ] {
+        let grants = if grant.is_empty() {
+            vec![]
+        } else {
+            vec![grant]
+        };
+        let manifest = serde_json::json!({"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":grants});
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(root.join("app.contract"), guide_block(start)).unwrap();
+        let package = super::super::compile(root, false).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        assert_eq!(
+            (
+                stage.clipboard_read_text,
+                stage.clipboard_rich,
+                stage.clipboard_kinds
+            ),
+            (read, rich, kinds)
+        );
+        assert!(!stage.clipboard_read_image && !stage.clipboard_write_image);
+    }
+}

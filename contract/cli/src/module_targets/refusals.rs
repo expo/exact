@@ -424,7 +424,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, WRITE_URL};
     if (package, operation, target)
         == (
             local::media::PACKAGE_ID,
@@ -447,9 +447,10 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         return Some(local::clipboard_items_refusal(target));
     }
     let paste = match target {
-        "windows" => "let a person paste into a text field",
         "android" | "web" => "always show the button that pastes, and call `readText` from it",
-        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        "linux" | "windows" => {
+            "follow `clipboardKinds`, which tells whether there is text to paste"
+        }
         // iOS and macOS answer every call.
         _ => return None,
     };
@@ -458,13 +459,10 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML, "android" | "linux" | "web") => return None,
-        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
+        (WRITE_URL, "linux" | "web" | "windows") | (CHANGES, "linux" | "windows") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
-        (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
-        (CHANGES, _) => ("iOS, macOS and Linux", paste),
+        (WRITE_URL, _) => ("iOS, macOS, Linux, Windows and the web", copy),
+        (CHANGES, _) => ("iOS, macOS, Linux and Windows", paste),
         _ => return None,
     };
     let yet = match target {
@@ -486,8 +484,17 @@ pub(crate) fn option_refusals<'a>(
     let calls = plan.modules.iter().filter_map(move |row| {
         if target == "ios"
             || local::provider_interface(plan.str(row.package)) != CLIPBOARD
-            || !local::passes(plan.str(row.substitute), EXPIRES_IN)
         {
+            return None;
+        }
+        let passed = |option| local::passes(plan.str(row.substitute), option);
+        if target == "windows" {
+            let option = local::CLIPBOARD_OPTIONS.into_iter().find(|&option| passed(option))?;
+            let call = plan.str(row.declared);
+            let name = plan.str(plan.source(row.source).name);
+            return Some((name, format!("Remove `{option}` from `{call}` on Windows. Only copy content that may stay in clipboard history.")));
+        }
+        if !passed(EXPIRES_IN) {
             return None;
         }
         let why = match target {

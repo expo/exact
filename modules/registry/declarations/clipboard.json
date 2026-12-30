@@ -425,10 +425,10 @@
       "grants": [],
       "linkUnit": "exact_clipboard_detect",
       "targetRefusals": {
-        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
-        "linux": "hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds.",
+        "android": "writeUrl works on iOS, macOS, Linux, Windows and the web, clipboardKinds on iOS, macOS, Linux and Windows, and hasProbableWebURL on iOS and macOS.",
+        "linux": "hasProbableWebURL works on iOS and macOS. On Linux and Windows, clipboardKinds tells what the clipboard holds.",
         "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "windows": "hasProbableWebURL works on iOS and macOS. On Linux and Windows, clipboardKinds tells what the clipboard holds."
       }
     },
     "image": {
@@ -485,9 +485,8 @@
       "grants": [],
       "linkUnit": "exact_clipboard_kinds",
       "targetRefusals": {
-        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
-        "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "android": "writeUrl works on iOS, macOS, Linux, Windows and the web, clipboardKinds on iOS, macOS, Linux and Windows, and hasProbableWebURL on iOS and macOS.",
+        "web": "A page cannot see what the clipboard holds without asking to read it."
       }
     },
     "link": {
@@ -508,8 +507,7 @@
       "grants": [],
       "linkUnit": "exact_clipboard_link",
       "targetRefusals": {
-        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
-        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "android": "writeUrl works on iOS, macOS, Linux, Windows and the web, clipboardKinds on iOS, macOS, Linux and Windows, and hasProbableWebURL on iOS and macOS."
       }
     },
     "paste": {
