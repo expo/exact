@@ -1115,15 +1115,6 @@ pub(crate) fn script(
     page.boot.tail_remove = tail_remove.map(|at| tail_length - "})();</script>".len() - at);
     page.viewport_activation = platform;
     census.handler_count(plan, census.emitted_handlers - emitted_start)?;
-    let mut insert_head = |at: usize, code: &str| {
-        head.insert_str(at, code);
-        page.region_edits
-            .iter_mut()
-            .for_each(|e| e.shift(at, code.len()));
-    };
-    let maximum_code =
-        crate::list_maximum::runtime(plan, development, crate::list_maximum::Carrier::Transaction);
-    insert_head(maximum_start, &maximum_code);
     let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
     let mut definitions = String::new();
     if has_derives {
@@ -1136,6 +1127,15 @@ pub(crate) fn script(
         };
         definitions.push_str(&crate::derive::emit_reachable_definitions(plan, roots));
     }
+    let mut insert_head = |at: usize, code: &str| {
+        head.insert_str(at, code);
+        page.region_edits
+            .iter_mut()
+            .for_each(|e| e.shift(at, code.len()));
+    };
+    let maximum_code =
+        crate::list_maximum::runtime(plan, development, crate::list_maximum::Carrier::Transaction);
+    insert_head(maximum_start, &maximum_code);
     let view_start = shape_start + definitions.len();
     let added = definitions.len() + view_code.len();
     page.boot.session += added + maximum_code.len();

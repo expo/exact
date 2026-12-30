@@ -1,5 +1,28 @@
 use crate::tests::build_app;
 
+#[test]
+fn shared_closures_pay_for_the_declaration_and_leave_platform_state_local() {
+    for len in [18, 20, 21] {
+        let closure = format!("x=>x.{}", "a".repeat(len - 5));
+        let row = format!("{{decode:{closure},platform:{{gate:{closure}}}}}");
+        let mut resources = [row.clone()];
+        let mut mutations = resources.clone();
+        let defs = super::intern_source_table_closures(&mut resources, &mut mutations);
+        assert_eq!(resources, mutations);
+        if len <= 20 {
+            assert_eq!(defs, "");
+            assert_eq!(resources, [row]);
+        } else {
+            assert_eq!(defs, format!("const $rd0={closure};"));
+            assert_eq!(
+                resources[0],
+                format!("{{decode:$rd0,platform:{{gate:{closure}}}}}")
+            );
+            assert_eq!(defs.len() + 2 * resources[0].len(), 2 * row.len() - 1);
+        }
+    }
+}
+
 fn doc_script(dir: &std::path::Path, rel_html: &str) -> (String, String) {
     let html = std::fs::read_to_string(dir.join("out").join(rel_html)).unwrap();
     let mut js = html.clone();

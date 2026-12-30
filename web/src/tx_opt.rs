@@ -1299,7 +1299,8 @@ fn intern_source_table_closures(
         let name = format!("$rd{next_id}");
         // Declaration cost: `name=val,` (plus 6 B `const ` amortized once) vs `(count-1)*val.len() - count*name.len()`.
         let saved = (count - 1) * val.len();
-        let overhead = count * name.len() + name.len() + 2;
+        let declaration = if defs.is_empty() { "const ".len() } else { 0 };
+        let overhead = (count + 1) * name.len() + 2 + declaration;
         if saved <= overhead {
             continue;
         }

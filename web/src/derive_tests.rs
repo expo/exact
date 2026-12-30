@@ -1086,3 +1086,58 @@ check("A");
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
+    let compiled = exact_plan::Plan::default();
+    let plan = Plan::new(&compiled);
+    let mut entries = plan.facts.derive_functions.borrow_mut();
+    for id in 0..16 {
+        entries.insert(
+            id,
+            DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
+                params: "items".into(),
+                joined_frames: true,
+                direct: false,
+                unsettled: false,
+                list_steps: false,
+                nested: false,
+                development: true,
+                check_fn: Some("check"),
+                label: format!("\"field#{id}\"").into(),
+                deps_template: "[v,\x010\x01]".into(),
+                body_template: "\x000\x00(k)+v+\x010\x01".into(),
+                callees: Box::new([id + 20]),
+                route_slots: Box::new([id as usize]),
+                route_slot_decls: Box::new([0]),
+            })),
+        );
+        entries.insert(
+            id + 20,
+            DeriveEntry::Raw(format!("function d{}(k){{return {id}}}", id + 20).into()),
+        );
+    }
+    let raw: String = entries
+        .iter()
+        .map(|(&id, entry)| entry.render_raw(id))
+        .collect();
+    drop(entries);
+    let roots: String = (0..16).map(|id| format!("verify({id},d{id});")).collect();
+    let js = emit_reachable_definitions(&plan, &[&roots]);
+    assert!(js.contains("$dt1_3") && js.len() < raw.len(), "{js}");
+    let script = format!(
+        r#"
+        const $work={{derives:{{}}}}, routeLocal=i=>({{value:i*10}});
+        function derived(id,k,deps,f){{return f()}}
+        function check(value,label){{return [value,label]}}
+        function verify(i,f){{
+            const [v,label]=f('',[3]);
+            if(v!==11*i+3||label!=='field#'+i||$work.derives[i]!==1)throw Error(i);
+        }}
+        {js}{roots}"#
+    );
+    assert!(execute(&script));
+    let one = emit_reachable_definitions(&plan, &["d1('',[3]);obj.d2();$d3();"]);
+    assert!(one.contains("function d21("));
+    assert_eq!(one.matches("function d").count(), 2);
+}
