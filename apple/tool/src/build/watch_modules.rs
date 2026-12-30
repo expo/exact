@@ -81,6 +81,13 @@ impl Modules {
         Ok(())
     }
 
+    pub fn grants(&self) -> impl Iterator<Item = &exact_module_schema::GrantSpec> {
+        self.providers
+            .values()
+            .flat_map(|(schema, _)| &schema.slices)
+            .flat_map(|slice| &slice.grants)
+    }
+
     pub fn properties(&self, info: &mut Value) {
         for (key, purpose) in &self.purposes {
             info[key] = json!(purpose);

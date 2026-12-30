@@ -68,7 +68,7 @@ impl Parser<'_> {
         }
         if !refreshes.is_empty()
             && matches!(self.peek_kind(), TokenKind::Ident(word)
-                if !matches!(word.as_str(), "queue" | "parallel" | "refreshes" | "then" | "on"))
+                if !matches!(word.as_ref(), "queue" | "parallel" | "refreshes" | "then" | "on"))
         {
             return self.err(
                 "syntax-expected-newline",
@@ -490,7 +490,7 @@ impl Parser<'_> {
             return true;
         }
         let ahead = |n: usize| &self.tokens[(self.pos + n).min(self.tokens.len() - 1)].kind;
-        let is_word = |k: &TokenKind| matches!(k, TokenKind::Ident(w) if w == word);
+        let is_word = |k: &WordKind| matches!(k, TokenKind::Ident(w) if w == word);
         let opens = !*continued
             && matches!(ahead(0), TokenKind::Newline)
             && matches!(ahead(1), TokenKind::Indent)
@@ -616,6 +616,9 @@ impl Parser<'_> {
             return Ok(ty);
         }
         let (name, span) = self.ident()?;
+        if self.at_punct(".") && self.namespaces.contains_key(&name) {
+            return self.namespace_only_calls(&name);
+        }
         let mut ty = match name.as_str() {
             "Id" if self.at_punct("<") => self.id_type(span)?,
             "enum" => {

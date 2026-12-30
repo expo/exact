@@ -1,6 +1,5 @@
 //! Cross sizes of flex items and their descendants.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 #[test]

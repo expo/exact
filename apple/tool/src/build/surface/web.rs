@@ -28,7 +28,13 @@ pub fn module(root: &Path, app_dir: &Path, rows: &Rows, given: &Given) -> Result
         patches,
         lock,
     } = linked(root, app_dir, rows)?;
-    let host = path_dependency(&engine.join("gpu/surface/web"));
+    let mut host = path_dependency(&engine.join("gpu/surface/web"));
+    if given.editor {
+        let features = vec![toml::Value::from("editor")];
+        host.as_table_mut()
+            .unwrap()
+            .insert("features".into(), features.into());
+    }
     dependencies.insert("exact-web-surface".into(), host);
     let mut manifest = toml::toml! {
         [workspace]

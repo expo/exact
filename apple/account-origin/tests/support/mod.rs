@@ -61,7 +61,22 @@ fn compiled_app(port: u16, local: bool) -> contract::CompiledCollection {
 }
 
 fn compiled_source(port: u16, source: String) -> contract::CompiledCollection {
+    compile_with_strings(port, source, &[])
+}
+
+pub fn compile_with_strings(
+    port: u16,
+    source: String,
+    tables: &[(&str, &str)],
+) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
+    if !tables.is_empty() {
+        let strings = dir.path().join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for (tag, text) in tables {
+            std::fs::write(strings.join(format!("{tag}.json")), text).unwrap();
+        }
+    }
     let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
@@ -228,11 +243,19 @@ impl World {
         let (envelope, auth, support) = (self.app.envelope.clone(), self.auth(), self.support());
         let (keychain, dir) = (self.keychain.clone(), self.credentials.path().to_owned());
         let read = auth.clone();
+        #[cfg(feature = "account-actor")]
+        let actor = self
+            .app
+            .map
+            .admitted_manifest()
+            .map_or_else(Vec::new, |(m, _)| m.data_actor());
         let prepare = move || {
             let backend = KeychainBackend::in_directory(keychain, APP, SERVICE, &dir);
             Ok(Prepared {
                 #[cfg(feature = "app-sources")]
                 script: _script,
+                #[cfg(feature = "account-actor")]
+                actor,
                 envelope,
                 backend: backend.map_err(|error| error.to_string())?,
                 auth: read,

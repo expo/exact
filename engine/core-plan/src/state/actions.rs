@@ -66,6 +66,39 @@ pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Whether dispatching this input can observe the last published layout.
+    #[cfg(not(exact_core_no_std))]
+    pub fn handler_reads_layout(&self, target: SlotId, kind: EventKind) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if state.action_hook.is_some() {
+            return true;
+        }
+        if !state.layout_reads.any {
+            return false;
+        }
+        #[cfg(exact_list_selection)]
+        if const { SELECT & crate::WINDOWS != 0 }
+            && kind == EventKind::Press
+            && self.row_selection(target).is_some_and(|row| row.editing())
+        {
+            return true;
+        }
+        // A large plan can have thousands of actions. Inspect only the
+        // handlers that receive input and retain their answers for this mount.
+        let node = (self.node_site(target)).and_then(|site| self.plan.nodes.get(site.0 as usize));
+        // The payload of a message can select any of the node's message handlers.
+        node.is_some_and(|node| {
+            (node.handlers.iter().map(|id| self.plan.handler(id)))
+                .filter(|handler| handler.event == kind)
+                .any(|handler| {
+                    *state.layout_actions[handler.action.0 as usize]
+                        .get_or_init(|| LayoutReads::action(&self.plan, handler.action))
+                })
+        })
+    }
+
     pub(super) fn press_invocation(
         &self,
         target: SlotId,
@@ -91,17 +124,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Value::record(vec![zero(), zero(), Value::str("")])
                     })
             } else {
-                mouse().unwrap_or_else(|| {
-                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
-                    if crate::EVENT_FACTS {
-                        with_facts(record, self.press_facts(target, None))
-                    } else {
-                        record
-                    }
-                })
+                mouse().unwrap_or_else(|| self.keyboard_press(target))
             });
         }
         Ok((action, args, context))
+    }
+
+    /// A key or an assistive tool presses the original target without a pointer.
+    pub fn keyboard_press(&self, target: SlotId) -> Value {
+        let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+        if crate::EVENT_FACTS {
+            with_facts(record, self.press_facts(target, None))
+        } else {
+            record
+        }
     }
 
     /// Resolve component bindings before allocating a mouse record.
@@ -138,6 +174,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(drop)
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn root_activation(
+        &mut self,
+        id: ActionsId,
+        args: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke_input(id, args, Context::default())
+        })
+    }
+
     pub fn action_at(
         &mut self,
         id: ActionsId,
@@ -146,6 +194,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::UnknownAction(id), |s| {
             s.action(id, params)
+        })
+    }
+
+    /// Run the root's action for an event of a package, and return the slots it wrote.
+    #[cfg(any(
+        feature = "app-modules",
+        not(any(exact_core_product, exact_core_no_std))
+    ))]
+    pub fn module_event_at(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke(id, params, Context::default(), |_, _| Ok(()))
         })
     }
 
@@ -161,7 +225,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.sampled(now, missing, |s| {
             let (action, mut args, context) = s.invocation(target, kind, None)?;
             let remaining = (s.plan.action(action).params.len as usize).saturating_sub(args.len());
-            args.extend_from_slice(selection::event_args(kind, extra_args, remaining));
+            // The values after these are the ones that the action leaves out.
+            args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
             let changed = s.invoke_input(action, &args, context)?;
@@ -245,6 +310,11 @@ impl<'a> Call<'a> {
                 .map_err(|e| ActionError::argument(e, plan.str(row.name), name))?;
         }
         Ok(Self(id, args))
+    }
+
+    /// The decoder checked the action and the count of arguments.
+    pub(super) fn within(id: ActionsId, args: &'a [Value]) -> Self {
+        Self(id, args)
     }
 }
 

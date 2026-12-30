@@ -116,8 +116,7 @@ pub(crate) fn child_placed_ok(
     inner_w: U,
     left: U,
 ) -> bool {
-    f.out_of_flow.is_empty()
-        && f.provisional.is_none()
+    f.provisional.is_none()
         && f.exclusions_out.is_none()
         && child_fits(&ChildSummary::new(f, cs), m, x, inner_w, left)
 }
@@ -126,6 +125,7 @@ pub(crate) fn child_placed_ok(
 #[inline]
 pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, left: U) -> bool {
     if f.self_collapsing
+        || f.hands_up
         || f.proof == HeightProof::Unproved
         || m.top < Z
         || m.bottom < Z
@@ -506,6 +506,9 @@ impl Resuming for Resume {
             }
         }
 
+        if super::button_fits(cs) {
+            return ResumeStep::Abort;
+        }
         let avail_w = (inner_w - m.left - m.right).max(Z);
         let child_space = ConstraintSpace {
             available: [Available::Definite(avail_w), Available::MaxContent],

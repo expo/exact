@@ -70,11 +70,76 @@ fn plant_lifes_table_mounts_its_declared_world_and_links_only_its_package() {
 }
 
 #[test]
+fn a_shader_links_its_generated_drawer_and_leaves_only_the_baked_picture_in_the_app() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let file = "assets/fog.wgsl";
+    let wgsl = "@fragment fn fog() -> @location(0) vec4f { return vec4f(1); }";
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(app.join(file), wgsl).unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [PACKAGE_ID],
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        &entry,
+        format!(
+            r#"use shader from "{PACKAGE_ID}"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#
+        ),
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected a standalone app")
+    };
+    let mut given = given_to_surfaces(&plan, &map);
+    given.read_shaders(&plan, app, true).unwrap();
+    let rows = world_target::world_rows(app, &given).unwrap();
+    let name = format!("{PACKAGE_ID}:fog");
+    assert_eq!(rows[&name], "exact_app_shaders::Shader0");
+    let (manifest, dirs) = table_crate_with_dirs(&root(), app, &rows, &given.shaders, app).unwrap();
+    let (deps, table) = written(&manifest);
+    let drawer = &deps["exact-app-shaders"];
+    assert_eq!(drawer, &dirs[&name].canonicalize().unwrap());
+    let row =
+        format!(r#""{name}" => exact_app_shaders::Shader0 => include_bytes!("surface-0.shaders")"#);
+    assert!(table.contains(&row), "{table}");
+    let code = fs::read_to_string(drawer.join("src/lib.rs")).unwrap();
+    assert!(
+        code.contains(r#"pipeline(wgsl!("0/assets/fog.wgsl"), "fog", false)"#),
+        "{code}"
+    );
+    assert_eq!(
+        fs::read_to_string(drawer.join("src/0").join(file)).unwrap(),
+        wgsl
+    );
+
+    let bundle = app.join("Fog.app");
+    fs::create_dir_all(bundle.join("assets")).unwrap();
+    fs::copy(app.join(file), bundle.join(file)).unwrap();
+    let other = bundle.join("assets/icon.png");
+    fs::write(&other, b"icon").unwrap();
+    given.omit_shader_sources(&bundle).unwrap();
+    assert!(!bundle.join(file).exists());
+    assert!(other.is_file() && app.join(file).is_file());
+}
+
+#[test]
 fn greybox_resolves_as_a_baked_apple_world() {
     let root = root();
     let out = scratch("greybox");
     let worlds = BTreeMap::from([("world".to_string(), "exact-game-greybox".to_string())]);
-    let (manifest, dirs) = table_crate_with_dirs(&root, &out, &worlds, &out).unwrap();
+    let (manifest, dirs) =
+        table_crate_with_dirs(&root, &out, &worlds, &Default::default(), &out).unwrap();
     let (_, source) = written(&manifest);
     let _ = fs::remove_dir_all(out);
     assert!(source.contains(r#""world" => exact_game_greybox::apple_world,"#));
@@ -832,6 +897,30 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(plant.contains(r#"case 3: return "garden""#));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn world_swift_hooks_answer_every_motion_request_before_one_take() {
+    let mut hooks = String::new();
+    emit_swift_hooks(&mut hooks, true, "", &[], false);
+    let commands = &hooks[hooks.find("  func drainWorldCommands()").unwrap()..];
+    let probe =
+        include_str!("../../tests/WorldMotion.swift").replace("  // Generated commands", commands);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, probe).unwrap();
+    let run = Command::new("xcrun")
+        .arg("swift")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[test]
 fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
     let mut plant = String::new();
@@ -878,6 +967,8 @@ fn only_declared_contact_worlds_select_the_view_and_bridge() {
             attach(&root(), &worlds, false, selected, &mut bridge, &mut sources);
             assert!(sources.contains(&root().join("apple/world/swift/WorldGamepads.swift")));
             assert!(bridge.contains("exact_world_gamepad_left"));
+            assert!(sources.contains(&root().join("apple/world/swift/WorldShake.swift")));
+            assert!(bridge.contains("exact_world_status"));
             assert_eq!(bridge.contains("exact_world_contact("), selected);
             assert_eq!(
                 sources
@@ -1211,4 +1302,36 @@ fn desktop_world_rows_ignore_ios_contact_lists() {
     let manifest = serde_json::json!({"worlds":{"arena":"game"},"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["arena"]});
     assert_eq!(worlds(&manifest).unwrap()["arena"], "game");
     assert!(check_worlds(Path::new("."), &manifest).is_err());
+}
+
+#[test]
+fn only_games_link_core_motion() {
+    let mut worlds = BTreeMap::new();
+    assert!(motion_stub(&worlds).is_empty());
+    worlds.insert("meter".into(), "meter_view::Meter".into());
+    for game in [false, true] {
+        if game {
+            worlds.insert("dice".into(), "dice".into());
+        }
+        let mut sources = Vec::new();
+        attach(
+            &root(),
+            &worlds,
+            false,
+            false,
+            &mut String::new(),
+            &mut sources,
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("WorldShake.swift")),
+            game
+        );
+        assert_eq!(motion_stub(&worlds).is_empty(), game);
+        let mut args = Vec::new();
+        link(Path::new("world.a"), &worlds, &mut args);
+        assert_eq!(
+            args.windows(2).any(|a| a == ["-framework", "CoreMotion"]),
+            game
+        );
+    }
 }

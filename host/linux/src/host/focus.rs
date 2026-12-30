@@ -3,6 +3,10 @@
 use super::*;
 use exact_scene::{state, Authored};
 
+pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -70,7 +74,11 @@ impl<
 
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
-        self.text_action(node) || matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
+        self.text_action(node)
+            || matches!(
+                self.kind(node),
+                Some(Kind::Button | Kind::Pressable | Kind::File | Kind::Color)
+            )
     }
 
     pub(super) fn pressable(&self, node: u32) -> bool {
@@ -103,8 +111,7 @@ impl<
 
     /// Whether neither `node` nor a container around it is `display: none`.
     pub fn displayed(&self, node: u32) -> bool {
-        let scene = &self.snapshot;
-        !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+        super::displayed(&self.snapshot, node)
     }
 
     /// A section that closes over the focus gives it to its summary, or to nothing while the
@@ -209,6 +216,8 @@ impl<
 
     /// A key moved the focus to `node`: it is shown there and scrolled into view.
     pub(super) fn focus_by_key(&mut self, node: u32) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = Some(node);
         self.ring = true;
         self.stale = true;

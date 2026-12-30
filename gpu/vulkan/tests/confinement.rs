@@ -3,8 +3,9 @@ use std::{fs, path::Path};
 
 // Base Vulkan FFI (95) + LLP 1226.002 present drawer (3) + LLP 1232.001 timestamps/transients/adapter (11) + LLP 1232.002 compute FFI (5)
 // + Android before 13: its frame callback, optional functions and window attachment, with their tests (5)
-// + memory that Android's window system shows: made, held, let go, imported and freed (5).
-const BASE: usize = 95 + 3 + 11 + 5 + 5 + 5;
+// + memory that Android's window system shows: made, held, let go, imported and freed (5)
+// + the same on Linux: its kinds listed and looked up, the adapter's memory, made, imported and freed (6).
+const BASE: usize = 95 + 3 + 11 + 5 + 5 + 5 + 6;
 // LLP 1187.003 adds two production call sites and five driver-fixture calls.
 const SCOPED: [(&str, usize); 12] = [
     ("src/ffi.rs", 12), // Includes the original eleven loader calls.

@@ -78,17 +78,7 @@ fn button_metrics_admit_supported_uikit_faces() {
             }
         }
     }
-    let add = contract::compile(
-        r##"component App:
-  state count = 0
-  action add:
-    count = count + 1
-  view:
-    button press=add buttonStyle="prominent-glass" -exact-control-size="large" accent-color="#245c46":
-      text "Add a little"
-"##,
-    )
-    .unwrap();
+    let add = contract::compile(include_str!("../../tests/buttons/glass.contract")).unwrap();
     crate::admit_ios_plan(&add, dir.path(), false).unwrap();
     let mut registry = String::new();
     button_metrics::content(&add).emit(false, &mut Vec::new(), &mut String::new(), &mut registry);
@@ -96,6 +86,8 @@ fn button_metrics_admit_supported_uikit_faces() {
         registry.contains(r#"ButtonFace(style: 10, size: 4): ["Add", "a", "little"]"#),
         "{registry}"
     );
+    assert!(registry.contains(r#"ButtonFace(style: 11, size: 4): ["Add"]"#));
+    assert!(registry.contains(r#"ButtonFace(style: 12, size: 4): ["Increment"]"#));
     // Custom face overrides admit cleanly without pre-captured ButtonMetrics.
     let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
     crate::admit_ios_plan(&custom, dir.path(), false).unwrap();
@@ -194,6 +186,42 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
 }
 
 #[test]
+fn button_metrics_capture_each_case_a_caption_can_show() {
+    let words = |transform: &str| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state mode = "none"
+  action change(next: string):
+    mode = next
+  view:
+    column text-transform={transform}:
+      text "Aside" text-transform="lowercase"
+      Save(change=change)
+component Save(change: action(string)):
+  view:
+    button "No" press=change("uppercase")
+      -exact-control-size="regular" -exact-sizing-titles=["No", "Straße"]
+"#
+        ))
+        .unwrap();
+        let content = button_metrics::content(&plan);
+        let words = content.titles[&(1, 3)].iter().cloned();
+        words.collect::<Vec<_>>().join(" ")
+    };
+    for (transform, captured) in [
+        (r#""none""#, "No Straße"),
+        (r#""uppercase""#, "NO No STRASSE Straße"),
+        (
+            r#"(mode == "none" ? "none" : "uppercase")"#,
+            "NO No STRASSE Straße",
+        ),
+        ("mode", "NO No STRASSE Straße no straße"),
+    ] {
+        assert_eq!(words(transform), captured, "{transform}");
+    }
+}
+
+#[test]
 fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let button = button_plan(r#"-exact-control-size="regular""#);
@@ -280,5 +308,100 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
             );
             assert_eq!(own.links.unwrap(), registered_links(&hello, Own::Core));
         }
+    }
+}
+
+#[test]
+fn only_products_with_keyboard_controls_link_focus_recovery() {
+    for (view, expected) in [
+        (r#"text "Hello""#, false),
+        (r#"button "Bold""#, true),
+        (r##"link "Help" href="#help""##, true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        assert_eq!(
+            own.config
+                .product_rustflags()
+                .contains(&"exact_control_focus"),
+            expected,
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn resident_hosts_link_date_metrics() {
+    let sample = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input type="date" aria-label="Day"
+      input type="checkbox" aria-label="Agree"
+"#,
+    )
+    .unwrap();
+    assert!(button_metrics::select(&sample, false, false).is_none());
+    for action in [
+        BuildAction::LinkOwn(Own::DynamicCore),
+        BuildAction::ModuleHost(Path::new("kit"), false),
+    ] {
+        let host = Selected::of(&action);
+        let args = ios_dynamic_recipe(
+            "out",
+            "aarch64-apple-ios",
+            ("rust-vectors-admission-images", "session"),
+            &host,
+        );
+        for flag in [
+            "exact_date_metrics",
+            "exact_button_metrics",
+            "exact_checkbox_control",
+            "exact_control_focus",
+        ] {
+            assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
+        }
+        let (mut sources, mut header, mut links) = (Vec::new(), String::new(), String::new());
+        button_metrics::select(&sample, host.links_every_reader(false), false)
+            .unwrap()
+            .emit(false, &mut sources, &mut header, &mut links);
+        assert!(!sources
+            .iter()
+            .any(|source| source.ends_with("FormMetrics.swift")));
+        assert!(!links.contains("ButtonFace(style:"));
+        for file in [
+            "DateMetrics.swift",
+            "SessionDates.swift",
+            "ButtonTextSizes.swift",
+            "ButtonEnvironment.swift",
+        ] {
+            assert!(
+                sources.iter().any(|source| source.ends_with(file)),
+                "{file}"
+            );
+        }
+        assert!(header.contains("exact_session_date_languages"));
+        assert!(links.contains("exact_session_button_metrics"));
+        assert!(!links.contains("let dateLanguages"));
+    }
+    for recipe in [
+        prebuilt::Recipe::LIVE,
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Core),
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Calls),
+    ] {
+        let flags = recipe.rust_flags(true, None);
+        for flag in ["exact_date_metrics", "exact_button_metrics"] {
+            assert!(flags.contains(flag), "{flag}");
+        }
+    }
+    for kind in [
+        prebuilt::ResidentKind::Canvas,
+        prebuilt::ResidentKind::CanvasCalls,
+    ] {
+        assert!(!prebuilt::Recipe::new(kind)
+            .rust_flags(true, None)
+            .contains("exact_date_metrics"));
     }
 }

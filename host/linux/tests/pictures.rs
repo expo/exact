@@ -185,6 +185,8 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
         for row in pixels.chunks_exact_mut(112).skip(16).take(16) {
             row[6] = 0xffff_ffff;
             row[105] = 0xffff_ffff;
+            // Half of the centre tile in the seven-pixel image. Each channel rounds up.
+            row[48..56].fill(0x01ff_03ff);
         }
         Some(Picture {
             width: 112,
@@ -195,6 +197,7 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
     let frame = host.frame().unwrap();
     let row = [0, 1, 2].map(|x| frame.pixel(x, 0).unwrap() & 0xff_ffff);
     assert_eq!(row, [0xff_ffff, 0x40_4040, 0x00_0000]);
+    assert_eq!(frame.pixel(3, 1), Some(0xff01_8002));
     assert_eq!(frame.pixel(0, 6), Some(0xff20_2020));
     assert_eq!(frame.pixel(8, 6), Some(0xff20_2020));
 }
@@ -483,6 +486,50 @@ fn native_picture_uses_each_images_ink_and_preserves_the_source() {
     assert_eq!(light.pixel(0, 4), Some(0xff80_8080));
     assert_eq!(draw(true).pixel(0, 0), Some(0xff00_00ff));
     assert_eq!(draw(false), light);
+}
+
+#[test]
+fn a_tint_draws_like_a_source_filled_with_the_ink() {
+    const INK: u32 = 0x649b_cfaa;
+    let source: Vec<u32> = (0..48u32).map(|i| i.wrapping_mul(0x1bce_3457)).collect();
+    let fill = |rgba: &u32| (INK & !255) | (((rgba & 255) * (INK & 255) + 127) / 255);
+    let filled: Vec<u32> = source.iter().map(fill).collect();
+    let draw = |tint: &str, pixels: &[u32], smooth: bool| {
+        let page = format!(
+            r##"component App
+  view
+    column gap=2
+      image "mask" width=8 height=6 {tint}
+      image "mask" width=19 height=17 opacity=0.6 {tint}
+      image "mask" width=12 height=12 border-radius=6 background-color="#ff0000a0" {tint}
+      box width=9 height=3 overflow="hidden"
+        image "mask" width=16 height=12 {tint}
+"##
+        );
+        let (mut host, _) = boot(&page);
+        let mut next = Some(Picture {
+            width: 8,
+            height: 6,
+            pixels: pixels.to_vec(),
+        });
+        let give = Box::new(move |_: &str| next.take());
+        #[cfg(feature = "smooth-pictures")]
+        if smooth {
+            host.smooth_pictures_with(give);
+            return host.frame().unwrap().clone();
+        }
+        assert!(!smooth);
+        host.pictures_with(give);
+        host.frame().unwrap().clone()
+    };
+    for smooth in [false, true] {
+        if smooth && !cfg!(feature = "smooth-pictures") {
+            continue;
+        }
+        let tinted = draw(r##"-exact-tint-color="#649bcfaa""##, &source, smooth);
+        assert!(tinted == draw("", &filled, smooth), "smooth: {smooth}");
+        assert!(tinted != draw("", &source, smooth));
+    }
 }
 
 #[test]

@@ -355,11 +355,14 @@ pub(super) fn navigation_keys(
     fresh: bool,
     out: &mut Vec<LowerError>,
 ) {
-    let Some(root_key) = attr(root, "navigationKey").filter(|_| fresh) else {
+    // Lowering replaces a root key that is the compiler's, as an `outlet`'s can be.
+    let Some(root_key) = attr(root, "navigationKey").filter(|k| fresh && k.written) else {
         return;
     };
     let mut routes = Vec::new();
     route_keys(children, &mut routes);
+    // Lowering replaces the keys that an `outlet` takes over.
+    routes.retain(|r| r.written || !matches!(key_of(&r.value), Key::Literal(_)));
     // The not-found screen the compiler writes for an app that declares none sits at the
     // `routes` line, keyed by its entry's id: no author wrote it.
     routes.retain(|r| Some(r.span) != declared);

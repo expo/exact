@@ -272,7 +272,12 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
     let alias = app.join("shared");
     std::os::unix::fs::symlink(&module, &alias).unwrap();
     let source = alias.join("Stock.swift");
-    fs::copy(stock.join("apple/Stock.swift"), &source).unwrap();
+    let swift = fs::read_to_string(stock.join("apple/Stock.swift")).unwrap();
+    fs::write(
+        &source,
+        format!("{swift}\nextension StockModule {{ var db: OpaquePointer? {{ context.previewDatabase }} }}\n"),
+    )
+    .unwrap();
     let mut packages = Packages::default();
     packages.providers.push(Provider {
         directory: module.clone(),
@@ -437,20 +442,7 @@ public macro word() -> Int = #externalMacro(module: "WordMacro", type: "Word")
     )
     .unwrap();
     // Speak Swift's length-prefixed plugin protocol so the fixture needs no network checkout.
-    let implementation = r##"import Foundation
-let input = FileHandle.standardInput
-let output = FileHandle.standardOutput
-while let header = try input.read(upToCount: 8), header.count == 8 {
-  let size = header.withUnsafeBytes { $0.loadUnaligned(as: Int.self) }
-  let request = try JSONSerialization.jsonObject(with: input.readData(ofLength: size)) as! [String: Any]
-  let reply = request["getCapability"] != nil
-    ? #"{"getCapabilityResult":{"capability":{"protocolVersion":5}}}"#
-    : #"{"expandFreestandingMacroResult":{"expandedSource":"42","diagnostics":[]}}"#
-  let data = Data(reply.utf8)
-  withUnsafeBytes(of: data.count) { output.write(Data($0)) }
-  output.write(data)
-}
-"##;
+    let implementation = include_str!("../../../tests/native_views/WordMacro.swift");
     let source = app.join("apple/Words.swift");
     fs::write(
         &source,

@@ -1,24 +1,27 @@
 //! The event fields that only some hosts can answer for, and what works on the others.
 use super::press_detail;
 use contract_lower::{EventFields, LowerError, Sites};
-use exact_plan::Plan;
+use exact_plan::{ActionsId, EventKind, Plan};
+use std::collections::BTreeSet;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
 fn sends(target: &str, record: &str, field: &str) -> bool {
+    if record == "ClipboardEvent" {
+        return matches!(target, "macos" | "ios");
+    }
     if field == "samples" {
         return target == "ios";
     }
     match target {
-        "macos" => true,
-        // GTK does not measure a contact.
-        "linux" => record != "PointerEvent" || !matches!(field, "target" | "width" | "height"),
-        "ios" | "android" => record != "PointerEvent",
+        "macos" | "ios" | "linux" => true,
+        "android" => record != "PointerEvent",
         _ => false,
     }
 }
 
 fn remedy(record: &str, field: &str) -> &'static str {
     match (record, field) {
+        ("ClipboardEvent", "items") => "Read the public text with `e.text`.",
         ("KeyboardEvent", "target") => "Use `keydown` on the element itself and bind its name, as in `keydown=pressed(\"title\")`.",
         (_, "target") => "Put the handler on the element itself and bind its name, as in `press=choose(\"title\")`.",
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
@@ -28,6 +31,13 @@ fn remedy(record: &str, field: &str) -> &'static str {
         (_, "width" | "height") => "Omit the size of the contact.",
         _ => "It answers for `Shift`, `Control`, `Alt` and `Meta` on every host.",
     }
+}
+
+/// Whether one of these actions takes the record of a `contextmenu`.
+fn opens_menu(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
+    let menus = plan.handlers.iter();
+    let menus = menus.filter(|h| h.event == EventKind::Contextmenu);
+    plan.takes_record(menus, 0, |id| readers.contains(&id))
 }
 
 pub(super) fn refusals(
@@ -47,15 +57,22 @@ pub(super) fn refusals(
         }
         if !sends(target, record, field) {
             let hosts = match record {
+                "ClipboardEvent" => "macOS or iOS",
                 "PointerEvent" if field == "samples" => "web or iOS",
-                "PointerEvent" if sends("linux", record, field) => "web, macOS or Linux",
-                "PointerEvent" => "web or macOS",
+                "PointerEvent" => "web, macOS, iOS or Linux",
                 _ => "web, macOS, iOS, Android or Linux",
             };
             let remedy = remedy(record, field);
+            let message = format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}.");
             errors.push(LowerError {
                 id: "event-field-target",
-                message: format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}."),
+                message,
+                span: read.first,
+            });
+        } else if target == "linux" && record == "PointerEvent" && opens_menu(plan, &read.actions) {
+            errors.push(LowerError {
+                id: "event-field-target",
+                message: format!("On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `{name}` there and bind what the action needs, as in `contextmenu=open(\"title\")`."),
                 span: read.first,
             });
         } else if target != "macos"

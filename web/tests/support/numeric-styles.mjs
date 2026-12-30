@@ -10,7 +10,7 @@ export function numericStyles(build, publish, visit) {
     expect(result.stdout.toString() + result.stderr.toString()).toContain('grid-template-columns needs numeric slots');
     const unknown = build('bad-length-unit', source.replace('width=pct(size + delta)', 'width=\`\${size}qu\`'), false).result;
     expect(unknown.exitCode).toBe(1);
-    expect(unknown.stdout.toString()).toContain('numeric slot followed by px, %, em, rem or a viewport unit');
+    expect(unknown.stdout.toString()).toContain('numeric slot followed by a unit that it accepts');
     await visit(publish('numeric-domain', source, false), async (page, url) => {
       await page.goto(url.href);
       const widths = () => page.getByTestId(/^(box|percent|calc|remaining|choice|columns|slider|meter)$/)

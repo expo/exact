@@ -79,3 +79,48 @@ fn a_scroller_answers_in_a_signed_in_app() {
         ],
     );
 }
+
+#[test]
+#[ignore = "presses a button in a local collection on an owned simulator"]
+fn a_press_scrolls_the_page_in_a_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        root().join("apps/notes/fixtures/local/app.json"),
+        dir.path().join("app.json"),
+    )
+    .unwrap();
+    let source = dir.path().join("app.contract");
+    std::fs::write(
+        &source,
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state offset = 0
+  action down:
+    scrollBy(0, 120)
+  action report(x: number, y: number):
+    offset = y
+  view:
+    column:
+      text `Offset ${offset}`
+      button "Down" press=down
+      scroll document height=300 scroll=report:
+        for i in range(10) key=i:
+          text `Row ${i}` height=100 flex-shrink=0
+      list virtualized=true height=100 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#,
+    )
+    .unwrap();
+    let app = build::build_path(OPTIONS, "collection-scroll", &source, true).unwrap();
+    let device = simulator::Simulator::fresh_named("f3-apple-collection-page-scroll").unwrap();
+    device.install(&app).unwrap();
+    Driver::build().drive(
+        &device,
+        &app.identifier,
+        &["launch", "wait Offset 0", "tap Down", "wait Offset 120"],
+    );
+}

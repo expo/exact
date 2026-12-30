@@ -394,6 +394,15 @@ fn has_handle(reader: &ReaderProjection, row: SlotId, id: &str) -> bool {
         || children(reader, row).any(|child| has_handle(reader, child, id))
 }
 
+// Bits 3 and 4 identify a strip and its reading direction, even when it fits.
+fn strip_flags(core: &exact_core_plan::paint::Reader<'_>, list: SlotId) -> u32 {
+    if !core.list_across(list) {
+        return 0;
+    }
+    let left = core.computed_style(list).is_some_and(|s| s.scrolls_left());
+    8 | (u32::from(left) << 4)
+}
+
 /// A list's length, and where a first item goes while it is empty. An empty
 /// destination has no mounted wrapper to supply the release target.
 fn extent(core: &exact_core_plan::paint::Reader<'_>, list: SlotId) -> (u32, f32) {
@@ -487,7 +496,8 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
                 return true;
             }
             if !SECTION_REORDER || list.flags & 1 == 0 {
-                return (list.index, list.first_y) == extent(core, id);
+                return (list.index, list.first_y) == extent(core, id)
+                    && list.flags & 24 == strip_flags(core, id);
             }
             let reader = core.reader();
             let handles = || {
@@ -750,7 +760,7 @@ pub(super) fn collect_reorder(
             id,
             group,
         };
-        publish(list, u32::from(several) << 1);
+        publish(list, (u32::from(several) << 1) | strip_flags(core, row.id));
         active_lists.insert(row.id, (list_node, lifts));
     }
 

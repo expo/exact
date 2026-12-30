@@ -93,7 +93,10 @@ typealias MacRevealMeasure = (UInt32, CGPoint) -> Void
         let offset = CGFloat(Float(bitPattern: kind ^ Float.infinity.bitPattern))
         guard offset.isFinite else { return }
         if scroll.mainAxis().across {
-          next.x = rect.minX + offset
+          next.x =
+            macosHasListStrip && scrollsLeft(host, key)
+            ? range.width - (clip.documentRect.width - rect.maxX) - offset
+            : rect.minX + offset
         } else {
           next.y = rect.minY + offset
         }

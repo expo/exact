@@ -1,0 +1,313 @@
+//! Compiled app code loaded by an Android session (LLP 1279).
+//! Uses the shared [`exact_library_session::Libraries`] carrier and routes requests through
+//! Android's per-opening pooled HTTP client ([`crate::library_http`]) when the app holds a
+//! `net.fetch` grant.
+
+#[cfg(exact_rust_sources)]
+compile_error!("exact_app_library and exact_rust_sources cannot both be enabled");
+
+use crate::Session;
+use exact_core_engine::Capability;
+use exact_engine_api::{Call, Engine};
+#[cfg(not(exact_local_calls))]
+use exact_engine_api::{CallFailure, CallFailureKind, Reply};
+#[cfg(exact_app_http)]
+use exact_library_session::network::MakeClient;
+use exact_library_session::Libraries;
+pub use exact_library_session::{abi, AppLibraries};
+use std::sync::Arc;
+#[cfg(exact_app_http)]
+use std::sync::OnceLock;
+
+enum State {
+    /// Initial calls released while the window opened, before `install_app_libraries` ran.
+    Pending(Vec<(Call<Capability>, u64)>),
+    Ready(Libraries<Capability>),
+}
+
+/// Per-session state of compiled app libraries.
+/// `wake` is declared before `state` so closing a session drops the strong wake handle before
+/// the libraries close and answers arriving during teardown cannot wake a dead owner.
+pub(crate) struct AppLibraryState {
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(exact_app_http)]
+    http: Arc<OnceLock<Arc<MakeClient>>>,
+    epoch: u64,
+    account: Option<String>,
+    state: State,
+}
+
+impl Default for AppLibraryState {
+    fn default() -> Self {
+        Self {
+            wake: None,
+            #[cfg(exact_app_http)]
+            http: Arc::new(OnceLock::new()),
+            epoch: 0,
+            account: None,
+            state: State::Pending(Vec::new()),
+        }
+    }
+}
+
+impl AppLibraryState {
+    #[cfg(exact_app_http)]
+    pub(crate) fn set_http(&self, make_client: Arc<MakeClient>) {
+        let _ = self.http.set(make_client);
+    }
+
+    #[cfg(all(
+        exact_app_http,
+        exact_app_direct,
+        feature = "ibex-carrier",
+        exact_local_calls
+    ))]
+    pub(crate) fn direct_libraries(&self) -> Vec<exact_library_session::Library> {
+        match &self.state {
+            State::Ready(libraries) => libraries.libraries(),
+            State::Pending(_) => Vec::new(),
+        }
+    }
+}
+
+#[cfg(not(exact_local_calls))]
+fn unavailable_reply() -> Reply {
+    Reply::Called(Err(CallFailure::new(
+        CallFailureKind::Unavailable,
+        "app code is not installed",
+    )))
+}
+
+impl Session {
+    /// Installs the per-opening pooled HTTP client factory for compiled app libraries.
+    #[cfg(exact_app_http)]
+    pub fn install_library_http(&mut self, make_client: Arc<MakeClient>) {
+        self.app_libraries.set_http(make_client);
+    }
+
+    /// Opens the compiled libraries of `app` with `platform`, waking the owner through `wake`
+    /// whenever an answer arrives, and dispatches any calls queued during window open.
+    ///
+    /// # Safety
+    /// `app` is what the build linked or packed for this app, and `platform` remains valid until
+    /// the process ends.
+    pub unsafe fn install_app_libraries(
+        &mut self,
+        app: &AppLibraries,
+        platform: &abi::Platform,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        let weak = Arc::downgrade(&wake);
+        let mut libraries = Libraries::new(move || {
+            if let Some(wake) = weak.upgrade() {
+                wake();
+            }
+        });
+        #[cfg(exact_app_http)]
+        {
+            let http = self.app_libraries.http.clone();
+            let make_client: Arc<MakeClient> = Arc::new(move || {
+                let make = http
+                    .get()
+                    .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                make()
+            });
+            libraries.install(app, platform, |grants| {
+                exact_library_session::network::Network::new(grants, make_client.clone())
+            })?;
+        }
+        #[cfg(not(exact_app_http))]
+        libraries.install(app, platform, |_| {
+            Ok((exact_library_session::NoNetwork, ()))
+        })?;
+        libraries.set_plan(self.engine.plan());
+        #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
+        if let Some(ibex) = self.ibex.take() {
+            self.ibex = Some(ibex.with_direct_libraries(libraries.libraries())?);
+        }
+
+        let queued = match std::mem::replace(&mut self.app_libraries.state, State::Ready(libraries))
+        {
+            State::Pending(queued) => queued,
+            State::Ready(_) => Vec::new(),
+        };
+        self.app_libraries.epoch = self.engine.navigation_epoch();
+        self.app_libraries.account = self.engine.account_seal().map(str::to_owned);
+        self.app_libraries.wake = Some(wake);
+        self.dispatch_parked_app_calls(queued, now_ms);
+        Ok(())
+    }
+
+    /// Closes open compiled libraries (stopping their requests and failing waiting calls) when
+    /// an auth fence, navigation reset, or account change occurs.
+    pub(crate) fn sync_app_libraries_account(&mut self, fenced: bool) {
+        let epoch = self.engine.navigation_epoch();
+        let account = self.engine.account_seal();
+        let changed = fenced
+            || epoch != self.app_libraries.epoch
+            || self.app_libraries.account.as_deref() != account;
+        self.app_libraries.epoch = epoch;
+        self.app_libraries.account = account.map(str::to_owned);
+        if changed {
+            if let State::Ready(libraries) = &mut self.app_libraries.state {
+                libraries.reset("the account changed");
+            }
+        }
+    }
+
+    /// Marks the session as having no compiled app libraries and delivers any parked calls to
+    /// remaining carriers.
+    pub fn install_no_app_libraries(&mut self, now_ms: u64) {
+        let libraries = Libraries::new(|| {});
+        let queued = match std::mem::replace(&mut self.app_libraries.state, State::Ready(libraries))
+        {
+            State::Pending(queued) => queued,
+            State::Ready(_) => Vec::new(),
+        };
+        self.app_libraries.wake = None;
+        self.dispatch_parked_app_calls(queued, now_ms);
+    }
+
+    /// Delivers ready answers from compiled app libraries and advances the loader.
+    pub fn wake_app_libraries(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let answered = self.drain_app_libraries();
+        if answered {
+            self.pump_loader(now_ms);
+        }
+        fenced || answered
+    }
+
+    pub fn app_libraries_idle(&self) -> bool {
+        match &self.app_libraries.state {
+            State::Pending(queued) => queued.is_empty(),
+            State::Ready(libraries) => libraries.idle(),
+        }
+    }
+
+    pub(crate) fn drain_app_libraries(&mut self) -> bool {
+        self.sync_app_libraries_account(false);
+        let State::Ready(libraries) = &mut self.app_libraries.state else {
+            return false;
+        };
+        let engine = &self.engine;
+        libraries.retain(|cap| engine.check_reply_admitted(cap).is_ok());
+        let answers = libraries.answers();
+        if answers.is_empty() {
+            return false;
+        }
+        for (cap, reply) in answers {
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
+            if !fenced {
+                let _ = self.engine.deliver(&cap, reply);
+            }
+        }
+        true
+    }
+
+    /// Hands `call` to a compiled library if it belongs to one, or parks it until libraries install.
+    /// Returns `Some(call)` when libraries are ready and none owns `call.source`.
+    pub(crate) fn route_app_library(
+        &mut self,
+        call: Call<Capability>,
+        activation: u64,
+    ) -> Option<Call<Capability>> {
+        match &mut self.app_libraries.state {
+            State::Pending(queued) => {
+                queued.push((call, activation));
+                None
+            }
+            State::Ready(libraries) => {
+                let mut one = vec![call];
+                libraries.take(&mut one, |cap| cap.info().ticket);
+                one.pop()
+            }
+        }
+    }
+
+    fn dispatch_parked_app_calls(&mut self, queued: Vec<(Call<Capability>, u64)>, now_ms: u64) {
+        if queued.is_empty() {
+            return;
+        }
+        let mut progressed = false;
+        for (call, activation) in queued {
+            if self.engine.sync_auth_fence() {
+                progressed = true;
+                break;
+            }
+            if self.engine.check_reply_admitted(&call.capability).is_err() {
+                continue;
+            }
+            let Some(call) = self.route_app_library(call, activation) else {
+                continue;
+            };
+            #[cfg(exact_local_calls)]
+            {
+                if self.answer_by_script(call, activation) {
+                    progressed = true;
+                }
+            }
+            #[cfg(not(exact_local_calls))]
+            {
+                let reply = self.answer_non_library_call(&call);
+                if !self.engine.sync_auth_fence() {
+                    let _ = self.engine.deliver(&call.capability, reply);
+                }
+                progressed = true;
+            }
+        }
+        if progressed {
+            self.pump_loader(now_ms);
+        }
+    }
+
+    #[cfg(not(exact_local_calls))]
+    fn answer_non_library_call(&mut self, call: &Call<Capability>) -> Reply {
+        #[cfg(feature = "ibex-carrier")]
+        if let Some(carrier) = self.ibex.as_mut() {
+            return carrier.answer(call, call.capability.info().kind());
+        }
+        let _ = call;
+        unavailable_reply()
+    }
+
+    #[cfg(not(exact_local_calls))]
+    pub(crate) fn pump_with_app_libraries(&mut self, now_ms: u64) {
+        for _ in 0..16 {
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
+            let mut progressed = self.drain_app_libraries();
+            let _ = self.loader.pump(
+                crate::core_engine::core(&mut self.engine),
+                &mut self.transport,
+                now_ms,
+            );
+            let calls = self.engine.released_calls();
+            for call in calls {
+                if self.engine.sync_auth_fence() {
+                    self.sync_app_libraries_account(true);
+                    progressed = true;
+                    break;
+                }
+                if self.engine.check_reply_admitted(&call.capability).is_err() {
+                    continue;
+                }
+                let Some(call) = self.route_app_library(call, 0) else {
+                    continue;
+                };
+                let reply = self.answer_non_library_call(&call);
+                if !self.engine.sync_auth_fence() {
+                    let _ = self.engine.deliver(&call.capability, reply);
+                } else {
+                    self.sync_app_libraries_account(true);
+                }
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+    }
+}

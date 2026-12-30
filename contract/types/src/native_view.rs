@@ -1,6 +1,7 @@
 //! Type compatibility at a package view's prop and event boundaries.
 
 use crate::Ty;
+use std::num::NonZeroU32;
 
 /// Whether a view prop declared as `decl` accepts a value of type `ty`.
 pub fn fits(decl: &str, ty: &Ty) -> bool {
@@ -58,9 +59,45 @@ pub fn id_entity(decl: &str) -> Option<&str> {
     decl.strip_prefix("Id<")?.strip_suffix('>')
 }
 
+/// Peel one list suffix from a module declaration, preserving inner maxima.
+pub fn list_suffix(decl: &str) -> Option<(&str, Option<NonZeroU32>)> {
+    let (item, digits) = decl.strip_suffix(']')?.rsplit_once('[')?;
+    let maximum = match digits {
+        "" => None,
+        n if n.bytes().all(|b| b.is_ascii_digit()) => Some(n.parse().ok()?),
+        _ => return None,
+    };
+    Some((item, maximum))
+}
+
+/// View interfaces also accept the legacy `list<T>` spelling.
+pub fn list(decl: &str) -> Option<(&str, Option<NonZeroU32>)> {
+    list_suffix(decl).or_else(|| Some((decl.strip_prefix("list<")?.strip_suffix('>')?, None)))
+}
+
+/// Whether a prop declares a list maximum, including inside options and other lists.
+pub fn has_list_maximum(mut decl: &str) -> bool {
+    loop {
+        decl = decl.trim();
+        if let Some((item, maximum)) = list(decl) {
+            if maximum.is_some() {
+                return true;
+            }
+            decl = item;
+        } else if let Some(inner) = decl
+            .strip_prefix("option<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            decl = inner;
+        } else {
+            return false;
+        }
+    }
+}
+
 fn agrees(decl: &str, ty: &Ty, flow: Flow) -> bool {
     let decl = decl.trim();
-    if *ty == Ty::Unknown || decl.starts_with("handle<") {
+    if *ty == Ty::Unknown || decl.starts_with("handle<") && decl.ends_with('>') {
         return true;
     }
     if let Some(inner) = decl
@@ -72,10 +109,16 @@ fn agrees(decl: &str, ty: &Ty, flow: Flow) -> bool {
             t => agrees(inner, t, flow),
         };
     }
-    let list = (decl.strip_suffix("[]"))
-        .or_else(|| decl.strip_prefix("list<").and_then(|d| d.strip_suffix('>')));
-    if let Some(inner) = list {
-        return matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if agrees(inner, t, flow));
+    if let Some((inner, maximum)) = list(decl) {
+        let (Ty::List(t) | Ty::BoundedList(t, _)) = ty else {
+            return false;
+        };
+        let limit = maximum.map(NonZeroU32::get);
+        let (want, have) = match flow {
+            Flow::Given => (limit, ty.list_maximum()),
+            Flow::Received => (ty.list_maximum(), limit),
+        };
+        return want.is_none_or(|n| have.is_some_and(|m| m <= n)) && agrees(inner, t, flow);
     }
     match (ty, flow) {
         (Ty::Id(entity, contract_syntax::IdCarrier::String), _) => {

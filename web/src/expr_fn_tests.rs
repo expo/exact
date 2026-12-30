@@ -207,3 +207,157 @@ fn selection_count_shares_a_length_with_another_branch() {
     ));
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
+
+/// A shared list is printed once, whichever `map` or `filter` reads it, and every value stays the
+/// engine's. A list that one place reads, and one that the page can change, stay where they are.
+#[test]
+fn repeated_constant_lists_are_printed_once() {
+    let source = r##"type Entry = { glyph: string, icon: string, filled: bool, note: option<string> }
+
+fn icons() -> Entry[] = [
+  Entry(glyph="a", icon="person.crop.circle", filled=true, note=some("first")),
+  Entry(glyph="b", icon="storefront.circle", filled=true, note=none),
+  Entry(glyph="c", icon="plus.circle", filled=true, note=none),
+  Entry(glyph="d", icon="photo.badge.plus", filled=false, note=some("fourth"))
+]
+
+fn single() -> Entry[] = [
+  Entry(glyph="a", icon="single.one", filled=true, note=none),
+  Entry(glyph="b", icon="single.two", filled=false, note=none),
+  Entry(glyph="c", icon="single.three", filled=true, note=none),
+  Entry(glyph="d", icon="single.four", filled=false, note=none)
+]
+
+fn within(glyph: string) -> string = [
+  Entry(glyph="a", icon="within.one", filled=true, note=none),
+  Entry(glyph="b", icon="within.two", filled=false, note=none),
+  Entry(glyph="c", icon="within.three", filled=true, note=none),
+  Entry(glyph="d", icon="within.four", filled=false, note=none)
+].filter(x => x.glyph == glyph).map(x => x.icon).join(",")
+
+type Row = { id: string }
+type Group = { title: string, items: Row[] }
+
+fn groups() -> Group[] = [
+  Group(title="North entrance of the station by the ticket office and platform", items=[Row(id="a"), Row(id="b")]),
+  Group(title="West entrance of the station by the taxi stand and bus terminal", items=[Row(id="c"), Row(id="d")])
+]
+
+source load() -> Row[]:
+  url "https://expr.example/rows"
+source save() -> string:
+  url "https://expr.example/save"
+  method "POST"
+
+component App:
+  resource rows = load() as shape Row[] else empty()
+  mutation saved as shape string
+  action submit:
+    send saved = save()
+  derive on = rows.length > 1
+  derive q = on ? "a" : "d"
+  derive group = groups().filter(x => x.items.map(y => y.id).includes(q)).map(x => x.title).join(",")
+  derive titles = groups().map(x => x.title + q).join(",")
+  derive r1 = icons().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive r2 = icons().filter(x => x.filled && x.glyph != q).map(x => x.icon).join(",")
+  derive r3 = icons().map(x => `${x.glyph == q}:${x.note ?? "-"}`).join(",")
+  derive one = single().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive in1 = within(q)
+  derive in2 = within(on ? "b" : "c")
+  derive b1 = [on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => x + q).join(",")
+  derive b2 = [!on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => q + x).join(",")
+  view:
+    column:
+      button "Save" press=submit
+      if on:
+        text group testId="group"
+        text titles testId="titles"
+        text r1 testId="r1"
+        text r2 testId="r2"
+        text r3 testId="r3"
+        text one testId="one"
+        text in1 testId="in1"
+        text in2 testId="in2"
+        text b1 testId="b1"
+        text b2 testId="b2"
+"##;
+    let html = build(source).unwrap();
+    for _ in 0..8 {
+        assert_eq!(build(source).unwrap(), html, "two builds must agree");
+    }
+    let definitions: Vec<_> = html.split("const $list").skip(1).collect();
+    assert_eq!(definitions.len(), 1, "{html}");
+    assert!(definitions[0].contains("person.crop.circle"));
+    for (text, copies) in [
+        ("photo.badge.plus", 1),
+        ("single.four", 1),
+        ("within.four", 1),
+    ] {
+        assert_eq!(html.matches(text).count(), copies, "{text}\n{html}");
+    }
+    // The definition and its readers. The number in the name is free.
+    assert!(html.matches("$list").count() >= 4, "{html}");
+    let ids = [
+        "r1", "r2", "r3", "one", "in1", "in2", "b1", "b2", "group", "titles",
+    ]
+    .map(String::from);
+    let expected = engine(source, &ids);
+    assert_eq!(expected["r1"], "person.crop.circle");
+    assert!(expected["group"].starts_with("North"));
+    let unchecked = source
+        .replace(
+            "  mutation saved as shape string\n  action submit:\n    send saved = save()\n",
+            "",
+        )
+        .replace("      button \"Save\" press=submit\n", "");
+    let plain = build(&unchecked).unwrap();
+    assert_eq!(plain.matches("North entrance").count(), 1);
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, expected);
+}
+
+/// The page prints each body once for the actions, which read in order, and once for the other sites.
+#[test]
+fn requests_and_root_timers_call_shared_functions() {
+    let source = r#"type Row = { id: string }
+source load(q: string) -> Row[]:
+  url "https://expr.example/{q}/rows"
+fn tag(kind: string, code: string) -> string =
+  (kind == "tw" ? `traditional-${code}-shared-by-timers-and-requests` :
+  kind == "hk" ? `hongkong-${code}-shared-by-timers-and-requests` :
+  `other-${kind}-${code}-shared-by-timers-and-requests`)
+fn wait(kind: string, n: number) -> number =
+  kind == "tw" ? n * 3 + 71001 : kind == "hk" ? n * 5 + 200 : kind == "jp" ? n * 7 + 300 : n * 11 + 400
+component App:
+  state lang = "tw"
+  state code = "A1"
+  state armed = false
+  state out = ""
+  resource one = load("one") when tag(lang, "1") != "" as shape Row[] else empty()
+  resource two = load("two") when tag(lang, "2") != "" as shape Row[] else empty()
+  action arm:
+    armed = true
+    lang = "hk"
+    code = "A2"
+  action first:
+    out = tag(lang, code)
+  action second:
+    out = tag(code, lang)
+  task a when armed && tag(lang, "3") != "" key=tag(lang, "4"):
+    after(wait(lang, 1), first)
+  task b when armed && tag(lang, "5") != "" key=tag(lang, "6"):
+    after(wait(lang, 2), second)
+  view:
+    column:
+      button "Arm" press=arm
+      text `${one.length} ${two.length} ${out}` testId="shown"
+"#;
+    let html = build(source).unwrap();
+    let (_, script) = html.split_once("<script").unwrap();
+    assert_eq!(script.matches("other-").count(), 2, "{script}");
+    assert_eq!(script.matches("71001").count(), 1, "{script}");
+    let ids = ["shown".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, engine(source, &ids));
+    assert!(!shown["shown"].starts_with('0'), "{shown:?}");
+}

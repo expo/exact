@@ -1,6 +1,26 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "projectTitleGroup(self, controller, titleGroup, s)",
+            "",
+            "missing title group",
+        ),
+        (
+            "if row.flags & chromeTitleButton != 0, let group",
+            "if false, let group",
+            "missing title group",
+        ),
+        (
+            "badge.title = change.fallback",
+            "",
+            "removed badge retained a stale image",
+        ),
+        (
+            "if retained, old.controller",
+            "if false, retained, old.controller",
+            "relabel rewrote the bar lists",
+        ),
+        (
             "updateLeadingTitleStyle(item)",
             "",
             "leading title missed a change in text size",
@@ -41,8 +61,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a bar missed a scheme around its page",
         ),
         (
-            "for view in [stack, content] {",
-            "for view in [stack] {",
+            "apply(content)",
+            "",
             "the page behind a bar must have the scheme of the bar",
         ),
         (
@@ -51,7 +71,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a page below the top changed the bar",
         ),
         (
-            "if held { old.overrideUserInterfaceStyle = outerStyle(nav.view, host) }",
+            "if held { old.overrideUserInterfaceStyle = outerStyle(nav, host) }",
             "",
             "the departing page changed colours",
         ),
@@ -94,6 +114,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "large, index == 2 { opaque = false }",
             "large, index == 2 {}",
             "an opaque bar must not cover a large title",
+        ),
+        (
+            "projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)",
+            "",
+            "missing Rename menu",
         ),
         (
             "projectWordmark(self, controller, chrome)",
@@ -172,7 +197,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         ),
         (
             "if !applyBarConfirmation(self, scene, id)",
-            "if true",
+            "if applyBarConfirmation(self, scene, id) { style = .plain } else",
             "missing confirmation prominence",
         ),
         (
@@ -222,7 +247,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         ),
         (
             "s.role(id) == .group ? id : group",
-            "group",
+            "group == nil && s.role(id) == .group ? id : group",
             "nested toolbar group lost its boundary",
         ),
         (
@@ -231,17 +256,17 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "scoped update lost a trailing menu",
         ),
         (
-            "replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems)",
-            "(projecting ? replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) : nil)",
+            "replacingProjectedButtons(left, with: leftItems, grouped: grouped)",
+            "(projecting ? replacingProjectedButtons(left, with: leftItems, grouped: grouped) : nil)",
             "withdrawing a header must leave module items in place",
         ),
         (
-            "bar.rightBarButtonItems, with: sig.trailing.reversed()",
+            "right, with: sig.trailing.reversed()",
             "nil, with: sig.trailing.reversed()",
             "scoped update lost a trailing menu",
         ),
         (
-            "bar.leftBarButtonItems, with: leftItems",
+            "left, with: leftItems",
             "nil, with: leftItems",
             "scoped update lost a leading menu",
         ),
@@ -301,8 +326,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "inactive removal revived the old action",
         ),
         (
-            "prior.trailing where owns(item)",
-            "prior.trailing where owns(item) || (next != nil && prior.route != next?.route)",
+            "guard owns(item)",
+            "guard owns(item) || (next != nil && prior.route != next?.route)",
             "swapping routes evicted a live action",
         ),
         (
@@ -452,5 +477,33 @@ pub(super) const MENU_SEEDS: &[(&str, &str, &str)] = &[
         "|| exact_snapshot_native_chrome_control_exposed(scene.raw, id)",
         "",
         "missing placed bar command",
+    ),
+];
+
+pub(super) const SHEET_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "apply(sheetMaterial(nav))",
+        "",
+        "a late sheet missed its repaint",
+    ),
+    (
+        "nav.flatMap(sheetMaterial) ?? nav?.viewIfLoaded",
+        "nav?.viewIfLoaded",
+        "the plain page below took the sheet scheme",
+    ),
+    (
+        "guard let view, view.overrideUserInterfaceStyle != style",
+        "guard let view",
+        "a late sheet rewrote the page scheme",
+    ),
+    (
+        "apply(sheetMaterial(nav))",
+        "if style != .unspecified { apply(sheetMaterial(nav)) }",
+        "a plain page kept the sheet scheme",
+    ),
+    (
+        "apply(sheetMaterial(nav))",
+        "if nav.transitionCoordinator?.isCancelled != true { apply(sheetMaterial(nav)) }",
+        "a cancelled swipe kept the next sheet scheme",
     ),
 ];

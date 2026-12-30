@@ -4,6 +4,7 @@ import android.content.res.Resources;
 import android.view.accessibility.AccessibilityManager;
 
 public class Context {
+    public static final int RECEIVER_NOT_EXPORTED = 4;
     public static final String ACCESSIBILITY_SERVICE = "accessibility";
     private final Resources resources = new Resources();
     private final AccessibilityManager accessibilityManager = new AccessibilityManager();

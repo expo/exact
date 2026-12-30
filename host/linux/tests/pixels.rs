@@ -7,6 +7,7 @@
 //! must agree on. Where exact2 drew a flat colour, one that fills a region of its image,
 //! this host draws that colour. Where exact2 blended an edge, this host draws one of the
 //! flat colours beside it.
+use exact_linux::frame::{Clip, SQUARE};
 use exact_linux::{Frame, Host};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -163,6 +164,35 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
             assert!(render(word, space, policy) == wrapped, "{policy}, {space}");
         }
     }
+}
+
+#[test]
+fn seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word() {
+    use exact_linux::font::width;
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label = |text: &str, styles: &str| page(format!("text \"{text}\" {styles}\n"));
+    let whole = label("extraordinary", "");
+    let broken = label("extra-\\nordinary", "white-space=\"pre-wrap\"");
+    assert!(whole != broken);
+    let narrow = format!("width={}", width("ordinary"));
+    let wide = format!("width={}", width("extraordinary"));
+    assert!(label("extra\u{ad}ordinary", &wide) == whole);
+    assert!(label("extra\u{ad}ordinary", &narrow) == broken);
+    let none = format!("{narrow} hyphens=\"none\"");
+    assert!(label("extra\u{ad}ordinary", &none) == whole);
+    // The hyphen has the ink of the run that it ends.
+    let runs = |first: &str, second: &str, styles: &str| {
+        page(format!(
+            "text {styles}:\n        text \"{first}\" color=\"#ff0000\"\n        text \"{second}\"\n"
+        ))
+    };
+    let broken = runs("extra-\\n", "ordinary", "white-space=\"pre-wrap\"");
+    assert!(runs("extra\u{ad}", "ordinary", &narrow) == broken);
+    assert!(runs("extra\u{ad}", "ordinary", &wide) == runs("extra", "ordinary", ""));
 }
 
 #[test]
@@ -525,6 +555,7 @@ fn partially_clipped_lines_keep_their_visible_glyphs() {
                 frame
             };
             let full = draw(whole);
+            assert!(draw(Clip::to(blank.bounds().inset([-20; 4]))) == full);
             let clipped = draw(inner);
             for y in 0..66 {
                 for x in 0..116 {
@@ -555,7 +586,14 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
     for round in [None, Some((area, [(14, 14); 4]))] {
         let clip = Clip { rect: area, round };
         // At -16 the G is hidden, but the last column of the e reaches the clip.
-        for (x, y) in [(3, 1), (4, 11), (-5, -4), (60, 3), (-16, 1)] {
+        for (x, y, scale) in [
+            (3, 1, 1),
+            (4, 11, 1),
+            (-5, -4, 1),
+            (60, 3, 1),
+            (-16, 1, 1),
+            (-5, -4, 2),
+        ] {
             for ink in [0x445566ff, 0x12345680] {
                 let mut expected = Frame::new(147, 32, 0xbaf011ff);
                 let mut actual = expected.clone();
@@ -566,21 +604,21 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
                         for dx in 0..16 {
                             if bits & (0x8000 >> dx) != 0 {
                                 let dot = Rect {
-                                    x: pen + dx,
-                                    y: y + dy as i32,
-                                    w: 1,
-                                    h: 1,
+                                    x: pen + dx * scale,
+                                    y: y + dy as i32 * scale,
+                                    w: scale,
+                                    h: scale,
                                 };
                                 expected.fill(dot, SQUARE, clip, ink);
                             }
                         }
                     }
-                    pen += advance as i32;
+                    pen += advance as i32 * scale;
                 }
-                actual.text(text, x, y, 1, clip, ink);
+                actual.text(text, x, y, scale as u32, clip, ink);
                 assert!(
                     actual == expected,
-                    "glyph mismatch at ({x}, {y}), {ink:x}, {round:?}"
+                    "glyph mismatch at ({x}, {y}) scale {scale}, {ink:x}, {round:?}"
                 );
             }
         }
@@ -832,6 +870,47 @@ fn seeded_sparse_fills_follow_their_nodes_across_a_rank_change() {
 }
 
 #[test]
+fn seeded_long_walk_keeps_the_last_fill_and_every_target() {
+    let page = r##"component App:
+  state batch = 0
+  action replace:
+    batch = batch + 257
+  view:
+    column width=32 height=40:
+      button "New" testId="new" press=replace width=32 height=8
+      scroll width=32 height=32 testId="page":
+        for n in [ROWS] key=(batch + n):
+          view width=8 height=2 tabindex=0 testId=`row-${n}` background-color=(n == 256 ? "#102030" : "#aabbcc")
+"##;
+    let rows = (0..257)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let plan = contract::compile(&page.replace("ROWS", &rows)).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (32, 40)).unwrap();
+    for batch in 0..3 {
+        if batch > 0 {
+            host.press(host.find("new").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        let last = host.find("row-256").unwrap();
+        for offset in [0, 482] {
+            let scroll = [(host.find("page").unwrap(), offset as f32)].into();
+            let mut view = host.view();
+            view.scroll = &scroll;
+            let painted = exact_linux::paint::paint(&view);
+            assert_eq!(painted.controls.len(), 258);
+            let target = painted.controls.last().unwrap();
+            assert_eq!((target.node, target.rect.y), (last, 520 - offset));
+            assert_eq!(
+                painted.frame.pixel(4, 39),
+                Some(if offset == 0 { 0xffaabbcc } else { 0xff102030 })
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
     use exact_linux::Rect;
 
@@ -873,5 +952,32 @@ fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
         check(value, -value, 0.5, 1.0);
         check(-value, value, value + value, -value);
         check(0.0, 0.0, value, -value);
+    }
+}
+
+#[test]
+fn a_translucent_fill_rounds_every_channel_to_the_nearest_byte() {
+    let mut frame = Frame::new(256, 1, 0xffff_ffff);
+    let row = frame.bounds();
+    // The channels of one pixel differ, so a carry from one into the next shows.
+    let under = |x: u32| [x, 255 - x, x ^ 0x55, x ^ 0xaa];
+    let word = |channels: [u32; 4]| channels.into_iter().fold(0, |word, c| word << 8 | c);
+    for alpha in 1..255 {
+        for over in (0..=255).step_by(15) {
+            let ink = [over, 255 - over, over ^ 0x33];
+            for (x, pixel) in (0..).zip(&mut frame.pixels) {
+                *pixel = word(under(x));
+            }
+            let rgba = word([ink[0], ink[1], ink[2], alpha]);
+            frame.fill(row, SQUARE, Clip::to(row), rgba);
+            for (x, &pixel) in (0..).zip(&frame.pixels) {
+                let below = under(x);
+                let above = [255, ink[0], ink[1], ink[2]];
+                let mixed = std::array::from_fn(|i| {
+                    (above[i] * alpha + below[i] * (255 - alpha) + 127) / 255
+                });
+                assert_eq!(pixel, word(mixed), "{rgba:08x} over {:08x}", word(below));
+            }
+        }
     }
 }

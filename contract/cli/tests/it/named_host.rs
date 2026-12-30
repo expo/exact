@@ -1,6 +1,8 @@
 //! A check that names a host says a warning of one host only for that host. A check that names
 //! none says it for the hosts under `host` in `app.json`.
 
+use crate::folder::Folder;
+
 const APP: &str = r#"component App:
   state remember = false
   state screen = "one"
@@ -31,9 +33,7 @@ fn compared() -> String {
 
 /// The warnings of a check, without the advice that is the same for each host.
 fn said(source: &str, ships: &str, host: Option<&str>) -> Vec<String> {
-    let name = format!("exact-named-host-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let manifest =
         format!(r#"{{"app":{{"id":"org.example.hosts","name":"Hosts"}},"host":{{{ships}}}}}"#);
@@ -47,7 +47,6 @@ fn said(source: &str, ships: &str, host: Option<&str>) -> Vec<String> {
         assert!(admitted.is_ok(), "{:?}", admitted.err());
     }
     session.add_target_warnings(&path, &mut report);
-    std::fs::remove_dir_all(dir).unwrap();
     let mut ids: Vec<_> = report.diagnostics.into_iter().map(|d| d.error.id).collect();
     ids.sort();
     ids
@@ -62,8 +61,7 @@ fn a_host_that_plays_one_file_keeps_the_first_that_it_can() {
     let mov = "      source src=\"assets/a.mov\" type=\"video/quicktime; codecs=hvc1\"\n";
     let mp4 = "      source \"assets/a.mp4\" type=\"video/mp4\"\n";
     let stacked = "      source \"assets/s.mp4\" type=\"video/mp4\" alpha=\"stacked\"\n";
-    let dir = std::env::temp_dir().join(format!("exact-clip-sources-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let app = dir.join("app.contract");
     let files = |host| {
         let mut session = contract::CompileSession::new();
@@ -126,7 +124,6 @@ fn a_host_that_plays_one_file_keeps_the_first_that_it_can() {
     std::fs::write(dir.join("clip.android.contract"), own).unwrap();
     assert_eq!(files("web").unwrap(), ["assets/a.webm"]);
     assert_eq!(files("android").unwrap(), ["assets/a.mp4"]);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -223,8 +220,7 @@ component App
 
 #[test]
 fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
-    let dir = std::env::temp_dir().join(format!("exact-circles-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let source = r#"component App:
   view:
@@ -240,5 +236,4 @@ fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
             contract::CompileSession::new().check_path_source_for_target(&path, source, None);
         assert_eq!(report.ok, ok, "{ships}: {:?}", report.diagnostics);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

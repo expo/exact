@@ -4,7 +4,7 @@
 //! second session on the same directory shows the stored rows before its own reply.
 //!
 //! The fixture is the served twin of `origin-notes`: a product list from `products()`.
-mod support;
+use crate::support;
 
 use exact_engine_api::{CapabilityInfo, Reply, Work};
 use exact_session::api::{Answer, Input, Op, Range, Until};

@@ -12,7 +12,7 @@ use exact_windows::{
 };
 use exact_windows_api::describe;
 use exact_windows_app::Standard;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
 use support::*;
 
 fn page() -> Display<Standard> {
@@ -392,7 +392,7 @@ fn seeded_the_app_hears_what_a_web_page_does() {
         let targets = app.targets();
         let sent = all
             .into_iter()
-            .filter_map(|told| targets.told(page.document, told));
+            .filter_map(|told| targets.told(page.document, None, told));
         let mut sent: Vec<_> = sent.collect();
         // One message is enough for all of them.
         assert_eq!(sent.len(), 1);
@@ -436,7 +436,10 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     ));
 
     // The queue was full, so the message for this report is lost. Any other one is as good.
-    drop(app.targets().told(page.document, told(Navigatesuccess, "")));
+    drop(
+        app.targets()
+            .told(page.document, None, told(Navigatesuccess, "")),
+    );
     show(&mut app);
     assert!(says(&mut app, "Trail +, 2 arrived"));
 
@@ -455,6 +458,110 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     // An address that no web page has goes to the window, which says so in its turn.
     click(&mut app, "refuse");
     assert_eq!(app.asks(), [(next.document, Ask::Refused)]);
+}
+
+/// The report of a link of a document.
+fn pressed(destination: &str) -> Told {
+    Told {
+        event: Navigate,
+        url: "about:blank".into(),
+        title: String::new(),
+        back: false,
+        forward: false,
+        loading: false,
+        destination: destination.into(),
+        error: "",
+        message: String::new(),
+    }
+}
+
+#[test]
+fn seeded_the_app_takes_the_links_of_a_document() {
+    let mut app = open("mail");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    let targets = app.targets();
+    (app.host).on_browse(move |url| {
+        let opened = (url.to_owned(), targets.told_press());
+        browser.borrow_mut().push(opened);
+    });
+    let mail = shown(&mut app, "mail");
+    assert!(mail.listens && !shown(&mut app, "quiet").listens);
+    let tell = |app: &mut Display<Standard>, link| {
+        let message = app.targets().told(mail.document, Some(7), pressed(link));
+        app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    };
+    tell(&mut app, "https://pages.test/two");
+    assert!(says(
+        &mut app,
+        "Link 1 https://pages.test/two from about:blank"
+    ));
+    // The document stays where it is, and the action chooses which links to open. No link of the
+    // document has this one, so the test of the real window opens no browser.
+    assert_eq!(shown(&mut app, "mail"), mail);
+    assert!(opened.take().is_empty());
+    // The window opens a link only with the press of its own report, whichever message brings it.
+    drop((app.targets()).told(mail.document, Some(8), pressed("https://pages.test/two")));
+    assert!((app.targets())
+        .told(mail.document, Some(9), pressed("https://pages.test/open"))
+        .is_none());
+    show(&mut app);
+    assert_eq!(
+        opened.take(),
+        [("https://pages.test/open".to_owned(), Some(9))]
+    );
+    assert_eq!(app.targets().told_press(), None);
+
+    // A link of a document that the page has replaced says nothing.
+    click(&mut app, "next");
+    let next = shown(&mut app, "mail");
+    assert!(next.listens && next.document != mail.document);
+    tell(&mut app, "https://pages.test/late");
+    assert!(says(
+        &mut app,
+        "Link 3 https://pages.test/open from about:blank"
+    ));
+}
+
+#[test]
+fn seeded_the_app_takes_the_links_and_the_messages_of_a_document_with_scripts() {
+    let mut app = open("chapter");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    let targets = app.targets();
+    (app.host).on_browse(move |url| {
+        let opened = (url.to_owned(), targets.told_press());
+        browser.borrow_mut().push(opened);
+    });
+    let chapter = shown(&mut app, "chapter");
+    assert!(chapter.listens && chapter.scripts);
+    hear(&mut app, Heard::Said(chapter.document, "turned".into()));
+    assert!(says(&mut app, "Said turned"));
+    let link = pressed("https://pages.test/open");
+    let message = app.targets().told(chapter.document, Some(7), link);
+    app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    assert!(says(
+        &mut app,
+        "Link 1 https://pages.test/open from about:blank"
+    ));
+    assert_eq!(
+        opened.take(),
+        [("https://pages.test/open".to_owned(), Some(7))]
+    );
+    // The scripts go on in the same document.
+    assert_eq!(shown(&mut app, "chapter"), chapter);
+
+    // A document without a `message` handler hears the app and reports its links too.
+    let notes = shown(&mut app, "notes");
+    assert!(notes.listens && notes.scripts);
+    assert_eq!(app.asks(), [(notes.document, Ask::Post("Noted".into()))]);
+    let link = pressed("https://pages.test/two?notes");
+    let message = app.targets().told(notes.document, Some(8), link);
+    app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    assert!(says(
+        &mut app,
+        "Link 2 https://pages.test/two?notes from about:blank"
+    ));
 }
 
 #[test]

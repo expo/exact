@@ -390,11 +390,12 @@ fn compile_host_names() {
 import Foundation
 
 func check<R: Codable, A: Decodable>(_ record: R.Type, _ args: A.Type,
-    _ key: String, _ member: String, _ argument: String, _ validate: (A) throws -> Void) throws {
+    _ key: String, _ member: String, _ argument: String,
+    _ project: (R) -> R, _ validate: (A) throws -> Void) throws {
     let wire: [String: Any] = [key: 1, "stateOfMeter": member]
     let input = try JSONSerialization.data(withJSONObject: wire)
     let value = try JSONDecoder().decode(record, from: input)
-    let output = try JSONEncoder().encode(value)
+    let output = try JSONEncoder().encode(project(value))
     let decoded = try JSONSerialization.jsonObject(with: output) as! NSDictionary
     precondition(decoded == wire as NSDictionary)
     let bad = try JSONSerialization.data(withJSONObject: [argument: -1])
@@ -446,25 +447,27 @@ answer{i}.then(value => value.{field}.toFixed());"#,
             generate_rust(&schema, "core").unwrap().content
         )
         .unwrap();
-        let code = generate_swift6(&schema, "core", "ExactModules")
-            .unwrap()
-            .content;
+        let records = BTreeMap::from([(record.name.clone(), String::new())]);
+        let files = generate_swift6_provider(&schema, &["core"], "ExactModules", &records).unwrap();
         let shape = swift_type_name(&record.name);
         let flag = swift_type_name(&schema.enums[0].name);
         let args = args_name(&schema, op);
-        let body = code.split_once("import ExactModules").unwrap().1;
+        let body = files
+            .iter()
+            .map(|file| file.content.split_once("import ExactModules").unwrap().1)
+            .collect::<String>();
         writeln!(
             swift,
             r#"enum Meter{i} {{
 {body}
 }}
-extension Meter{i}.{shape}: Codable {{}}
+extension Meter{i}.{shape}: Codable, Meter{i}.{shape}.Fields {{}}
 extension Meter{i}.{flag}: Codable {{}}
 extension Meter{i}.{args}: Decodable {{}}
 extension Meter{i} {{
     static func verify() throws {{
         typealias Payload = {shape}
-        try check(Payload.self, {args}.self, "{field}", "{member}", "{arg}") {{ try $0.validate() }}
+        try check(Payload.self, {args}.self, "{field}", "{member}", "{arg}", Payload.init) {{ try $0.validate() }}
     }}
 }}
 try Meter{i}.verify()"#

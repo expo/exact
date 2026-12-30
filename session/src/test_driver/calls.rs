@@ -53,19 +53,11 @@ pub(super) fn action(
     let mut named = offered.iter().filter(|(offer, ..)| offer == name);
     match (named.next(), named.next()) {
         (Some(&(_, button, disabled)), None) => Ok((button, disabled)),
-        (Some(_), Some(_)) => Err(format!(
-            "{target:?} offers several actions named {name:?}. Give their buttons different names"
-        )),
+        (Some(_), Some(_)) => Err(ambiguous_action(target, name)),
         (None, _) => {
             let enabled = offered.iter().filter(|(_, _, disabled)| !disabled);
-            let names: Vec<_> = enabled.map(|(offer, ..)| format!("{offer:?}")).collect();
-            Err(match names.is_empty() {
-                true => format!("{target:?} offers no action {name:?}. It offers none now"),
-                false => format!(
-                    "{target:?} offers no action {name:?}. It offers {}",
-                    names.join(", ")
-                ),
-            })
+            let names: Vec<_> = enabled.map(|(offer, ..)| offer.as_str()).collect();
+            Err(unoffered_action(target, name, &names))
         }
     }
 }
@@ -78,7 +70,21 @@ pub fn action_button(client: &Client, node: u32, target: &str, name: &str) -> Re
     }
 }
 
-pub(super) fn disabled_action(target: &str, name: &str) -> String {
+pub fn ambiguous_action(target: &str, name: &str) -> String {
+    format!("{target:?} offers several actions named {name:?}. Give their buttons different names")
+}
+
+/// `names` are the actions that `target` offers instead.
+pub fn unoffered_action(target: &str, name: &str, names: &[&str]) -> String {
+    let names: Vec<_> = names.iter().map(|offer| format!("{offer:?}")).collect();
+    let offered = match names.is_empty() {
+        true => "none now".into(),
+        false => names.join(", "),
+    };
+    format!("{target:?} offers no action {name:?}. It offers {offered}")
+}
+
+pub fn disabled_action(target: &str, name: &str) -> String {
     format!("{target:?} does not offer {name:?} now, because the button of that action is disabled")
 }
 

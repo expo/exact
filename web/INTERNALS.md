@@ -189,7 +189,7 @@ hand-written equivalent before generated rules replace it.
 
 ## Resource comparison
 
-`cargo test -p exact-static-web --test feed` runs the shared slice through
+`cargo test -p exact-static-web --test all feed::` runs the shared slice through
 `exact-engine-slice`, checks first paint and byte ceilings, and runs the engine's
 blocking domain: 12 generated schedules and 23 checkpoints in under a second.
 The normal browser suite includes that same domain and retained mutations.
@@ -259,6 +259,7 @@ had. A page with routes holds them until the browser has taken the new address.
 On a page with exits the hold ends with the patch, because the copies that play
 an exit take their places after the walk. An option leaves its select at once,
 because the select chooses among all its options when its value is written.
+An element of a shared component can leave with any arm around one of its calls.
 
 A windowed list patches its slots inside that patch and adds the slots that leave
 to the same hold. After a refusal it draws the rows it had again in the next
@@ -266,6 +267,11 @@ frame. A page without such an element ships none of this. The page and the route
 files of a split share a session, so there one route with such an element
 selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
 each form of the walk.
+
+An accepted turn can move the focused row out of the drawn rows. The row stays in
+the document, as it does when the list scrolls (`windowPatchBand`). A text
+selection in such a row is lost, because the browser drops it when the row takes
+its new place.
 
 ## Generated resource cases
 
@@ -516,8 +522,8 @@ the digests from the tree before it and compare on the tree with it. A failure
 names each file that differs and its two sizes:
 
 ```sh
-EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
-EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
+EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test all omitted::release_publications
 ```
 
 The mechanism records in `tests/mechanisms/` declare each selected web
@@ -532,7 +538,7 @@ make 1,770 pairs and 1,830 publication attempts, exceeding the blocking budget.
 The existing hourly turn browser unit imports the matrix and modal checks.
 
 ```sh
-cargo test -p exact-static-web --test mechanism_matrix -- --nocapture
+cargo test -p exact-static-web --test all mechanism_matrix:: -- --nocapture
 CHROME_NO_SANDBOX=1 bun test web/tests/turn-browser.test.mjs
 ```
 
@@ -644,7 +650,7 @@ Complete release document and script bytes are recorded independently in
 `ratchets/shadow_constant.toml` and `ratchets/shadow_live.toml`:
 
 ```sh
-EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test shadow shadow_bytes_and_helpers -- --nocapture
+EXACT_SHADOW_RECORD=1 cargo test -p exact-static-web --test all shadow::shadow_bytes_and_helpers -- --nocapture
 ```
 
 The acceptance holds each raw and Brotli ceiling independently with a one-byte

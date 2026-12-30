@@ -237,7 +237,7 @@ fn recovery_distinguishes_path_function_calls_from_unrelated_route_errors() {
 
 #[test]
 fn recovery_suppresses_only_the_refused_imported_name() {
-    let app = super::diagnostics::App::new("recovery-imports");
+    let app = super::diagnostics::App::new();
     let library = app
         .write("gone.contract", "fn gone() -> number =\n")
         .canonicalize()

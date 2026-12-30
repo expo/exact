@@ -14,7 +14,7 @@ pub(crate) fn script(
     has_equality: bool,
     encodes: bool,
     census: &crate::census::Census,
-    after: &[&str],
+    mut page: Option<&mut crate::projection::Page>,
 ) -> Checked<String> {
     let mut definitions = crate::head::helper(plan, census);
     definitions.push_str(&plan.facts.expr_helpers.get().definitions(
@@ -51,8 +51,35 @@ pub(crate) fn script(
         )?);
     }
     definitions.push_str(crate::routes::encoder(plan, encodes));
-    let scripts = [&[script.as_str()], after].concat();
-    definitions.push_str(&super::fns::definitions(plan, &scripts));
+    let end = script.len() - "})();</script>".len();
+    definitions.push_str(&super::fns::definitions(plan, &mut script, |expansion| {
+        let Some(page) = page.as_deref_mut() else {
+            return;
+        };
+        page.boot.expand(expansion, end);
+        for edit in &mut page.region_edits {
+            edit.expand(expansion);
+        }
+        if let Some(view) = &mut page.activation_view {
+            *view = expansion.position(view.start)..expansion.position(view.end);
+        }
+        if let Some(edit) = &mut page.edit_activation {
+            expansion.rewrite(edit);
+        }
+    }));
+    if let Some(page) = page {
+        page.boot.root = definitions.len();
+        for edit in &mut page.region_edits {
+            edit.shift(0, definitions.len());
+        }
+        if let Some(view) = &mut page.activation_view {
+            view.start += definitions.len();
+            view.end += definitions.len();
+        }
+        if let Some(edit) = &mut page.edit_activation {
+            edit.insert_str(SCRIPT_START.len(), &definitions);
+        }
+    }
     script.insert_str(SCRIPT_START.len(), &definitions);
     Ok(script)
 }

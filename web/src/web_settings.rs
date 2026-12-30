@@ -87,6 +87,9 @@ impl TestSettings {
             }
             return Ok((key, matches!(slot.scope, Scope::Window)));
         }
+        if super::restored(&self.plan).contains(name) {
+            return Ok((key(Some(&self.app_id), name), true));
+        }
         if text.encode_utf16().count() > 65_536 {
             return Err("exceeds the 65,536 UTF-16 code units that the page saves");
         }

@@ -11,3 +11,4 @@ internal fun SceneState.readElementActions(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.forgetElementActions(node: SceneNode) {}
 internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: SceneNode, view: ExactCanvasView) {}
 internal fun SceneState.elementActionButton(owner: SceneNode, action: Int, view: ExactCanvasView): SceneNode? = null
+internal fun SceneState.isActionDisabled(owner: SceneNode, view: ExactCanvasView, matches: (CharSequence) -> Boolean): Boolean = false

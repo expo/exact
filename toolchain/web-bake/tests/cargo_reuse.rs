@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+use exact_plan::Value;
+use exact_web_bake::{Module, Work};
 use std::{
     fs,
     io::Write,
@@ -182,6 +184,168 @@ crate-type = ["cdylib"]
 }
 
 #[test]
+fn caltrain_builds_schedule_and_widget_queries_in_one_portable_module() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain");
+    let target = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    accepted(
+        Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
+            .env("CARGO_TARGET_DIR", target.path())
+            .arg("build")
+            .arg(&app)
+            .arg("caltrain-logic")
+            .args([
+                "defaultLocation",
+                "station",
+                "board",
+                "nearest",
+                "stations",
+                "search",
+                "nextTrains",
+            ])
+            .output()
+            .unwrap(),
+    );
+    let release = target.path().join("wasm32-unknown-unknown/release");
+    let modules: Vec<_> = fs::read_dir(release)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
+        .collect();
+    assert_eq!(modules.len(), 1);
+    let work = Work::default();
+    let module = Module::compile(&fs::read(&modules[0]).unwrap(), &work).unwrap();
+    let call = |source: &str, args| {
+        let request = Value::record(vec![Value::str(source), Value::list(args)]).to_bytes();
+        let mut batch = module.batch(&work);
+        let answer = batch.evaluate(&request).unwrap();
+        batch.finish().unwrap();
+        Value::from_bytes(&answer).unwrap()
+    };
+    let location = call("defaultLocation", vec![]);
+    assert_eq!(
+        location,
+        Value::record(vec![Value::Number(37.3947), Value::Number(-122.0763)])
+    );
+    let mv = Value::str("mv");
+    let station = call("station", vec![mv.clone(), location.clone()]);
+    assert_eq!(
+        station,
+        Value::record(vec![
+            mv.clone(),
+            Value::str("Mountain View"),
+            Value::Number(4.),
+            Value::Number(0.)
+        ])
+    );
+    assert_eq!(
+        call("nearest", vec![location.clone(), Value::Number(1.)]),
+        Value::list(vec![station.clone()])
+    );
+    assert_eq!(
+        call("search", vec![Value::str("VIEW"), location.clone()]),
+        Value::list(vec![station])
+    );
+    assert!(matches!(call("stations", vec![location]), Value::List(rows) if rows.len() == 9));
+
+    let first = 1_787_890_080_000.;
+    let north = Value::str("north");
+    let Value::List(board) = call(
+        "board",
+        vec![mv.clone(), north.clone(), Value::Number(first)],
+    ) else {
+        panic!("expected departures")
+    };
+    assert_eq!(
+        board[0],
+        Value::record(vec![
+            Value::str("mv-north-101"),
+            Value::Number(101.),
+            Value::str("Local"),
+            Value::str("San Francisco"),
+            Value::Number(first)
+        ])
+    );
+    assert_eq!(
+        call("board", vec![mv, north, Value::Number(first + 1.)]),
+        Value::list(board[1..].to_vec())
+    );
+    let Value::List(timeline) = call("nextTrains", vec![Value::Number(first)]) else {
+        panic!("expected timeline")
+    };
+    assert_eq!(timeline.len(), 20);
+    assert_eq!(
+        timeline[0],
+        Value::record(vec![
+            Value::Number(first),
+            Value::record(vec![
+                Value::str("Mountain View"),
+                Value::list(board[..2].to_vec())
+            ])
+        ])
+    );
+    caltrain_session(&app, module);
+}
+
+fn caltrain_session(app: &Path, module: Module) {
+    use exact_core_engine::CoreEngine;
+    use exact_data_seam::{DataError, DataSource};
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
+
+    let compiled =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("expected the Caltrain app")
+    };
+    let mut queries = module.resource_queries(&plan);
+    // The host answers `exactTime`; the module must not.
+    assert!(matches!(
+        queries.query("exactTime", &[]),
+        Err(DataError::UnknownSource(_))
+    ));
+    for name in ["board", "nextTrains"] {
+        assert!(matches!(
+            queries.query(name, &[]),
+            Err(DataError::Interface(_))
+        ));
+    }
+    let mut inputs = caltrain::host_inputs();
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    assert!(caltrain::drain_calls(&mut engine, &mut queries) > 0);
+    caltrain::present(&mut engine);
+    let node = |engine: &mut CoreEngine, id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}")
+        };
+        node
+    };
+    for id in ["change-station", "station-sf"] {
+        let node = node(&mut engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        caltrain::drain_calls(&mut engine, &mut queries);
+        caltrain::present(&mut engine);
+    }
+    for (id, expected) in [
+        ("station-name", "San Francisco"),
+        ("board-north", "No more trains today"),
+    ] {
+        let node = node(&mut engine, id);
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing {id} text")
+        };
+        assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+    }
+    let mut south = 0;
+    engine.test_identifiers(None, |_, _, id| {
+        south += usize::from(id.starts_with("dep-sf-south"));
+    });
+    assert!(south > 3);
+}
+
+#[test]
 fn duo_lab_prepares_fixed_answers_without_a_linux_view() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab");
     let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
@@ -194,5 +358,88 @@ fn duo_lab_prepares_fixed_answers_without_a_linux_view() {
         serde_json::from_slice(&fs::read(app.join("rust/answers.json")).unwrap()).unwrap();
     for field in ["inputs", "calls"] {
         assert_eq!(prepared[1][field], saved[1][field], "{field}");
+    }
+}
+
+#[test]
+fn code_in_another_file_is_refused_by_module_name() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir_all(app.join("rust/src")).unwrap();
+    fs::write(
+        app.join("rust/Cargo.toml"),
+        r#"[workspace]
+[package]
+name = "split-data"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+"#,
+    )
+    .unwrap();
+    let build = |items: &str, answer: &str, quiet: &str| {
+        let source = format!(
+            r#"use exact_data_seam::{{DataError, DataSource, Value}};
+{items}
+struct Data;
+impl DataSource for Data {{
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {{
+        match source {{
+            "answer" => Ok(Value::Number({answer})),
+            other => Err(DataError::UnknownSource(other.into())),
+        }}
+    }}
+}}
+exact_logic_abi::export!(Data, Data, stateless);
+"#
+        );
+        fs::write(app.join("rust/src/lib.rs"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
+            .env("CARGO_TARGET_DIR", temp.path().join("target"))
+            .env("CARGO_TERM_COLOR", "always")
+            .env("CARGO_TERM_QUIET", quiet)
+            .arg("build")
+            .arg(&app)
+            .args(["split-data", "answer"])
+            .output()
+            .unwrap();
+        (!output.status.success())
+            .then(|| serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap())
+    };
+
+    assert_eq!(build("mod unused;", "1.0", "false"), None);
+    for (items, answer, quiet) in [
+        ("mod schedule;", "schedule::first()", "false"),
+        // Quiet Cargo starts its output with the compiler's error.
+        ("mod schedule;", "schedule::first()", "true"),
+        ("mod schedule; use schedule::first;", "first()", "false"),
+        ("mod schedule; use self::schedule::*;", "first()", "false"),
+        (
+            "mod schedule; mod board { pub fn first() -> f64 { super::schedule::first() } }",
+            "board::first()",
+            "false",
+        ),
+        (
+            "mod board { mod schedule; pub fn first() -> f64 { schedule::first() } }",
+            "board::first()",
+            "false",
+        ),
+    ] {
+        let error = build(items, answer, quiet).expect("a missing module was built");
+        assert_eq!(error["id"], "web.rust-bake-dispatch", "{items}: {error}");
+        let detail = error["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("module `schedule`") && detail.contains("into rust/src/lib.rs"),
+            "{items}: {detail}"
+        );
+    }
+
+    // A path that does not lead to the declared module keeps the compiler's own error.
+    for path in ["absent", "std::collections::unused"] {
+        let error = build("mod unused;", &format!("{path}::first()"), "false").unwrap();
+        assert_eq!(error["id"], "web.rust-bake-build", "{path}: {error}");
+        let name = path.rsplit("::").next().unwrap();
+        assert!(error["detail"].as_str().unwrap().contains(name));
     }
 }

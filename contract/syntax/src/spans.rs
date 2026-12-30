@@ -85,6 +85,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
     String,
@@ -251,7 +252,7 @@ structs! {
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
-    UseDecl { names, path, by_platform, span }
+    UseDecl { names, namespace, uncalled, path, by_platform, span }
     UseName { name, alias, span }
     StyleDecl { name, base, params, attrs, media, span }
     ShapeDecl { name, fields, span }
@@ -322,18 +323,19 @@ macro_rules! record_variants {
 }
 record_variants! {
     Step {
-        Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, path, span },
+        Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, release, mouse, into, press, over, hold, during, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Stored { name, value, span },
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
+        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
         DeferFetch { prefix, method, span }, ReleaseFetch { prefix, method, times, span },
         DeferCall { source, span }, ReleaseCall { source, times, span },
-        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, FailSecret { name, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
+        AnswerFetch { prefix, method, request, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, FailSecret { name, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, failed, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
@@ -637,6 +639,8 @@ impl Step {
             | Step::Fresh { span, .. }
             | Step::BeforeData { span }
             | Step::AnswerEvents { span, .. }
+            | Step::AnswerSocket { span, .. }
+            | Step::ExpectSocket { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }

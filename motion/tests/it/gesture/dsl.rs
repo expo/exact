@@ -189,3 +189,38 @@ fn a_block_scroll_tap_lets_no_pan_through_on_the_web() {
         assert_eq!(rt.touch_action_for_node(1).as_css(), css, "{dsl}");
     }
 }
+
+/// A row can own several programs, and a transform several recognizers. Removing or asking about
+/// a row reaches all of its own and none of its neighbours'.
+#[test]
+fn a_row_is_found_and_removed_with_all_its_programs() {
+    let (mut rt, mut engine) = (GestureRuntime::new(), Engine::new());
+    let row = "swipe(right); height-drag(min=60, max=340, detents=100 280)";
+    let mut ids = Vec::new();
+    for (node, dsl) in [
+        (1, row),
+        (2, "photo-transform()"),
+        (3, row),
+        (u64::MAX, row),
+    ] {
+        ids.push(rt.register_dsl(node, dsl).unwrap());
+    }
+    // A program added after its neighbours' still belongs to its row.
+    ids[0].extend(rt.register_dsl(1, "tap()").unwrap());
+    let check = |rt: &GestureRuntime, live: [bool; 4]| {
+        for ((node, ids), live) in [1, 2, 3, u64::MAX].into_iter().zip(&ids).zip(live) {
+            assert_eq!(rt.has_height_program(node), live && node != 2, "{node}");
+            assert!(ids
+                .iter()
+                .all(|id| rt.primary_gesture_id(*id).is_some() == live));
+        }
+    };
+    check(&rt, [true; 4]);
+    rt.unregister_node(2, &mut engine);
+    check(&rt, [true, false, true, true]);
+    rt.unregister_node(1, &mut engine);
+    check(&rt, [false, false, true, true]);
+    rt.unregister_node(u64::MAX, &mut engine);
+    check(&rt, [false, false, true, false]);
+    assert!(rt.unregister_node(1, &mut engine).is_empty());
+}

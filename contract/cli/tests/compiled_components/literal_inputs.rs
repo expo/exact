@@ -1,6 +1,7 @@
 use crate::compiled_components::{
     boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, Plan, PropId,
 };
+use crate::folder::Folder;
 
 #[test]
 fn prop_fed_literal_attributes_match_inline() {
@@ -120,6 +121,112 @@ fn shared_admission_checks_constant_derives() {
             "{row}"
         );
     }
+    // Valid ternary ARIA word expressions (e.g. ButtonCore's `aria-pressed`) stay shared
+    // with exact accessibility values across shared vs inline, mixed sites, and warm edits,
+    // while introducing an invalid word (`"mixd"`) still refuses with `lower-attr-value`.
+    let valid_ternary = r#"component App:
+  view:
+    column:
+      Toggle(id="a", toggle=true, selected=true)
+      Toggle(id="b", toggle=true, selected=false)
+      Toggle(id="c", toggle=false, selected=false)
+component Toggle(id: string, toggle: bool, selected: bool):
+  view:
+    button id testId=id appearance="none" aria-pressed=(toggle ? (selected ? "true" : "false") : "")
+"#;
+    let pair = compile_both_source(valid_ternary).unwrap();
+    let Outcome::Accepted(ref compiled) = pair.0 else {
+        panic!("valid aria-pressed ternary must compile");
+    };
+    assert_eq!(
+        compiled.component_defs.len(),
+        1,
+        "valid aria-pressed ternary stays shared"
+    );
+    let runner = boot(compiled.redecode().unwrap()).unwrap();
+    for (id, want) in [("a", Some("true")), ("b", Some("false")), ("c", Some(""))] {
+        let node = runner
+            .kernel()
+            .node(find_by_test_id(&runner, id).unwrap())
+            .unwrap();
+        assert_eq!(node.props.str(PropId::AccessibilityPressed), want, "{id}");
+    }
+    compare("valid aria-pressed ternary", pair, &[]).unwrap();
+
+    // Warm session edit from valid -> invalid `aria-pressed` word must refuse with `lower-attr-value`.
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::write(&entry, valid_ternary).unwrap();
+    let mut session = contract::CompileSession::new();
+    let (p_ok, _) = session.compile_path_mapped(&entry).unwrap();
+    assert_eq!(p_ok.component_defs.len(), 1);
+    // Warm edit to an invalid constant derive (`aria-pressed="mixd"`) must refuse with `lower-attr-value`.
+    let invalid_edit = r#"component App:
+  view:
+    column:
+      Toggle(id="a", toggle=true, selected=true)
+      Toggle(id="b", toggle=true, selected=false)
+component Toggle(id: string, toggle: bool, selected: bool):
+  derive bad = "mixd"
+  view:
+    button id testId=id appearance="none" aria-pressed=bad
+"#;
+    std::fs::write(&entry, invalid_edit).unwrap();
+    let err = session
+        .compile_path_mapped(&entry)
+        .err()
+        .expect("warm invalid aria-pressed must refuse");
+    assert_eq!(err.id, "lower-attr-value");
+
+    // Mixed literal + dynamic + shadowed-local inputs: valid ButtonCore-shaped ternaries
+    // (`aria-pressed`, `aria-haspopup`, `backgroundMaterial`, `decoding`) stay shared,
+    // while a shadowed `let` local that hides a valid derive with an invalid word (`"mixd"`)
+    // stays inline and matches inline's `lower-attr-value` diagnostic.
+    let button_core_shaped = r#"component App:
+  view:
+    column:
+      Btn(id="a", toggle=true, selected=true, opens="m1", glass=true, eager=true)
+      Btn(id="b", toggle=false, selected=false, opens="", glass=false, eager=false)
+component Btn(id: string, toggle: bool, selected: bool, opens: string, glass: bool, eager: bool):
+  view:
+    column:
+      button id testId=id appearance="none" aria-pressed=(toggle ? (selected ? "true" : "false") : "") aria-haspopup=(opens == "" ? "" : "menu") backgroundMaterial=(glass ? "glass" : "none")
+      image "/sample.png" alt="" decoding=(eager ? "sync" : "async")
+"#;
+    let bc_pair = compile_both_source(button_core_shaped).unwrap();
+    let Outcome::Accepted(ref bc_plan) = bc_pair.0 else {
+        panic!("ButtonCore-shaped component must compile");
+    };
+    assert_eq!(
+        bc_plan.component_defs.len(),
+        1,
+        "ButtonCore-shaped component stays shared"
+    );
+    compare("ButtonCore-shaped keyword attrs", bc_pair, &[]).unwrap();
+
+    let shadowed_bad = r#"component App:
+  view:
+    column:
+      Shadow(id="a", opt=some("mixd"))
+      Shadow(id="b", opt=none)
+component Shadow(id: string, opt: option<string>):
+  derive ok = "true"
+  view:
+    text id aria-pressed=(match opt { case some(ok) => ok, case none => "false" })
+"#;
+    assert!(
+        matches!(
+            compile_both_source(shadowed_bad).unwrap(),
+            (Outcome::Accepted(compiled), Outcome::Accepted(_)) if compiled.component_uses.is_empty()
+        ),
+        "shadowed match local hiding valid derive must stay inline rather than misreading derive"
+    );
+    compare(
+        "shadowed match local",
+        compile_both_source(shadowed_bad).unwrap(),
+        &[],
+    )
+    .unwrap();
 }
 
 /// A call with a key cannot expand. If the checks above cost it its frame, the page compiles
@@ -340,6 +447,63 @@ fn a_call_with_a_key_checks_a_color_that_the_source_composes() {
             [contract::compile(&keyed).unwrap(), plain].map(|plan| snap_tree(&boot(plan).unwrap()));
         assert_eq!(keyed, plain, "{source}");
     }
+}
+
+#[test]
+fn keyed_closed_color_mixed_sites_and_warm_session_preserve_exact_refusal_span() {
+    // 1. Mixed valid + invalid literal keyed call sites match inline refusal id and exact span.
+    let make_lit = |bad: &str| {
+        format!(
+            r##"component App:
+  view:
+    column:
+      Card(tone="#16a34a")
+      Card(tone="{bad}") key=1
+
+component Card(tone: string):
+  state n = 0
+  view:
+    column:
+      text `${{n}}` color=tone
+"##
+        )
+    };
+    let valid_lit = make_lit("#2563eb");
+    let invalid_lit = make_lit("nope");
+    let framed_err = contract::compile(&invalid_lit).unwrap_err();
+    assert_eq!(framed_err.id, "lower-attr-value");
+    assert_eq!((framed_err.span.line, framed_err.span.col), (5, 17));
+
+    // 2. Warm CompileSession: valid compile followed by edit to invalid keyed color must refuse
+    // with the exact same id and span (no stale warm reuse).
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, valid_lit.as_str());
+    assert!(session.compile_path(path).is_ok());
+    session.set_contract_overlay(path, invalid_lit.as_str());
+    let warm_err = session.compile_path(path).unwrap_err();
+    assert_eq!(
+        (warm_err.id.as_str(), warm_err.span),
+        (framed_err.id.as_str(), framed_err.span)
+    );
+
+    // 3. Derived invalid color on mixed keyed call site refuses at the derive's literal span.
+    let derived_bad = r##"component App:
+  derive bad = "nope"
+  view:
+    column:
+      Card(tone="#16a34a")
+      Card(tone=bad) key=1
+
+component Card(tone: string):
+  state n = 0
+  view:
+    column:
+      text `${n}` color=tone
+"##;
+    let derived_err = contract::compile(derived_bad).unwrap_err();
+    assert_eq!(derived_err.id, "lower-attr-value");
+    assert_eq!((derived_err.span.line, derived_err.span.col), (2, 16));
 }
 
 /// A call with a key checks the strings that it gives to a style, as an expanded call does.
@@ -736,8 +900,7 @@ fn a_replaced_condition_leaves_the_others_as_they_are() {
 /// `exact verify` compares the bytes of a compile without caller locations with the app's plan.
 #[test]
 fn a_replaced_condition_compiles_alike_without_caller_locations() {
-    let path = std::env::temp_dir().join(format!("replaced-condition-{}", std::process::id()));
-    std::fs::create_dir(&path).unwrap();
+    let path = Folder::new();
     let entry = path.join("app.contract");
     for condition in ["true", "false"] {
         let source = format!(
@@ -754,5 +917,4 @@ fn a_replaced_condition_compiles_alike_without_caller_locations() {
         let (verified, _) = contract::compile_path_for_verification(&entry).unwrap();
         assert_eq!(verified.encode(), plan.encode(), "{condition}");
     }
-    std::fs::remove_dir_all(&path).unwrap();
 }

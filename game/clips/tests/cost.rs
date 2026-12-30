@@ -2,9 +2,7 @@
 //! of a blend and of a blend of rotations: medians of 30 runs, printed. No bar: run it
 //! in release and read it.
 
-mod common;
-
-use common::{library, sim, Args, Scene};
+use crate::common::{library, sim, Args, Scene};
 use exact_game_clips::{sample, Blending, Clip, ClipId, Key, Kind, Library, Space, SpaceId};
 use exact_game_core::math::{Quat, Vec3};
 use std::hint::black_box;

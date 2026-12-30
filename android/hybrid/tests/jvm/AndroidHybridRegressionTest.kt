@@ -158,6 +158,7 @@ object AndroidHybridRegressionTest {
         FontWeightAxisTest.run()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
+        ImageRoomTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
@@ -180,6 +181,16 @@ object AndroidHybridRegressionTest {
         testRunColourDropsTheParagraphLayout()
         testDrawPaintsStayBounded()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
+        testReadingRowAfterResize()
+        testReadingRowArrival()
+        testReadingRowInColumns()
+        testReadingRowPlacedList()
+        testReadingRowReparented()
+        testReadingRowBox()
+        testReadingRowRetirement()
+        testReadingRowNestedScroll()
+        testReadingRowClamp()
+        testReadingRowDeferredWrite()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
@@ -244,7 +255,7 @@ object AndroidHybridRegressionTest {
         check(callback.returnType == String::class.java)
 
         val entries = mutableMapOf<String, Any>("wrong" to 4, "large" to "12345")
-        var pending: Pair<String, String>? = null
+        var pending: Pair<String, String?>? = null
         var applied = 0
         val editorType = android.content.SharedPreferences.Editor::class.java
         val editor = java.lang.reflect.Proxy.newProxyInstance(
@@ -252,12 +263,12 @@ object AndroidHybridRegressionTest {
         ) { proxy, method, args ->
             when (method.name) {
                 "putString" -> {
-                    pending = (args[0] as String) to (args[1] as String)
+                    pending = (args[0] as String) to (args[1] as String?)
                     proxy
                 }
                 "apply" -> {
                     val (key, value) = checkNotNull(pending)
-                    entries[key] = value
+                    if (value == null) entries.remove(key) else entries[key] = value
                     pending = null
                     applied++
                     null
@@ -284,6 +295,9 @@ object AndroidHybridRegressionTest {
         store.setting("value", "null", 4)
         check(applied == 1)
         check(SettingsNative(preferences).setting("value", null, 4) == "null")
+        store.setting("value", "", 4)
+        check(applied == 2 && "value" !in entries)
+        check(SettingsNative(preferences).setting("value", null, 4) == null)
     }
 
     private fun testUnboxedFieldDispatch() {

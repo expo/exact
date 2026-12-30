@@ -311,6 +311,50 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
         );
     }
 
+    // A page that gives children to its view needs the class and the export that lay them out.
+    let (_, mut slots, _) = compile_app(
+        map_manifest,
+        "component App:\n  view:\n    column:\n      map-box city=\"sf\" width=200 height=120\n      box height=20\n",
+    );
+    let nodes = slots.nodes.to_mut();
+    let map = nodes
+        .iter()
+        .position(|node| node.node_type == exact_core_plan::vocab::NodeType::NativeView as u8)
+        .unwrap();
+    nodes[map + 1].parent = Some(exact_plan::NodesId(map as u32));
+    let slots = slots.encode();
+    let slot_apk = |plan: &[u8], class: bool| {
+        let mut descs: Vec<_> = all_nv_descs.map(|(desc, _)| desc).into();
+        descs.push("Lexact/android/ExactActivity;");
+        descs.extend(class.then_some("Lexact/android/SlotNative;"));
+        let dex = multi_class_dex(&descs);
+        build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex, 0),
+                ("assets/app.plan", plan, 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ],
+            true,
+        )
+    };
+    let err = verify(&slot_apk(&slots, false)).unwrap_err();
+    assert!(
+        err.contains("add DEX class exact.android.SlotNative"),
+        "{err}"
+    );
+    let err = verify(&slot_apk(&slots, true)).unwrap_err();
+    assert!(
+        err.contains("add JNI export Java_exact_android_SlotNative_offer"),
+        "{err}"
+    );
+    let err = verify(&slot_apk(&nv_plan_bytes, true)).unwrap_err();
+    assert!(
+        err.contains("remove DEX class exact.android.SlotNative"),
+        "{err}"
+    );
+
     // Seed 7: Native-view APK whose shipped .so lacks dynamic capability export refused even without --unstripped-android.
     let valid_nv_apk = nv_apk(&nv_plan_bytes, None);
     let err = verify_hybrid_with(

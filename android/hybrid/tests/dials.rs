@@ -128,7 +128,11 @@ impl Page {
     }
 
     fn of(source: &str, hue: u32, dark: bool) -> Self {
-        let plan = compile(&design(hue), source).encode();
+        Self::designed(&design(hue), source, dark)
+    }
+
+    fn designed(design: &str, source: &str, dark: bool) -> Self {
+        let plan = compile(design, source).encode();
         let insets = SafeAreaInsets {
             top: 48.,
             bottom: 24.,
@@ -311,6 +315,31 @@ fn every_control_and_paint_in_the_accent_follows_the_dial() {
             page.slide("hue", hue);
             let ink = if dark { 0xff000000 } else { light };
             assert_eq!(page.node("on").text_color, ink, "{hue}, dark {dark}");
+        }
+    }
+}
+
+/// Without a dial, controls take the design's accent too, and a nearer one still wins.
+#[test]
+fn every_control_has_the_accent_of_a_design_that_nothing_changes() {
+    const APP: &str = r##"component App:
+  state on = true
+  action flip(value: bool):
+    on = value
+  view:
+    column accent-color="inherit" testId="page":
+      input type="checkbox" switch checked=on change=flip aria-label="Switch" testId="switch"
+      button "Go" buttonStyle="bordered-prominent" press=flip(false) testId="go"
+      column accent-color="#cc4411":
+        button "Own" buttonStyle="bordered-prominent" press=flip(false) testId="own"
+"##;
+    let design = "forma fixed\n\ntheme\n  AccentColor = light-dark(#1b6b4a, #2d9a6b)\n";
+    for source in [APP, &APP.replace(" accent-color=\"inherit\"", "")] {
+        for (dark, accent) in [(false, 0xff1b6b4a), (true, 0xff2d9a6b)] {
+            let page = Page::designed(design, source, dark);
+            assert_eq!(page.node("switch").text_color, accent, "dark {dark}");
+            assert_eq!(page.node("go").background, accent, "dark {dark}");
+            assert_eq!(page.node("own").background, 0xffcc4411, "dark {dark}");
         }
     }
 }

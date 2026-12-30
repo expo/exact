@@ -6,6 +6,9 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[cfg(unix)]
+#[path = "process/android_press.rs"]
+mod android_press;
 #[path = "process/android_setup.rs"]
 mod android_setup;
 #[path = "process/android_updates.rs"]

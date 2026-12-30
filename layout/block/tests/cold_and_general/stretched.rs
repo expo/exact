@@ -187,3 +187,141 @@ fn a_stretched_ratio_with_a_percentage_width_widens_its_column() {
         ],
     );
 }
+
+/// A block of 240 px that stretches a button, a table and an image, and the width and the height
+/// that each has by its content.
+fn stretching(change: impl Fn(&mut BoxStyle)) -> [(Node, [f32; 2]); 3] {
+    let sized = || {
+        let mut s = style(Display::Block);
+        s.size = [px(12.), px(5.)];
+        node(s, vec![])
+    };
+    let changed = |mut s: BoxStyle| {
+        change(&mut s);
+        s
+    };
+    let mut button = style(Display::Block);
+    exact_layout_block::configure_button_content(&mut button).unwrap();
+    let mut table = style(Display::Table);
+    exact_layout_grid::set_table_tracks(1, [2.; 2], &mut table);
+    let mut cell = style(Display::Block);
+    exact_layout_grid::set_part_sizes(BoxPart::TableCell, &CalcTable::default(), &mut cell);
+    let picture = image(style(Display::Block));
+    [
+        (node(changed(button), vec![sized()]), [12., 5.]),
+        (
+            node(changed(table), vec![node(cell, vec![sized()])]),
+            [16., 9.],
+        ),
+        (Node(changed(picture.0), picture.1, vec![]), [40., 20.]),
+    ]
+    .map(|(inside, size)| {
+        let mut block = style(Display::Block);
+        block.size[0] = px(240.);
+        block.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Stretch);
+        (node(block, vec![inside]), size)
+    })
+}
+
+/// A change of a style, and with it the left edge of a box so many pixels wide. `None`: it fills
+/// the block.
+type Margin = (fn(&mut BoxStyle), Option<fn(f32) -> f32>);
+
+const MARGINS: [Margin; 9] = {
+    use LengthValue::Auto;
+    [
+        (|_| (), None),
+        (|s| s.margin[0] = Auto, None),
+        (|s| s.margin[3] = Auto, Some(|width| 240. - width)),
+        (|s| s.margin[1] = Auto, Some(|_| 0.)),
+        (
+            |s| (s.margin[1], s.margin[3]) = (Auto, Auto),
+            Some(|width| (240. - width) / 2.),
+        ),
+        (
+            |s| (s.margin[1], s.margin[3]) = (px(10.), Auto),
+            Some(|width| 230. - width),
+        ),
+        (
+            |s| (s.margin[3], s.max_size[0]) = (Auto, LengthValue::Percent(0.5)),
+            Some(|width| 240. - width),
+        ),
+        (
+            |s| {
+                let own = GridAlignment::Standard(AlignSelf::Stretch);
+                (s.margin[3], s.grid_item.justify_self) = (Auto, own);
+            },
+            Some(|width| 240. - width),
+        ),
+        (
+            |s| {
+                let least = LengthValue::Keyword(SizeKeyword::MaxContent);
+                (s.margin[3], s.min_size[0]) = (Auto, least);
+            },
+            Some(|width| 240. - width),
+        ),
+    ]
+};
+
+/// An automatic margin takes the room that stretching would (CSS Box Alignment 3 §6.1), so such a
+/// box is as wide as its content. The boxes are Firefox's, which stretches none, and Chromium's
+/// where no margin at the sides is automatic. Chromium stretches the others too.
+#[test]
+fn an_automatic_margin_takes_the_room_of_a_stretched_box() {
+    for (change, x) in MARGINS {
+        for (page, [width, height]) in stretching(change) {
+            let expected = match x {
+                Some(x) => [x(width), 0., width, height],
+                // The image keeps its ratio.
+                None if width == 40. => [0., 0., 240., 120.],
+                None => [0., 0., 240., height],
+            };
+            for tree in [
+                solve(&page, u32::MAX),
+                solve(&page, 1),
+                solve_in_turn(&page),
+            ] {
+                assert_eq!(boxes(&tree)[1], expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stretched_box_gets_an_automatic_margin_and_loses_it() {
+    for (from, _) in MARGINS {
+        for (to, _) in MARGINS {
+            for ((page, _), (edited, _)) in stretching(from).into_iter().zip(stretching(to)) {
+                assert_edit(page, &[0], edited.2[0].0.clone());
+            }
+        }
+    }
+}
+
+/// Without stretching, a ratio gives a box of a given height its width. The box fills its block
+/// where the ratio or the height is automatic. The boxes are as those of the test above.
+#[test]
+fn an_automatic_margin_leaves_the_width_to_a_ratio() {
+    let check = |margin, height, least, ratio: Option<AspectRatio>, expected: [f32; 4]| {
+        let mut block = style(Display::Block);
+        block.size[0] = px(240.);
+        block.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Stretch);
+        let mut inside = style(Display::Block);
+        (inside.margin[3], inside.aspect_ratio) = (margin, ratio);
+        (inside.size[1], inside.min_size[1]) = (height, least);
+        let page = node(block, vec![node(inside, vec![])]);
+        for tree in [
+            solve(&page, u32::MAX),
+            solve(&page, 1),
+            solve_in_turn(&page),
+        ] {
+            assert_eq!(boxes(&tree)[1], expected);
+        }
+    };
+    let (auto, twice) = (LengthValue::Auto, Some(AspectRatio::new(2., 1.)));
+    check(auto, px(50.), auto, twice, [140., 0., 100., 50.]);
+    check(px(0.), px(50.), auto, twice, [0., 0., 240., 50.]);
+    check(auto, auto, auto, twice, [0., 0., 240., 120.]);
+    check(auto, auto, px(50.), twice, [0., 0., 240., 120.]);
+    check(auto, px(50.), auto, None, [0., 0., 240., 50.]);
+}

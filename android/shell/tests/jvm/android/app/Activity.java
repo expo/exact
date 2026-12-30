@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.hardware.SensorManager;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -17,7 +18,10 @@ public class Activity {
     private final Thread main = Thread.currentThread();
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     private final InputManager inputs = new InputManager();
-    public <T> T getSystemService(Class<T> type) { return type.cast(inputs); }
+    public SensorManager sensors = new SensorManager();
+    public <T> T getSystemService(Class<T> type) {
+        return type.cast(type == SensorManager.class ? sensors : inputs);
+    }
     private final Intent intent = new Intent();
     private final Window window = new Window();
     private boolean destroyed;

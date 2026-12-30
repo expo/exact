@@ -84,3 +84,27 @@ final class ExactClipboardModule: ExactModule {
       change: change, items: items)
   }
 }
+
+extension ExactClipboardModule {
+  func pastedItems(session: UInt64, from board: ClipboardBoard) -> (
+    generation: UInt64, wire: String
+  )? {
+    guard let copy, copy.session == session,
+      copy.board == board.name, copy.change == board.changeCount
+    else { return nil }
+    var wire = ""
+    for item in copy.items {
+      for value in [item.text, item.type, item.data] {
+        wire += "\(value.utf8.count):\(value)"
+      }
+    }
+    return board.changeCount == copy.change ? (copy.generation, wire) : nil
+  }
+}
+
+@MainActor public func exactClipboardItems(
+  _ module: ExactModule, session: UInt64
+) -> (generation: UInt64, wire: String)? {
+  (module as? ExactClipboardModule)?.pastedItems(
+    session: session, from: .general)
+}

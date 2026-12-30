@@ -114,7 +114,7 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
     let b = caltrain::compile().unwrap();
     assert_eq!(a.encode(), b.encode(), "compiling twice is byte-identical");
     assert_eq!(a.slots.len(), 22);
-    assert_eq!(a.resources.len(), 11);
+    assert_eq!(a.resources.len(), 12);
     assert_eq!(a.actions.len(), 29);
     assert_eq!(a.timers.len(), 3);
     assert!(
@@ -123,9 +123,15 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
     );
 
     let baked = caltrain::build().unwrap();
-    assert!(
-        baked.resources.iter().all(|r| r.initial.len > 0),
-        "baked: every resource has its boot value"
+    assert_eq!(
+        baked
+            .resources
+            .iter()
+            .filter(|r| r.initial.len == 0)
+            .map(|r| baked.str(r.name))
+            .collect::<Vec<_>>(),
+        ["nextTrains"],
+        "only the widget timeline waits for the device clock"
     );
     let bytes = baked.encode();
     let decoded = Plan::decode(&bytes).unwrap();
@@ -316,17 +322,52 @@ fn changing_station_re_requests_the_boards_and_search_filters_by_key() {
     );
 }
 
-/// The real clock's epoch at zero in the activity tests: 2027-01-15, months
-/// after the seeded day.
+/// The real clock starts on 2027-01-15, months after the seeded day.
 const LAUNCHED: f64 = 1_800_000_000_000.0;
+
+#[test]
+fn the_widget_publishes_the_schedule_on_the_real_clock() {
+    let plan = caltrain::build().unwrap();
+    let entries =
+        contract::snapshot::entries(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let timelines = contract::snapshot::timelines(&entries, &plan).unwrap();
+    let widget = timelines
+        .into_iter()
+        .find(|t| t.kind == "next-trains")
+        .expect("Next Trains timeline");
+    let names = [vec![widget.value], widget.resources].concat().join("\0");
+    let mut app = caltrain::boot(plan).unwrap();
+    assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
+    let mut data = caltrain_data::Caltrain;
+    caltrain::drain_calls(&mut app, &mut data);
+    let check = |app: &CoreEngine, now| {
+        let (_, value) = app.answered_value(&names).unwrap();
+        assert_eq!(
+            *value,
+            caltrain_data::Caltrain
+                .query("nextTrains", &[Value::Number(now)])
+                .unwrap()
+        );
+    };
+    check(&app, LAUNCHED);
+    assert_eq!(app.live_clock(Box::new(|| 3_600_000.)), Verdict::Accepted);
+    advance(&mut app, &mut data, 3_600_000.);
+    check(&app, LAUNCHED + 3_600_000.);
+}
+
+fn app_with_activities() -> CoreEngine {
+    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
+    assert_eq!(app.set_activities(true, None), Verdict::Accepted);
+    assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
+    caltrain::drain_calls(&mut app, &mut caltrain_data::Caltrain);
+    caltrain::present(&mut app);
+    app
+}
 
 #[test]
 fn an_explicit_activity_update_sends_the_changed_state() {
     use exact_engine_api::Calls;
-    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
-    assert_eq!(app.set_activities(true, None), Verdict::Accepted);
-    assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
-    caltrain::present(&mut app);
+    let mut app = app_with_activities();
 
     // Start tracking from the home screen button.
     press_raw(&mut app, "start-activity");
@@ -375,10 +416,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
 #[test]
 fn an_activity_being_started_takes_no_second_start_delay_or_end() {
     use exact_engine_api::Calls;
-    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
-    assert_eq!(app.set_activities(true, None), Verdict::Accepted);
-    assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
-    caltrain::present(&mut app);
+    let mut app = app_with_activities();
 
     press_raw(&mut app, "start-activity");
     let start = take_activity_call(&mut app);
@@ -405,10 +443,7 @@ fn an_activity_being_started_takes_no_second_start_delay_or_end() {
 
 #[test]
 fn service_alert_controls_end_their_own_activity_after_recovery() {
-    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
-    assert_eq!(app.set_activities(true, None), Verdict::Accepted);
-    assert_eq!(app.set_time(LAUNCHED, 0.0), Verdict::Accepted);
-    caltrain::present(&mut app);
+    let mut app = app_with_activities();
 
     press_raw(&mut app, "start-alert");
     let start = take_activity_call(&mut app);
@@ -444,10 +479,7 @@ fn service_alert_controls_end_their_own_activity_after_recovery() {
 
 #[test]
 fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
-    let mut app = caltrain::boot(caltrain::build().unwrap()).unwrap();
-    assert_eq!(app.set_activities(true, None), Verdict::Accepted);
-    assert_eq!(app.set_time(LAUNCHED, 0.), Verdict::Accepted);
-    caltrain::present(&mut app);
+    let mut app = app_with_activities();
     for (kind, start, end) in [
         ("service-alert", "start-alert", "end-alert"),
         ("departure", "start-activity", "end-activity"),

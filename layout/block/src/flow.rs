@@ -272,6 +272,13 @@ fn resolved_alignment(child: &BoxStyle, parent: &BoxStyle) -> GridAlignment {
         own
     }
 }
+/// Whether alignment stretches an automatic width. An automatic margin takes the room instead
+/// (CSS Box Alignment 3 §6.1).
+fn stretches(child: &BoxStyle, parent: &BoxStyle) -> bool {
+    let sides = parent.writing.axis_sides(0);
+    resolved_alignment(child, parent) == GridAlignment::Standard(AlignSelf::Stretch)
+        && sides.iter().all(|&side| !child.margin[side].is_auto())
+}
 /// Whether a block carries an alignment: its own or its parent's inline
 /// alignment, a block-axis `align-self` or a `text-align` other than start.
 /// Read only by a development frame that leaves out the rule that such a
@@ -353,7 +360,9 @@ impl Child {
             space.clearance_floor = f.space.clearance_floor;
         }
         // A replaced box fits itself: without a natural size it takes the offer.
-        let shrink = float || justify.fits_content() && !s.leaf_sizing.is_replaced();
+        let shrink = float
+            || crate::button_fits(s) && !stretches(s, parent_style)
+            || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
         let automatic = !orthogonal && s.size[0].is_auto();
         let stretch = automatic
@@ -361,8 +370,9 @@ impl Child {
             && (band
                 || s.has_intrinsic_bounds(0)
                 || s.aspect_ratio.is_some()
-                || s.leaf_sizing.is_replaced())
-            && resolved_alignment(s, parent_style) == GridAlignment::Standard(AlignSelf::Stretch);
+                || s.leaf_sizing.is_replaced()
+                || s.display == Display::Table)
+            && stretches(s, parent_style);
         if automatic && (s.has_intrinsic_bounds(0) || band) {
             if shrink {
                 space.auto_inline = AutoInline::FitContent;
@@ -408,9 +418,10 @@ impl Child {
                 let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
                 let fit = if !shrink {
                     InlineFit::Child
-                } else if !float
-                    && metrics.grows[0]
-                    && (has_children(ctx, node) || ctx.tree.has_measured_leaf(node))
+                } else if metrics.grows[0]
+                    && (has_children(ctx, node)
+                        || ctx.tree.has_measured_leaf(node)
+                        || crate::has_tracks(s)[0])
                 {
                     InlineFit::Measure(metrics.size[1])
                 } else {
@@ -487,15 +498,7 @@ impl Child {
                     self.space.fixed[0] = Some((width.min(max).max(min), Definite(true)));
                 }
             }
-        } else if !self.float
-            && child.size[1].is_auto()
-            && resolved_alignment(child, parent) == GridAlignment::Standard(AlignSelf::Stretch)
-            && parent
-                .writing
-                .axis_sides(0)
-                .iter()
-                .all(|&side| !child.margin[side].is_auto())
-        {
+        } else if !self.float && child.size[1].is_auto() && stretches(child, parent) {
             self.space.fixed[1] = Some((width, Definite(true)));
         }
     }
@@ -1072,9 +1075,11 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        false,
                     );
                 }
-                if !self.float && !self.justify.fits_content() && f.rects().is_empty() {
+                let fits = self.justify.fits_content() || crate::button_fits(s);
+                if !self.float && !fits && f.rects().is_empty() {
                     self.l = f.metrics.start.x;
                     self.r = self.l + f.metrics.inner(0).unwrap_or(U::MAX);
                     let available = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);
@@ -1139,6 +1144,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        true,
                     );
                 }
                 self.reset_band(f);

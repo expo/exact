@@ -21,8 +21,9 @@ afterAll(async () => {
 
 // Chrome decodes the WOFF2 file the build encodes from a TTF face. The text it
 // draws must match the same face loaded from the TTF, pixel for pixel, at two
-// weights of its `wght` axis, and differ from the fallback.
-test('a TTF face is served as WOFF2 and Chrome draws it as the TTF', async () => {
+// weights of its `wght` axis, and differ from the fallback. The build splits the
+// face by script, and Chrome asks for a script only when it draws it.
+test('a TTF face is served as WOFF2 by script and Chrome draws it as the TTF', async () => {
   const app = join(work, 'app'), out = join(app, 'out');
   mkdirSync(join(app, 'assets'), { recursive: true });
   writeFileSync(join(app, 'app.json'), '{"name":"Fonts","app":{"id":"dev.exact.fonts","name":"Fonts"}}');
@@ -33,9 +34,11 @@ test('a TTF face is served as WOFF2 and Chrome draws it as the TTF', async () =>
   const html = readFileSync(join(out, 'index.html'), 'utf8');
   const src = /@font-face\{font-family:"Book";src:url\("(\/assets\/Book\.[0-9a-f]{12}\.woff2)"\) format\("woff2"\)/.exec(html);
   expect(src, html).not.toBeNull();
+  const asked = [];
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
     if (path === '/source.ttf') return new Response(Bun.file(ttf));
+    if (path.startsWith('/assets/')) asked.push(path.split('.').slice(1, -2).join());
     return path === '/' ? new Response(html, { headers: { 'content-type': 'text/html' } }) : new Response(Bun.file(join(out, path)));
   } });
   let page;
@@ -46,30 +49,44 @@ test('a TTF face is served as WOFF2 and Chrome draws it as the TTF', async () =>
     await page.goto(server.url.href);
     const reading = await page.evaluate(async () => {
       await document.fonts.ready;
-      const published = [...document.fonts].find(face => face.family === 'Book');
+      const loaded = () => [...document.fonts].filter(face => face.family === 'Book' && face.status === 'loaded').length;
+      const atFirst = loaded();
       const source = new FontFace('Source', 'url(/source.ttf)', { weight: '100 900' });
       document.fonts.add(await source.load());
-      const draw = (family, weight) => {
+      const draw = (family, weight, text = 'Hamburgefonts 0123, AVATAR To 17:40') => {
         const canvas = document.createElement('canvas');
         canvas.width = 600; canvas.height = 80;
         const context = canvas.getContext('2d');
         context.font = `${weight} 40px ${family}`;
-        context.fillText('Hamburgefonts 0123', 4, 56);
-        return { width: context.measureText('Hamburgefonts 0123').width, pixels: Array.from(context.getImageData(0, 0, 600, 80).data) };
+        context.fillText(text, 4, 56);
+        return { width: context.measureText(text).width, pixels: Array.from(context.getImageData(0, 0, 600, 80).data) };
       };
-      const same = weight => {
-        const [a, b] = [draw('Book', weight), draw('Source', weight)];
+      const same = (weight, text) => {
+        const [a, b] = [draw('Book', weight, text), draw('Source', weight, text)];
         return a.width === b.width && a.pixels.every((value, i) => value === b.pixels[i]) && a.pixels.some(value => value !== 0);
       };
+      const scripts = {};
+      for (const text of ['Tęcza Těžký Từ ở, o\u0304', 'Привет УТКА', 'Ελληνικά ΑΥΤΑ']) {
+        const line = document.createElement('p');
+        line.style.fontFamily = 'Book';
+        line.textContent = text;
+        document.body.append(line);
+        line.getBoundingClientRect();
+        await document.fonts.ready;
+        scripts[text] = [same(400, text), same(800, text), loaded()];
+      }
       return {
-        status: published?.status,
+        atFirst,
+        scripts,
         sample: document.querySelector('[data-testid=sample]').getBoundingClientRect().width,
         fallback: draw('monospace', 400).width,
         book: draw('Book', 400).width,
         same: [same(400), same(800)],
       };
     });
-    expect(reading.status).toBe('loaded');
+    expect(reading.atFirst).toBe(1);
+    expect(Object.values(reading.scripts)).toEqual([1, 2, 3].map(count => [true, true, count]));
+    expect(asked).toEqual(['', 'cyrillic', 'greek']);
     expect(reading.book).not.toBe(reading.fallback);
     expect(reading.same).toEqual([true, true]);
     expect(errors).toEqual([]);

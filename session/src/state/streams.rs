@@ -355,11 +355,18 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// When a stream, a reminder or a timer of `app.ts` is next due.
+    fn next_event(&self) -> Option<f64> {
+        let stream = self.next_stream().map(|(_, at)| at);
+        let events = stream.into_iter().chain(self.next_reminder());
+        events.chain(self.script_timer).reduce(f64::min)
+    }
+
     pub(super) fn test_deadline(&self) -> Option<Deadline> {
         let engine = self.engine.read_engine();
         let timer = engine.deadline();
-        match self.next_stream() {
-            Some((_, at_ms)) if timer.is_none_or(|t| t.at_ms > at_ms) => Some(Deadline {
+        match self.next_event() {
+            Some(at_ms) if timer.is_none_or(|t| t.at_ms > at_ms) => Some(Deadline {
                 at_ms,
                 now_ms: engine.now_ms(),
                 tolerance_ms: 0.,
@@ -377,7 +384,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             TestClock::RealSlice(_) => return self.engine.test_clock(step),
             TestClock::Resume { until_ms, fired } => (until_ms, fired),
         };
-        let Some((_, at)) = self.next_stream().filter(|(_, at)| *at < until_ms) else {
+        let Some(at) = self.next_event().filter(|at| *at < until_ms) else {
             return self.engine.test_clock(step);
         };
         let before = self.engine.next_turn_index();

@@ -55,8 +55,11 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("button \"b\" press=go -exact-press-opacity=0.5", "--has-press-feedback"),
         ("box width=40 height=40:\n        :hover:\n          opacity=0.5", "--has-hover-look"),
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
+        ("column id=\"b\" popover=\"auto\" position-area=\"bottom\"", "--has-popover-anchor"),
+        ("list virtualized=true display=\"flex\" height=40 estimated-item-width=40:\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-strip"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-decoration=\"underline red\"", "--has-text-line-ink"),
+        ("text \"b\" text-decoration=\"underline\" text-underline-offset=4", "--has-text-line-ink"),
         ("text \"b\" text-box-trim=\"trim-both\"", "--has-text-box"),
         ("text \"b\" line-height=\"-exact-gap(4px)\"", "--has-line-room"),
         ("text \"b\" letter-spacing=3", "--has-font-typography"),
@@ -125,4 +128,55 @@ fn the_linker_lists_the_queries_the_build_uses() {
         assert!(names.contains(&name.as_str()), "missing {query}");
     }
     assert!(names.contains(&"--has-tier2"));
+}
+
+#[test]
+fn only_focus_groups_link_recovery() {
+    let flags = features_of(
+        r#"component App:
+  state heard = ""
+  action hear(k: string):
+    heard = k
+  view:
+    column keydown=hear:
+      row role="toolbar" aria-label="Tools":
+        button "Cut" press=hear("Cut")
+      text heard
+"#,
+    );
+    assert!(flags.iter().any(|f| f == "--has-key-routes"));
+    for (role, linked) in [
+        ("group", false),
+        ("grid", true),
+        ("toolbar", true),
+        ("tablist", true),
+    ] {
+        let flags = features(&format!(
+            "column role=\"{role}\" aria-label=\"Tools\":\n        button \"Cut\" press=go"
+        ));
+        assert_eq!(flags.iter().any(|f| f == "--has-focus-groups"), linked);
+    }
+}
+
+#[test]
+fn an_unrelated_listener_does_not_link_tab_keys() {
+    let app = r#"component App:
+  state label = "Help"
+  action hear(k: string):
+    label = k
+  view:
+    column:
+      column keydown=hear:
+        text label
+      row role="tablist" aria-label="Sections":
+        button "Home" role="tab" press=hear("Home")
+        button "Saved" role="tab" press=hear("Saved")
+"#;
+    let flags = features_of(app);
+    assert!(flags.iter().any(|f| f == "--has-focus-groups"));
+    assert!(!flags.iter().any(|f| f == "--has-key-routes"));
+    let member = app
+        .replace("keydown=hear", "")
+        .replace("role=\"tab\"", "role=\"tab\" keydown=hear");
+    assert!(features_of(&member).iter().any(|f| f == "--has-key-routes"));
 }

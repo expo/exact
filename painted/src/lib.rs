@@ -1,8 +1,8 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
 use exact_scene::{
-    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
-    ScrollExtent, Snapshot, Text, TextColour,
+    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
+    Snapshot, Text, TextColour,
 };
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
@@ -132,7 +132,7 @@ pub struct Drawing {
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
-    pub glyphs: Option<Box<ExglDocument>>,
+    pub glyphs: Option<Arc<ExglDocument>>,
     /// None leaves the font metric or colour to the platform, as the scene specifies.
     pub font: Option<Font>,
     /// Resolved heading style and semantic level; authored text style has already won.
@@ -191,7 +191,17 @@ pub struct Part<'a> {
     /// The tops of other parts, which this one leaves out with what is in them. The list has
     /// [`APART`] in the place of each.
     pub apart: &'a [u32],
+    /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
+    pub faded: &'a [(u32, f32)],
+    /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
+    /// they are opaque now.
+    pub varied: &'a [u32],
+    /// Decodes the lines of a node's text in place of the scene's own decoder. A caller that reads scene
+    /// after scene can keep them.
+    pub lines: Option<&'a Lines<'a>>,
 }
+
+pub type Lines<'a> = dyn Fn(u32, &str) -> Result<Arc<ExglDocument>, &'static str> + 'a;
 
 impl Part<'_> {
     /// The nodes around one, the nearest first, as far as the part goes.
@@ -201,17 +211,41 @@ impl Part<'_> {
         })
         .skip(1)
     }
+}
 
-    fn holds(self, s: &Snapshot, node: u32) -> bool {
-        let last = self.around(s, node).last().unwrap_or(node);
-        self.top.is_none_or(|top| top == last)
-    }
+/// What a node's children are in.
+#[derive(Clone, Copy, Default)]
+struct Inside {
+    /// Where the node is in the window.
+    place: (f32, f32),
+    clip: Option<Frame>,
+    clipper: Option<u32>,
+    /// The control that draws the children's text as its own.
+    control: Option<u32>,
+    /// Whether another entry of the navigation or a native bar covers it. The view that shows a part
+    /// of a page moves away with it, so what is in a part has none.
+    covered: bool,
+}
 
-    /// Whether another entry of the navigation covers the node. The view that shows a part of a
-    /// page moves away with it.
-    fn covers(self, s: &Snapshot, node: u32) -> bool {
-        self.top.is_none() && s.navigation_covered(node)
+impl Inside {
+    /// What is in `node`, which is itself in this.
+    fn of(mut self, s: &Snapshot, node: &exact_scene::Node) -> Self {
+        self.place = (self.place.0 + node.x, self.place.1 + node.y);
+        if let Some((r, _)) = s.row::<ClipRect>(node.node) {
+            let (x, y) = (self.place.0 + r.x, self.place.1 + r.y);
+            let own = (x, y, r.width, r.height);
+            self.clip = Some(self.clip.map_or(own, |clip| both(clip, own)));
+            self.clipper = Some(node.node);
+        }
+        self
     }
+}
+
+fn both(a: Frame, b: Frame) -> Frame {
+    let (left, top) = (a.0.max(b.0), a.1.max(b.1));
+    let right = (a.0 + a.2).min(b.0 + b.2).max(left);
+    let bottom = (a.1 + a.3).min(b.1 + b.3).max(top);
+    (left, top, right - left, bottom - top)
 }
 
 #[derive(Default)]
@@ -230,16 +264,19 @@ struct Accum<'a> {
 
 impl Accum<'_> {
     #[cfg(exact_tier2_text)]
-    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Arc<ExglDocument>> {
         let (_, wire) = s.row::<exact_scene::GlyphLines>(node)?;
-        exact_scene::exgl::decode_base64(wire)
-            .map(Box::new)
+        let lines = match self.part.lines {
+            Some(lines) => lines(node, wire),
+            None => exact_scene::exgl::decode_base64(wire).map(Arc::new),
+        };
+        lines
             .map_err(|why| self.bad_glyphs.get_or_insert((node, why)))
             .ok()
     }
 
     #[cfg(not(exact_tier2_text))]
-    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Arc<ExglDocument>> {
         None
     }
 
@@ -283,16 +320,56 @@ impl Accum<'_> {
         true
     }
 
+    /// Reads the node and what is in it, in the order of painting.
+    fn read(&mut self, s: &Snapshot, node: u32, within: Inside) -> Result<(), String> {
+        if self.omits(s, node) {
+            return Ok(());
+        }
+        let item = s.item(node).ok_or("missing node; publish the node")?;
+        let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
+        let mut inside = within.of(s, &item.node);
+        inside.covered |= self.part.top.is_none() && s.starts_cover(node);
+        debug_assert!(self.part.top.is_some() || inside.covered == s.navigation_covered(node));
+        if inside.covered {
+            self.covered.push(node);
+        } else if let Some(control) = within.control {
+            self.owned.push((node, control));
+        } else if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
+            self.owned.push((node, whole));
+        } else if kind.drawn_by_role() {
+            inside.control = Some(node);
+            let mut face = None;
+            face_text(s, node, &mut face);
+            self.draw(s, item, kind, within, face.filter(|text| !text.is_empty()));
+        } else {
+            let text = s.row::<Text>(node).map(|(_, text)| text.clone());
+            self.draw(s, item, kind, within, text);
+        }
+        let (mut few, mut many) = ([(0, 0); 16], Vec::new());
+        match s.rank_children(&item.children, &mut few, &mut many) {
+            Some(ranked) => {
+                let mut children = ranked.iter();
+                children.try_for_each(|&(_, child)| self.read(s, child, inside))
+            }
+            None => {
+                let mut children = item.children.iter();
+                children.try_for_each(|&child| self.read(s, child, inside))
+            }
+        }
+    }
+
     fn draw(
         &mut self,
         s: &Snapshot,
         item: &exact_scene::Item,
         kind: Kind,
-        rectangle: Frame,
-        heading: Option<Heading>,
+        within: Inside,
         text: Option<String>,
     ) {
         let node = item.node.node;
+        let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
+        let rectangle = (x, y, item.node.width, item.node.height);
+        let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         if !kind.drawn_by_role()
             && text.as_ref().is_some_and(|t| !t.is_empty())
             && (rectangle.2 <= 0. || rectangle.3 <= 0.)
@@ -324,8 +401,8 @@ impl Accum<'_> {
                 flags: item.node.flags,
             }),
             unread,
-            clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
-            within: clipper(s, self.part, node),
+            clip: within.clip.map_or(Clip::Unclipped, Clip::Rectangle),
+            within: within.clipper,
             faded,
         });
     }
@@ -476,10 +553,8 @@ fn layered(_: &Snapshot, _: u32) -> bool {
 }
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
-#[cfg(exact_native)]
 fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
-    use exact_scene::Effect;
-    if s.rows::<Effect>().is_empty() {
+    if part.faded.is_empty() && part.varied.is_empty() && !fades(s) {
         return None;
     }
     let mut around = std::iter::once(node).chain(part.around(s, node));
@@ -488,13 +563,34 @@ fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
         if part.top == Some(node) {
             return None;
         }
-        let (row, _) = s.row::<Effect>(node)?;
-        (row.opacity < 1.).then_some((node, row.opacity))
+        let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
+        let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
+        let known = match part.varied.binary_search(&node) {
+            Ok(_) => Some(known.unwrap_or(1.)),
+            Err(_) => known.filter(|by| *by < 1.),
+        };
+        known.map(|by| (node, by))
     })
 }
 
+#[cfg(exact_native)]
+fn fades(s: &Snapshot) -> bool {
+    !s.rows::<exact_scene::Effect>().is_empty()
+}
+
+#[cfg(exact_native)]
+fn opacity(s: &Snapshot, node: u32) -> Option<f32> {
+    let row = s.row::<exact_scene::Effect>(node);
+    row.map(|(row, _)| row.opacity)
+}
+
 #[cfg(not(exact_native))]
-fn translucent(_: &Snapshot, _: Part, _: u32) -> Option<(u32, f32)> {
+fn fades(_: &Snapshot) -> bool {
+    false
+}
+
+#[cfg(not(exact_native))]
+fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
     None
 }
 
@@ -645,86 +741,46 @@ fn append_text(s: &Snapshot, node: u32, face: &mut Option<String>) {
     }
 }
 
-fn walk_node(
-    s: &Snapshot,
-    node: u32,
-    mut out: Option<&mut Accum>,
-    mut owner: Option<usize>,
-) -> Result<Accessible, String> {
+fn accessible(s: &Snapshot, node: u32, (x, y): (f32, f32)) -> Result<Accessible, String> {
     let missing =
         || format!("node {node} lacks its role, name or frame; publish the missing scene fact");
     let item = s.item(node).ok_or_else(missing)?;
     let role = s.role(node).ok_or_else(missing)?;
     let name = s.content_name(node).ok_or_else(missing)?;
-    let frame = s.window_frame(node).ok_or_else(missing)?;
-    let heading = s.row::<Heading>(node).map(|(r, _)| *r);
-    let mut control = None;
-    if out.as_deref_mut().is_some_and(|acc| acc.omits(s, node)) {
-        out = None;
-    }
-    if let Some(acc) = out.as_deref_mut() {
-        let kind = Kind::of(item.node.kind).ok_or_else(missing)?;
-        if let Some(index) = owner {
-            append_text(s, node, &mut acc.display[index].text);
-        }
-        if acc.part.covers(s, node) {
-            acc.covered.push(node);
-        } else if let Some(index) = owner {
-            acc.owned.push((node, acc.display[index].node));
-        } else if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
-            acc.owned.push((node, whole));
-        } else {
-            if kind.drawn_by_role() {
-                control = Some(acc.display.len());
-                owner = control;
-            }
-            let text = s.row::<Text>(node).map(|(_, t)| t.clone());
-            acc.draw(s, item, kind, frame, heading, text);
-        }
-    }
+    let (x, y) = (x + item.node.x, y + item.node.y);
     let mut children = Vec::with_capacity(item.children.len());
     for &child in &item.children {
-        children.push(walk_node(s, child, out.as_deref_mut(), owner)?);
-    }
-    if let (Some(index), Some(acc)) = (control, out) {
-        let face = &mut acc.display[index].text;
-        if face.as_deref() == Some("") {
-            *face = None;
-        }
+        children.push(accessible(s, child, (x, y))?);
     }
     Ok(Accessible {
         node,
         role,
-        level: heading.map(|h| h.level),
+        level: s.row::<Heading>(node).map(|(r, _)| r.level),
         platform_name: role == Role::Button && name.is_empty(),
         name,
-        frame,
+        frame: (x, y, item.node.width, item.node.height),
         takes_input: s.takes_input(node),
         reachable: !s.inert(node),
         children,
     })
 }
 
-fn walk_roots(s: &Snapshot, mut acc: Option<&mut Accum>) -> Result<Vec<Accessible>, String> {
-    if s.header.revision == 0 {
-        return Err("no scene revision applied; apply a whole snapshot before reading it".into());
+fn applied(s: &Snapshot) -> Result<(), String> {
+    match s.header.revision {
+        0 => Err("no scene revision applied; apply a whole snapshot before reading it".into()),
+        _ => Ok(()),
     }
-    let top = acc.as_deref().and_then(|acc| acc.part.top);
-    let tops = top.as_ref().map_or(s.roots(), std::slice::from_ref);
-    let mut out = Vec::with_capacity(tops.len());
-    for &node in tops {
-        out.push(walk_node(s, node, acc.as_deref_mut(), None)?);
-    }
-    Ok(out)
 }
 
 /// Accessibility remains readable when drawing needs a fact not yet published.
 pub fn read_accessibility(s: &Snapshot) -> Result<Vec<Accessible>, String> {
-    walk_roots(s, None)
+    applied(s)?;
+    let roots = s.roots().iter();
+    roots.map(|&root| accessible(s, root, (0., 0.))).collect()
 }
 
 fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
-    if hidden(s, node) {
+    if layer(s, node) || hidden(s, node) {
         return;
     }
     append_text(s, node, out);
@@ -733,100 +789,46 @@ fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
     }
 }
 
-fn read_paint_ordered(s: &Snapshot, out: &mut Accum) -> Result<(), String> {
-    let mut owners = std::collections::HashMap::new();
-    let mut omitted = std::collections::HashSet::new();
-    for node in s.paint_order() {
-        if !out.part.holds(s, node) {
-            continue;
-        }
-        if s.parent(node).is_some_and(|p| omitted.contains(&p)) || out.omits(s, node) {
-            omitted.insert(node);
-            continue;
-        }
-        let item = s.item(node).ok_or("missing node; publish the node")?;
-        let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
-        if out.part.covers(s, node) {
-            out.covered.push(node);
-            continue;
-        }
-        let owner = s.parent(node).and_then(|p| owners.get(&p).copied());
-        if !item.children.is_empty() {
-            if let Some(control) = owner.or_else(|| kind.drawn_by_role().then_some(node)) {
-                owners.insert(node, control);
-            }
-        }
-        if let Some(control) = owner {
-            out.owned.push((node, control));
-            continue;
-        }
-        if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
-            out.owned.push((node, whole));
-            continue;
-        }
-        let frame = s
-            .window_frame(node)
-            .ok_or("missing frame; publish the node")?;
-        let text = if kind.drawn_by_role() {
-            let mut face = None;
-            face_text(s, node, &mut face);
-            face.filter(|text| !text.is_empty())
-        } else {
-            s.row::<Text>(node).map(|(_, t)| t.clone())
-        };
-        let heading = s.row::<Heading>(node).map(|(r, _)| *r);
-        out.draw(s, item, kind, frame, heading, text);
-    }
-    Ok(())
-}
-
-fn count_display(s: &Snapshot, node: u32) -> usize {
-    if s.navigation_covered(node) || layer(s, node) || hidden(s, node) {
-        return 0;
-    }
-    let Some(item) = s.item(node) else {
-        return 0;
-    };
-    if Kind::of(item.node.kind).is_some_and(Kind::drawn_by_role) {
-        return 1;
-    }
-    1 + item
-        .children
-        .iter()
-        .map(|&c| count_display(s, c))
-        .sum::<usize>()
-}
-
 /// Read the applied records at scroll offset zero; live offsets await observations.
 pub fn read(s: &Snapshot) -> Result<Read, String> {
-    read_part(s, Part::default())
+    let accessibility = read_accessibility(s)?;
+    let read = read_part(s, Part::default())?;
+    Ok(Read {
+        accessibility,
+        ..read
+    })
 }
 
-/// Reads as [`read`] does what one part of the scene draws. Places are those in the whole scene.
-/// A top that another entry of the navigation covers is read too, because its view can show it.
+/// Reads what one part of the scene draws, without the accessibility tree. Places are those in the
+/// whole scene. A top that another entry of the navigation covers is read too, because its view can
+/// show it.
 pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     // Without colour roles in the scene, every colour is literal. A phone's has none.
     #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
     s.require_literal_colours("painted")?;
-    if part.top.is_some_and(|top| s.item(top).is_none()) {
-        return Err("the scene has no such part".into());
-    }
+    applied(s)?;
     let mut acc = Accum {
         part,
         ..Accum::default()
     };
-    if part.top.is_none() {
-        acc.display
-            .reserve_exact(s.roots().iter().map(|&n| count_display(s, n)).sum());
+    match part.top {
+        None => {
+            acc.display.reserve(s.node_count());
+            for &root in s.roots() {
+                acc.read(s, root, Inside::default())?;
+            }
+        }
+        Some(top) => {
+            s.item(top).ok_or("the scene has no such part")?;
+            let around = s.parent(top).and_then(|node| s.window_frame(node));
+            let within = Inside {
+                place: around.map_or((0., 0.), |(x, y, ..)| (x, y)),
+                clip: s.scroll_clip(top),
+                ..Inside::default()
+            };
+            acc.read(s, top, within)?;
+        }
     }
-    // Without stacking ranks, drawing and accessibility share one structural walk.
-    let accessibility = if s.rows::<PaintOrder>().is_empty() {
-        walk_roots(s, Some(&mut acc))?
-    } else {
-        let out = read_accessibility(s)?;
-        read_paint_ordered(s, &mut acc)?;
-        out
-    };
     #[cfg(exact_tier2_text)]
     if let Some((node, why)) = acc.bad_glyphs {
         return Err(format!(
@@ -840,7 +842,7 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     }
     Ok(Read {
         revision: s.header.revision,
-        accessibility,
+        accessibility: Vec::new(),
         clippers: clippers(s, part, &acc.display),
         display: acc.display,
         covered: acc.covered,

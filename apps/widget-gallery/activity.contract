@@ -1,0 +1,204 @@
+use Viewport, wrapPhase from "./viewport.contract"
+
+fn innerWidth(w: number) -> number = min(max(w - 8, 248), 328)
+fn innerHeight(h: number) -> number = min(max(h - 6, 102), 136)
+
+fn railProgress(phase: number) -> number = 0.14 + (wrapPhase(phase) / 29) * 0.74
+
+fn railLayerWidth(w: number, t: number, offset: number) -> number = min(w, max(18, round(w * (t + offset))))
+
+fn railTrainLeft(w: number, t: number) -> number = min(max(round(w * t) - 5, 5), w - 15)
+
+fn espressoSec(phase: number) -> number = 5 + floor((wrapPhase(phase) * 22) / 29)
+
+fn espressoBarHeight(i: number, sec: number, tall: bool) -> number = i == sec - 1 ? (tall ? 34 : 30) : (tall ? 30 : 26)
+
+fn espressoTickLeft(w: number, index: number) -> number = max(0, round((w - 6) * index / 26) - 4)
+
+// The 292 × 100 artwork has a quadratic orbit from (18, 81) to (274, 81)
+// with control point (146, -41). The marker follows it as the box resizes.
+fn flyoverY(u: number) -> number:
+  let d = 2 * u - 1
+  20 + 61 * d * d
+
+fn workoutClock(phase: number) -> string:
+  let sec = wrapPhase(phase)
+  sec < 10 ? `25:0${sec}` : `25:${sec}`
+
+fn workoutChartH(h: number) -> number = max(42, h - 56)
+
+fn workoutWave(index: number) -> number:
+  let idx = ((index % 30) + 30) % 30
+  match [0.22, 0.28, 0.34, 0.30, 0.42, 0.50, 0.44, 0.62, 0.78, 0.54, 0.92, 0.74, 0.58, 0.88, 1.00, 0.68, 0.82, 0.56, 0.64, 0.48, 0.52, 0.36, 0.44, 0.30, 0.38, 0.28, 0.32, 0.24, 0.26, 0.20].at(idx) {
+    case some(v) => v,
+    case none => 0.30
+  }
+
+fn workoutEnvelope(i: number) -> number:
+  if i >= 20:
+    0.26
+  else:
+    let d = (i - 10.5) / 10.5
+    max(0.32, 1.0 - 0.64 * d * d)
+
+fn workoutBarHeight(i: number, phase: number, chartH: number) -> number:
+  let raw = workoutWave(i + wrapPhase(phase))
+  let env = workoutEnvelope(i)
+  let h = i >= 20 ? (0.14 + raw * 0.16) : (0.16 + raw * env * 0.84)
+  max(6, round(chartH * h))
+
+component Rail:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerWidth(snapshot_viewport.width) gap=14 align-items="center":
+        view position="relative" width=innerWidth(snapshot_viewport.width) height=12 border-radius=6 background-image="linear-gradient(to right, #cef474, #82d65c, #153f28)":
+          view position="absolute"
+            left=0
+            top=0
+            width=railLayerWidth(innerWidth(snapshot_viewport.width), railProgress(phase), 0)
+            height=12
+            border-radius=6
+            background-color="rail.line"
+          view position="absolute"
+            left=(round(innerWidth(snapshot_viewport.width) * 0.5) - 4)
+            top=2
+            width=8
+            height=8
+            border-radius=4
+            background-color="rail.stop"
+          view position="absolute"
+            left=(innerWidth(snapshot_viewport.width) - 14)
+            top=2
+            width=8
+            height=8
+            border-radius=4
+            background-color="rail.terminus"
+          view position="absolute"
+            left=railTrainLeft(innerWidth(snapshot_viewport.width), railProgress(phase))
+            top=1
+            width=10
+            height=10
+            border-radius=3
+            background-color="rail.train"
+        row width=innerWidth(snapshot_viewport.width) justify-content="space-between" align-items="center":
+          text "Harajuku" flex=1 font-size=13 font-weight=500 color="rail.departure" line-clamp=1
+          text "Shibuya" font-size=13
+            font-weight=600
+            color=(railProgress(phase) < 0.62 ? "rail.current" : "rail.inactive")
+            line-clamp=1
+          text "Ebisu" flex=1
+            text-align="end"
+            font-size=13
+            font-weight=(railProgress(phase) >= 0.62 ? 600 : 500)
+            color=(railProgress(phase) >= 0.62 ? "rail.arrival" : "rail.distant")
+            line-clamp=1
+
+component Espresso:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerWidth(snapshot_viewport.width) gap=(innerHeight(snapshot_viewport.height) < 112 ? 6 : 9) align-items="center":
+        view position="relative" width=innerWidth(snapshot_viewport.width) height=14:
+          view position="absolute" left=0 top=0:
+            text "0" font-size=10 font-weight=500 color="espresso.zero" line-clamp=1
+          view position="absolute" left=espressoTickLeft(innerWidth(snapshot_viewport.width), 10) top=0:
+            text "10" font-size=10
+              font-weight=600
+              color=(espressoSec(phase) >= 10 ? "espresso.ten" : "espresso.twenty")
+              line-clamp=1
+          view position="absolute" left=espressoTickLeft(innerWidth(snapshot_viewport.width), 20) top=0:
+            text "20" font-size=10
+              font-weight=600
+              color=(espressoSec(phase) >= 20 ? "espresso.ten" : "espresso.twenty")
+              line-clamp=1
+        row width=innerWidth(snapshot_viewport.width) height=(innerHeight(snapshot_viewport.height) < 112 ? 30 : 34) justify-content="space-between" align-items="center":
+          for i in range(27) key=i:
+            view
+              width=(innerWidth(snapshot_viewport.width) < 270 ? 4 : 5)
+              height=espressoBarHeight(i, espressoSec(phase), innerHeight(snapshot_viewport.height) >= 112)
+              border-radius=3
+              background-color=(i < espressoSec(phase) ? (i == 0 ? "espresso.start" : i == 1 ? "espresso.warm" : i == 2 ? "espresso.heating" : i == espressoSec(phase) - 1 ? "espresso.front" : i == 24 ? "espresso.cooling" : i == 25 ? "espresso.dim" : i == 26 ? "espresso.end" : "espresso.hot") : (i == 0 ? "espresso.idle" : i == 1 ? "espresso.edge" : i == 2 ? "espresso.low" : i == 24 ? "espresso.half" : i == 25 ? "espresso.shade" : i == 26 ? "espresso.dark" : "espresso.tick"))
+        row width=innerWidth(snapshot_viewport.width) justify-content="space-between" align-items="center":
+          row width=94 justify-content="flex-start" align-items="center":
+            text "Espresso" font-size=15 font-weight=500 color="espresso.title" line-clamp=1
+          column width=38 height=38 border-radius=19 background-color="espresso.button" align-items="center" justify-content="center":
+            view width=13 height=13 border-radius=3 background-color="espresso.stop"
+          row width=94 justify-content="flex-end" align-items="center":
+            text `${espressoSec(phase)}s` font-size=28
+              font-weight=300
+              color="espresso.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+
+component Flyover:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  derive w = innerWidth(snapshot_viewport.width)
+  derive h = innerHeight(snapshot_viewport.height)
+  derive arcH = h - 24
+  derive u = 0.08 + wrapPhase(phase) * 0.84 / 29
+  derive x = w * (18 + 256 * u) / 292
+  derive y = arcH * flyoverY(u) / 100
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=w height=h justify-content="space-between":
+        row width=w justify-content="space-between" align-items="center":
+          text "ISS Flyover" font-size=14 font-weight=600 color="flyover.title" line-clamp=1
+          text "in 15 min" font-size=13 font-weight=500 color="flyover.time" line-clamp=1
+        view position="relative" width=w height=arcH:
+          image "assets/flyover.png" width=w height=arcH object-fit="fill" aria-hidden=true
+          column position="absolute" left=(x - 6) top=(y - 6) width=12 height=12 border-radius=6 background-color="flyover.halo" align-items="center" justify-content="center":
+            view width=9 height=9 border-radius=5 background-color="ink.white"
+
+component Workout:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerWidth(snapshot_viewport.width) height=innerHeight(snapshot_viewport.height) justify-content="space-between":
+        row width=innerWidth(snapshot_viewport.width) justify-content="space-between" align-items="baseline":
+          text workoutClock(phase) font-size=17
+            font-weight=500
+            color="workout.time"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+          row align-items="flex-start" gap=1:
+            text "2.0" font-size=17
+              font-weight=500
+              color="workout.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+            text "MI" font-size=9 font-weight=600 color="workout.unit" line-clamp=1
+        row width=innerWidth(snapshot_viewport.width) height=workoutChartH(innerHeight(snapshot_viewport.height)) justify-content="space-between" align-items="flex-end":
+          for i in range(28) key=i:
+            view
+              width=(innerWidth(snapshot_viewport.width) < 270 ? 4 : 5)
+              height=workoutBarHeight(i, phase, workoutChartH(innerHeight(snapshot_viewport.height)))
+              border-radius=2
+              background-color=(i < 20 ? (workoutWave(i + wrapPhase(phase)) > 0.76 ? "workout.peak" : "workout.active") : i < 24 ? "workout.fading" : i < 26 ? "workout.dim" : "workout.low")
+        row width=innerWidth(snapshot_viewport.width) justify-content="space-between" align-items="center":
+          column width=round(innerWidth(snapshot_viewport.width) * 0.35) height=26 border-radius=13 background-color="workout.button" align-items="center" justify-content="center":
+            image "symbol:close" width=13
+              height=13
+              font-weight=600
+              color="workout.stop"
+              aria-hidden=true
+          column width=28 height=26 align-items="center" justify-content="center":
+            image "symbol:pause-fill" width=17 height=17 color="workout.pause" aria-hidden=true
+          column width=round(innerWidth(snapshot_viewport.width) * 0.35) height=26 border-radius=13 background-color="workout.button" align-items="center" justify-content="center":
+            image "symbol:sf/scope" width=15
+              height=15
+              font-weight=500
+              color="workout.stop"
+              aria-hidden=true

@@ -15,18 +15,19 @@ component App:
         button press=grade disabled=off testId="prominent" buttonStyle="bordered-prominent" flex-direction="column":
           text "Good"
           text next
-        button press=grade testId="large" buttonStyle="bordered" -exact-control-size="large" flex-direction="column":
-          text "Good"
-          text next
-        button press=grade testId="small" buttonStyle="bordered" -exact-control-size="small" flex-direction="column":
-          text "Good"
-          text next
-        button press=grade testId="mini" buttonStyle="bordered" -exact-control-size="mini" flex-direction="column":
-          text "Good"
-          text next
-        button press=grade testId="bold" buttonStyle="bordered" -exact-control-size="small" flex-direction="column":
-          text "Good"
-          text next font-weight=700
+        column gap=24 align-items="flex-start" -exact-control-size="small":
+          button press=grade testId="large" buttonStyle="bordered" -exact-control-size="large" flex-direction="column":
+            text "Good"
+            text next
+          button press=grade testId="small" buttonStyle="bordered" flex-direction="column":
+            text "Good"
+            text next
+          button press=grade testId="mini" buttonStyle="bordered" -exact-control-size="mini" flex-direction="column":
+            text "Good"
+            text next
+          button press=grade testId="bold" buttonStyle="bordered" flex-direction="column":
+            text "Good"
+            text next font-weight=700
         button press=grade testId="own" buttonStyle="bordered" flex-direction="column":
           text "Good"
           text next font-size=24 font-weight=700 color="#c00000"

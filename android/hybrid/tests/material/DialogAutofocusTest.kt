@@ -211,6 +211,19 @@ class DialogAutofocusTest {
 
     @Test fun anAlertDoesToo() = opens(0)
 
+    /** A press from outside must not reach a view of the page behind a modal (LLP 1114.008). */
+    @Test fun onlyAPopoverLeavesThePageExposed() {
+        fun front() = dialogs.topWindow()!!.decorView
+        assertEquals(listOf(page), dialogs.exposedWindows(page))
+        for (kind in 0..1) {
+            show(kind, open = 1)
+            assertEquals("kind $kind", listOf(front()), dialogs.exposedWindows(page))
+            show(kind, open = 0)
+        }
+        show(1, open = 2)
+        assertEquals(listOf(front(), page), dialogs.exposedWindows(page))
+    }
+
     /** Without touch, Android gives the focus to the first field of a new window. */
     @Test fun aBoxThatTakesKeysStartsWithThemBesideAPlainField() {
         scene.nodes.getValue(12).scrollFlags = 0

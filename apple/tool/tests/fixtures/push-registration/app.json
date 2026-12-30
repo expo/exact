@@ -1,0 +1,6 @@
+{
+  "app": { "name": "Registration", "id": "org.example.registration" },
+  "host": { "ios": { "minimumOS": "17.0" } },
+  "packages": ["local/probe", "local/other"],
+  "grants": ["notifications.push"]
+}

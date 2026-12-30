@@ -1,0 +1,9 @@
+component SentencePanel:
+  state sentence = "😀漢字  あいうえおかきくけこ漢字\n三\n四\n五\n六\n七"
+  action reading():
+    showPopover("reading", source="sentence")
+  view:
+    column id="sentence-panel" popover="manual" width=240 height=200 padding=12:
+      textarea id="sentence" testId="sentence" aria-label="Sentence" bind=sentence width=180 height=100 font-size=24
+      button "Show reading" press=reading testId="edit-reading"
+      button "Done" popovertarget="sentence-panel" popovertargetaction="hide"

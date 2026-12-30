@@ -11,6 +11,34 @@ fn compress_standalone_icons_for_both_device_families() {
     }
 }
 
+/// The compiler gives one of two results, about as often, so eight builds nearly always differ.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_launch_colour_that_did_not_change_compiles_to_the_same_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut builds = 0;
+    let mut compile = |colour: &str| {
+        builds += 1;
+        let bundle = temp.path().join(format!("{builds}/App.app"));
+        fs::create_dir_all(&bundle).unwrap();
+        let mut manifest = contract::Manifest::default();
+        manifest.json = serde_json::json!({
+            "background_color": colour,
+            "color_scheme_dark": {"background_color": "#001a33"},
+        });
+        let mut plist = exact_apple_stamp::plist::PlistOptions::minimal("org.example.app", "App");
+        let sdk = "iphonesimulator";
+        compile_host_icons(&manifest, temp.path(), sdk, &bundle, &mut plist).unwrap();
+        assert!(plist.launch_colour);
+        fs::read(bundle.join("Assets.car")).unwrap()
+    };
+    let first = compile("#ffe6cc");
+    for _ in 0..7 {
+        assert!(compile("#ffe6cc") == first);
+    }
+    assert!(compile("#ccffe6") != first);
+}
+
 #[test]
 fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     let temp = tempfile::tempdir().unwrap();
@@ -610,7 +638,7 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         hooks.development = options.development;
         hooks.select_plan_readers(&plan, &own, own.simulator_checks(options));
         hooks.select_image_readers(&plan, live || dynamic);
-        hooks.select_fixtures(name, options, live);
+        hooks.select_fixtures(name, options, live, &mut Vec::new());
         hooks.select_gestures(&plan, &own, resident.as_ref());
         hooks.owner = swift_hooks::owner_policy(&plan);
         hooks.viewport = hooks.owner.select_geometry(&plan, live, dynamic, false);
@@ -704,4 +732,39 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         }
     }
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn simulator_kits_verify_each_host_object_they_carry() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("apple/modules");
+    fs::create_dir_all(&dir).unwrap();
+    let host = HostPackManifest::default_for(SdkTarget::Simulator);
+    for file in FILES {
+        fs::write(dir.join(file), file).unwrap();
+    }
+    let preview = dir.join(PREVIEW_HOST);
+    fs::write(&preview, "preview").unwrap();
+    for published in [true, false] {
+        if !published {
+            fs::remove_file(dir.join("ExactHost.o")).unwrap();
+        }
+        let index = Index::read(&dir, &host).unwrap();
+        assert_eq!(index.files.contains_key("ExactHost.o"), published);
+        assert_eq!(index.host_object(true).unwrap(), PREVIEW_HOST);
+        if published {
+            assert_eq!(index.host_object(false).unwrap(), "ExactHost.o");
+        } else {
+            let error = index.host_object(false).unwrap_err().to_string();
+            assert!(
+                error.contains("ExactHost.o") && error.contains("install"),
+                "{error}"
+            );
+        }
+        fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        checked_dir(temp.path(), &host).unwrap();
+        fs::write(&preview, "changed").unwrap();
+        assert!(checked_dir(temp.path(), &host).is_err());
+        fs::write(&preview, "preview").unwrap();
+    }
 }

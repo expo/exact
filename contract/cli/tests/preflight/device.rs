@@ -59,20 +59,23 @@ component App:
         "app": {"id": "example.exits", "name": "Exits"},
         "packages": ["@exact/device"]
     }));
-    contract::preflight(&app.0, Some("android")).unwrap();
+    for host in ["android", "ios", "macos"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
     for (host, why) in [
-        ("ios", "MetricKit in an app-owned Swift module"),
-        ("macos", "MetricKit in an app-owned Swift module"),
         ("web", "A browser keeps no such record"),
-        ("linux", "this platform keeps no such record"),
-        ("windows", "this platform keeps no such record"),
+        ("linux", "This platform keeps no such record"),
+        ("windows", "This platform keeps no such record"),
     ] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
         assert_eq!(errors.len(), 1, "{host}: {errors:?}");
         let remedy = &errors[0].remedy;
-        assert!(remedy.contains("exitReasons works on Android"), "{remedy}");
+        assert!(
+            remedy.contains("exitReasons works on Android, iOS and macOS"),
+            "{remedy}"
+        );
         assert!(remedy.contains(why), "{remedy}");
-        assert!(remedy.contains(r#"page.platform == "android""#), "{remedy}");
+        assert!(remedy.contains(r#"page.platform == "ios""#), "{remedy}");
     }
 }
 
@@ -96,7 +99,9 @@ component App:
         let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
         assert_eq!(errors[0].span.line, 1, "{errors:?}");
         assert!(
-            errors[0].message.contains("exitReasons works on Android"),
+            errors[0]
+                .message
+                .contains("exitReasons works on Android, iOS and macOS"),
             "{errors:?}"
         );
     }

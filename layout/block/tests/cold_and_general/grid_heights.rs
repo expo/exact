@@ -509,7 +509,9 @@ fn a_percentage_minimum_height_widens_a_grid_only_in_a_known_row() {
         } else {
             grid.size[1] = px(100.);
         }
-        for (height, minimum) in [(auto, full), (full, auto), (half, full)] {
+        // A length is known before any row, so the minimum over it counts.
+        let given = (px(30.), full);
+        for (height, minimum) in [(auto, full), (full, auto), (half, full), given] {
             let first = height == auto && !known_row;
             let width = if first { 40. } else { 200. };
             let mut picture = style(Display::Block);
@@ -700,5 +702,77 @@ fn a_column_that_wraps_keeps_its_first_width_in_a_late_row() {
         boxes.extend([[0., 0., 200., 100.]; 2]);
         let page = node(grid.clone(), vec![node(column.clone(), items)]);
         assert_boxes(page, &boxes);
+    }
+}
+
+/// Its lines are as wide as before too: a grid in an item leaves out its percentage `min-height`
+/// in both. The boxes are Chromium's.
+#[test]
+fn the_items_of_a_column_that_wraps_keep_their_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    for given in [LengthValue::Auto, px(100.)] {
+        let height = if given.is_auto() { 40. } else { 100. };
+        let mut grid = style(Display::Grid);
+        grid.size[1] = given;
+        grid.justify_content = JustifyContent::FlexStart;
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut low = style(Display::Block);
+        low.size[1] = px(20.);
+        let item = node(
+            style(Display::Block),
+            vec![node(inner, vec![image(picture)]), node(low, vec![])],
+        );
+        assert_boxes(
+            node(grid, vec![node(column, vec![item])]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., 40., height],
+                [0., 0., 40., 40.],
+                [0., 0., 40., 40.],
+                [0., 0., 80., 40.],
+                [0., 40., 40., 20.],
+            ],
+        );
+    }
+}
+
+/// Without a height, the space that `align-content` puts between the rows of a grid does not
+/// count in the width that the ratio of an item over them gives the columns. It does once a column
+/// of a given height gives the grid its own. Both as in Chromium.
+#[test]
+fn space_between_rows_counts_in_the_columns_of_a_grid_with_a_height() {
+    use AlignContent::{SpaceAround, SpaceBetween};
+    for (align, gap, natural, given) in [
+        (SpaceBetween, 0., [0., 160.], [0., 200.]),
+        (SpaceAround, 0., [10., 160.], [5., 180.]),
+        (SpaceBetween, 10., [0., 155.], [0., 200.]),
+    ] {
+        for (height, [top, size]) in [(LengthValue::Auto, natural), (px(200.), given)] {
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.size[1] = height;
+            let mut grid = style(Display::Grid);
+            grid.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+            grid.min_size[1] = px(200.);
+            grid.align_content = align;
+            grid.gap = [px(gap); 2];
+            let mut square = style(Display::Block);
+            square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            square.grid_item.placement[1][0] = GridLine::Span(2);
+            assert_boxes(
+                node(column, vec![node(grid, vec![node(square, vec![])])]),
+                &[
+                    [0., 0., 320., 200.],
+                    [0., 0., 320., 200.],
+                    [0., top, size, size],
+                ],
+            );
+        }
     }
 }

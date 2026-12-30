@@ -428,11 +428,15 @@ fn popup_titles_fit_the_available_row() {
     step = step + 1
   view:
     column width="100%" height="100%":
-      row align-items="center":
-        input aria-label="Title" testId="editor" width=120 -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular")
-        select aria-label="Status" testId="status" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular"):
+      row align-items="center" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular"):
+        input type="checkbox" switch checked=true testId="sound" aria-label="Sound"
+        input type="checkbox" checked=true testId="repeat" aria-label="Repeat"
+        input type="checkbox" checked=true width=32 height=32 testId="boxed" aria-label="Boxed"
+        input type="color" testId="tint" aria-label="Tint"
+        input aria-label="Title" testId="editor" width=120
+        select aria-label="Status" testId="status":
           option "Open" value="open"
-        button "Save" press=resize testId="save" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular")
+        button "Save" press=resize testId="save"
         button "Root" testId="root" press=enlarge
         input aria-label="Fixed" testId="fixed" width=100 height=40 font-size=18 -exact-control-size="mini"
       list listStyle="inset-grouped" height=260:

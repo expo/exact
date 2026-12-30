@@ -1,5 +1,5 @@
 # test: exact-core-layout turns a_reply_after_a_dropped_revalidation_is_late
-# expect: index out of bounds
+# expect: called `Option::unwrap()` on a `None` value
 --- a/layout/api/src/job/shaping.rs
 +++ b/layout/api/src/job/shaping.rs
 @@ -262,7 +262,6 @@

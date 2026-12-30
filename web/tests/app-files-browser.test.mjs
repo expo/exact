@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { withDelayedWebModule, withWebModule } from './support/browser.mjs';
+import { publishedPage, withBrowserApp, withDelayedWebModule, withWebModule } from './support/browser.mjs';
 
-test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
+test.each(['input', 'change', 'input change'])('a delayed file picker reports %s in choice order, including a repeat', async events => {
   const kinds = events.split(' ');
   await withDelayedWebModule('Files', `export const implementation = () => ({
     pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
@@ -47,6 +47,7 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
       expect(files.isMultiple()).toBe(true);
       expect(await files.element().isVisible()).toBe(false);
       await files.setFiles(join(app, name));
+      expect(await files.element().inputValue()).toBe('');
     }
     expect(html.includes('dataTransfer')).toBe(false);
     await pick('app.json');
@@ -54,19 +55,17 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
     await toggle.click();
     await page.locator('input[type=file]').waitFor({ state: 'detached' });
     await toggle.click();
-    // Neither choice can depend on a timer running between them.
     await page.clock.install({ time: new Date(0) });
     await page.clock.pauseAt(new Date(10000));
-    await pick('memo.txt');
-    expect(await page.locator('#files').inputValue()).toBe('');
-    await pick('memo.txt');
+    const names = ['app.contract', 'memo.txt', 'memo.txt'];
+    for (const name of names) await pick(name);
     await page.clock.resume();
     await page.waitForFunction(() => typeof window.loadProvider === 'function');
     await page.evaluate(() => window.loadProvider());
     await page.getByText('memo.txt text/plain').waitFor();
-    const choice = kinds.map(kind => ['picked', `${kind} memo.txt`]);
-    await page.waitForFunction(n => window.saved?.length === n, 2 * choice.length);
-    expect(await page.evaluate(() => window.saved)).toEqual([...choice, ...choice]);
+    const saves = names.flatMap(name => kinds.map(kind => ['picked', `${kind} ${name}`]));
+    await page.waitForFunction(n => window.saved?.length === n, saves.length);
+    expect(await page.evaluate(() => window.saved)).toEqual(saves);
   });
 }, 30000);
 
@@ -427,5 +426,59 @@ test('a folder hands over every file that the input takes, with its path', async
     await chooseMany('Several', ['change']);
     await shows('log', '10001');
     expect(await page.getByTestId('problem').textContent()).toBe('too-many-files 3');
+  });
+}, 30000);
+
+test.each([['release', []], ['development', ['--dev']]])('an image shows a picked file that app.ts stored under an app: path, %s', async (form, flags) => {
+  await withBrowserApp(`stored-${form}`, async (app, browser) => {
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: { id: 'org.exact.fixture.stored', name: 'Pictures' }, modules: ['app-sources'],
+    }));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state shots: Picked[] = []
+  action receive(files: Picked[]):
+    shots = files
+  view:
+    column:
+      input type="file" multiple change=receive aria-label="Pictures"
+      text \`\${shots.length} picked\` testId="count"
+      for f in shots key=f.path:
+        image f.path alt=f.name
+`);
+    // The stored picture is not the chosen one: an app can make it smaller first.
+    writeFileSync(join(app, 'app.ts'), `
+export async function pickFiles(files: File[]) {
+  const picked = []
+  for (const file of files) {
+    const path = file.name === 'lost.svg' ? 'app:/data/lost' : 'app:/data/' + file.name
+    const small = new Blob([(await file.text()).replace('width="20"', 'width="10"')], { type: file.type })
+    if (file.name !== 'lost.svg') await import.meta.storage.fs.writeFile(path, small)
+    picked.push({ path, name: file.name, type: file.type, size: small.size })
+  }
+  return picked
+}`);
+    const page = await publishedPage(app, join(app, 'site'), browser, { flags, init: () => {
+      const { createObjectURL, revokeObjectURL } = URL;
+      window.live = new Set();
+      URL.createObjectURL = value => { const url = createObjectURL.call(URL, value); live.add(url); return url; };
+      URL.revokeObjectURL = url => { live.delete(url); revokeObjectURL.call(URL, url); };
+    } });
+    const errors = [];
+    page.on('console', message => errors.push(message.text()));
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
+    const pick = (...names) => page.getByLabel('Pictures').setInputFiles(names.map(name => ({ name, mimeType: 'image/svg+xml', buffer: svg })));
+    for (const names of [['a.svg', 'b.svg'], ['b.svg', 'c.svg']]) {
+      await pick(...names);
+      await page.waitForFunction(names => [...document.images].map(image => image.naturalWidth && image.alt).join() === names, names.join());
+      expect(await page.evaluate(() => [...document.images].map(image => image.naturalWidth))).toEqual([10, 10]);
+    }
+    expect(await page.evaluate(() => live.size)).toBe(3);
+    // Without a stored file, the turn is refused, and a development build says how to show it.
+    await pick('lost.svg');
+    if (flags.length) {
+      for (let i = 0; i < 100 && !errors.length; i++) await Bun.sleep(50);
+      expect(errors.join('\n')).toContain('return path: URL.createObjectURL(file) from pickFiles');
+    }
+    expect(await page.getByTestId('count').textContent()).toBe('2 picked');
   });
 }, 30000);

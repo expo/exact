@@ -9,15 +9,19 @@ use std::collections::BTreeMap;
 #[cfg(exact_event_streams)]
 use std::collections::VecDeque;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Module,
+    AccountRead,
+    AccountChange,
+}
+
 #[derive(Default)]
 pub(crate) struct LocalCalls {
     serial: u64,
-    activation: u64,
-    active: BTreeMap<u64, Capability>,
+    activation: Activation,
+    active: BTreeMap<u64, (Capability, Kind)>,
     sequences: BTreeMap<u64, u64>,
-    account_change: Option<u64>,
-    #[cfg(exact_event_streams)]
-    account_reads: Vec<u64>,
     /// What the streams brought while the account is being read.
     #[cfg(exact_event_streams)]
     pub(crate) heard: VecDeque<crate::streams::Heard>,
@@ -29,6 +33,26 @@ pub(crate) struct LocalCalls {
     scripts: BTreeMap<u64, (Capability, LocalCall)>,
     #[cfg(feature = "ibex-carrier")]
     continuations: BTreeMap<u64, (u64, u64)>,
+}
+
+#[derive(Default)]
+struct Activation {
+    serial: u64,
+    // Direct control edits run input and change without posting an engine turn.
+    turn: Option<u64>,
+}
+
+impl Activation {
+    fn includes(&self, engine: &crate::core_engine::CoreEngine, ticket: u64) -> bool {
+        // A timer due before a press can release a mutation in the same drain.
+        self.serial != 0
+            && self.turn.is_none_or(|index| {
+                engine
+                    .call_turns(index)
+                    .next()
+                    .is_some_and(|turn| turn.index == index && turn.released.contains(&ticket))
+            })
+    }
 }
 
 fn unavailable() -> Reply {
@@ -58,7 +82,22 @@ fn failed(failure: Option<&str>) -> CallFailure {
     )
 }
 
+/// The text at the start of `bytes`, in the encoding of a `Value`, and what follows it.
+#[cfg(any(exact_restoration_state, not(exact_core_product)))]
+fn subject_first(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    let (length, rest) = bytes.strip_prefix(&[2])?.split_first_chunk()?;
+    let (subject, answer) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+    Some((String::from_utf8(subject.to_vec()).ok()?, answer.to_vec()))
+}
+
 impl LocalCalls {
+    pub(super) fn activate(&mut self, turn: Option<u64>) {
+        self.activation = Activation {
+            serial: self.next(),
+            turn,
+        };
+    }
+
     fn next(&mut self) -> u64 {
         self.serial = self
             .serial
@@ -84,7 +123,12 @@ impl LocalCalls {
             frame.extend_from_slice(s.as_bytes());
         }
         frame.extend_from_slice(args);
-        self.active.insert(id, cap);
+        let kind = match (package, name) {
+            ("exact/account", "exactAccount") => Kind::AccountRead,
+            ("exact/account", _) => Kind::AccountChange,
+            _ => Kind::Module,
+        };
+        self.active.insert(id, (cap, kind));
         self.pending.push((id, frame));
         id
     }
@@ -118,23 +162,31 @@ impl LocalCalls {
 }
 
 impl Session {
-    /// A trusted input may activate only mutations issued during its first synchronous drain.
-    pub(crate) fn pump_after_activation(&mut self, verdict: Verdict, now_ms: u64) {
+    pub(super) fn activate_input(&mut self, verdict: Verdict) {
         if verdict == Verdict::Accepted {
-            self.local_calls.activation = self.local_calls.next();
+            if let Some(turn) = self.engine.latest_turn() {
+                self.local_calls.activate(Some(turn.index));
+            }
         }
-        self.pump_loader(now_ms);
     }
 
     // A single drain owns both carriers. Giving either carrier the whole queue would
     // consume the other carrier's replies in apps using both Kotlin and TypeScript.
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            self.engine.sync_auth_fence();
-            #[cfg(exact_app_http)]
+            let fenced = self.engine.sync_auth_fence();
+            #[cfg(exact_app_library)]
+            self.sync_app_libraries_account(fenced);
+            #[cfg(not(exact_app_library))]
+            let _ = fenced;
+            #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
             let mut progressed = self.drain_app_http();
-            #[cfg(not(exact_app_http))]
+            #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
             let mut progressed = false;
+            #[cfg(exact_app_library)]
+            {
+                progressed |= self.drain_app_libraries();
+            }
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
                 &mut self.transport,
@@ -158,37 +210,24 @@ impl Session {
                     continue;
                 }
                 let plan = self.engine.plan();
-                let activated = if activation != 0
+                let activated = if activation.includes(&self.engine, call.capability.ticket())
                     && plan
                         .mutations
                         .iter()
                         .any(|m| plan.str(m.name) == call.target)
                 {
-                    activation
+                    activation.serial
                 } else {
                     0
                 };
                 if exact_plan::is_account_source(&call.source) {
-                    let id = self.local_calls.issue(
+                    self.local_calls.issue(
                         call.capability,
                         "exact/account",
                         &call.source,
                         &call.args,
                         activated,
                     );
-                    if call.source != "exactAccount" {
-                        self.local_calls.account_change = Some(id);
-                    }
-                    #[cfg(exact_event_streams)]
-                    if call.source == "exactAccount" {
-                        let LocalCalls {
-                            account_reads,
-                            active,
-                            ..
-                        } = &mut self.local_calls;
-                        account_reads.retain(|id| active.contains_key(id));
-                        account_reads.push(id);
-                    }
                     continue;
                 }
                 if let Some(row) = plan.module_named(&call.source) {
@@ -211,38 +250,17 @@ impl Session {
                         continue;
                     }
                 }
-                #[cfg(exact_app_http)]
-                let Some(call) = self.send_app_http(call, activated) else {
+                #[cfg(exact_app_library)]
+                let Some(call) = self.route_app_library(call, activated) else {
                     continue;
-                };
-                #[cfg(feature = "ibex-carrier")]
-                let reply = if let Some(carrier) = self.ibex.as_mut() {
-                    if self.engine.plan().modules.is_empty() {
-                        carrier.answer(&call, call.capability.info().kind())
-                    } else {
-                        let script =
-                            carrier.start_local_answer(&call, call.capability.info().kind());
-                        let id = self.local_calls.next();
-                        let Some(reply) =
-                            self.local_calls
-                                .advance(id, &call.capability, script, activated)
-                        else {
-                            continue;
-                        };
-                        reply
-                    }
-                } else {
-                    unavailable()
                 };
                 #[cfg(exact_rust_sources)]
                 if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
                     self.source_calls.pending.push(call);
                     continue;
                 }
-                #[cfg(not(feature = "ibex-carrier"))]
-                let reply = unavailable();
-                if !self.engine.sync_auth_fence() {
-                    let _ = self.engine.deliver(&call.capability, reply);
+                if !self.answer_by_script(call, activated) {
+                    continue;
                 }
                 progressed = true;
             }
@@ -252,13 +270,70 @@ impl Session {
         }
     }
 
+    /// Whether the call has its answer now. Otherwise a worker or a module gives one later.
+    pub(crate) fn answer_by_script(
+        &mut self,
+        call: exact_engine_api::Call<Capability>,
+        activated: u64,
+    ) -> bool {
+        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
+        let Some(call) = self.send_app_http(call, activated) else {
+            return false;
+        };
+        #[cfg(feature = "ibex-carrier")]
+        let reply = if let Some(carrier) = self.ibex.as_mut() {
+            if self.engine.plan().modules.is_empty() {
+                carrier.answer(&call, call.capability.info().kind())
+            } else {
+                let script = carrier.start_local_answer(&call, call.capability.info().kind());
+                let id = self.local_calls.next();
+                let Some(reply) = self
+                    .local_calls
+                    .advance(id, &call.capability, script, activated)
+                else {
+                    return false;
+                };
+                reply
+            }
+        } else {
+            unavailable()
+        };
+        #[cfg(not(feature = "ibex-carrier"))]
+        let reply = {
+            let _ = activated;
+            unavailable()
+        };
+        if !self.engine.sync_auth_fence() {
+            let _ = self.engine.deliver(&call.capability, reply);
+        }
+        true
+    }
+
+    /// In an app with `restore` states the answer to `exactAccount` starts with the subject as a
+    /// text (`native_views/account.rs` in the Android tool), whatever fields the app declares.
+    #[cfg(any(exact_restoration_state, not(exact_core_product)))]
+    fn name_window_account<'a>(
+        &mut self,
+        kind: Kind,
+        bytes: Result<Vec<u8>, Option<&'a str>>,
+    ) -> Result<Vec<u8>, Option<&'a str>> {
+        let restores = self.engine.plan().has_restoration_state();
+        if !restores || kind != Kind::AccountRead {
+            return bytes;
+        }
+        let answer = bytes.and_then(|bytes| subject_first(&bytes).ok_or(None));
+        // Without an answer nobody is known to be signed in.
+        let subject = answer.as_ref().map_or("", |(subject, _)| subject);
+        self.engine.set_window_account(subject);
+        answer.map(|(_, answer)| answer)
+    }
+
     /// Whether the app still shows the account from before a sign-in or a sign-out.
     #[cfg(exact_event_streams)]
     pub(crate) fn reads_account(&self) -> bool {
-        let calls = &self.local_calls;
-        (calls.account_reads.iter())
-            .filter_map(|id| calls.active.get(id))
-            .any(|cap| self.engine.check_reply_admitted(cap).is_ok())
+        self.local_calls.active.values().any(|(cap, kind)| {
+            *kind == Kind::AccountRead && self.engine.check_reply_admitted(cap).is_ok()
+        })
     }
 
     /// The nearest mount around a press that its own turn left in place. That turn can
@@ -273,12 +348,19 @@ impl Session {
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
+    /// A refused refresh signs out without an exactSignOut mutation to settle.
+    pub fn account_signed_out(&mut self, now_ms: u64) {
+        self.engine.enable_accounts();
+        let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+        self.pump_loader(now_ms);
+    }
+
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
         let mut bytes = Vec::new();
-        calls.active.retain(|&id, cap| {
+        calls.active.retain(|&id, (cap, _)| {
             if self.engine.check_reply_admitted(cap).is_ok() {
                 return true;
             }
@@ -330,7 +412,7 @@ impl Session {
         now_ms: u64,
     ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let cap = self.local_calls.active.get(&id)?;
+        let (cap, _) = self.local_calls.active.get(&id)?;
         let previous = self.local_calls.sequences.get_mut(&id)?;
         if previous.checked_add(1)? != sequence {
             return None;
@@ -360,7 +442,7 @@ impl Session {
         bytes: Result<Vec<u8>, Option<&str>>,
         now_ms: u64,
     ) -> bool {
-        let Some(cap) = self.local_calls.active.remove(&id) else {
+        let Some((cap, kind)) = self.local_calls.active.remove(&id) else {
             return false;
         };
         self.local_calls.sequences.remove(&id);
@@ -374,8 +456,10 @@ impl Session {
             self.pump_loader(now_ms);
             return verdict == Verdict::Accepted;
         }
+        #[cfg(any(exact_restoration_state, not(exact_core_product)))]
+        let bytes = self.name_window_account(kind, bytes);
         let result = bytes.map_err(failed);
-        #[cfg(exact_app_http)]
+        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
         if self.complete_app_http(id, &result) {
             return true;
         }
@@ -396,10 +480,19 @@ impl Session {
         };
         #[cfg(not(feature = "ibex-carrier"))]
         let reply = Reply::Called(result);
+        // Each reply can start a request in its own `then` action, even when
+        // another sign-in or sign-out is already waiting.
+        let changed = kind == Kind::AccountChange;
+        if changed && self.engine.account_seal().is_some() {
+            self.engine.enable_accounts();
+        }
         let verdict = self.engine.deliver(&cap, reply);
-        if self.local_calls.account_change == Some(id) {
-            self.local_calls.account_change = None;
+        if changed {
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+            #[cfg(exact_app_library)]
+            if matches!(verdict, Verdict::Queued | Verdict::Accepted) {
+                self.sync_app_libraries_account(true);
+            }
         }
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)

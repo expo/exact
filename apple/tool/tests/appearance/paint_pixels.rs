@@ -51,14 +51,8 @@ impl Pixels {
     }
 }
 
-// Without any styled views the product omits APPEARANCE. That must leave
-// the clear half of a Metal surface showing the page behind it.
-#[test]
-#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
-fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+fn meter_app(dir: &Path, name: &str, contract: &str) -> Result<Product> {
     let fixture = root().join("apps/surface-meter");
-    let app = tempfile::tempdir()?;
-    let dir = app.path();
     fs::copy(fixture.join("app.json"), dir.join("app.json"))?;
     let surface = root().join("gpu/surface");
     fs::write(
@@ -76,20 +70,77 @@ fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
         meter.replace("gpu.pass([0.8, 0.8, 0.8, 1.0]", "gpu.pass([0.0; 4]"),
     )?;
     let source = dir.join("app.contract");
-    fs::write(
-        &source,
+    fs::write(&source, contract)?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    build::build_app_from(options, name, &source)
+}
+
+#[test]
+#[ignore = "checks the generated text styles and orientation reader in a GPU session"]
+fn a_surface_keeps_the_apps_text_styles_and_orientation_reader() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let product = meter_app(
+        app.path(),
+        "surface-text",
+        include_str!("SurfaceText.contract"),
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-text-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = app.path().join("text.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let painted = |colour: [u8; 3]| {
+            screen
+                .bytes
+                .chunks_exact(screen.channels)
+                .take(screen.width * screen.height / 2)
+                .filter(|p| p[..3] == colour)
+                .take(100)
+                .count()
+                == 100
+        };
+        // A missing orientation reader refuses the plan before either view appears.
+        let atom = painted([0, 255, 0]);
+        let field = painted([255, 221, 136]);
+        if atom && field {
+            device.stop(pid)?;
+            return device.delete();
+        }
+        if Instant::now() >= until {
+            return Err(format!(
+                "Missing GPU app styles (atom painted {atom}, field painted {field})"
+            )
+            .into());
+        }
+    }
+}
+
+// Without any styled views the product omits APPEARANCE. That must leave
+// the clear half of a Metal surface showing the page behind it.
+#[test]
+#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
+fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let dir = app.path();
+    let product = meter_app(
+        dir,
+        "surface-alpha",
         r#"component App:
   view:
     column padding=24:
       canvas surface=meter(level=0.5) width="100%" height=80
 "#,
     )?;
-    let options = Options {
-        simulator: true,
-        development: true,
-        reference: false,
-    };
-    let product = build::build_app_from(options, "surface-alpha", &source)?;
+    let _lease = super::super::appearance_lease()?;
     let mut device = Simulator::named(&format!("surface-alpha-{}", std::process::id()))?;
     simctl(&["ui", &device.id, "appearance", "light"])?;
     device.install(&product)?;
@@ -1139,6 +1190,197 @@ component Search:
         if !ok {
             return Err("labels outside expected positions".into());
         }
+    }
+    device.delete()
+}
+
+#[test]
+#[ignore = "samples a cropped picture in a simulator window"]
+fn shared_picture_grows_from_its_thumbnail() -> Result<()> {
+    use std::io::{BufRead, Write};
+
+    let _lease = super::super::appearance_lease()?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
+    let source = super::paint_source(
+        &r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+component Photos:
+  state open = false
+  state ready = false
+  action loaded:
+    ready = true
+  action show:
+    open = true
+  view:
+    column height="100%" padding-top=160 background-color="#000000":
+      if open && ready:
+        column margin-left=120:
+          image "assets/large.png" alt="Large" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move
+        image "http://HELD/full" loading="lazy" alt="Pending" position="absolute" left=20 top=470 width=20 height=20 object-fit="scale-down" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/full" loading="lazy" alt="Cropped" position="absolute" left=70 top=470 width=20 height=20 object-fit="scale-down" sharedElement="crop" -exact-layout-transition="100ms linear"
+      else:
+        image "assets/thumb.png" load=loaded alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
+        image "assets/thumb.png" alt="Pending" position="absolute" left=120 top=470 width=40 height=20 object-fit="contain" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/thumb" load=show alt="Cropped" position="absolute" left=180 top=470 width=10 height=4 object-fit="none" sharedElement="crop" -exact-layout-transition="100ms linear"
+"##.replace("HELD", &server.local_addr()?.to_string()),
+    )?;
+    let assets = source.with_file_name("assets");
+    fs::create_dir_all(&assets)?;
+    // The middle stripe occupies half the uncropped width.
+    for (file, stripe) in [("thumb", [0, 255, 0]), ("large", [255, 0, 0])] {
+        let mut encoder = png::Encoder::new(
+            fs::File::create(assets.join(format!("{file}.png")))?,
+            40,
+            20,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        let pixels: Vec<u8> = (0..800)
+            .flat_map(|i| {
+                if (10..30).contains(&(i % 40)) {
+                    stripe
+                } else {
+                    [0, 0, 255]
+                }
+            })
+            .collect();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-picture",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("shared-picture-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        // In a 160 by 100 box, cover is 200 wide and contain is 160.
+        let expected = if reduced == "YES" {
+            [120, 240, 120, 120]
+        } else {
+            [60, 160, 90, 90]
+        };
+        let matches = |values: [usize; 4]| {
+            values
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 2)
+        };
+        let mut measured = [0; 4];
+        let mut pending = 0;
+        let mut cropped = 0;
+        let mut full = None;
+        let mut failed = false;
+        let mut landed = false;
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            if let Ok((mut socket, _)) = server.accept() {
+                socket.set_nonblocking(false)?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut request = String::new();
+                BufReader::new(&socket).read_line(&mut request)?;
+                if request.starts_with("GET /thumb ") {
+                    let photo = fs::read(assets.join("thumb.png"))?;
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        photo.len()
+                    )?;
+                    socket.write_all(&photo)?;
+                } else {
+                    assert!(request.starts_with("GET /full "));
+                    full = Some(socket);
+                }
+            }
+            let mut rows = Vec::new();
+            // Below the long flight a second photo lands while its response is
+            // held. Its 40 by 20 thumbnail scales down to a 10 pt green stripe.
+            let green = |left: usize| {
+                (400 * 3..image.height)
+                    .map(|y| {
+                        (left * 3..(left + 50) * 3)
+                            .filter(|&x| matches!(image.rgb(x, y), [0..=50, 200..=255, 0..=50]))
+                            .count()
+                    })
+                    .max()
+                    .unwrap()
+            };
+            pending = green(0);
+            cropped = green(50);
+            for y in 0..400 * 3 {
+                let mut left = image.width;
+                let mut right = 0;
+                let mut red = 0;
+                for x in 0..image.width {
+                    match image.rgb(x, y) {
+                        [r, 0..=50, b] if r > b && *r >= 120 => red += 1,
+                        [0..=50, 0..=50, 200..=255] | [0..=50, 200..=255, 0..=50] => (),
+                        _ => continue,
+                    }
+                    left = left.min(x);
+                    right = x;
+                }
+                if right > left {
+                    rows.push((left, right + 1 - left, red));
+                }
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            let (x, w, stripe) = rows[rows.len() / 2];
+            measured = [x, w, stripe, rows.len()].map(|v| (v + 1) / 3);
+            if !matches(measured) {
+                continue;
+            }
+            if reduced == "YES" || (failed && pending == 0 && cropped == 0) {
+                break;
+            }
+            if !failed && pending.abs_diff(30) <= 3 {
+                if !landed {
+                    landed = true;
+                    continue;
+                }
+                let Some(mut socket) = full.take() else {
+                    continue;
+                };
+                // At 3x, none clipped the source to 30 by 12 pixels. Its original
+                // 40 pt width selects aspect fit in the new 20 pt box.
+                eprintln!("borrowed stripe width {pending}px, cropped {cropped}px");
+                assert!(cropped.abs_diff(40) <= 3, "cropped stripe {cropped}px");
+                socket.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )?;
+                failed = true;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} [x, width, red stripe, height] {measured:?}");
+        assert!(matches(measured), "expected {expected:?}, saw {measured:?}");
+        assert_eq!(failed, reduced == "NO", "borrowed stripe {pending}px");
+        assert_eq!(cropped, 0, "cropped thumbnail survived the failed request");
+        assert_eq!(pending, 0, "thumbnail survived the failed request");
     }
     device.delete()
 }

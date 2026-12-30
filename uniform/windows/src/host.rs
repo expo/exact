@@ -1,0 +1,369 @@
+//! The frames of a window: its page, the dialogs over it and what the host draws itself, each frame drawn
+//! whole into the window's surface.
+use crate::{tree::Tree, view::Stage};
+use exact_gpu_d3d11::{D3d11Device, LayerMemory};
+use exact_gpu_device::*;
+use exact_uniform::{Copier, PAGE_WGSL, Page, RasterKey, Renderer, Tiles, Whole};
+use std::collections::{BTreeMap, HashMap};
+use windows::Win32::Foundation::HWND;
+
+const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.dxbc"));
+/// The handles of what every renderer draws with, the first of the renderers', each of which has a range,
+/// and the first of the surface's textures.
+const KIT: u32 = 1;
+const FIRST: u32 = 16;
+const RANGE: u32 = 1 << 20;
+const SCREENS: u32 = 1 << 30;
+const FORMAT: Format = Format::Rgba8Unorm;
+const SURFACE: SurfaceId = SurfaceId(0);
+/// After how many frames of one size a window that is resized needs no ground.
+const SETTLED: u32 = 60;
+/// The side of a piece of a paper, in device pixels.
+const PIECE: u32 = 256;
+
+/// What a window shows one above the other, each by the number that the caller gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Level {
+    Page(u32),
+    /// Pixels that the caller draws.
+    Paper(u32),
+}
+
+/// What draws a level.
+struct Artist {
+    tiles: Tiles,
+    paper: Paper,
+}
+
+/// Pixels of the caller's, in pieces where there are some.
+#[derive(Default)]
+struct Paper {
+    size: [u32; 2],
+    pieces: BTreeMap<[u32; 2], (RasterKey, LayerMemory)>,
+    /// How many pieces there have been.
+    count: u32,
+}
+
+/// The surface of the window.
+struct Screen {
+    size: Size,
+    tree: Tree,
+    /// How many frames had this size.
+    frames: u32,
+}
+
+pub struct Host {
+    screen: Option<Screen>,
+    device: D3d11Device,
+    submissions: Submissions,
+    window: HWND,
+    page: ShaderKey,
+    copier: Copier,
+    renderers: u32,
+    artists: HashMap<Level, Artist>,
+    /// Those that have no level, for the next.
+    spare: Vec<Artist>,
+    screens: u32,
+    /// Whether the surface takes another frame.
+    ready: bool,
+}
+
+impl Host {
+    /// Shows pages in a window, over what the window has and under its child windows. The window's own
+    /// thread need not be the one that this and later calls are on.
+    pub fn new(window: HWND) -> Result<Self, String> {
+        let shaders = exact_gpu_manifest::decode_dxil_manifest(SHADERS)?;
+        let mut device = D3d11Device::open(false)?;
+        device.register_shaders(shaders)?;
+        let page = exact_gpu_manifest::shader_text_key(PAGE_WGSL);
+        let mut host = Self {
+            screen: None,
+            device,
+            submissions: Submissions::default(),
+            window,
+            page,
+            // Nothing here is stretched or drawn again, which are all that its own shader is for.
+            copier: Copier::new(page, FORMAT, SCREENS - 1),
+            renderers: 0,
+            artists: HashMap::new(),
+            spare: vec![],
+            screens: SCREENS,
+            ready: false,
+        };
+        let mut first = frame(vec![]);
+        Renderer::make(&mut first, page, FORMAT, KIT, false);
+        host.submit(&first)?;
+        Ok(host)
+    }
+
+    /// Lets go of every level but these, and makes those that are new.
+    pub fn keep(&mut self, levels: &[Level]) -> Result<(), String> {
+        let gone = self.artists.extract_if(|level, _| !levels.contains(level));
+        for (_, mut artist) in gone.collect::<Vec<_>>() {
+            let end = artist.tiles.forget();
+            artist.tiles.trim();
+            artist.paper.clear([0; 2]);
+            self.spare.push(artist);
+            self.submit(&end)?;
+        }
+        for level in levels {
+            if !self.artists.contains_key(level) {
+                let artist = self.spare.pop();
+                let artist = artist.unwrap_or_else(|| {
+                    let first = FIRST + self.renderers * RANGE;
+                    self.renderers += 1;
+                    let renderer = Renderer::new(self.page, FORMAT, first);
+                    Artist {
+                        tiles: Tiles::new(renderer.with(KIT).on(Capabilities::BASE_INSTANCE)),
+                        paper: Paper::default(),
+                    }
+                });
+                self.artists.insert(*level, artist);
+            }
+        }
+        Ok(())
+    }
+
+    /// The renderer of a level that is kept.
+    pub fn tiles(&mut self, level: Level) -> &mut Tiles {
+        &mut self.artists.get_mut(&level).expect("a level").tiles
+    }
+
+    /// Writes pixels, each `0xAARRGGBB` and premultiplied, to boxes of a paper of `size` device pixels. What
+    /// was never written shows nothing, and so does a new size of paper.
+    pub fn write<'a>(
+        &mut self,
+        paper: u32,
+        size: [u32; 2],
+        patches: impl Iterator<Item = ([i32; 4], &'a [u32])>,
+    ) -> Result<(), String> {
+        let artist = self.artists.get_mut(&Level::Paper(paper));
+        let Artist { tiles, paper } = artist.expect("a paper");
+        let mut end = None;
+        if paper.size != size {
+            paper.clear(size);
+            end = Some(tiles.forget());
+        }
+        let count = paper.count;
+        for (edges, pixels) in patches {
+            paper.write(edges, pixels, tiles, &mut self.device)?;
+        }
+        if end.is_some() || paper.count > count {
+            let pieces = paper.pieces.iter();
+            let pieces = pieces.map(|(at, (key, _))| (*key, at.map(|at| (at * PIECE) as i32)));
+            tiles.show(&Page::of_pictures(pieces))?;
+        }
+        match end {
+            Some(end) => self.submit(&end),
+            None => Ok(()),
+        }
+    }
+
+    /// Waits at most `ms` until the window takes another frame. Says whether it does.
+    pub fn is_ready(&mut self, ms: u32) -> Result<bool, String> {
+        if !self.ready && self.screen.is_some() {
+            self.ready = self.device.await_surface(SURFACE, ms)?;
+        }
+        Ok(self.ready || self.screen.is_none())
+    }
+
+    /// Shows these over each other, the lowest first, in a window of `size` that takes another frame.
+    /// `scrolled` gives how far, in device pixels, a node's content has moved right and down. Gives the
+    /// pictures that they lack, each with the index of its stage.
+    pub fn show(
+        &mut self,
+        size: Size,
+        stages: &[Stage],
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Result<Vec<(usize, Vec<RasterKey>)>, String> {
+        let made = self.fit(size)?;
+        let (mut frame, lacks) = self.draw(size, stages, scrolled, self.screens)?;
+        frame.commands.splice(0..0, made);
+        let target = PresentTarget::Surface {
+            surface: SURFACE,
+            texture: Handle::new(self.screens, 1),
+        };
+        frame.commands.push(Command::Present { target });
+        self.ready = false;
+        self.submit(&frame)?;
+        if let Some(screen) = &mut self.screen {
+            screen.frames += 1;
+            if screen.frames == SETTLED {
+                screen.tree.ground(false).map_err(composition)?;
+            }
+        }
+        self.tiles(stages[0].level).reuse(frame);
+        Ok(lacks)
+    }
+
+    /// The frame that draws them into a texture view.
+    fn draw(
+        &mut self,
+        size: Size,
+        stages: &[Stage],
+        scrolled: impl Fn(u32) -> [i32; 2],
+        into: u32,
+    ) -> Result<(Frame, Vec<(usize, Vec<RasterKey>)>), String> {
+        // A ground hides all that is under it.
+        let from = stages.iter().rposition(|stage| stage.ground.is_some());
+        let from = from.unwrap_or(0);
+        for stage in &stages[from..] {
+            while let Some(frame) = self.tiles(stage.level).feed() {
+                self.submit(&frame)?;
+                self.tiles(stage.level).reuse(frame);
+            }
+        }
+        let ground = stages[from].ground.unwrap_or_default();
+        let screen = [0, 0, size.width as i32, size.height as i32];
+        let mut whole = Whole::new(size, ground, self.tiles(stages[0].level));
+        let mut lacks = vec![];
+        for (index, stage) in stages.iter().enumerate().skip(from) {
+            let at = stage.corner.map(|side| -side);
+            let tiles = self.tiles(stage.level);
+            let (mut spans, wanted) = tiles.whole(&mut whole, at, screen, &scrolled);
+            tiles.draw(&mut whole, &mut spans, 0);
+            lacks.push((index, wanted));
+        }
+        Ok((whole.finish(Handle::new(into, 1), &mut self.copier), lacks))
+    }
+
+    /// Gives the window a surface of this size. Gives what makes the texture that has its memory, if that is
+    /// new.
+    fn fit(&mut self, size: Size) -> Result<Vec<Command>, String> {
+        match &mut self.screen {
+            Some(screen) if screen.size == size => return Ok(vec![]),
+            Some(screen) => {
+                (screen.size, screen.frames) = (size, 0);
+                screen.tree.ground(true).map_err(composition)?;
+                let gone = [Kind::TextureView, Kind::Texture];
+                let gone = gone.map(|kind| Command::Destroy(kind, Handle::new(self.screens, 1)));
+                self.submit(&frame(gone.into()))?;
+                self.device.resize_surface(SURFACE, size)?;
+            }
+            None => {
+                let content = self.device.attach_surface(SURFACE, size)?;
+                let tree = Tree::new(&self.device.dxgi(), self.window, &content);
+                self.screen = Some(Screen {
+                    size,
+                    tree: tree.map_err(composition)?,
+                    frames: 0,
+                });
+                // It takes one frame at a time, of which this is the first.
+                self.device.await_surface(SURFACE, 0)?;
+            }
+        }
+        self.screens += 1;
+        let texture = Handle::new(self.screens, 1);
+        let memory = self.device.surface_memory(SURFACE)?;
+        self.device.draw_into(texture, &memory);
+        let desc = TextureDesc {
+            size,
+            format: FORMAT,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        Ok(vec![
+            Command::CreateTexture(texture, desc),
+            Command::CreateTextureView(Handle::new(self.screens, 1), texture),
+        ])
+    }
+
+    fn submit(&mut self, frame: &Frame) -> Result<(), String> {
+        self.submissions.submit(&mut self.device, frame);
+        for reply in self.device.poll() {
+            match reply.body {
+                ReplyBody::Committed
+                | ReplyBody::PassTime { .. }
+                | ReplyBody::PipelineReady(_)
+                | ReplyBody::Presentation(_) => {}
+                other => return Err(format!("{other:?}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets go of the memory for what the next frame writes, and has the window ready to grow: until its
+    /// next frame it then shows a ground in the new part.
+    pub fn rest(&mut self) -> Result<(), String> {
+        for artist in self.artists.values_mut() {
+            artist.tiles.trim();
+        }
+        match &mut self.screen {
+            Some(screen) => {
+                screen.frames = 0;
+                screen.tree.ground(true).map_err(composition)
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+impl Paper {
+    /// Has it show nothing, in a size. Its pieces have other names from then on.
+    fn clear(&mut self, size: [u32; 2]) {
+        self.size = size;
+        self.pieces.clear();
+    }
+
+    fn write(
+        &mut self,
+        [left, top, right, bottom]: [i32; 4],
+        pixels: &[u32],
+        tiles: &mut Tiles,
+        device: &mut D3d11Device,
+    ) -> Result<(), String> {
+        let [left, top] = [left, top].map(|edge| edge.max(0) as u32);
+        let [right, bottom] = [right, bottom].map(|edge| edge.max(0) as u32);
+        let row = (right - left) as usize;
+        for y in top / PIECE..bottom.div_ceil(PIECE) {
+            for x in left / PIECE..right.div_ceil(PIECE) {
+                let corner = [x * PIECE, y * PIECE];
+                let part = [
+                    left.max(corner[0]),
+                    top.max(corner[1]),
+                    right.min(corner[0] + PIECE),
+                    bottom.min(corner[1] + PIECE),
+                ];
+                let from = (part[1] - top) as usize * row + (part[0] - left) as usize;
+                let pixels = &pixels[from..];
+                let [width, height] = [0, 1].map(|i| (part[i + 2] - part[i]) as usize);
+                let mut rows = pixels.chunks(row).take(height);
+                let memory = match self.pieces.get(&[x, y]) {
+                    Some((_, memory)) => memory,
+                    None if rows.all(|row| row[..width].iter().all(|pixel| *pixel == 0)) => {
+                        continue;
+                    }
+                    None => {
+                        self.count += 1;
+                        let size = [PIECE; 2];
+                        let key = RasterKey::whole(self.count, size);
+                        let memory = device.pixel_memory(size)?;
+                        let texture = tiles.lend(key, false).expect("a new piece");
+                        device.draw_into(Handle::new(texture, 1), &memory);
+                        let piece = self.pieces.entry([x, y]).or_insert((key, memory));
+                        &piece.1
+                    }
+                };
+                let edges = [0, 1, 2, 3].map(|i| part[i] - corner[i % 2]);
+                device.write_pixels(memory, edges, pixels, row);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn composition(error: windows::core::Error) -> String {
+    format!("DirectComposition: {error}")
+}
+
+fn frame(commands: Vec<Command>) -> Frame {
+    Frame {
+        commands,
+        bytes: vec![],
+    }
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;
