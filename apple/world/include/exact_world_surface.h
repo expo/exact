@@ -47,6 +47,9 @@ bool exact_world_point(
     float y,
     double timestamp_s);
 
+/* Losing first responder releases keys without cancelling active contacts. */
+void exact_world_release_keys(ExactWorldHandle *handle);
+
 /* code is the physical name on macOS, or empty for a UIKit HID usage. The two
    text strings are the layout results with and without modifiers. All are UTF-8. */
 bool exact_world_surface_key(

@@ -58,17 +58,39 @@ extension UIGestureRecognizer {
 }
 
 extension SurfaceView {
-  override var canBecomeFirstResponder: Bool { acceptsInput && handle != nil }
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    if let handle { exact_world_release_keys(handle) }
+    return true
+  }
+
+  override var canBecomeFirstResponder: Bool {
+    input.listens && !isShader && acceptsInput && handle != nil
+  }
+
+  // UIKit removes Shift too. Compare Option with the shifted legend where we know it.
+  private func withoutOption(_ key: UIKey) -> String {
+    let plain = key.charactersIgnoringModifiers
+    guard key.modifierFlags.contains([.shift, .alternate]),
+      key.modifierFlags.intersection([.command, .control]).isEmpty
+    else { return plain }
+    let legends = #"`1234567890-=[]\;',./"#
+    let shifted = #"~!@#$%^&*()_+{}|:"<>?"#
+    if plain.count == 1, let legend = plain.first, let index = legends.firstIndex(of: legend) {
+      return String(shifted[index])
+    }
+    return plain.uppercased()
+  }
 
   override func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
   {
-    guard let handle else { return false }
+    guard canBecomeFirstResponder, let handle else { return false }
     var handled = false
     for press in presses {
       guard let key = press.key else { continue }
       if exact_world_surface_key(
         handle, "", UInt32(key.keyCode.rawValue), down, modifiers(key.modifierFlags),
-        key.characters, key.charactersIgnoringModifiers)
+        key.characters, withoutOption(key))
       {
         handled = true
       }
@@ -148,7 +170,7 @@ extension SurfaceView {
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let free = input.contacts.firstIndex { $0 == nil } ?? input.contacts.count
       guard point(touch, event, 0, free) else { continue }
-      if !isFirstResponder { _ = becomeFirstResponder() }
+      if canBecomeFirstResponder && !isFirstResponder { _ = becomeFirstResponder() }
       if free == input.contacts.count { input.contacts.append(nil) }
       input.contacts[free] = touch
     }

@@ -341,7 +341,23 @@ fn a_canvas_hears_text_and_shortcuts() {
         (c"Numpad0", 0x62, 0, c"0", c"0", "0", Some("0"), none),
         (c"NumpadDecimal", 0x63, 0, c",", c",", ",", Some(","), none),
         (c"KeyA", 4, 0, c"\u{f700}", c"a", "Unidentified", None, none),
-        (c"KeyA", 4, 0, c"\u{f8ff}", c"a", "Unidentified", None, none),
+        (c"KeyK", 14, 5, c"", c"K", "", Some(""), shift),
+        (
+            c"Digit1",
+            30,
+            5,
+            c"!",
+            c"!",
+            "!",
+            None,
+            Modifiers { alt: true, ..shift },
+        ),
+        (c"Digit1", 30, 5, c"⁄", c"!", "⁄", Some("⁄"), shift),
+        (c"KeyE", 8, 4, c"", c"e", "Dead", None, option),
+        (c"KeyE", 8, 0, c"é", c"e", "é", Some("é"), none),
+        (c"IntlHash", 0x32, 0, c"#", c"#", "#", Some("#"), none),
+        (c"F21", 0x70, 0, c"", c"", "F21", None, none),
+        (c"F24", 0x73, 0, c"", c"", "F24", None, none),
         (
             c"Space",
             44,
@@ -379,6 +395,24 @@ fn a_canvas_hears_text_and_shortcuts() {
             }
         }
     }
+    let press = |down| unsafe {
+        exact_world_surface_key(
+            handle,
+            c"KeyA".as_ptr(),
+            0,
+            down,
+            0,
+            c"a".as_ptr(),
+            c"a".as_ptr(),
+        )
+    };
+    for _ in 0..2 {
+        assert!(press(true));
+        assert_eq!(next(), format!("KeyA a Some(\"a\") {none:?} true false"));
+        unsafe { exact_world_release_keys(handle) };
+        assert!(!press(false));
+        assert_eq!(next(), format!("KeyA a None {none:?} false false"));
+    }
     unsafe { exact_world_wheel(handle, 255, false, false, 0., 0., 0., 1., 2) };
     assert_eq!(next(), "zoom");
     for (kind, name) in [(1, "Mouse"), (2, "Touch"), (3, "Pen")] {
@@ -388,4 +422,48 @@ fn a_canvas_hears_text_and_shortcuts() {
         }
     }
     unsafe { exact_world_close(handle) };
+}
+
+#[test]
+fn a_release_after_focus_loss_or_hiding_passes_on() {
+    use exact_apple_world::ffi::*;
+    for loss in ["focus", "hide", "suspend"] {
+        // SAFETY: The headless mount and the strings live through each call.
+        unsafe {
+            let handle = mount_in(
+                &[EAR],
+                Some("ear"),
+                None,
+                std::ptr::null_mut(),
+                [8; 2],
+                1.,
+                0,
+                None,
+                None,
+            );
+            let key = |down| {
+                exact_world_surface_key(
+                    handle,
+                    c"KeyA".as_ptr(),
+                    0,
+                    down,
+                    0,
+                    c"a".as_ptr(),
+                    c"a".as_ptr(),
+                )
+            };
+            wait("ready", || {
+                exact_world_gamepad_ready(handle, &mut false).then_some(())
+            });
+            assert!(key(true));
+            match loss {
+                "focus" => assert!(exact_world_set_focus(handle, false)),
+                "hide" => exact_world_set_visible(handle, false),
+                _ => exact_world_set_suspended(handle, true),
+            }
+            let consumed = key(false);
+            exact_world_close(handle);
+            assert!(!consumed, "{loss}");
+        }
+    }
 }

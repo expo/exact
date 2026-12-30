@@ -676,6 +676,17 @@ live_world! {
         })
     }
 
+    /// Releases hardware keys when another view becomes first responder.
+    ///
+    /// # Safety
+    /// The handle must be live or null.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_release_keys(&session) {
+        if session.link.release_keys() {
+            session.draw.request_draw();
+        }
+    }
+
     /// Posts a key from a canvas with the characters of the current keyboard layout.
     ///
     /// # Safety

@@ -104,7 +104,7 @@ impl WorldSession {
         // Apple encodes function keys as private-use characters.
         let special = |s: &str| {
             s.chars()
-                .any(|c| c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c))
+                .any(|c| c.is_control() || ('\u{f700}'..='\u{f747}').contains(&c))
         };
         let key = match code {
             "ShiftLeft" | "ShiftRight" => "Shift",
@@ -131,7 +131,7 @@ impl WorldSession {
             _ if special(text) => "Unidentified",
             _ if text.is_empty() => "Dead",
             _ => {
-                if text != plain {
+                if modifiers.alt && !plain.is_empty() && text != plain {
                     modifiers.alt = false;
                 }
                 text

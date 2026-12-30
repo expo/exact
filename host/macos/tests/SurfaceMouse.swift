@@ -3,6 +3,7 @@ import AppKit
 /// The view under the extension, with a page that takes the scrolls named in `pans`.
 class Recorder: NSView {
   let handle = OpaquePointer(bitPattern: 1)
+  override func resignFirstResponder() -> Bool { true }
   var pans: UInt32 = 0
   @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool { false }
   var passed = 0
@@ -24,8 +25,9 @@ func exact_world_point(
 ) -> Bool {
   heard.append(
     kind == 3 ? "pen \(phase)" : "point \(phase) button \(button) keys \(modifiers) at \(x) \(y)")
-  return true
+  return time != 42
 }
+func exact_world_release_keys(_ handle: OpaquePointer) { heard.append("release keys") }
 func exact_world_surface_key(
   _ handle: OpaquePointer, _ code: String, _ usage: UInt32, _ down: Bool, _ modifiers: UInt8,
   _ text: String, _ plain: String
@@ -55,7 +57,8 @@ final class Event: NSEvent {
   override var locationInWindow: NSPoint { at }
   override var buttonNumber: Int { button }
   override var modifierFlags: NSEvent.ModifierFlags { keys }
-  override var timestamp: TimeInterval { 0 }
+  var time: TimeInterval = 0
+  override var timestamp: TimeInterval { time }
   override var phase: NSEvent.Phase { fingers }
   override var momentumPhase: NSEvent.Phase { runsOut }
   override var hasPreciseScrollingDeltas: Bool { exact }
@@ -103,6 +106,11 @@ func hears(_ view: Recorder) -> Bool {
   pen.pen = true
   view.mouseDown(with: pen)
   view.mouseUp(with: mouse())
+  view.mouseMoved(with: pen)
+  let declined = mouse()
+  declined.time = 42
+  view.mouseDown(with: declined)
+  view.mouseExited(with: mouse())
   let step = scroll(0, -1)
   step.keys = [.control, .option]
   view.scrollWheel(with: step)
@@ -126,6 +134,7 @@ func hears(_ view: Recorder) -> Bool {
     !view.postKey(key, code: "KeyX", down: true),
     view.postKey(modifier, code: "ShiftLeft", down: true)
   else { return false }
+  guard view.resignFirstResponder() else { return false }
   let pinch = Event()
   pinch.fingers = .changed
   view.magnify(with: pinch)
@@ -142,13 +151,14 @@ func hears(_ view: Recorder) -> Bool {
       "point 3 button 1 keys 0 at 10.0 80.0",
       "point 0 button 0 keys 0 at 10.0 80.0",
       "point 2 button 0 keys 0 at 10.0 80.0",
-      "pen 0", "pen 2",
+      "pen 0", "pen 2", "pen 4",
+      "point 0 button 0 keys 0 at 10.0 80.0", "pen 5",
       "wheel 255 false false by 0.0 40.0 keys 6",
       "wheel 0 false true by 3.0 -1.0 keys 0",
       "wheel 2 false true by 0.0 5.0 keys 0",
       "wheel 1 true true by 0.0 5.0 keys 0",
       "KeyO true 4 ø o", "ShiftLeft true 1  ",
-      "pinch 1 1.25",
+      "release keys", "pinch 1 1.25",
     ]
 }
 

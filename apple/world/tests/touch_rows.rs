@@ -83,6 +83,19 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
     for (name, from, to) in [
         ("Devices", "", ""),
         ("ReversedHover", "pen ? 3 : 1", "pen ? 1 : 3"),
+        ("ShaderKeys", "!isShader && ", ""),
+        ("InactiveKeys", "acceptsInput && handle", "handle"),
+        ("NoListener", "input.listens && ", ""),
+        (
+            "StuckKeys",
+            "exact_world_release_keys(handle)",
+            "_ = handle",
+        ),
+        (
+            "ShiftIsOption",
+            "withoutOption(key)",
+            "key.charactersIgnoringModifiers",
+        ),
         ("NoFocus", "_ = becomeFirstResponder()", ""),
         ("NoKeyFlags", "modifiers(key.modifierFlags)", "0"),
         ("NoWheelFlags", "modifiers(pan.modifierFlags)", "0"),

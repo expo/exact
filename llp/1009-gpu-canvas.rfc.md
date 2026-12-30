@@ -177,10 +177,14 @@ Other hosts report `Unknown`. Cancellation preserves the device of the last samp
 
 A key has the `code` and the `key` of a `KeyboardEvent`. Android, iOS and macOS fill `key`
 and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
-characters. An accepted touch on iOS asks for keyboard focus. Control and Command keep
+characters. An accepted touch on an interactive iOS canvas asks for keyboard focus.
+A shader takes no keys. Losing first responder releases held keys in typing order
+without ending active contacts. Hiding, suspension and window focus loss also clear
+the host's held keys so a later release passes on. Control and Command keep
 their flags and use the shortcut letter. Named keys and Apple function-key characters
 give no text. A refused press stays with the responder chain. Option drops out
-when it selects a character. An empty layout result on a printable press gives `Dead`.
+when it selects a character. AppKit keeps Shift in the comparison string. UIKit
+removes it, so the comparison uses uppercase letters and US shifted symbols. An empty layout result on a printable press gives `Dead`.
 Check `a_canvas_hears_text_and_shortcuts`.
 
 `repeat` comes from the keys that the surface already holds, on every host. On Android

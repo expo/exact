@@ -5,6 +5,7 @@ import AppKit
 final class SurfaceInput {
   /// The button of the last press. A second button is not heard until its release.
   fileprivate var button: Int?
+  fileprivate var hoverKind: UInt8 = 1
   fileprivate var pressedKind: UInt8 = 1
   /// Whether the surface takes the scroll that goes on, as its start decided.
   fileprivate var scrolls = false
@@ -31,6 +32,12 @@ extension SurfaceView {
       (.shift, 1), (.control, 2), (.option, 4), (.command, 8),
     ]
     return held.reduce(0) { $0 | (flags.contains($1.0) ? $1.1 : 0) }
+  }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    if let handle { exact_world_release_keys(handle) }
+    return true
   }
 
   override func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool {
@@ -75,17 +82,18 @@ extension SurfaceView {
     // AppKit counts the right button before the middle one, and the web after it.
     let button = input.button ?? 0
     let number = button == 1 ? 2 : button == 2 ? 1 : UInt8(clamping: button)
-    return exact_world_point(
-      handle, phase, 0, buttonKind(event, phase), number, modifiers, Float(at.x), Float(at.y),
-      event.timestamp)
-  }
-
-  private func buttonKind(_ event: NSEvent, _ phase: UInt8) -> UInt8 {
-    if phase == 5 { return input.pressedKind }
-    if phase == 0 || phase == 4 {
-      input.pressedKind = event.subtype == .tabletPoint ? 3 : 1
+    let kind: UInt8
+    switch phase {
+    case 0, 4: kind = event.subtype == .tabletPoint ? 3 : 1
+    case 5: kind = input.hoverKind
+    default: kind = input.pressedKind
     }
-    return input.pressedKind
+    let accepted = exact_world_point(
+      handle, phase, 0, kind, number, modifiers, Float(at.x), Float(at.y),
+      event.timestamp)
+    if accepted && phase == 0 { input.pressedKind = kind }
+    if accepted && phase == 4 { input.hoverKind = kind }
+    return accepted
   }
 
   private func press(_ event: NSEvent) {
