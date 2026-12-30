@@ -256,10 +256,18 @@ overflow entry. Keep the button pressed until the scene changes, even
 if a click has no effect. When the command turns off, AppKit can supply
 both again.
 
-Include search alongside the window commands in the default set so a
-reset leaves the field editor attached. Give the palette a separate preview.
-Copying the live item can end editing. Keep search out of the saved
-commands and the list of items a person can drag into the toolbar.
+The default set shows what a reset leaves on the current page. After the
+sidebar controls and Back, put the commands the page offers in their declared
+order, then all header controls and search. A reset removes every item outside
+the set, so including search keeps its editor attached. Keep page controls out
+of the saved commands and the list of items a person can drag into the toolbar.
+
+Give the palette separate views of search, tabs and the wordmark. Reusing a
+live control can detach it or end editing. Keep disabled tabs disabled and
+tint the template image with the label color.
+`the_default_set_is_the_toolbar_that_a_reset_leaves` checks the root and detail
+pages, a disabled tab and a reset while search has focus.
+`toolbar_wordmark_page` checks the preview as the image and heading change.
 
 `window_commands_follow_the_inspector_and_keep_search_editing` toggles
 one section through the View menu, the window button and the disclosure

@@ -4,6 +4,8 @@
 mod bitmap;
 #[cfg(target_os = "android")]
 mod calls;
+#[cfg(target_os = "android")]
+mod decode;
 #[cfg(any(target_os = "android", test))]
 mod driver;
 #[cfg(any(target_os = "android", test))]

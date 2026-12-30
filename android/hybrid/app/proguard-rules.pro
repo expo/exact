@@ -104,6 +104,9 @@
 -keep class exact.android.UniformNative {
     public static native <methods>;
 }
+-keep class exact.android.DecoderNative {
+    public static native <methods>;
+}
 -keep class exact.android.UniformScenes {
     public static native <methods>;
 }

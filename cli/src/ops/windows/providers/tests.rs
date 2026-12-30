@@ -470,6 +470,67 @@ component App:
     assert!(manifest.contains("login-item"));
 }
 
+/// The app of the documentation (`docs/site/pages/platforms/windows.md`).
+#[test]
+fn reminders_link_with_the_apps_name_and_icon() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let guide = include_str!("../../../../../docs/site/pages/platforms/windows.md");
+    let section = guide.split("## Show a reminder").nth(1).unwrap();
+    let example = section.split("```contract\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let mut icon = Vec::new();
+    let mut header = png::Encoder::new(&mut icon, 1, 1).write_header().unwrap();
+    header.write_image_data(&[90]).unwrap();
+    header.finish().unwrap();
+    fs::write(root.join("icon.png"), &icon).unwrap();
+    fs::write(root.join("app.contract"), example).unwrap();
+    let link = |id: &str, icons: &str, dev: bool| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"{id}","name":"My \"Notes\""}},{icons}"packages":["@exact/notifications"],"grants":["notifications.deliver"]}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let package = super::super::compile(root, dev).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let sdk = contract::root::sdk_root();
+        super::program((&stage, false, false), sdk, package.runner, "", &[], None).unwrap()
+    };
+    let (stage, manifest) = link(
+        "com.example.notes",
+        r#""icons":[{"src":"icon.png"}],"#,
+        false,
+    );
+    let source = |name: &str| String::from_utf8_lossy(&stage.files[name]).into_owned();
+    assert!(manifest.contains(r#""reminders""#), "{manifest}");
+    assert!(source("src/main.rs").contains("reminders::package()?"));
+    let module = source("src/reminders/mod.rs");
+    for part in [
+        r#"ID: &str = "com.example.notes""#,
+        r#"NAME: &str = "My \"Notes\"""#,
+        r#"Some(include_bytes!("icon.png"))"#,
+    ] {
+        assert!(module.contains(part), "{part} in {module}");
+    }
+    assert_eq!(stage.files["src/reminders/icon.png"], icon);
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
+    let mut slices: Vec<_> = schema.slices.iter().map(|slice| &*slice.name).collect();
+    slices.sort();
+    assert_eq!(slices, ["dismiss", "local"]);
+
+    let (stage, _) = link("com.example.notes", "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(module.contains(r#""com.example.notes-dev""#), "{module}");
+    assert!(module.contains("ICON: Option<&[u8]> = None"), "{module}");
+
+    // An AppUserModelID has at most 128 characters, and so has an app.id.
+    let long = format!("com.{}", "n".repeat(124));
+    let (stage, _) = link(&long, "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
+    assert!(module.contains(&sender), "{module}");
+}
+
 fn screenshot_program(read: &str) -> super::super::Package {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
