@@ -174,11 +174,11 @@ component Quote(points: number):
     }
     assert_eq!(
         style("Numeric"),
-        "'font-size:'+(($p[0])===0?'0':($p[0])+'px')+';'"
+        "('font-size:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid font-size');return v})($p[0])+'px;')"
     );
     assert_eq!(
         style("Unitless"),
-        r#"'font-size:'+(((($p[0]>=16)?"0":"-0"))===0?'0':((($p[0]>=16)?"0":"-0"))+'px')+';'"#
+        r#"(($p[0]>=16)?"font-size:0px;":"font-size:0px;")"#
     );
     assert_eq!(style("Template"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'px;')");
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");

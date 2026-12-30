@@ -91,6 +91,39 @@ fn what_cannot_animate_or_resolve_is_refused_at_compile_time() {
             "lower-animation-name",
             "no `keyframes pulse` is declared",
         ),
+        // A `fn` or a template names the keyframes.
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"\n",
+                "animation=pick(on)",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn timed(name: string) -> string = `${name} 1s`\n",
+                "animation=timed(\"pulse\")",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\n",
+                "animation=`${on ? \"breathe\" : \"pulse\"} 1s`",
+            ),
+            "lower-animation-name",
+            "no `keyframes pulse` is declared",
+        ),
+        (
+            app(
+                "keyframes breathe\n  from opacity=0\nfn end(on: bool) -> string = on ? \"none\" : \"breathe 1s infinite\"\n",
+                "-exact-exit-animation=end(on)",
+            ),
+            "lower-exit-endless",
+            "must end",
+        ),
         (
             app("keyframes k\n  from height=10\n", ""),
             "lower-keyframe-property",
