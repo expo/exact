@@ -898,7 +898,7 @@ async fn session(
     #[cfg(not(feature = "uniform"))]
     root.set_child(Some(&scroll));
     #[cfg(feature = "uniform")]
-    let stage = uniform::Stage::new(&name, window.upcast_ref(), &scroll);
+    let stage = uniform::Stage::new(&name, &scroll);
     #[cfg(feature = "uniform")]
     {
         root.set_child(Some(&stage));

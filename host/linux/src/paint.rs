@@ -1248,7 +1248,7 @@ fn caption<const HARDWARE: bool>(
             if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
                 return;
             }
-            for ch in line.chars() {
+            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
                 if cell.x >= clip.rect.x + clip.rect.w {
                     break;
                 }

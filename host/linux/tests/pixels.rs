@@ -166,6 +166,35 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 }
 
 #[test]
+fn seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word() {
+    use exact_linux::font::width;
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label = |text: &str, styles: &str| page(format!("text \"{text}\" {styles}\n"));
+    let whole = label("extraordinary", "");
+    let broken = label("extra-\\nordinary", "white-space=\"pre-wrap\"");
+    assert!(whole != broken);
+    let narrow = format!("width={}", width("ordinary"));
+    let wide = format!("width={}", width("extraordinary"));
+    assert!(label("extra\u{ad}ordinary", &wide) == whole);
+    assert!(label("extra\u{ad}ordinary", &narrow) == broken);
+    let none = format!("{narrow} hyphens=\"none\"");
+    assert!(label("extra\u{ad}ordinary", &none) == whole);
+    // The hyphen has the ink of the run that it ends.
+    let runs = |first: &str, second: &str, styles: &str| {
+        page(format!(
+            "text {styles}:\n        text \"{first}\" color=\"#ff0000\"\n        text \"{second}\"\n"
+        ))
+    };
+    let broken = runs("extra-\\n", "ordinary", "white-space=\"pre-wrap\"");
+    assert!(runs("extra\u{ad}", "ordinary", &narrow) == broken);
+    assert!(runs("extra\u{ad}", "ordinary", &wide) == runs("extra", "ordinary", ""));
+}
+
+#[test]
 fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
     let text = "Wednesday";
     let width = exact_linux::font::width(text);
