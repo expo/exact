@@ -424,6 +424,11 @@ impl Tiles {
         self.renderer.has(key)
     }
 
+    /// Adds to a frame what frees the textures of a picture that no page shows again.
+    pub fn end_picture(&mut self, number: u32, frame: &mut Frame) {
+        self.renderer.end_picture(number, frame);
+    }
+
     /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
     pub fn lend(&mut self, key: RasterKey, opaque: bool) -> Option<u32> {
         self.rests = false;

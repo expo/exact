@@ -351,13 +351,23 @@ component playSound:
     );
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let steps = out.result["checklist"].as_array().unwrap();
+    let sounds = steps
+        .iter()
+        .filter_map(|s| s.as_str())
+        .find(|s| s.starts_with("sounds: "))
+        .unwrap();
+    assert!(
+        sounds
+            .contains("On standalone iOS, macOS, Android and web, run `exact module install midi`"),
+        "{sounds}"
+    );
     for (file, reason) in [
         ("beat", "no host runs `exactTransport()`"),
-        ("beat", "standalone iOS, Android and web"),
         (
             "beat",
             "standalone iOS, macOS, Android and web, run `exact module install audio`",
         ),
+        ("beat", "and `exact module install midi`"),
         ("app", "ready"),
         ("midi", "no host runs `requestMIDIAccess()`"),
         ("sequence", "no host runs `sequence`"),

@@ -2473,6 +2473,18 @@ output = '''
     "errors": { "type": "integer", "minimum": 0 },
     "holes": { "type": "array" },
     "grammar": {},
+    "bundle_requirements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["grants", "entitlements", "info_plist"],
+        "properties": {
+          "grants": { "type": "array", "items": { "type": "string" } },
+          "entitlements": { "type": "object" },
+          "info_plist": { "type": "object" }
+        }
+      }
+    },
     "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "highlights": { "type": "string", "description": "Tree-sitter highlights.scm." }
   }
@@ -2624,6 +2636,18 @@ output = '''
     "distributable": { "type": ["boolean", "null"] },
     "stampable": { "type": ["boolean", "null"] },
     "module_link": { "type": "boolean" },
+    "bundle_requirements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["grants", "entitlements", "info_plist"],
+        "properties": {
+          "grants": { "type": "array", "items": { "type": "string" } },
+          "entitlements": { "type": "object" },
+          "info_plist": { "type": "object" }
+        }
+      }
+    },
     "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },

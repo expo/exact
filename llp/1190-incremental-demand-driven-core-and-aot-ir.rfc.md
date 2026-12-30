@@ -368,8 +368,11 @@ holds at most 16 branch cursors on the stack
 When a binding runs twice in a turn, compare its reads with its latest
 staged reads. Equal reads need no subscription edits. During one render, up to 64 recent read
 sets can be shared across sites. The first cell and set size select a
-candidate. All cells must match before reuse. Each site contributes
-its reads to the set its caller is collecting.
+candidate. On a miss, check the site’s previous set, the preceding
+sibling and the corresponding child of a nearby row. All cells must
+match before sharing. Each site contributes its reads to the set its
+caller is collecting
+(`corresponding_descendants_share_only_equal_reads`).
 
 When the last live reader leaves a derive, retire its reverse subscriptions and memo. Release newly unreferenced ancestors in proportion to retired edges. Reattachment starts from current sources. No sweep over dormant derives is permitted. The uncached evaluator applies the same roots, guard order and phase images under LLP 1172.005 E16 and LLP 1172.013 Q5.
 
@@ -388,11 +391,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, the prefix before the first changed key
-keeps its indices. Check each item, its reads and local writes as in an
-unchanged list. Replace the remaining rows together, including the last
-surviving row on a trim. Retire the old paths even if they emitted no
-rows. Replacing a third counter skips both earlier buttons and labels.
+In a keyed list among siblings, check the common prefix and any common
+suffix at unchanged indices against their items, reads and local writes.
+Replace the entire intervening span together so a move cannot cross a
+retained row. On a trim include the last surviving row in the replacement.
+Retire old paths even if they emitted no rows. Replacing the first or
+last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
@@ -659,12 +663,14 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
-For each child of a fresh parent, a role can sit between two groups of
-scalar declarations. Prepare both groups at mount. The role writes
-scene metadata independently of layout, so publish it once after mounting
-and retain its place in the field history. Changing a later declaration
-must write only that property. A border or an unresolved scalar still
-leaves the whole group to the publisher
+For each child of a fresh parent, prepare scalar declarations across
+roles, host paint, image sources, labels, IDs and test IDs. These
+fields write scene metadata independently of layout. Children with
+matching declarations can share the inline block even when their
+metadata values differ. Publish each child’s own metadata once in
+source order and retain its place in the field history. Changing a later declaration must write only that
+property. A border or unresolved scalar still leaves the whole group
+to the publisher
 (`prepared_width_can_be_cleared_on_one_sibling`).
 
 On a keyed node, publish consecutive style and border bindings as one
@@ -1490,16 +1496,18 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 ### C9.2. Work that follows what a turn changed
 
 A region that reads a whole record or its sole field subscribes to the
-resource. An update to a second resource of that type leaves the first
-resource’s readers alone. For a wider record, a direct field read
-subscribes to that field of the type. A turn compares each field with
-its committed value. Changing the same field of another resource of that
-type can also wake the reader. A selectable window keeps whole-resource
-subscriptions when list selection is enabled so it can reconcile keys
-against the committed cells. The window reader index reserves field
-entries only when a resource has multiple fields.
-In the catalog fixture, changing the title runs one binding for either
-an eager or a virtual list. Changing availability reaches all three rows.
+record’s cell. Changing a second record of that type leaves the first
+record’s readers alone. For a wider resource record, a direct field
+read subscribes to that field of the type. A settled derive with its own
+record cell uses the same rule when the plan tracks resource fields.
+A turn compares each field with its committed value. Changing the same
+field of another record of that type can also wake the reader.
+A selectable window keeps whole-record subscriptions when list selection
+is enabled so it can reconcile keys against the committed cells. The
+window reader index reserves field entries only when a resource has
+multiple fields. In the catalog fixture, changing the title runs one
+binding for either an eager or a virtual list. With a derived catalog,
+the derive runs too. Changing availability reaches all three rows.
 
 For a resource with `keep`, the engine measures the first answer in full,
 even if it exceeds the 256 KiB entry limit. When the decoder names the rows

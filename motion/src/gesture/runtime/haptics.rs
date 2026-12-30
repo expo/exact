@@ -139,17 +139,16 @@ impl GestureRuntime {
         }
         // The programs of one declaration are registered in clause order. Check the
         // whole declaration before changing the first swipe.
-        let mut registered = self.programs.values_mut().filter_map(|entry| match entry {
-            RegisteredProgram::Single {
-                gesture_id,
-                program,
-                active,
-                width,
-                ..
-            } if program.node == node && program.is_swipe() => {
-                Some((*gesture_id, program, active, *width))
+        let mut registered = super::programs_on(&self.by_gesture, node).filter_map(|&pid| {
+            match &self.programs[&pid] {
+                RegisteredProgram::Single {
+                    program,
+                    active,
+                    width,
+                    ..
+                } if program.is_swipe() => Some((pid, active, *width)),
+                _ => None,
             }
-            _ => None,
         });
         let mut updates = Vec::new();
         for (old, new) in from.clauses.into_iter().zip(to.clauses) {
@@ -160,7 +159,7 @@ impl GestureRuntime {
                 (a, b) if a == b => continue,
                 _ => return false,
             };
-            let Some((id, program, active, width)) = registered.next() else {
+            let Some((pid, active, width)) = registered.next() else {
                 return false;
             };
             if old.scroll != next.scroll {
@@ -178,9 +177,18 @@ impl GestureRuntime {
             }
             next.node = node;
             next.measure(contact_width.unwrap_or(width));
-            updates.push((id, program, active, next));
+            updates.push((pid, next));
         }
-        for (id, program, active, next) in updates {
+        for (pid, next) in updates {
+            let Some(RegisteredProgram::Single {
+                gesture_id,
+                program,
+                active,
+                ..
+            }) = self.programs.get_mut(&pid)
+            else {
+                unreachable!()
+            };
             if let Some(hold) = active {
                 let x = hold.last_presented_scalar;
                 if next.bounds != program.bounds {
@@ -188,7 +196,7 @@ impl GestureRuntime {
                         .swiped
                         .get(&node)
                         .map_or(0., |[_, origin]| hold.caught_value.x - origin);
-                    hold.began_input = self.arena.pan_translation(id);
+                    hold.began_input = self.arena.pan_translation(*gesture_id);
                     hold.caught_scalar = x;
                     (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) =
                         next.hold_origin(x, caught);

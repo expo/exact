@@ -160,6 +160,12 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             sources.extend(plan.sources.iter().position(|s| plan.str(s.name) == name));
         }
     }
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        for name in &code.sources {
+            sources.extend(plan.sources.iter().position(|s| plan.str(s.name) == name));
+        }
+    }
     for read in plan.fetches.iter() {
         let method = plan.str(read.method);
         let body = plan.str(read.body);

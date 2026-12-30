@@ -13,13 +13,27 @@ macro_rules! counts {
 fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
     let mut session = crate::CoreSession::new(1);
     let first = session.turn(|t| t.create_text("first")).unwrap();
+    session
+        .turn(|t| t.set_string_property(first, StringProperty::Id, "one"))
+        .unwrap();
     let held = session.reader();
     let old = held.number(first).unwrap();
     session.turn(|t| t.remove(first)).unwrap();
     assert_eq!(session.reader().current(first.slot), None);
     let next = session.turn(|t| t.create_text("next")).unwrap();
     assert_eq!(next.slot, first.slot);
+    session
+        .turn(|t| t.set_string_property(next, StringProperty::NavigationKey, "two"))
+        .unwrap();
     let current = session.reader();
+    assert!(current.layout_updates_since(&held).is_none());
+    assert!(current.layout_updates_since(&current).unwrap().is_empty());
+    let mut indexed = Vec::new();
+    held.for_each_named(|row| indexed.push(row.id));
+    held.for_each_pane(|_| panic!("unexpected pane"));
+    current.for_each_named(|_| panic!("retired name"));
+    current.for_each_pane(|row| indexed.push(row.id));
+    assert_eq!(indexed, [first, next]);
     let new = current.number(next).unwrap();
     let scratch = session.texts.put(String::new()).unwrap();
     let frame = current.get(next).unwrap().frame();
