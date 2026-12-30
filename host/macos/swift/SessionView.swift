@@ -211,6 +211,7 @@ final class SessionView: SessionViewBase {
     pointerInput.cancel()
     retireMacStatusItems(self)
     scrollReports.cancel()
+    closeMacScrollTimelines(self)
     fieldStorage = nil
     boxShadowHostStorage = nil
     idleTrim?.invalidate()

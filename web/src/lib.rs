@@ -25,6 +25,7 @@ mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
 pub(crate) mod assets;
+pub use assets::named_files;
 pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;

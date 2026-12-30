@@ -545,7 +545,7 @@ pub(super) fn open(
                             census.embed.is_some(),
                             covered,
                             list,
-                            &split::cold_collapsed(runner, &node),
+                            &split::cold_collapsed(plan, runner, &node),
                             split::cold_empty(runner, &node),
                             modal,
                             attrs,
