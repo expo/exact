@@ -756,7 +756,7 @@ fn a_local_module_bundler_that_cannot_start_is_no_fault_of_the_app() {
         mode: BuildMode::Release,
     };
     let error =
-        exact_js_ts_build::bundle_local_esm(&tools, &req, &["export {};"], None).unwrap_err();
+        exact_js_ts_build::bundle_local_esm(&tools, &req, &["export {};"], None, None).unwrap_err();
     assert_eq!(error.code(), "toolchain.execute", "{error}");
     assert!(error.message.contains("bin/esbuild"), "{error}");
 }

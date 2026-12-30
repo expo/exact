@@ -48,28 +48,6 @@ macro_rules! measure_value {
     };
 }
 
-// Paged resources keep these bodies beside their local counter. Actions
-// share the same bodies and pass their counter as the first argument.
-macro_rules! counted_body {
-    (Concat) => {
-        "$step(a.length+b.length);return a.concat(b)"
-    };
-    (Slice) => {
-        concat!(
-            "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
-            "const index=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
-            "$step(Math.max(0,index(c)-index(b)));return a.slice(b,c)"
-        )
-    };
-    (Includes) => {
-        concat!(
-            "if(typeof a==='string')return a.includes(b);",
-            "for(const x of a){$step(1);if(x===b||x!==x&&b!==b)return true}return false"
-        )
-    };
-}
-pub(super) use counted_body;
-
 // Declaration order is also the order of definitions in the published script.
 macro_rules! helpers {
     ($($name:ident => $source:expr,)+) => {
@@ -92,6 +70,7 @@ macro_rules! helpers {
 
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
+    DeriveWork => "const $wd=(i,d=$work.derives)=>d[i]=(d[i]||0)+1;",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
     // Unicode's grapheme boundaries are the same in every locale.
     Clusters => "const $clusters=new Intl.Segmenter('en');",
@@ -154,9 +133,27 @@ helpers! {
     ListSteps => include_str!("list-steps.js"),
     // A component call appends its step to the parent's key, a JSON array. The first step has no comma.
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
-    CountConcat => concat!("function $countConcat($step,a,b){", counted_body!(Concat), "}"),
-    CountSlice => concat!("function $countSlice($step,a,b,c){", counted_body!(Slice), "}"),
-    CountIncludes => concat!("function $countIncludes($step,a,b){", counted_body!(Includes), "}"),
+    // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
+    CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
+    CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
+    CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",
+    CountedConcat => "function $cc(s,a,b){s(a.length+b.length);return a.concat(b)}",
+    CountedFlat => "function $cf(s,a){s(a.length);for(const x of a)s(x.length);return a.flat()}",
+    CountedSplit => "function $cp(s,a,b,l){const p=a.split(b,l);s(p.length);return p.map(x=>x.toWellFormed())}",
+    CountedGraphemes => "function $cg(s,a){const p=$segments(a);s(p.length);return p}",
+    CountedSlice => concat!(
+        "function $cs(s,a,b,c){if(typeof a==='string')return a.slice(b,c).toWellFormed();",
+        "const i=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
+        "s(Math.max(0,i(c)-i(b)));return a.slice(b,c)}"
+    ),
+    CountedIncludes => concat!(
+        "function $ci(s,a,b){if(typeof a==='string')return a.includes(b);",
+        "for(const x of a){s(1);if(x===b||x!==x&&b!==b)return true}return false}"
+    ),
+    CountedIndexOf => concat!(
+        "function $cx(s,a,b){if(typeof a==='string')return a.indexOf(b);",
+        "for(let i=0;i<a.length;i++){s(1);if(a[i]===b)return i}return -1}"
+    ),
     ListBudget => "function $budget(left){return n=>{if((left-=n)<0)throw Error('IterationLimit')}}",
     ListMap => concat!(
         "function $map(step,items,filter,fn){const kept=[];",
@@ -438,6 +435,9 @@ impl Helpers {
             Exp | Pow => self.with(High).with(ExpKernel),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
+            CountedRange => self.with(Range),
+            CountedJoin => self.with(CheckedJoin),
+            CountedGraphemes => self.with(Graphemes),
             Day => self.with(Date).with(Time),
             ZoneNames | TimestampAt => self.with(UtcOffsetAt),
             NamedTimestampAt => self.with(TimestampAt).with(ZoneNames),

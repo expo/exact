@@ -403,7 +403,9 @@ fn build_ios(
         let own = links_whole_apps()
             && profile == DistributionProfile::Direct
             && request.string("host-pack").is_none();
-        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+        if own
+            && classify::standalone_sdk(request.string("sdk"), unsigned || device_signing).is_ok()
+        {
             return link_whole(request);
         }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
@@ -439,15 +441,7 @@ fn build_ios(
             Err(e) => return refuse(e, pack_help, &help),
         };
 
-    let destination = if device_signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out_dir = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out_dir = sign::ios_output(request, sdk);
     let prepare = |entitlements: &_| {
         sign::prepare(
             request,
@@ -570,14 +564,26 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let mut outcome = build_admitted(request);
+    let mut input = std::borrow::Cow::Borrowed(request);
+    let mut outcome = build_admitted(&mut input);
+    let request = input.as_ref();
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
-    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
-    let out = request.cwd.join(request.string("out").unwrap_or(&default));
+    if !refused {
+        return outcome;
+    }
+    let out = if request.host == Some("ios") {
+        let Ok(sdk) = ios_sdk(request) else {
+            return outcome;
+        };
+        sign::ios_output(request, sdk)
+    } else {
+        let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+        request.cwd.join(request.string("out").unwrap_or(&default))
+    };
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
     let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
     outcome.findings.extend(warning);
@@ -637,7 +643,8 @@ fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
         && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
 }
 
-fn build_admitted(request: &Request) -> Outcome {
+fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
+    let request = input.as_ref();
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -691,9 +698,6 @@ fn build_admitted(request: &Request) -> Outcome {
         .as_ref()
         .ok()
         .filter(|_| request.string("store-input").is_none());
-    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
-        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
-    }
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
@@ -702,6 +706,22 @@ fn build_admitted(request: &Request) -> Outcome {
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
+    // A fallback link and the earlier-build warning must keep the original SDK.
+    // A store export takes no SDK.
+    if host_str == "ios"
+        && request.string("sdk").is_none()
+        && request.string("store-input").is_none()
+    {
+        let sdk = if standalone { "simulator" } else { "device" };
+        input
+            .to_mut()
+            .args
+            .insert("sdk", Some(exact_op::Arg::String(sdk.into())));
+    }
+    let request = input.as_ref();
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     // A command to correct comes before anything about the app.
     if let Some(refusal) = refused_options(request, host_str, standalone) {
         return refusal;

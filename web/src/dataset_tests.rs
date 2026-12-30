@@ -24,13 +24,21 @@ impl Helper {
             Helper::Units => ("$units", "formatDecimal(count, 2)"),
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
+            // Only development pages count evaluations and list steps.
+            Helper::DeriveWork | Helper::ListSteps => return None,
+            // Only an action or a development page that counts its list steps calls these.
+            Helper::CountedRange
+            | Helper::CountedJoin
+            | Helper::CountedSum
+            | Helper::CountedConcat
+            | Helper::CountedFlat
+            | Helper::CountedSplit
+            | Helper::CountedGraphemes
+            | Helper::CountedSlice
+            | Helper::CountedIncludes
+            | Helper::CountedIndexOf => return None,
             // A component call in a page with qualified keys reaches it.
             Helper::UseKey => return None,
-            // Dataset expressions in a published page have no list counter.
-            Helper::ListSteps
-            | Helper::CountConcat
-            | Helper::CountSlice
-            | Helper::CountIncludes => return None,
             // `$graphemes` and `$segments` call its method.
             Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),

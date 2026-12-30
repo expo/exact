@@ -136,7 +136,7 @@ pub(super) fn list_budget(
     let limit = exact_plan::bytecode::MAX_LIST_STEPS;
     if page {
         printer::page_budget(ops)
-    } else if printer::list_uses(plan).actions < 2 {
+    } else if !printer::shares_list_budget(plan) {
         format!(
             "let $left={limit};const $step=n=>{{if(($left-=n)<0)throw Error('IterationLimit');}};"
         )

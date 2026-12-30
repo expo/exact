@@ -295,6 +295,8 @@ pub struct TerminalNodeMeta {
     pub hears_selection: bool,
     pub sticky: bool,
     pub has_key: bool,
+    /// A `keydown`, `keycapture` or `keyup` action, which turns off the keys of the group around it.
+    pub supplies_keys: bool,
     pub has_submit: bool,
     #[cfg(feature = "contact-input")]
     pub has_select: bool,
@@ -374,6 +376,9 @@ pub struct DesktopCommand<K> {
     pub checked: bool,
     /// The shortcuts this owner can actually use, in declaration order.
     pub keys: Vec<K>,
+    /// Its shortcuts that an earlier command owns. It can answer them while keyframes hide that
+    /// one, which only the presenter knows.
+    pub shared: Vec<K>,
 }
 
 impl TerminalNodeMeta {

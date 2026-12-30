@@ -341,7 +341,7 @@ pub(crate) struct Facts {
     pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
     pub(crate) live_rows: RefCell<crate::projection::nodes::LiveRows>,
-    pub(crate) list_uses: OnceCell<crate::expr::ListUses>,
+    pub(crate) shares_list_budget: OnceCell<bool>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,

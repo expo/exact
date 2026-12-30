@@ -39,7 +39,6 @@ pub(crate) use calls::{
     arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
     opcode, scalar_math, CallCheck,
 };
-pub(crate) use printer::ListUses;
 pub(crate) use printer::{
     action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
     page_read, primitive, primitive_arity, print, request_expr, request_refusal,
@@ -109,7 +108,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
-    named_key: bool,
+    named_frames: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,

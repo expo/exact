@@ -29,21 +29,25 @@ mod upload;
 #[path = "animate_clock.rs"]
 mod clock;
 use clock::ClockPair;
+#[path = "joint_layer.rs"]
+mod joint_layer;
+use joint_layer::Layer;
+pub use joint_layer::Turned;
 #[path = "socket_motion.rs"]
 mod socket_motion;
 
 #[inline(always)]
-pub(crate) fn socket_models<A: Into<ModelAssets>>(
+pub(crate) fn socket_models<L: Layer, A: Into<ModelAssets>>(
     solids: Solids,
     assets: A,
     instances: u32,
     rows: u32,
-) -> Result<(Solids<crate::Animated>, AnimationState), &'static str> {
+) -> Result<(Solids<crate::Animated>, AnimationState<L>), &'static str> {
     if solids.lamps.is_some() {
         return Err("A-socket-lamps-order: call socket_models(...), then socket_lamps()");
     }
     solids.build_models(assets.into(), instances, rows, |p| {
-        Rc::new(RefCell::new(socket_motion::Sockets::<true>::new(p)))
+        Rc::new(RefCell::new(socket_motion::Sockets::<L, true>::new(p)))
     })
 }
 
@@ -61,8 +65,12 @@ components! { looks: [Animate] }
 pub use list as animation_list;
 
 /// The animation producer's retained state and development work readings.
+/// `L` is [`Turned`] for a producer that draws [`crate::JointTurns`].
 #[derive(Clone)]
-pub struct AnimationState(Rc<RefCell<Palettes>>, crate::ModelAssets<crate::Animated>);
+pub struct AnimationState<L = ()>(
+    Rc<RefCell<Palettes<L>>>,
+    crate::ModelAssets<crate::Animated>,
+);
 
 /// Counts since the last reset; a row is one complete three-by-four matrix.
 #[cfg(debug_assertions)]
@@ -106,7 +114,7 @@ struct View {
     weights: u64,
     drawn: Vec<Option<(u64, u32)>>,
 }
-struct Palettes {
+struct Palettes<L> {
     models: Vec<Model>,
     instances: Vec<Option<Instance>>,
     keys: Vec<((Option<ViewId>, Owner), usize)>,
@@ -124,6 +132,7 @@ struct Palettes {
     staged: Vec<u8>,
     runs: Vec<(u64, u64)>,
     scratch: Vec<Pose>,
+    turns: L,
     pipelines: Vec<(PipelineId, PipelineId)>,
     #[cfg(debug_assertions)]
     work: AnimationWork,
@@ -131,7 +140,7 @@ struct Palettes {
     socket_retained: [usize; 2],
 }
 
-impl AnimationState {
+impl<L: Layer> AnimationState<L> {
     /// The animated catalogue's arrival and readiness handle.
     pub fn assets(&self) -> &crate::ModelAssets<crate::Animated> {
         &self.1
@@ -178,15 +187,15 @@ impl Solids {
     ) -> Result<(Solids<crate::Animated>, AnimationState), &'static str> {
         self.build_models(assets.into(), instances, rows, |p| p)
     }
-    fn build_models(
+    fn build_models<L: Layer>(
         self,
         assets: ModelAssets,
         instances: u32,
         rows: u32,
         extension: impl FnOnce(
-            Rc<RefCell<Palettes>>,
+            Rc<RefCell<Palettes<L>>>,
         ) -> Rc<RefCell<dyn crate::producer::models::Motion>>,
-    ) -> Result<(Solids<crate::Animated>, AnimationState), &'static str> {
+    ) -> Result<(Solids<crate::Animated>, AnimationState<L>), &'static str> {
         self.unregistered("animated models", 0);
         let (models_count, vertices) = assets.animation_counts().ok_or("A-animate-capacity")?;
         let matrix_bytes = instances
@@ -236,6 +245,7 @@ impl Solids {
             staged: Vec::new(),
             runs: Vec::new(),
             scratch: Vec::new(),
+            turns: L::default(),
             pipelines: Vec::new(),
             #[cfg(debug_assertions)]
             work: AnimationWork::default(),
@@ -248,7 +258,7 @@ impl Solids {
     }
 }
 
-impl Palettes {
+impl<L: Layer> Palettes<L> {
     fn active(&mut self, i: usize, playing: bool) {
         let scope = self.instances[i].as_ref().expect("live instance").scope;
         let delta = match (self.playing.binary_search(&i), playing) {
@@ -331,8 +341,14 @@ impl Palettes {
                 }
             }
         }
+        let model = &self.models[instance.model];
+        let record = model.record.as_ref().map(OwnedAnimatedModel::view);
+        let key = (instance.scope, &instance.owner);
+        self.turns.resolve(key, instance.model, record);
+        let turning = matches!(self.turns.turn(key, Tick(0)), Some([_, true]));
         let playing = instance.error.iter().any(Option::is_none)
-            && instance.clips.is_some_and(|c| c.active());
+            && instance.clips.is_some_and(|c| c.active())
+            || turning;
         let playing = playing && self.models[instance.model].record.is_some();
         self.active(i, playing);
         self.dirty(i);
@@ -345,22 +361,34 @@ impl Palettes {
             instance.revision = instance.revision.wrapping_add(1);
             instance.sampled = None;
         }
-        let playing = instance.error.iter().any(Option::is_none)
+        let turned = self.turns.turn((instance.scope, &instance.owner), tick);
+        let turning = matches!(turned, Some([_, true]));
+        if matches!(turned, Some([true, _])) {
+            instance.revision = instance.revision.wrapping_add(1);
+            instance.sampled = None;
+        }
+        let playing = (instance.error.iter().any(Option::is_none)
             && instance.clips.is_some_and(|c| c.active())
+            || turning)
             && self.models[instance.model].record.is_some();
         self.active(i, playing);
         let instance = self.instances[i].as_mut().expect("live instance");
         let Some(clips) = instance.clips else {
+            if turned.is_some() {
+                self.turn_rest(i, phase, if turning { phase.to_bits() } else { 0 });
+            }
             return;
         };
         let (mut clocks, mut fraction, mut side) = clips.at(phase);
         if instance.error[side].is_some() {
             (clocks, fraction, side) = clips.at(1.0);
         }
-        let key = (
-            instance.revision,
-            clips.phase_key(if side == 1 { 1.0 } else { phase }),
-        );
+        let phase_key = if turning {
+            phase.to_bits()
+        } else {
+            clips.phase_key(if side == 1 { 1.0 } else { phase })
+        };
+        let key = (instance.revision, phase_key);
         if instance.sampled == Some(key) {
             return;
         }
@@ -369,6 +397,10 @@ impl Palettes {
         };
         let model = record.view();
         if instance.error[side].is_some() {
+            if turned.is_some() {
+                self.turn_rest(i, phase, phase_key);
+                return;
+            }
             instance.rows.clone_from(&self.models[instance.model].rest);
             instance.sampled = Some(key);
             self.dirty(i);
@@ -391,8 +423,11 @@ impl Palettes {
         self.scratch
             .resize(model.node_count() as usize, Pose::IDENTITY);
         let (worlds, palette) = instance.rows.split_at_mut(model.node_count() as usize);
-        let result = sample_nodes(model, &playing[..len], 0, &mut self.scratch)
-            .and_then(|_| compose(model, &self.scratch, worlds, palette));
+        let result = sample_nodes(model, &playing[..len], 0, &mut self.scratch).and_then(|_| {
+            let key = (instance.scope, &instance.owner);
+            self.turns.apply(key, phase, &mut self.scratch);
+            compose(model, &self.scratch, worlds, palette)
+        });
         if result.is_err() {
             instance.error[side] = Some("A-animate-values");
             instance.rows.clone_from(&self.models[instance.model].rest);
@@ -407,7 +442,7 @@ impl Palettes {
     }
 }
 
-impl crate::producer::models::Motion for Palettes {
+impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
     fn sockets(&self) -> bool {
         false
     }
@@ -516,6 +551,7 @@ impl crate::producer::models::Motion for Palettes {
     }
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.look::<Animate>();
+        self.turns.register(r);
         r.report_rejections();
         r.deadline();
         r.frame_buffer(
@@ -668,6 +704,13 @@ impl crate::producer::models::Motion for Palettes {
                 }
             }
         }
+        self.turns.sync(c, out.view());
+        for n in 0..self.turns.synced().len() {
+            let (scope, owner) = &self.turns.synced()[n];
+            if let Some(i) = self.find(*scope, owner) {
+                self.pair(i);
+            }
+        }
     }
     fn frame(&mut self, at: &FrameAt, out: &mut FrameData<'_>) {
         draw::frame(self, at, out);
@@ -702,7 +745,7 @@ impl crate::producer::models::Motion for Palettes {
     }
 }
 
-impl Palettes {
+impl<L: Layer> Palettes<L> {
     fn report_refusals(
         &self,
         out: &mut Reported<'_>,
@@ -733,6 +776,10 @@ impl Palettes {
                 }
             });
             if let Some(code) = s.error[side].and(s.error[1]) {
+                out.reject(&s.owner, code);
+            }
+            let arrived = self.models[s.model].arrived;
+            for code in self.turns.errors((s.scope, &s.owner), arrived) {
                 out.reject(&s.owner, code);
             }
         }
