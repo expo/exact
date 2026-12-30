@@ -212,6 +212,7 @@ pub(crate) fn keyboard_notes(
         node.node_type == NodeType::Canvas as u8
             && props::has_prop(plan, *site, PropId::InputMode)
             && props::constant(plan, *site, PropId::InputMode, true).as_deref() != Some("none")
+            && !plan.facts.worlds.types(*site)
     });
     canvases
         .map(|(site, _)| {

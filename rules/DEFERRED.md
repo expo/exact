@@ -490,7 +490,8 @@ than the beta still needs that reason answered.
   Windows in stages beyond the Win32 tally. Start with `apps/hello` and the tally on
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
-  remains deferred.
+  remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
+  stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

@@ -21,6 +21,8 @@ pub(crate) mod late;
 pub use late::{LateModels, LoadRefused, ModelLoad};
 #[path = "model_look.rs"]
 mod look;
+#[path = "model_places.rs"]
+mod places;
 pub use look::ModelLook;
 
 const CLASS: u64 = 64;
