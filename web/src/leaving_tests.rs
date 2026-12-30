@@ -87,3 +87,19 @@ fn a_button_in_a_fixed_arm_can_move_with_its_parent() {
     assert!(!guarded("fixed"));
     assert!(guarded("open"));
 }
+
+#[test]
+fn only_a_departure_needs_the_parent_getter() {
+    crate::tests::run_js(&format!(
+        r#"let gone, Node;
+const stay = null{};
+isLeaving({{}});
+gone = new Map();
+isLeaving({{}});
+Node = class {{ get parentNode() {{ return this.parent }} }};
+const parent = new Node();
+gone.set(parent, null);
+if (!isLeaving({{parent, parentNode: null}})) throw Error('hidden getter');"#,
+        super::STEPS
+    ));
+}
