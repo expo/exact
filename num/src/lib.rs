@@ -128,6 +128,27 @@ pub fn scan_decimal(s: &[u8]) -> Option<(f64, usize)> {
     Some((value, i))
 }
 
+/// The `N` numbers of an SVG list, such as a `viewBox`. Whitespace, one comma,
+/// or the next number's sign or decimal point separates two of them.
+pub fn number_list<const N: usize>(text: &str) -> Option<[f64; N]> {
+    let mut rest = text.trim_ascii();
+    let mut numbers = [0.0; N];
+    for (i, number) in numbers.iter_mut().enumerate() {
+        if i > 0 {
+            let tail = rest.trim_ascii_start();
+            let next = tail.strip_prefix(',').map_or(tail, str::trim_ascii_start);
+            if next.len() == rest.len() && !next.starts_with(['+', '-', '.']) {
+                return None;
+            }
+            rest = next;
+        }
+        let (value, len) = scan_decimal(rest.as_bytes())?;
+        *number = value;
+        rest = &rest[len..];
+    }
+    rest.is_empty().then_some(numbers)
+}
+
 /// `s` as an `f32`: exactly `s.parse::<f32>()`.
 pub fn parse_f32(s: &str) -> Result<f32, ParseFloatError> {
     parse(s.as_bytes(), &F32).map(|bits| f32::from_bits(bits as u32))

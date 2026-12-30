@@ -702,6 +702,106 @@ fn a_socket_takes_only_the_grant_of_the_matching_https_origin() {
     assert_eq!(header("wss://feed.example:8444/changes"), None);
 }
 
+#[cfg(feature = "account-sockets")]
+#[test]
+fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
+    use exact_apple_session::actor_sockets::Transport;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    // Use the subprotocol to find this test's peer. Hold the first send until
+    // sign-out finishes, so the second send from the same turn is still queued.
+    unsafe extern "C" fn open(
+        bytes: *const u8,
+        len: usize,
+        out: *const c_void,
+        event: unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize),
+    ) -> *mut c_void {
+        let head = std::str::from_utf8(std::slice::from_raw_parts(bytes, len)).unwrap();
+        let (address, auth) = head.split_once('\0').unwrap();
+        let port = address.split_once('\n').unwrap().1;
+        let stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        stream.set_read_timeout(Some(BOUND)).unwrap();
+        event(out, 0, 0, port.as_ptr(), port.len());
+        event(out, 6, 0, std::ptr::null(), 0);
+        assert!(auth.starts_with("Bearer "));
+        Box::into_raw(Box::new(stream)).cast()
+    }
+
+    unsafe extern "C" fn control(handle: *mut c_void, kind: u8, _: u16, _: *const u8, _: usize) {
+        let stream = handle.cast::<TcpStream>();
+        if kind == 4 {
+            drop(Box::from_raw(stream));
+            return;
+        }
+        let _ = (*stream).write_all(&[kind]);
+        if kind == 0 {
+            let _ = (*stream).read_exact(&mut [0]);
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let world = World::local().with(
+        true,
+        &[
+            (
+                "  resource account =",
+                "  resource status = visit(draftText) as shape number else empty()\n",
+            ),
+            (
+                "      if !signedIn && !pending",
+                "      text status.toString()\n",
+            ),
+        ],
+    );
+    let url = format!("ws://127.0.0.1:{}", world.port);
+    let source = r#"
+export function visit(draft) {
+  if (draft) __exact_turn_host("@actor.open", "URL", "PORT", id => {
+    __exact_turn_host("@actor.send", id, "first");
+    __exact_turn_host("@actor.send", id, "second");
+  });
+  return 1;
+}
+export function __exactLocalPump() { return false; }
+"#
+    .replace("URL", &url)
+    .replace("PORT", &listener.local_addr().unwrap().port().to_string());
+    let code = exact_js_ibex_compile::compile_module("app.ts", &source)
+        .unwrap()
+        .with_fetch_grants(&[format!("net.websocket {url}")]);
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    host.origin.app =
+        Some(crate::app::App::new(&world.app.envelope, code.bytes, vec!["visit".into()]).unwrap());
+    host.origin.sockets = Some(Transport { open, control });
+    post(host.engine(), "draft", Some("connect"));
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 1);
+    // The handshake and call have both landed. Only the handshake returns
+    // to the inbox when another handle holds the login lease.
+    let backend = world.backend();
+    let lease = backend.lease().unwrap();
+    host.origin.pump();
+    assert_eq!(host.origin.outstanding(), 1);
+    drop(lease);
+    host.settle();
+    assert_eq!(host.origin.outstanding(), 0);
+    listener.set_nonblocking(true).unwrap();
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.set_nonblocking(false).unwrap();
+    peer.set_read_timeout(Some(BOUND)).unwrap();
+    let mut command = [0];
+    peer.read_exact(&mut command).unwrap();
+    assert_eq!(command, [0]);
+    host.press("sign-out");
+    assert_eq!(host.account().0, "signed-out");
+    peer.write_all(&[1]).unwrap();
+    peer.read_exact(&mut command).unwrap();
+    assert_eq!(command, [3], "the next command must close the socket");
+}
+
 #[test]
 fn window_records_follow_the_mount_and_partition() {
     use crate::view::{exact_account_view_export_nav, exact_account_view_restore_nav};
