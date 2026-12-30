@@ -206,8 +206,7 @@ pub(super) fn keys(
     })
 }
 
-/// A toolbar or a grid without keys of its own, for a target that supplies none. UIKit
-/// refuses both roles itself.
+/// UIKit supplies grid keys and admits a toolbar only in a native bar.
 pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError> {
     let Some(host) = target.filter(|host| !matches!(*host, "web" | "macos" | "linux" | "ios"))
     else {
@@ -226,12 +225,17 @@ pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError>
         {
             return;
         }
+        let hosts = if role == "grid" {
+            "the web, macOS, Linux and iOS"
+        } else {
+            "the web, macOS and Linux"
+        };
         let host_word = host;
         let host = crate::control_roles::host_name(host);
         out.push(LowerError {
             id: "lower-role-keys",
             message: format!(
-                "Only the web, macOS and Linux give `role=\"{role}\"` one Tab stop and arrow keys. On {host}, write the keys in a `keydown` action, or write `role=(page.platform == \"{host_word}\" ? \"group\" : \"{role}\")` to leave each control to the Tab order"
+                "Only {hosts} give `role=\"{role}\"` one Tab stop and arrow keys. On {host}, write the keys in a `keydown` action, or write `role=(page.platform == \"{host_word}\" ? \"group\" : \"{role}\")` to leave each control to the Tab order"
             ),
             span,
         });

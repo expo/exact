@@ -19,9 +19,7 @@ fn selection_host(
         Some(links) => CoreEngine::selected(plan, 7, inputs, links),
         None => CoreEngine::new(plan, 7, inputs),
     };
-    if AdmissionHost::CURRENT == AdmissionHost::AppKit
-        || AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas && pressable_exclusion
-    {
+    if AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas && pressable_exclusion {
         let error = engine.err().expect("unsupported selection boundary");
         assert!(error.contains("value.style.user_select"), "{error}");
         return None;

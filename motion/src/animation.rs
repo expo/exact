@@ -604,7 +604,7 @@ impl Animation {
     /// [`Animation::directed_progress`], and CSS Easing 1 §3.2's before flag:
     /// set in the before phase going forwards and in the after phase going
     /// backwards (Web Animations 1, "calculating the transformed progress").
-    fn directed(&self, t: f64) -> Option<(f64, bool)> {
+    pub fn directed(&self, t: f64) -> Option<(f64, bool)> {
         // An unresolved local time (NaN) is the idle phase: no effect (Web
         // Animations 1, animation effect phases).
         if t.is_nan() {

@@ -157,6 +157,11 @@ session_jni!(Java_exact_android_Native_gestureSampleTransform(
     let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
         std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
     set(env, out9, 0, 9, vals.as_ptr());
+    #[cfg(all(exact_box_transforms, exact_android_keyframes))]
+    if node_id >= 1 << 32 {
+        let matrix = session.sample_list(node_id as u64).unwrap_or([f64::NAN; 6]);
+        set(env, out9, 9, 6, matrix.as_ptr());
+    }
     u8::from(active)
 });
 

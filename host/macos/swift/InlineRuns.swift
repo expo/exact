@@ -20,6 +20,7 @@ struct MacInlineRuns: Hashable {
   }
 
   private var runs: [Run] = []
+  private(set) var highlights = MacHighlights()
   private(set) var joined: MacJoinedText?
 
   init() {}
@@ -30,7 +31,10 @@ struct MacInlineRuns: Hashable {
   ) {
     let standalone = !text.isEmpty
     let direct = standalone ? macMarkdownRuns(host, snapshot, id, text, &fonts) : []
-    if standalone && direct.isEmpty { return }
+    if standalone {
+      highlights = MacHighlights(host, snapshot, id)
+      if direct.isEmpty && highlights.isEmpty { return }
+    }
     let children = standalone ? [id] : snapshot.children(id)
     guard !children.isEmpty else { return }
     var content = ""
@@ -117,10 +121,13 @@ struct MacInlineRuns: Hashable {
       }
       closeAtoms(&atoms, content)
     }
+    highlights.collapse(text, to: content)
     joined = joinAtoms(content, atoms) { runs.map(\.length) }
   }
 
-  func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? {
+  @MainActor func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool)
+    -> NSAttributedString?
+  {
     guard let joined else { return nil }
     let result = NSMutableAttributedString(string: shownText(joined))
     var start = 0
@@ -140,6 +147,7 @@ struct MacInlineRuns: Hashable {
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length
     }
+    highlights.apply(result, dark)
     markAtoms(result, joined)
     return placeRooms(result)
   }

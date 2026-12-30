@@ -758,6 +758,34 @@ component Section(title: string):
       children
 ```
 
+### Let a disclosure decide when to show its body
+
+An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
+
+```contract
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    Details():
+      @content:
+        button("Add", press=add)
+        text(`Count ${count}`)
+
+component Details(@content: view):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button("Details", press=flip, aria-expanded=open)
+      if open:
+        @content
+```
+
+A wrapper can also put `@content` inside a named fill such as `@body:` on another component. Closing the disclosure removes the body. The count survives because it belongs to the caller.
+
 ### Let a group own the selection
 
 Use a `slot:` block when the caller arranges the items and the group keeps their state. The group lists the values and actions it shares. Each item asks for them by name in `inject:`. Two groups on the same screen keep separate selections.
