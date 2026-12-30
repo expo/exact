@@ -406,7 +406,11 @@ pub(crate) fn project_plan<'p>(
             Some(key) => ColdOutlet::Known(key),
             None => ColdOutlet::Absent,
         };
-        context.top = key.filter(|_| draws_top && node.props.str(PropId::NavigationBack).is_some());
+        context.top = key.filter(|_| {
+            draws_top
+                && node.props.str(PropId::NavigationBack).is_some()
+                && crate::static_pages::finds_top(plan, runner)
+        });
         let collect_links = context.census.split_regions;
         emit(
             node,

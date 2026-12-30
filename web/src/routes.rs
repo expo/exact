@@ -846,9 +846,10 @@ fn keyed_stack(plan: &Plan) -> bool {
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
                 || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
-            && (plan.nodes.iter())
-                .any(|n| visit_row(plan, &n).is_some() || split::visit_page(plan, &n))
             && crate::static_pages::runs(plan)
+            && (plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
+                || plan.nodes.iter().any(|n| split::visit_page(plan, &n))
+                    && crate::static_pages::keys_match(plan))
     })
 }
 

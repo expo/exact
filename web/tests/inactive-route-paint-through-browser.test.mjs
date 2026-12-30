@@ -766,6 +766,26 @@ ${more}`;
     }));
   }, 60000);
 
+  // No page is the top one then, so none is hidden or left out.
+  test('a page shows where the key of the root is the key of no page', async () => {
+    const keys = {home: ' navigationKey="h"', far: ' navigationKey="f"'};
+    const list = {declares: '  resource rows = items() as shape string[] else empty()\n',
+      reads: '      for row in rows key=row:\n        text row\n'};
+    const cases = {
+      'built pages': links({root: 'main navigationKey="rooms"', render: 'build', ...keys}),
+      'built pages and a list': links({root: 'main navigationKey="rooms"', render: 'build', ...keys, ...list}),
+      'a URL key': links({root: byUrl, ...keys}),
+    };
+    await Promise.all(Object.entries(cases).flatMap(([name, source]) => modes.map(async mode => {
+      const product = await publish('unmatched', mode, source);
+      for (const [start, index] of [['/', 0], ['/far', 1]]) {
+        const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+        await withPage(page, async ({evaluate}) =>
+          expect((await evaluate(look))[index], `${name}/${mode} ${start}`).toBe('visible,false'), {...frame, start, mutate: answers});
+      }
+    })));
+  }, 60000);
+
   // A release without a session has no use for the client shell.
   test('a development build covers pages beside a client shell that its release ignores', async () => {
     const product = await publish('shell', 'development', links({render: 'build'}), {client_shell: true});
@@ -805,7 +825,7 @@ ${more}`;
       ]) {
         expect(page.html.includes('<script'), name).toBe(script);
         // No code of such a page reads the flag.
-        expect(page.html.includes('inert:false'), name).toBe(false);
+        expect(/inert:(false|children)/.test(page.html), name).toBe(false);
         await withPage(page, async ({evaluate}) => {
           expect(await evaluate(look), `${name} ${start}`).toEqual(expected);
           // An empty panel of another tab must not take the press.

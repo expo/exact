@@ -4,7 +4,9 @@
 use crate::diagnostic::{invalid, refusal, unsupported, INPUT, URL_CONTINUITY};
 use crate::plan::Plan;
 use crate::routes;
+use exact_core_engine::DevStyleSnapshot;
 use exact_diag::Diagnostic;
+use exact_kernel_style::PropId;
 use exact_plan::{RenderPolicy, RoutesRow};
 use std::collections::BTreeSet;
 
@@ -78,6 +80,39 @@ pub(crate) fn draws_top(plan: &Plan) -> bool {
         && !routes::activated(plan, plan.facts.development)
         && crate::resource::outlet_key(plan).is_some()
         && (routes::layered(plan) || crate::active::reached(plan).tabs)
+        && keys_match(plan)
+}
+
+/// Whether every route has a top page (`finds_top`). The compiler's own keys always match.
+pub(crate) fn keys_match(plan: &Plan) -> bool {
+    *plan.facts.keys_match.get_or_init(|| {
+        let root = (plan.nodes.iter())
+            .find(|n| crate::plan::first_prop(plan, n, PropId::NavigationBack).is_some());
+        root.and_then(|n| crate::plan::first_prop(plan, &n, PropId::NavigationKey))
+            .is_none_or(|key| !key.written)
+            || routes::requests::samples(plan)
+                .all(|url| (plan.boot(&url)).is_ok_and(|page| finds_top(plan, &page)))
+    })
+}
+
+/// Whether a page of the document has the key of its `outlet`. An author can write keys that never
+/// match. No page is the top one then, so none may be left out.
+pub(crate) fn finds_top(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    let roots = runner.roots();
+    let Some(root) = (roots.iter().filter_map(|&id| runner.view_node(id)))
+        .find(|node| node.props.str(PropId::NavigationBack).is_some())
+    else {
+        return true;
+    };
+    let mut pages = (root.child_nodes())
+        .flat_map(|child| std::iter::once(child).chain(child.child_nodes()))
+        .filter(|node| {
+            (runner.view_site(node.id))
+                .is_some_and(|site| routes::split::visit_page(plan, &plan.node(site)))
+        })
+        .peekable();
+    let top = root.props.str(PropId::NavigationKey);
+    pages.peek().is_none() || pages.any(|page| page.props.str(PropId::NavigationKey) == top)
 }
 
 /// True when `plan` has only literal / `pages="@static"` routes plus root scalar

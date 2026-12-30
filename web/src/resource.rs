@@ -1001,7 +1001,10 @@ impl<'a> NodeContext<'a> {
                 &sizing,
             ));
         }
-        let shell = !outlet.is_empty() && navigation_shell(plan, node_id);
+        // A page that is alone in its document leaves nothing to follow.
+        let shell = !outlet.is_empty()
+            && navigation_shell(plan, node_id)
+            && (crate::routes::joined(plan) || !crate::static_pages::draws_top(plan));
         if let Some(window) = window {
             census.list_windows.include(window);
             if !props::has_prop(plan, id, PropId::AccessibilityRole) {
