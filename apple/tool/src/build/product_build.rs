@@ -176,10 +176,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let default_world = app_worlds
-        .keys()
-        .find(|s| !s.starts_with(exact_shader_build::SHADER))
-        .map_or("world", String::as_str);
+    let default_world = default_world(&app_worlds).unwrap_or("world");
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");

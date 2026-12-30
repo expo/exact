@@ -636,7 +636,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return self.deliver_action_args(id, kind, &[record], writes);
             }
             #[cfg(feature = "form-controls")]
-            Hover(bounds) => {
+            Hover(bounds, crossing) => {
                 let kind = exact_plan::EventKind::Hover;
                 if session.handler(id, kind).is_none()
                     || session
@@ -646,7 +646,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                return self.deliver_action_args(id, kind, &mouse_hover(*bounds), writes);
+                let args = self.hover_args(node, *bounds, crossing.as_deref());
+                return self.deliver_action_args(id, kind, &args, writes);
             }
             #[cfg(feature = "context-input")]
             ContextMenu => {

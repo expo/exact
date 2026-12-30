@@ -516,6 +516,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !read(row.gate)?.as_bool().ok_or("Invalid sequence gate")? {
             return Ok(None);
         }
+        if read(row.clock)?.as_str() != Some("") || read(row.clock_out)?.as_str() != Some("") {
+            return Err("External sequence clocks require MIDI");
+        }
         Ok(Some([
             read(row.tracks)?,
             read(row.bpm)?,
