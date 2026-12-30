@@ -299,7 +299,7 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
 - Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. Use an `input` for typing there too. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
-- On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
+- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard never opens for it, whatever its `inputmode`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
@@ -1701,22 +1701,35 @@ component App:
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
 - On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
-On macOS and iPad, put `aria-keyshortcuts="Meta+C"` on an enabled menu button that takes a `ListActionEvent`. Leave off `-exact-menu`. With the list focused, Command-C gives the button the selected keys in list order. On macOS, **Edit > Copy** does the same. Use `Meta+X` on macOS for Cut and remove the cards only after the write succeeds.
+On macOS and iPad, use `aria-keyshortcuts="Meta+C"` for **Edit > Copy** and `aria-keyshortcuts="Meta+X"` for **Edit > Cut**. Put each shortcut on a button in the list’s `contextPopover` menu and leave off `-exact-menu`. Command-C and Command-X run the same actions as the Edit menu. Each command needs an enabled button and a selection in the focused list. Its `ListActionEvent` handler gets the selected keys in list order. A sheet’s list gets its own keys while the list behind it gets none. A field in a row keeps Copy, Cut and Paste while it has focus.
 
-To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap the first list below its two selected rows and press Command-C. Click or tap the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
+To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap below the two selected cards in the first list. Press Command-C to copy them or Command-X to cut them. Focus the empty list and press Command-V to see both cards in order. Cut saves the keys at the time of the command, so it can remove just those cards when the write succeeds.
 
 ```contract
 use writeItems, ClipboardItem from "@exact/clipboard"
 
 component App:
-  state chosen: string[2] = ["Two", "One"]
+  state source: ClipboardItem[2] = [
+    ClipboardItem(text="One = 1", type="x-exact/card", data="One:1"),
+    ClipboardItem(text="Two = 2", type="x-exact/card", data="Two:2")
+  ]
+  state chosen: string[2] = ["Two:2", "One:1"]
+  state cutting: string[2] = []
   state selected: string[256] = []
   state deck: ClipboardItem[256] = []
   state note = ""
   mutation copied as shape bool
+  mutation cut as shape bool then finish
   action copyCards(e: ListActionEvent):
-    let cards = e.keys.slice(0, 2).map(k => ClipboardItem(text=`${k} = ${k == "One" ? "1" : "2"}`, type="x-exact/card", data=`${k}:${k == "One" ? "1" : "2"}`))
-    send copied = writeItems(items=cards)
+    let keys = e.keys.slice(0, 2)
+    send copied = writeItems(items=source.filter(card => keys.includes(card.data)))
+  action cutCards(e: ListActionEvent):
+    let keys = e.keys.slice(0, 2)
+    cutting = keys
+    send cut = writeItems(items=source.filter(card => keys.includes(card.data)))
+  action finish:
+    if cut ?? false:
+      source = source.filter(card => !cutting.includes(card.data))
   action receive(e: ClipboardEvent):
     let cards = e.items.slice(0, 256).filter(item => item.type == "x-exact/card")
     if cards.length > 0:
@@ -1729,9 +1742,10 @@ component App:
     column padding=24:
       column id="actions" role="menu" popover="auto":
         button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C" popovertarget="actions" popovertargetaction="hide"
+        button "Cut Cards" press=cutCards aria-keyshortcuts="Meta+X" popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=chosen contextPopover="actions" height=160 estimated-item-height=56:
-        for key in ["One", "Two"] key=key:
-          button key height=56
+        for card in source key=card.data:
+          button card.text height=56
       list virtualized=true bind=selected paste=receive height=160 estimated-item-height=56:
         for card in deck key=card.data:
           button card.text height=56
