@@ -138,8 +138,13 @@ impl Loop {
         if self.indexed || self.extents.len() <= WHOLE {
             return;
         }
+        // A loop still shared with the previous scene has not changed.
+        // Don't copy it to retry an index that didn't fit.
+        let Some(rows) = Rc::get_mut(&mut self.extents) else {
+            return;
+        };
         let mut end = 0.;
-        for row in Rc::make_mut(&mut self.extents) {
+        for row in rows {
             let size = row.height(estimate);
             if size.is_sign_negative() || !aligned(size) {
                 return;
