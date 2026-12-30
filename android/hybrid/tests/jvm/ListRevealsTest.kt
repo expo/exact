@@ -30,7 +30,7 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
             order.add("reveal ${batch.int}")
             batch.position(batch.position() + 20)
         }
-    }, { id, anchor, edge -> order.add("select $id $anchor $edge") }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") }, { _, _ -> error("no format") })
+    }, { id, anchor, edge -> order.add("select $id $anchor $edge") }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") }, { _, _ -> error("no format") }, { _, _, _, _, _ -> error("no replacement") })
     requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 9", "reveal 2", "focus 7", "select 7 6 2", "focus 8", "select 8 0 ${Int.MAX_VALUE}", "reveal 2", "blur 7"), order, "command order")
     requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
     check(!mixed.hasRemaining())
@@ -38,7 +38,7 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
     commands(reveal, focus, intArrayOf(2, 17, 0, 0, 0, 0)).applyFieldCommands({ batch, finalBatch ->
         finalBatches.add(finalBatch)
         batch.position(batch.limit())
-    }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+    }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _, _, _, _ -> error("no replacement") })
     requireHybridEquals(listOf(false, true), finalBatches, "a reveal before scrollBy cannot glide")
     requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
     requireThrows("missing editor") { commands(intArrayOf(0, 5, 0, 1, 0, 0)) }
@@ -517,7 +517,7 @@ private fun testSheetRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) 
     run(root = 0, smooth = 1)
     requireHybridEquals(0, moves.size, "the page cannot scroll an open sheet")
     val top = ByteBuffer.allocate(4).putFloat(0, 120f)
-    sheet.applyScrollBounds(null, scene.readScrollRequest(sheet, 8, top), deferY = false)
+    sheet.applyScrollBounds(null, scene.readScrollRequest(sheet, 8, top), placed = false)
     val pending = checkNotNull(scene.queueScrollWrites(null, sheet.id))
     run(root = 5)
     requireHybridEquals(1, moves.size, "the sheet received its reveal")

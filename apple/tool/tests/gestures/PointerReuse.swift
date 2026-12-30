@@ -40,6 +40,7 @@ class Finger: UITouch {
   var hit: UIView!
   var point = CGPoint.zero
   var time = 0.0
+  override var majorRadius: CGFloat { 6.25 }
   override var timestamp: TimeInterval { time }
   override func preciseLocation(in view: UIView?) -> CGPoint { point }
   override var view: UIView? { hit }
@@ -47,6 +48,7 @@ class Finger: UITouch {
 }
 class History: UIEvent {
   var points: [UITouch] = []
+  override var modifierFlags: UIKeyModifierFlags { [.shift, .alphaShift] }
   override func coalescedTouches(for touch: UITouch) -> [UITouch]? { points }
 }
 @main struct Probe {
@@ -65,6 +67,21 @@ class History: UIEvent {
     let touch = Finger()
     touch.hit = view
     let original = bind(1)
+    class Pencil: Finger {
+      override var type: TouchType { .pencil }
+    }
+    let pen = Pencil()
+    pen.hit = view
+    original.touchesBegan([pen], with: event)
+    pen.point = CGPoint(x: 3, y: 1)
+    original.touchesMoved([pen], with: event)
+    original.touchesEnded([pen], with: event)
+    precondition(
+      host.payloads[1].contains("|12.5,3.0,1.0,3.0,1.0;"), "Pencil kept its press point")
+    original.reset()
+    host.events = []
+    host.payloads = []
+
     // Two moves arrive before the display link fires. The second has no history.
     let corner = Finger()
     corner.point = CGPoint(x: 0, y: 30)
@@ -80,6 +97,19 @@ class History: UIEvent {
     original.touchesMoved([touch], with: event)
     original.touchesEnded([touch], with: event)
     precondition(host.events == [.pointerdown, .pointermove, .pointerup])
+    func facts(_ payload: String) -> [Double] {
+      let header = payload.prefix { $0 != ";" }.split(separator: "|")
+      let flags = header[0].split(separator: ",")[6]
+      precondition(flags == "81", "touch lost Shift or Caps Lock")
+      return header[1].split(separator: ",").compactMap { Double($0) }
+    }
+    var menu = MenuFacts()
+    menu.sample(touch)
+    precondition(menu.value("hold") == "hold|12.5,0,0")
+    precondition(menu.flags(event.modifierFlags, 16) == 80)
+    precondition(facts(host.payloads[0]) == [12.5, 0, 0, 0, 0])
+    precondition(facts(host.payloads[1]) == [12.5, 50, 30, 0, 0])
+    precondition(facts(host.payloads[2]) == [12.5, 0, 0])
     let batch = host.payloads[1].split(separator: ";").dropFirst().map { point in
       point.split(separator: ",").compactMap { Double($0) }
     }
@@ -134,7 +164,9 @@ class History: UIEvent {
     precondition(gates == [2] && bind(2) === reused)
     host.events = []
     reused.touchesBegan([touch], with: event)
+    touch.point.x += 8
     reused.touchesEnded([touch], with: event)
+    precondition(facts(host.payloads.last!) == [12.5, 8, 0, 65, 30])
     precondition(host.events == [.pointerup], "reused row kept its old handlers or contact")
     retireLinkedView(host, 2, view, departing: false, held: false)
     precondition(!hasPointer(view))

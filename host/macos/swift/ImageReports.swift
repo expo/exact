@@ -61,6 +61,7 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   } else if let tint {
     config = config.applying(.init(paletteColors: [tint]))
   }
+  config = scaledSymbol(config, symbolScale(style))
   let spinner = macButtonSpinner(view, source)
   defer { placeMacButtonSpinner(view) }
   var resolved: String?
@@ -242,6 +243,8 @@ final class MacWindowImages {
 }
 
 @inline(__always) private func symbolValue<T>(_ style: T?) -> UInt32 { 0 }
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+@inline(__always) private func symbolScale<T>(_ style: T?) -> UInt32 { 0 }
 @inline(__always) private func symbolPaint<T>(_ style: T?, _ tint: NSColor?) -> NSImage
   .SymbolConfiguration?
 { nil }

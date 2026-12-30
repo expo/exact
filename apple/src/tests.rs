@@ -1,10 +1,13 @@
 use super::*;
 mod activities;
+mod buttons;
+mod dates;
 #[cfg(unix)]
 mod live_return;
 mod page;
 mod refusals;
 mod turn_retention;
+mod workspace_save;
 struct StyledFixed;
 impl exact_scene::text::StyledPlatform for StyledFixed {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -669,7 +672,7 @@ fn fixture_case(seed: bool) -> bool {
     true
 }
 
-fn pressed(session: &mut Session, test_id: &str) -> Verdict {
+pub(crate) fn pressed(session: &mut Session, test_id: &str) -> Verdict {
     let engine = session.engine().unwrap();
     let node = match engine.sync(Question::Find {
         test_id: test_id.into(),
@@ -1361,53 +1364,71 @@ fn app_intent_returns_the_count_it_presents_once() {
         r#"component App:
   state count = 0
   state last = ""
+  state sampled = 0
   tool addNote writes additive "Add a note by title." = addNote
     returns count
     fails when count == 2
   action addNote(title: string):
     count = count + 1
     last = title
+    sampled = performanceNow()
     haptic("success")
   view:
     main:
-      text `${count} ${last}`
+      text `${count} ${last} ${sampled}`
 "#,
     )
     .unwrap();
     let tool = plan.tools.pop().unwrap();
     let result = tool.returns.unwrap().0;
     let mut session =
-        Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
-    presented(&mut session);
+        Session::boot::<false>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
+
+    let loaded = session.engine().unwrap();
+    assert_eq!(
+        loaded.engine.live_clock(Box::new(|| 5000.)),
+        Verdict::Accepted
+    );
+    loaded.open("/").unwrap();
+
     let mut ignored = 0.;
     let mut failed = false;
-    assert!(!unsafe {
-        core_product::exact_session_tool(
-            &mut session,
-            tool.action.0,
-            u32::MAX,
-            u32::MAX,
-            ptr::null(),
-            0,
-            &mut ignored,
-            &mut failed,
-        )
-    });
-    assert!(!session.error.is_empty());
-    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
-        let mut answer = 0.;
-        assert!(unsafe {
+    assert_eq!(
+        unsafe {
             core_product::exact_session_tool(
                 &mut session,
                 tool.action.0,
-                result,
-                tool.fails.unwrap().0,
-                title.as_ptr(),
-                title.len(),
-                &mut answer,
+                u32::MAX,
+                u32::MAX,
+                ptr::null(),
+                0,
+                &mut ignored,
                 &mut failed,
             )
-        });
+        },
+        core_product::ToolStatus::Invalid
+    );
+    assert!(!session.error.is_empty());
+    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
+        let mut answer = 0.;
+        let mut input = vec![b's'];
+        input.extend_from_slice(&(title.len() as u64).to_le_bytes());
+        input.extend_from_slice(title.as_bytes());
+        assert_eq!(
+            unsafe {
+                core_product::exact_session_tool(
+                    &mut session,
+                    tool.action.0,
+                    result,
+                    tool.fails.unwrap().0,
+                    input.as_ptr(),
+                    input.len(),
+                    &mut answer,
+                    &mut failed,
+                )
+            },
+            core_product::ToolStatus::Accepted
+        );
         assert_eq!(failed, n == 2);
         assert!(session.error.is_empty());
         session
@@ -1416,7 +1437,13 @@ fn app_intent_returns_the_count_it_presents_once() {
             .engine
             .take_haptics(|_| panic!("tool played a haptic"));
         assert_eq!(answer, n as f64);
-        assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+        // The first two calls precede the first window and its first acknowledgement.
+        if n == 2 {
+            assert!(session.open("exact3:///"));
+        }
+        if n >= 2 {
+            assert_eq!(drawn(&presented(&mut session)), format!("{n} {title} 5000"));
+        }
     }
 }
 

@@ -38,9 +38,9 @@ function windowInputs({_w,_i}){
   if(!row?._w)return row;
   if(!row._r){
     const w=row._w,i=row._i,rk=w.raw[i];
-    /*scoped{*/const prev=routeSeen,scope=scopeNew();routeSeen=scope;/*}else{*//*}scoped*//*scoped-ids{*/$ids.push(rk);/*}else{*//*}scoped-ids*/
+    /*scoped{*/const prev=routeSeen,scope=scopeNew();routeSeen=scope;/*}else{*//*}scoped*//*scoped-ids{*//*suffix{*/const outer=$ids.suffix;$ids.suffix=null;/*}else{*//*}suffix*/$ids.push(rk);/*}else{*//*}scoped-ids*/
     try{row._r=/*row-content{*/row.read?row.read(w.src[i],rk,w.site):/*}else{*//*}row-content*/w.emit(w.src[i],rk,w.site)[0];}
-    finally{/*scoped-ids{*/$ids.pop();/*}else{*//*}scoped-ids*//*scoped{*/routeSeen=prev;row._scope=scope;/*}else{*//*}scoped*/}
+    finally{/*scoped-ids{*/$ids.pop();/*suffix{*/$ids.suffix=outer;/*}else{*//*}suffix*//*}else{*//*}scoped-ids*//*scoped{*/routeSeen=prev;row._scope=scope;/*}else{*//*}scoped*/}
   }
   /*scoped{*/if(slot&&slot._windowScope!==row._scope){scopeRetire(slot._windowScope,row._scope);slot._windowScope=row._scope;}/*}else{*//*}scoped*/
   return row._r;

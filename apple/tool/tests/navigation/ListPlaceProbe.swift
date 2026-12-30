@@ -94,6 +94,14 @@ struct ListPlaceProbe {
     sync("start")
     check(order() == ["earlier", "strip", "tabs", "shade", "drawer"], "start: \(order())")
     check(hit(400) === drawer, "the drawer is covered")
+    if let tabs = tabs() {
+      session.placements[2] = nav.view
+      check(!placeAtList(tabs, 2, 1, in: root, on: session), "the list mounted tabs in their page")
+      session.placements[1] = nav.view
+      session.syncTabBarHost()
+      check(tabs.view.superview === root, "a cyclic outlet displaced the tabs")
+      session.placements = [2: root]
+    }
     let moves = root.moves
     sync("again")
     check(root.moves == moves, "an unchanged scene moved the tabs")
@@ -323,6 +331,21 @@ struct ListPlaceProbe {
         tabs()?.view.frame == CGRect(x: 0, y: 0, width: 382, height: 650),
         "the scroll mask moved the tabs at \(offset)")
     }
+
+    let host = TabBarHost.ensure(on: session)
+    let slot = nav.parent!
+    let incoming = UINavigationController()
+    incoming.view.addSubview(slot.view)
+    session.navigation[1] = incoming
+    session.syncTabBarHost()
+    check(incoming.parent == nil && nav.parent === slot, "a cyclic adoption replaced the stack")
+    session.navigation[1] = nav
+    slot.view.removeFromSuperview()
+    nav.view.addSubview(session)
+    host.slotControllers.removeAll()
+    host.teardown(restoringSession: session)
+    check(nav.parent == nil && session.superview === nav.view, "cyclic restoration kept the slot")
+    session.removeFromSuperview()
 
     if failures.isEmpty {
       print("LIST_PLACE_PASSED")

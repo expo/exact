@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Once;
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_core::{Owned, HRESULT};
 #[allow(dead_code)]
@@ -60,7 +61,8 @@ unsafe fn editor(parent: HWND, host: &Rc<Host>) -> Result<Rc<Control>> {
         lpfnWndProc: Some(dispatch),
         ..Default::default()
     };
-    assert_ne!(RegisterClassW(&class), 0);
+    static CLASS: Once = Once::new();
+    CLASS.call_once(|| assert_ne!(RegisterClassW(&class), 0));
     let face = Face {
         field: Field {
             session: 1,
@@ -217,6 +219,41 @@ fn seeded_drop_copy_inserts_once_and_restores_the_old_selection_on_undo() -> Res
         drop(receiver);
         let _new = register()?;
         assert_eq!(hover(MK_LBUTTON, DROPEFFECT_COPY)?, DROPEFFECT_NONE);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a private Windows desktop"]
+fn a_press_or_a_key_in_a_field_without_room_for_text_leaves_the_caret() -> Result<()> {
+    unsafe {
+        let parent = window::window()?;
+        window::show(parent.0)?;
+        let host = Rc::new(Host::default());
+        let field = editor(parent.0, &host)?;
+        field.store().select_span(3..3)?;
+        SetFocus(Some(field.hwnd))?;
+        field.handle(&*host, WM_SETFOCUS, WPARAM(0), LPARAM(0))?;
+        SetWindowPos(
+            field.hwnd,
+            None,
+            4,
+            4,
+            402,
+            14,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+        field.handle(&*host, WM_SIZE, WPARAM(0), LPARAM(14 << 16 | 402))?;
+        let at = LPARAM(7 << 16 | 40);
+        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
+            field.handle(&*host, message, WPARAM(0), at)?;
+        }
+        for key in [VK_DOWN, VK_NEXT, VK_END] {
+            field.handle(&*host, WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1))?;
+        }
+        assert_eq!(field.store().selection(), 3..3);
+        field.handle(&*host, WM_KILLFOCUS, WPARAM(0), LPARAM(0))?;
+        DestroyWindow(field.hwnd)?;
     }
     Ok(())
 }

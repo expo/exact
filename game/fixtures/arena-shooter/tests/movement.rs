@@ -1,7 +1,6 @@
-mod support;
+use crate::support::*;
 use exact_game_arena_shooter::{place, Fighter, Mode};
 use exact_game_core::{math::Vec3, Entity, Sim, Transform};
-use support::*;
 fn actor(sim: &Sim, slot: u8) -> Entity {
     sim.world()
         .query::<&Fighter>()

@@ -399,11 +399,11 @@ const void *exact_snapshot_row(const void *s, uint32_t table, uint64_t key) {
     }
     return NULL;
 }
-uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node) {
+uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node, uint64_t within) {
     (void)s;
     if (node >= MAX_NODES || !g_scene.nodes[node].present) return 0;
     if (g_scene.nodes[node].has_scroll_edge) {
-        return 1ULL << g_scene.table_scroll_edge;
+        return within & 1ULL << g_scene.table_scroll_edge;
     }
     return 0;
 }
@@ -762,7 +762,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         &links_swift,
         format!(
             "{}{SCROLL_EDGE_HOOKS}",
-            build::emit_row_raster_list_links(false)
+            build::emit_row_raster_list_links(false, false)
         ),
     )
     .unwrap();

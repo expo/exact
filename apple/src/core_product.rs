@@ -74,16 +74,56 @@ const LINKS: exact_core_plan::Links = {
 };
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = {
+    #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
+    let columns = {
+        let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+        app.columns
+    };
+    #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
+    let columns = None;
+    let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
+    // Hostless tests take the sound operations without a player.
+    #[cfg(not(exact_core_product))]
+    let links = {
+        use exact_core_plan::native_tables::NativeTables;
+        let mut links = links;
+        links.native = Some(if cfg!(all(exact_sounds, exact_page)) {
+            &NativeTables::UIKIT_SEQUENCE_OBSERVER
+        } else {
+            &NativeTables::UIKIT_OBSERVER
+        });
+        links
+    };
+    links
+};
+
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+const fn drawing_links(
+    orientationlock: bool,
+    columns: Option<&'static exact_core_plan::ColumnLink>,
+) -> exact_core_plan::Links {
     let mut links = exact_core_link::dynamic_window(COLUMN, true)
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(any(exact_wakelock, test)))
-        .with_orientationlock(cfg!(test));
-    // Hostless tests take the sound operations without a player.
-    if cfg!(not(exact_core_product)) {
-        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+        .with_orientationlock(orientationlock);
+    // The GPU session uses dynamic links, but only the app knows its named text styles.
+    if columns.is_some() {
+        links.columns = columns;
     }
     links
-};
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn drawing_keeps_the_apps_text_columns_and_orientation_reader() {
+    use exact_core_plan::{COLUMNS, ORIENTATIONLOCK};
+    let plain = drawing_links(false, None);
+    assert!(plain.columns.is_some());
+    assert_eq!(plain.property_mask & ORIENTATIONLOCK, 0);
+    let app = drawing_links(true, Some(&const { COLUMNS.with_visibility() }));
+    assert!(app.columns.unwrap().visibility);
+    assert_ne!(app.property_mask & ORIENTATIONLOCK, 0);
+}
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -120,7 +160,7 @@ type AdmissionResult = Result<Admission, String>;
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
 pub(super) struct WindowProduct {
     pub(super) app: std::sync::Arc<exact_core_engine::ExactApp>,
-    admission: std::sync::Mutex<Option<(Option<i32>, AdmissionResult)>>,
+    admission: std::sync::Mutex<Option<(Option<exact_core_plan::UIKitRowInsets>, AdmissionResult)>>,
 }
 
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
@@ -136,7 +176,7 @@ impl WindowProduct {
     // the product, presenter and style column. Only UIKit's inset can vary.
     fn admitted(
         &self,
-        inset: Option<i32>,
+        inset: Option<exact_core_plan::UIKitRowInsets>,
         inspect: impl FnOnce() -> AdmissionResult,
     ) -> AdmissionResult {
         let mut cached = self
@@ -198,17 +238,27 @@ fn product(
             || exact_core_plan::presentation::has_grouped_rows(plan.plan())
         {
             unsafe extern "C" {
-                fn exact_uikit_grouped_insets(row: *mut f32, floor: *mut f32) -> bool;
+                fn exact_uikit_grouped_insets(
+                    row: *mut f32,
+                    margin: *mut f32,
+                    floor: *mut f32,
+                ) -> bool;
             }
-            // The host resolves both immutable metrics before starting a layout worker.
-            let (mut inset, mut floor) = (0., 0.);
-            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut floor) } {
+            // The host resolves the immutable metrics before starting a layout worker.
+            let (mut inset, mut margin, mut floor) = (0., 0., 0.);
+            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut margin, &mut floor) } {
                 card_floor = Some(floor);
             }
-            links.uikit_row_inset = Some(
-                exact_core::layout_seam::point_units(inset)
-                    .map_err(|_| "invalid UIKit grouped row inset")?,
-            );
+            let units = |value| {
+                exact_core::layout_seam::point_units(value)
+                    .ok()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .ok_or("invalid UIKit grouped row inset")
+            };
+            links.uikit_row_inset = Some(exact_core_plan::UIKitRowInsets {
+                inner: units(inset)?,
+                outer: units(margin)?,
+            });
         }
         (links, card_floor)
     };
@@ -229,7 +279,24 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     let reads_version = exact_core_plan::host_facts::reads_bundle_version(plan.plan());
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    let files = can_share_files(
+        plan.plan(),
+        core_foundation::bundle::CFBundle::main_bundle()
+            .bundle_resources_url()
+            .and_then(|url| url.to_path())
+            .is_some_and(|dir| dir.join("ExactShareReads.json").is_file()),
+    );
     let mut engine = Interim::product_with(plan, id, host, links, admit)?;
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    if files {
+        engine.update_host_facts(|facts| {
+            facts
+                .window_page
+                .get_or_insert_with(Default::default)
+                .can_share_files = true;
+        });
+    }
     #[cfg(all(
         target_vendor = "apple",
         not(exact_core_no_std),
@@ -306,6 +373,71 @@ pub(super) fn decode<const TABLES: u128>(
     #[cfg(exact_core_no_std)]
     let _ = check_seek;
     Ok(input)
+}
+
+/// Inspect the staged plan with the engine's links before starting a worker,
+/// a canvas drawer or a Mac window.
+///
+/// # Safety
+/// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
+#[cfg(any(exact_delivery_check, exact_check_update))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_check_update(
+    bytes: *const u8,
+    len: usize,
+    kinds: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    let inspect = || -> Result<(), String> {
+        if len == 0 {
+            return Err("empty update plan".into());
+        }
+        let bytes = core::slice::from_raw_parts(bytes, len);
+        let input = decode::<INSPECTION_TABLES>(bytes, false)?;
+        let admitted = Admission::new(input, LINKS.in_column(COLUMN))?;
+        // A canvas uses the same archive for every plan. Its Swift host selects the views.
+        if count != 0 {
+            let own = core::slice::from_raw_parts(kinds, count);
+            for kind in exact_core_plan::kinds(admitted.plan(), admitted.used()) {
+                if !own
+                    .split(|&b| b == b' ')
+                    .any(|name| name == kind.as_bytes())
+                {
+                    return Err(alloc::format!(
+                        "missing {kind}. Rebuild the app with this control."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    };
+    let Err(reason) = inspect() else { return 0 };
+    let len = reason.len().min(capacity);
+    core::ptr::copy_nonoverlapping(reason.as_ptr(), output, len);
+    len
+}
+
+/// # Safety
+/// Both the staged plan and the installed NUL-separated names must be readable.
+#[cfg(any(test, exact_mac_save))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_save_matches(
+    bytes: *const u8,
+    len: usize,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    let bytes = core::slice::from_raw_parts(bytes, len);
+    crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
+    let names = core::slice::from_raw_parts(binding, count);
+    crate::let_or_return!(Ok(names) = core::str::from_utf8(names) => false);
+    let mut names = names.split('\0');
+    crate::let_or_return!(Some(button) = names.next() => false);
+    crate::let_or_return!(Some(indicator) = names.next() => false);
+    exact_core_plan::workspace_save(input.plan(), button, indicator)
+        .is_some_and(|write| write.into_iter().eq(names))
 }
 
 /// Check the reader installed with this binary before accepting a staged plan.
@@ -407,6 +539,19 @@ const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
 
 #[cfg(all(test, not(exact_core_product)))]
 #[test]
+fn writing_mode_opens_in_the_development_archive() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl"
+"#,
+    )
+    .unwrap();
+    Admission::new(&plan, LINKS.in_column(Column::Ios)).unwrap();
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
 fn launch_tables_follow_the_product() {
     use exact_core_plan::{Decoder, Links, Product, TEXT_ROOT};
     use exact_plan::table_id::ALL_MASK;
@@ -437,6 +582,52 @@ pub const PAGE_LINKED: bool = match LINKS.data {
 #[path = "utc_offset.rs"]
 mod local;
 
+#[cfg(any(test, all(exact_preview_clock, exact_wall_clock)))]
+fn preview_seconds(epoch: f64) -> i64 {
+    (epoch / 1000.).floor() as i64
+}
+
+#[test]
+fn preview_offset_uses_the_second_containing_the_instant() {
+    assert_eq!(preview_seconds(-86_400_000.), -86_400);
+    assert_eq!(preview_seconds(-0.5), -1);
+    #[cfg(unix)]
+    assert!(local::utc_offset(preview_seconds(-0.5))
+        .unwrap()
+        .is_finite());
+    assert_eq!(preview_seconds(999.5), 0);
+}
+
+#[cfg(any(test, all(exact_preview_clock, exact_wall_clock)))]
+fn parse_preview_clock(value: &str) -> Result<Option<f64>, &'static str> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| exact_core_plan::live_time::instant(*v))
+        .map(Some)
+        .ok_or("invalid preview.now")
+}
+
+#[test]
+fn preview_clock_reads_contract_dates() {
+    assert_eq!(parse_preview_clock("-1\n"), Ok(Some(-1.)));
+    assert_eq!(parse_preview_clock("1e30"), Err("invalid preview.now"));
+}
+
+#[cfg(all(exact_preview_clock, exact_wall_clock))]
+fn preview_clock() -> Result<Option<f64>, &'static str> {
+    let executable = std::env::current_exe().map_err(|_| "cannot locate preview executable")?;
+    let root = executable.parent().ok_or("cannot locate preview bundle")?;
+    #[cfg(target_os = "macos")]
+    let root = root.join("../Resources");
+    match std::fs::read_to_string(root.join("preview.now")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("cannot read preview.now"),
+        Ok(value) => parse_preview_clock(&value),
+    }
+}
+
 #[cfg(any(exact_wall_clock, all(test, unix)))]
 pub fn wall_clock(
     facts: &mut exact_core_plan::host_facts::HostFacts,
@@ -449,9 +640,19 @@ pub fn wall_clock(
         }
         now.assume_init()
     };
-    let seconds =
-        u64::try_from(now.tv_sec).map_err(|_| "the system date precedes the Unix epoch")?;
+    if now.tv_sec < 0 {
+        return Err("the system date precedes the Unix epoch");
+    }
+    let seconds = i64::from(now.tv_sec);
     let epoch = seconds as f64 * 1_000. + now.tv_nsec as f64 / 1_000_000.;
+    #[cfg(all(exact_preview_clock, exact_wall_clock))]
+    let (epoch, seconds) = {
+        facts.preview_now = preview_clock()?;
+        match facts.preview_now {
+            Some(date) => (date, preview_seconds(date)),
+            None => (epoch, seconds),
+        }
+    };
     let offset = local::utc_offset(seconds)?;
     #[cfg(target_vendor = "apple")]
     {
@@ -469,7 +670,7 @@ pub fn wall_clock(
 
 #[cfg(any(
     all(exact_wall_clock, target_vendor = "apple"),
-    all(target_os = "macos", not(exact_core_product)),
+    all(target_vendor = "apple", not(exact_core_product)),
     all(test, unix)
 ))]
 #[path = "clock_place.rs"]
@@ -523,6 +724,28 @@ pub fn prepare_buttons(engine: &mut Interim) {
     }
 }
 
+#[cfg(all(
+    any(exact_share_files, test),
+    target_vendor = "apple",
+    not(exact_core_no_std)
+))]
+fn can_share_files(_plan: &exact_plan::Plan, installed: bool) -> bool {
+    // Quick Look needs the same read table, even when no action shares a file.
+    #[cfg(any(test, exact_core_dynamic))]
+    let installed = installed
+        && exact_core_plan::share_required(_plan)
+        && exact_plan_analysis::arguments::plan_shares_files(
+            _plan,
+            if cfg!(exact_host_appkit) {
+                "macos"
+            } else {
+                "ios"
+            },
+            true,
+        );
+    installed
+}
+
 fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
@@ -556,8 +779,21 @@ pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c
 #[path = "bundle_version_tests.rs"]
 mod bundle_version_tests;
 
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[path = "tool_arguments.rs"]
+mod tool_arguments;
+
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[derive(Debug, PartialEq)]
+#[repr(u8)]
+pub enum ToolStatus {
+    Invalid = 0,
+    Accepted = 1,
+    MissingEntity = 2,
+}
+
 /// # Safety
-/// The session owner lends the session exclusively, a readable UTF-8 buffer and writable result and failure outputs.
+/// The session owner lends the session exclusively, a readable argument buffer and writable result and failure outputs.
 #[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tool(
@@ -569,26 +805,33 @@ pub unsafe extern "C" fn exact_session_tool(
     len: usize,
     answer: *mut f64,
     failed: *mut bool,
-) -> bool {
+) -> ToolStatus {
+    let mut missing = false;
     let session = &mut *raw;
     let mut call = || {
-        let input = if len == 0 {
-            ""
-        } else {
-            core::str::from_utf8(core::slice::from_raw_parts(bytes, len))
-                .map_err(|_| String::from("App Intent input must be UTF-8"))?
-        };
+        if bytes.is_null() || len == 0 {
+            return Err(String::from("App Intent arguments are missing"));
+        }
+        let input = core::slice::from_raw_parts(bytes, len);
         let settle = session.settler();
         let loaded = session.engine()?;
-        let value =
-            loaded
-                .engine
-                .local_tool(action, result, (fails != u32::MAX).then_some(fails), input);
+        let value = loaded.engine.local_tool(
+            action,
+            (result != u32::MAX).then_some(result),
+            (fails != u32::MAX).then_some(fails),
+            |engine| tool_arguments::read(engine, input, &mut missing),
+        );
         settle(loaded);
         (*answer, *failed) =
             value.ok_or_else(|| String::from("App Intent could not read the tool outcome"))?;
         Ok(())
     };
     let result = call();
-    session.record(result)
+    if session.record(result) {
+        ToolStatus::Accepted
+    } else if missing {
+        ToolStatus::MissingEntity
+    } else {
+        ToolStatus::Invalid
+    }
 }

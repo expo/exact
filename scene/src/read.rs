@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+use alloc::borrow::Cow;
 use exact_sort::SmallSort;
 
 /// Each scroller's live offset, which the platform owns while it scrolls.
@@ -214,22 +215,34 @@ impl Snapshot {
     /// The accessible name: the authored label, else, for a role named by its content, its
     /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
-        self.name_in(node, true)
+        self.name_in(node, true, &mut String::new()).map(Cow::into_owned)
+    }
+
+    /// Borrow a label or single caption from this revision. Only a name
+    /// assembled from several parts needs the caller's buffer.
+    pub fn name_with<'a>(&'a self, node: u32, buffer: &'a mut String) -> Option<&'a str> {
+        match self.name_in(node, true, buffer)? {
+            Cow::Borrowed(s) => Some(s),
+            Cow::Owned(s) => {
+                *buffer = s;
+                Some(buffer)
+            }
+        }
     }
 
     /// The content name for inspection, including covered entry roots and descendants.
     pub fn content_name(&self, node: u32) -> Option<String> {
-        self.name_in(node, false)
+        self.name_in(node, false, &mut String::new()).map(Cow::into_owned)
     }
 
-    fn name_in(&self, node: u32, live: bool) -> Option<String> {
+    fn name_in(&self, node: u32, live: bool, name: &mut String) -> Option<Cow<'_, str>> {
         if let Some((_, label)) = self.row::<Label>(node) {
-            return Some(label.clone());
+            return Some(Cow::Borrowed(label));
         }
         let mut first_part: Option<&str> = None;
-        let mut name = String::new();
+        name.clear();
         if !self.role(node)?.from_content() {
-            return Some(name);
+            return Some(Cow::Borrowed(""));
         }
         let mut in_paragraph = false;
         self.walk_preorder(node, live, &mut |_| {}, &mut |item| {
@@ -247,7 +260,8 @@ impl Snapshot {
                     .parent(id)
                     .and_then(|p| self.item(p))
                     .is_some_and(|parent| parent.node.kind == Kind::Text as u32);
-            let label = self.row::<Label>(id).map(|(_, s)| s.as_str());
+            let label =
+                if id == node { None } else { self.row::<Label>(id).map(|(_, s)| s.as_str()) };
             if let Some(part) = label
                 .or_else(|| self.row::<Text>(id).map(|(_, s)| s.as_str()))
                 .filter(|s| !s.is_empty())
@@ -268,15 +282,38 @@ impl Snapshot {
             }
             label.is_none()
         });
-        if let Some(first) = first_part {
-            return Some(String::from(first));
-        }
-        Some(name)
+        Some(match first_part {
+            Some(first) => Cow::Borrowed(first),
+            None => Cow::Owned(core::mem::take(name)),
+        })
     }
 
     /// Whether authored inertness or a covered entry prevents input and accessibility.
     pub fn inert(&self, node: u32) -> bool {
         self.inert_reading(node, None, self.authored_inert != 0)
+    }
+
+    /// As `inert`, with the parent's answer from this same snapshot and modal state.
+    #[inline]
+    pub fn inert_with_parent(&self, node: u32, parent: impl FnOnce(u32) -> bool) -> bool {
+        if self.has_coverage() {
+            // A layer can escape a bar, and a modal stops authored inheritance but
+            // not entry coverage. The parent's one bit cannot distinguish the two.
+            #[cfg(exact_native)]
+            if self.is_layer(node) {
+                return self.inert(node);
+            }
+            if self.modal_root(node) {
+                return self.inert(node);
+            }
+            if self.covered_at(node, node, None, None) {
+                return true;
+            }
+        } else if !self.has_authored_inert() {
+            return false;
+        }
+        self.item(node)
+            .is_some_and(|item| self.authored_in_walk(item, self.parent(node).is_some_and(parent)))
     }
 
     #[cfg(debug_assertions)]
@@ -329,6 +366,16 @@ impl Snapshot {
     /// Whether a later entry or a platform cover hides this part of the scene.
     pub fn navigation_covered(&self, node: u32) -> bool {
         self.inert_reading(node, None, false)
+    }
+
+    /// Whether a cover starts at `node`. It hides all in the node except a dialog or popover, so a
+    /// walk from the root that leaves those out needs no `navigation_covered` of each node.
+    pub fn starts_cover(&self, node: u32) -> bool {
+        #[cfg(exact_native)]
+        if self.has_covered() && self.bar_replaces(node) {
+            return true;
+        }
+        self.covered.contains(&node)
     }
 
     /// Nodes where a cover starts. A retained tree can hide the subtree there. Where native bars
@@ -548,8 +595,20 @@ impl Snapshot {
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
                     let bar_visible = if item.flags & (1 << 6) != 0 {
+                        let parent = |node| input_read(facts, || self.parent(node));
+                        let page = parent(item.header);
+                        // A split owns the bar on its column. Only the page with the
+                        // projected header may also supply its bottom toolbar.
+                        let owns = page == Some(item.route)
+                            || cfg!(any(exact_split_detail_bar, not(exact_core_product)))
+                                && chrome.header != 0
+                                && chrome.header != item.header
+                                && page.is_some_and(|id| {
+                                    parent(id) == Some(item.route)
+                                        && parent(chrome.header) == Some(id)
+                                });
                         item.flags & (1 << 7) == 0
-                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && owns
                             && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
                     } else {
                         chrome.bar != 2 && chrome.header == item.header
@@ -701,12 +760,15 @@ impl Snapshot {
 
     /// A frame in window coordinates before live scrolling or transforms.
     pub fn window_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
-        let n = self.item(node)?.node;
-        let (mut x, mut y, mut at) = (n.x, n.y, node);
-        while let Some(p) = self.parent(at) {
-            let n = self.item(p)?.node;
-            (x, y, at) = (x + n.x, y + n.y, p);
-        }
+        let n = &self.item(node)?.node;
+        // Origins add up from the root, as a walk and `scroll_clip` add them.
+        let (x, y) = match self.parent(node) {
+            Some(parent) => {
+                let (x, y, ..) = self.window_frame(parent)?;
+                (x + n.x, y + n.y)
+            }
+            None => (n.x, n.y),
+        };
         Some((x, y, n.width, n.height))
     }
 
@@ -1267,6 +1329,8 @@ mod authored_inert_tests {
         let order = scene.reading_order();
         for id in 1..=7 {
             assert_eq!(order.contains(&id), !scene.inert(id), "node {id} in {order:?}");
+            let inherited = scene.inert_with_parent(id, |parent| scene.inert(parent));
+            assert_eq!(order.contains(&id), !inherited, "node {id} in {order:?}");
         }
         let takes = |&(id, y): &(u32, f32)| {
             let takes = scene.accepts_target(&Target::new(1, id, 1));

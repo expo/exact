@@ -18,6 +18,9 @@ impl ShapeOrder for Culling {
     fn models(&self, s: &mut models::State, r: &mut Registrar<'_>) {
         models::register_bounds(s, r);
     }
+    fn bounds(&self) -> &[BoundId] {
+        &self.shapes
+    }
     fn put(
         &self,
         out: &mut Records<'_>,

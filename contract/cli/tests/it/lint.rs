@@ -2,6 +2,7 @@
 //! bake's layout lint refuses that the compiler cannot see.
 
 use crate::exact_runner::{DataError, DataSource};
+use crate::folder::Folder;
 use contract::BakeError;
 use exact_plan::Value;
 
@@ -807,7 +808,13 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (
             app("  resource todo = todoOf() as shape Todo else Todo(title=\"…\")\n", "text todo.title"),
             "type-placeholder-shape",
-            "`todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+            "`todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+        ),
+        (
+            app("  resource todo = todoOf() as shape Todo else first()\n", "text todo.title")
+                + "fn first() -> Todo = Todo(title=\"…\")\n",
+            "type-placeholder-fn",
+            "`todo`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
         ),
     ] {
         let e = contract::compile(&src).unwrap_err();
@@ -1010,14 +1017,12 @@ fn the_element_lint_finds_nothing_in_any_app() {
 
 /// A file of its own, so `use`, fonts and the manifest resolve as for an app.
 fn compile_all(name: &str, source: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-plural-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let Err(errors) = contract::compile_path_all(&path, false) else {
         panic!("{name} compiled");
     };
-    std::fs::remove_dir_all(&dir).unwrap();
     errors
         .into_iter()
         .map(|e| (e.id, e.span.line, e.message))

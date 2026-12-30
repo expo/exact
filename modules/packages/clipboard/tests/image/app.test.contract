@@ -1,3 +1,10 @@
-test "a picture is copied":
+test "Only a successful copy runs the next action":
+  fail call "writeImage" as unavailable times 1
+  tap "badge"
+  expect text "status" == "Retry"
+  defer call "writeImage"
   answer call "writeImage" with null
   tap "badge"
+  expect text "status" == "Ready"
+  release call "writeImage"
+  expect text "status" == "Copied"

@@ -25,7 +25,8 @@ internal fun ExactCanvasView.drawNodeBody(
 ) {
     if (UNIFORM && scene.uniform.body(this, canvas, node)) return
     if (canvas.isSharePicture && (node.kind == KIND_FIELD || node.kind == KIND_VIDEO || node.kind == KIND_FRAME ||
-            node.kind == KIND_NATIVE_VIEW || NATIVE_CONTROLS && node.nativeControl)) {
+            node.kind == KIND_NATIVE_VIEW || NATIVE_CONTROLS && node.nativeControl ||
+            APP_SURFACES && node.kind == KIND_SURFACE)) {
         canvas.missingShareContent(wPx, hPx)
         return
     }
@@ -127,7 +128,7 @@ internal fun ExactCanvasView.drawNodeBody(
         val more = edges.draw(canvas, if (still) 0 else node.id, wPx, hPx, pastX, pastY) { target ->
             val scSave = target.save()
             target.clipRect(-pastX, -pastY, wPx + pastX, hPx + pastY)
-            val scrollX = node.scrollX
+            val scrollX = if (LIST_STRIP) scene.shownScrollX(node) else node.scrollX
             val scrollY = scene.shownScrollY(node)
             target.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
             val margin = if (BOX_SHADOWS) maxOf(64f, scene.shadowOutset) else 64f

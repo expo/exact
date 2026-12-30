@@ -1,9 +1,8 @@
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset_bake::gltf;
 
-mod models;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::models;
+use crate::skin;
 
 #[test]
 fn weights_are_normalized_from_float_byte_and_short_accessors() {
@@ -324,4 +323,95 @@ fn root_extraction_refuses_a_stationary_rigid_mesh_under_another_root() {
         .err()
         .unwrap();
     assert_eq!(e.id, "A-model-root-scope");
+}
+
+#[test]
+fn seeded_faults_name_the_node_the_skin_and_the_animation_field() {
+    let (json, bin) = skin::source();
+    let (marked, moved) = skin::glb_parts(&skin::translation(0, true));
+    let marker = "animations[0].extras.exact.markers[0]";
+    for (json, bin, from, to, expected) in [
+        (
+            &json,
+            &bin,
+            r#""name": "wrist""#,
+            r#""name": 1"#,
+            "nodes[1].name: expected text".to_string(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""translation": ["#,
+            r#""scale": [1], "translation": ["#,
+            "nodes[1].scale: wrong vector length".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""scene": 0"#,
+            r#""scene": 1"#,
+            "scenes[1]: index past its array".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""joints": ["#,
+            r#""bones": ["#,
+            "skins[0].joints: expected an array".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""inverseBindMatrices": 5"#,
+            r#""inverseBindMatrices": "5""#,
+            "skins[0].inverseBindMatrices: expected a bounded unsigned integer".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""name": "turn","#,
+            "",
+            "animations[0].name: expected text".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""sampler": 0,"#,
+            "",
+            "animations[0].channels[0].sampler: missing; expected an index".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""output": 7,"#,
+            "",
+            "animations[0].samplers[0].output: missing; expected an index".into(),
+        ),
+        (
+            &json,
+            &bin,
+            r#""node": 0,"#,
+            "",
+            "animations[0].channels[0].target.node: missing; expected an index".into(),
+        ),
+        (
+            &marked,
+            &moved,
+            r#", "name": "half""#,
+            "",
+            format!("{marker}.name: expected text"),
+        ),
+        (
+            &marked,
+            &moved,
+            r#""time": 0.5"#,
+            r#""time": "0.5""#,
+            format!("{marker}.time: expected a finite float"),
+        ),
+    ] {
+        assert!(json.contains(from), "{from}: {json}");
+        let bytes = models::glb(&json.replacen(from, to, 1), bin.clone());
+        let fault = gltf::bake_at(&bytes, "arm.glb", 1).err().expect(&expected);
+        assert_eq!(fault.message, format!("arm.glb: {expected}"));
+    }
 }

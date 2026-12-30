@@ -173,6 +173,23 @@ impl App {
         found.expect("the window asks for its profile")
     }
 
+    fn unlock(&mut self) {
+        let seen = self.signal.count();
+        self.origin.protected_data_available();
+        self.signal.after(seen, Instant::now() + BOUND);
+        self.settle();
+    }
+
+    fn waiting_for_login(&mut self) -> bool {
+        // SAFETY: the view is freed while its origin is still mounted.
+        unsafe {
+            let view = self.view(A);
+            let waiting = crate::view::exact_account_view_waiting_for_login(view);
+            exact_account_view_free(view);
+            waiting
+        }
+    }
+
     fn view(&mut self, id: u64) -> *mut c_void {
         // SAFETY: each scenario frees its views before the origin goes.
         unsafe { AccountOrigin::view_in((&mut self.origin).into(), id) }
@@ -205,6 +222,62 @@ fn seeded(scenario: impl Fn(Seed), seeds: &[(Seed, &str)]) {
             "{seed:?} is noticed for {reason:?}: {why}"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_collection_divider_resizes_the_signed_in_view() {
+    use crate::view::{
+        exact_account_view_open, exact_account_view_resize, exact_account_view_set_split_width,
+    };
+    let actions = r#"  action hide:
+    hidePane("notes")
+  action show:
+    showPane("notes")
+"#;
+    let panes = r#"      button "Hide" press=hide testId="hide"
+      button "Show" press=show testId="show"
+      text `${paneHidden(nav, "notes")}`
+"#;
+    let world = World::local().with(
+        true,
+        &[
+            (
+                ":\n    note \"/notes/:id\"",
+                " split width=320 minPane=240 maxPane=400 minWidth=600",
+            ),
+            ("  action home:", actions),
+            ("      if !signedIn && !pending(signInAttempt):", panes),
+        ],
+    );
+    let mut app = App::signed_in(&world, Seed::None);
+    let view = app.view(A);
+    let url = b"/notes/1";
+    // SAFETY: the origin owns the live view throughout and the URL spans the supplied length.
+    unsafe {
+        assert!(exact_account_view_resize(view, 960., 800., 16.));
+        assert!(exact_account_view_open(view, url.as_ptr(), url.len()));
+    }
+    let check = |app: &mut App, width| {
+        app.settle();
+        app.engine(A).measured(|core| {
+            let columns = core.column_rects();
+            assert_eq!(columns[0].visible.then_some(columns[0].width_px), width);
+            Verdict::Idle
+        });
+    };
+    check(&mut app, Some(320));
+    for (report, width) in [(336, Some(336)), (0, None), (u32::MAX, Some(336))] {
+        // SAFETY: the view is live and exclusively borrowed for the report.
+        assert!(unsafe { exact_account_view_set_split_width(view, 1, report) } >= 0);
+        check(&mut app, width);
+    }
+    app.press(A, "hide");
+    check(&mut app, None);
+    app.press(A, "show");
+    check(&mut app, Some(336));
+    // SAFETY: the view is no longer used.
+    unsafe { exact_account_view_free(view) };
 }
 
 /// The editor with a button `hush`, after which its window asks for no profile.
@@ -683,4 +756,247 @@ fn a_socket_takes_only_the_grant_of_the_matching_https_origin() {
     assert_eq!(header("wss://feed.example/changes"), Some(first));
     assert_eq!(header("wss://feed.example:8443/changes"), Some(second));
     assert_eq!(header("wss://feed.example:8444/changes"), None);
+}
+
+#[cfg(feature = "account-sockets")]
+#[test]
+fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
+    use exact_apple_session::actor_sockets::Transport;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    // Use the subprotocol to find this test's peer. Hold the first send until
+    // sign-out finishes, so the second send from the same turn is still queued.
+    unsafe extern "C" fn open(
+        bytes: *const u8,
+        len: usize,
+        out: *const c_void,
+        event: unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize),
+    ) -> *mut c_void {
+        let head = std::str::from_utf8(std::slice::from_raw_parts(bytes, len)).unwrap();
+        let (address, auth) = head.split_once('\0').unwrap();
+        let port = address.split_once('\n').unwrap().1;
+        let stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        stream.set_read_timeout(Some(BOUND)).unwrap();
+        event(out, 0, 0, port.as_ptr(), port.len());
+        event(out, 6, 0, std::ptr::null(), 0);
+        assert!(auth.starts_with("Bearer "));
+        Box::into_raw(Box::new(stream)).cast()
+    }
+
+    unsafe extern "C" fn control(handle: *mut c_void, kind: u8, _: u16, _: *const u8, _: usize) {
+        let stream = handle.cast::<TcpStream>();
+        if kind == 4 {
+            drop(Box::from_raw(stream));
+            return;
+        }
+        let _ = (*stream).write_all(&[kind]);
+        if kind == 0 {
+            let _ = (*stream).read_exact(&mut [0]);
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let world = World::local().with(
+        true,
+        &[
+            (
+                "  resource account =",
+                "  resource status = visit(draftText) as shape number else empty()\n",
+            ),
+            (
+                "      if !signedIn && !pending",
+                "      text status.toString()\n",
+            ),
+        ],
+    );
+    let url = format!("ws://127.0.0.1:{}", world.port);
+    let source = r#"
+export function visit(draft) {
+  if (draft) __exact_turn_host("@actor.open", "URL", "PORT", id => {
+    __exact_turn_host("@actor.send", id, "first");
+    __exact_turn_host("@actor.send", id, "second");
+  });
+  return 1;
+}
+export function __exactLocalPump() { return false; }
+"#
+    .replace("URL", &url)
+    .replace("PORT", &listener.local_addr().unwrap().port().to_string());
+    let code = exact_js_ibex_compile::compile_module("app.ts", &source)
+        .unwrap()
+        .with_fetch_grants(&[format!("net.websocket {url}")]);
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    host.origin.app =
+        Some(crate::app::App::new(&world.app.envelope, code.bytes, vec!["visit".into()]).unwrap());
+    host.origin.sockets = Some(Transport { open, control });
+    post(host.engine(), "draft", Some("connect"));
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 1);
+    // The handshake and call have both landed. Only the handshake returns
+    // to the inbox when another handle holds the login lease.
+    let backend = world.backend();
+    let lease = backend.lease().unwrap();
+    host.origin.pump();
+    assert_eq!(host.origin.outstanding(), 1);
+    drop(lease);
+    host.settle();
+    assert_eq!(host.origin.outstanding(), 0);
+    listener.set_nonblocking(true).unwrap();
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.set_nonblocking(false).unwrap();
+    peer.set_read_timeout(Some(BOUND)).unwrap();
+    let mut command = [0];
+    peer.read_exact(&mut command).unwrap();
+    assert_eq!(command, [0]);
+    host.press("sign-out");
+    assert_eq!(host.account().0, "signed-out");
+    peer.write_all(&[1]).unwrap();
+    peer.read_exact(&mut command).unwrap();
+    assert_eq!(command, [3], "the next command must close the socket");
+}
+
+#[cfg(exact_account_display)]
+#[no_mangle]
+extern "C" fn exact_account_display(id: u64) -> u32 {
+    if id == A {
+        (15 << 21) | (1 << 28)
+    } else {
+        6 << 21
+    }
+}
+
+#[test]
+#[cfg(exact_account_display)]
+fn saved_account_opening() {
+    let mut world = World::local();
+    let source = support::source(world.port, true)
+        .replace("type Clock =", "type Screen = { orientationType: string, liquidGlassAvailable: bool }\ntype Clock =")
+        .replace("  state draftText", "  state seen = \"\"\n  state draftText")
+        .replace("  resource account =", "  resource screen = exactViewport() as shape Screen\n  resource account =")
+        .replace("  action home:", "  action record(s: string):\n    seen = s\n  action home:")
+        .replace("    column gap=8:", "    column gap=8:\n      Saved(value=`${screen.orientationType} ${screen.liquidGlassAvailable}`, record=record)");
+    let child = r#"
+component Saved(value: string, record: action(string)):
+  state first = value
+  view:
+    button "Read" press=record(first) testId="read"
+"#;
+    world.app = support::compile_with_strings(world.port, source + child, &[]);
+    let mut app = App::launch(&world);
+    for login in [false, true] {
+        if login {
+            app.carrier.pick("acct-a");
+            app.press(A, "sign-in");
+        }
+        for (id, expected) in [
+            (A, "landscape-secondary true"),
+            (B, "landscape-primary false"),
+        ] {
+            app.press(id, "read");
+            assert_eq!(
+                app.engine(id).slot("seen"),
+                Some(&exact_plan::Value::str(expected))
+            );
+        }
+    }
+}
+
+#[test]
+fn window_records_follow_the_mount_and_partition() {
+    use crate::view::{exact_account_view_export_nav, exact_account_view_restore_nav};
+    use exact_plan::Value;
+    let world = World::new().with(
+        false,
+        &[
+            (" as shape Profile else", " && selection != \"\""),
+            ("  state draftText", "  state selection = \"\" restore\n"),
+            (
+                "  action home:",
+                "  action select:\n    selection = draftText\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Select\" press=select testId=\"select\"\n",
+            ),
+        ],
+    );
+    let mut app = App::signed_in(&world, Seed::None);
+    let save = |app: &mut App, id, text| unsafe {
+        post(app.engine(id), "draft", Some(text));
+        app.press(id, "select");
+        let view = app.view(id);
+        let mut len = 0;
+        let ptr = exact_account_view_export_nav(view, &mut len);
+        assert!(!ptr.is_null());
+        let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
+        exact_account_view_free(view);
+        bytes
+    };
+    let a = save(&mut app, A, "A");
+    let b = save(&mut app, B, "B");
+    let owner = app;
+    world.keychain.locked.store(true, SeqCst);
+    let mut app = App::launch(&world);
+    assert!(app.waiting_for_login());
+    world.keychain.locked.store(false, SeqCst);
+    app.unlock();
+    // The first session still holds the partition.
+    assert!(app.origin.refusal().is_some());
+    assert_eq!(app.origin.phase(), Some(Phase::Outside));
+    assert!(
+        app.waiting_for_login(),
+        "the record must survive a refused start"
+    );
+    drop(owner);
+    world.let_go();
+    app.unlock();
+    assert_eq!(app.origin.phase(), Some(Phase::Inside));
+    assert!(!app.waiting_for_login());
+    let restore = |app: &mut App, id, bytes: &[u8]| unsafe {
+        let view = app.view(id);
+        let ok = exact_account_view_restore_nav(view, bytes.as_ptr(), bytes.len());
+        exact_account_view_free(view);
+        ok
+    };
+    let selections = |app: &mut App| app.each(|e| e.slot("selection").unwrap().clone());
+    let seen = app.signal.count();
+    assert!(restore(&mut app, B, &b));
+    assert_eq!(app.engine(B).turns(0).len(), 1, "keep only the last turn");
+    assert!(
+        app.signal.count() > seen,
+        "pump the restored profile request"
+    );
+    app.settle();
+    assert_eq!(app.profiles(), [Some(String::new()), Some("acct-a".into())]);
+    assert_eq!(selections(&mut app), [Value::str(""), Value::str("B")]);
+    assert!(restore(&mut app, A, &a));
+    assert_eq!(selections(&mut app), [Value::str("A"), Value::str("B")]);
+    app.press(A, "sign-out");
+    assert!(!restore(&mut app, A, &a));
+    app.carrier.pick("acct-b");
+    app.press(B, "sign-in");
+    assert!(!restore(&mut app, A, &a));
+    assert_eq!(selections(&mut app), vec![Value::str(""); 2]);
+}
+
+#[test]
+fn window_records_after_an_unavailable_keychain() {
+    let world = World::local();
+    drop(App::signed_in(&world, Seed::None));
+    world.let_go();
+    for value in world.keychain.items.lock().unwrap().values_mut() {
+        value.clear();
+    }
+    let mut app = App::launch(&world);
+    assert_eq!(app.states(), ["unavailable"; 2]);
+    let outside = app.views[&A];
+    assert!(app.waiting_for_login());
+    world.keychain.items.lock().unwrap().clear();
+    app.unlock();
+    assert_eq!(app.states(), ["signed-out"; 2]);
+    assert_ne!(app.views[&A], outside, "replace the waiting view");
+    assert!(!app.waiting_for_login());
 }

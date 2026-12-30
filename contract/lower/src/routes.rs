@@ -149,13 +149,22 @@ pub(crate) fn entry_id_expr(entry_var: &str, span: Span) -> Expr {
     )
 }
 
-pub(crate) fn route_arm_match(cond: &Expr) -> Option<String> {
-    let Expr::Binary(contract_syntax::BinOp::Eq, l, r, _) = cond else {
+pub(crate) fn route_arm_match(cond: &Expr, entry: &str) -> Option<String> {
+    use contract_syntax::BinOp;
+    // A provider group's disjunction wraps several routes. Only its inner arms own a root.
+    if let Expr::Binary(BinOp::And, l, r, _) = cond {
+        return route_arm_match(l, entry).or_else(|| route_arm_match(r, entry));
+    }
+    let Expr::Binary(BinOp::Eq, l, r, _) = cond else {
         return None;
     };
     match (&**l, &**r) {
-        (Expr::Member(_, field, _), Expr::Str(name, _)) if field == "name" => Some(name.clone()),
-        (Expr::Str(name, _), Expr::Member(_, field, _)) if field == "name" => Some(name.clone()),
+        (Expr::Member(receiver, field, _), Expr::Str(name, _))
+        | (Expr::Str(name, _), Expr::Member(receiver, field, _))
+            if field == "name" && matches!(&**receiver, Expr::Ident(var, _) if var == entry) =>
+        {
+            Some(name.clone())
+        }
         _ => None,
     }
 }
@@ -173,6 +182,33 @@ pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option
 }
 
 impl Lowerer<'_> {
+    /// Puts the visit's id for each `navigationKey` that is the compiler's: the top visit's on the
+    /// root, and its own on a page. A key that the author wrote there still needs a key's type.
+    pub(super) fn keyed_by_visit(
+        &self,
+        first_root: bool,
+        attrs: &[Attr],
+        scope: &Scope,
+    ) -> Result<Option<Vec<Attr>>, LowerError> {
+        let given = |a: &Attr| a.name == "navigationKey" && a.written == IMPLIED;
+        let (Some(at), Some(routes)) = (attrs.iter().position(given), &self.declared_routes) else {
+            return Ok(None);
+        };
+        let key = &attrs[at];
+        let id = match &self.route_entry_var {
+            _ if first_root => top_id_expr(&routes.slot, key.span),
+            Some(entry) => entry_id_expr(entry, key.span),
+            None => return Ok(None),
+        };
+        if let Ok(ty) = contract_types::infer(&key.value, scope, &self.types.shapes) {
+            let prop = exact_kernel_style::PropId::NavigationKey;
+            crate::values::check_prop_value(&self.cx, &key.name, &key.value, key.span, prop, &ty)?;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs[at].value = id;
+        Ok(Some(attrs))
+    }
+
     /// Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
     pub(super) fn bind_navigation(
         &mut self,

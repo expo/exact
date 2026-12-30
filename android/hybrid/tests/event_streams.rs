@@ -336,6 +336,19 @@ component App:
     }
 
     #[test]
+    fn a_sealed_header_never_opens_a_stream_even_in_an_unchecked_plan() {
+        let source = FEED.replace(
+            "component App:",
+            "  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\ncomponent App:",
+        );
+        let mut app = App::with(&source, EVENTS);
+        account(&mut app, "ann");
+        let sent = commands(&mut app.session, 0);
+        assert_eq!(sent, [Command::Stop(1)]);
+        assert_eq!(app.shown(), " end|");
+    }
+
+    #[test]
     fn a_new_account_gets_nothing_from_the_stream_of_the_one_before() {
         let mut app = signed_in();
         changes(&mut app, "login", "exactSignIn");

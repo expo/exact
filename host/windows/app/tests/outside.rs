@@ -25,6 +25,8 @@ const PAGE: &str = r##"component App:
     openURL("https://enter.example/")
   action pick(value: string):
     openURL("https://choice.example/")
+  action tint(value: string):
+    copyText(value)
   action save:
     saveFile("save", text="hello", suggestedName="Notes.txt")
   view:
@@ -50,6 +52,7 @@ const PAGE: &str = r##"component App:
       select value="a" change=pick testId="choice" aria-label="Choice":
         option "A" value="a"
         option "B" value="b"
+      input type="color" value="#336699" change=tint testId="tint" aria-label="Tint"
 "##;
 
 fn app(grants: &[&str]) -> App {
@@ -144,6 +147,9 @@ fn seeded_enter_in_a_field_and_a_choice_count_as_a_press() {
             "open https://choice.example/"
         ]
     );
+    let tint = display.host.find("tint").unwrap();
+    display.host.pick_colour(tint, "#cc3366".into()).unwrap();
+    assert_eq!(said.take(), ["copy #cc3366"]);
 }
 
 #[test]
@@ -224,4 +230,56 @@ fn seeded_standalone_text_and_boxes_take_focus_and_clicks() {
             assert_eq!(urls.take(), [expected], "{item} at ({x},{y})");
         }
     }
+}
+
+#[test]
+fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
+    use exact_linux::host::Launch;
+    let plan = contract::compile(
+        r#"component App:
+  action read:
+    showFile("app:/data/sent.pdf", title="Plan.pdf")
+  view:
+    button "Read" press=read testId="read"
+"#,
+    )
+    .unwrap();
+    let mut package = app(&[]);
+    package.id = "org.example.plan".into();
+    assert!(admit(&plan, &package)
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("fs.read")));
+    for bad in [
+        "fs.read app:/data/..",
+        "fs.read app:/data/sub/..",
+        "fs.read app:/tmp",
+        "fs.read invalid",
+        "fs.read doc:/",
+        "fs.read app:/data\nfs.read app:/",
+    ] {
+        package.grants.push(bad.into());
+        assert!(admit(&plan, &package).is_err(), "{bad}");
+    }
+    let read = r#"fs.read "app:/data""#;
+    package.grants.push(read.into());
+    assert_eq!(package.preview_reads().collect::<Vec<_>>(), [read]);
+    let mut invalid = package.clone();
+    invalid.id = "../another".into();
+    assert!(admit(&plan, &invalid).is_err());
+    assert_eq!(admit(&plan, &package).unwrap(), Runner::Standard);
+    let mut display = launch(Path::new("."), package, plan, None, || {});
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    let log = shown.clone();
+    display.host.on_launch(move |request| {
+        let Launch::File { path, title } = request else {
+            panic!("opened as a web address")
+        };
+        log.borrow_mut().push((path.to_owned(), title.to_owned()));
+    });
+    click(&mut display, "read");
+    assert_eq!(
+        *shown.borrow(),
+        [("app:/data/sent.pdf".to_owned(), "Plan.pdf".to_owned())]
+    );
 }

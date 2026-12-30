@@ -46,7 +46,7 @@ pub use gles::Gles;
 #[cfg(target_os = "windows")]
 mod dxil;
 #[cfg(target_os = "windows")]
-pub use dxil::{DxilCompiler, bake_dxil, translate_dxil};
+pub use dxil::{DxilCompiler, bake_dxbc, bake_dxil, translate_dxbc, translate_dxil};
 
 mod platform;
 pub use platform::{PlatformShader, ShaderPlatform, bake_platform};

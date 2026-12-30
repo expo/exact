@@ -1,5 +1,10 @@
-prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --test handles_web --test leases --no-run"
-check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --test handles_web --test leases -- --ignored"
+prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --test all --test leases --no-run"
+check = '''
+set -e
+export EXACT_SESSION_TEST_PREBUILT=1
+cargo test -p exact-session --test all handles_web:: -- --ignored
+cargo test -p exact-session --test leases -- --ignored
+'''
 
 builds = "Preparation compiles shared artifacts or selects generated inputs consumed by this check."
 

@@ -9,7 +9,7 @@ use exact_game_host::{Format, HostTime, Refusal, WallTime};
 use exact_game_mount::{Closure, FrameHost, Output, Reading};
 use exact_gpu_device::{Presentation, SurfaceId};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const SURFACE: SurfaceId = SurfaceId(1);
@@ -142,7 +142,11 @@ fn report_write(
 /// (A14). The session owns it, so a save outlives the frame thread that wrote it.
 #[derive(Default)]
 pub(crate) struct Status {
+    #[cfg(feature = "models")]
+    models: Mutex<Option<Box<exact_game_hosted::Models>>>,
     pub(crate) ready: AtomicBool,
+    /// Odd while Shake is bound. Rebinding invalidates queued callbacks.
+    pub(crate) shake_generation: AtomicU32,
     pub(crate) wants_gamepad: AtomicBool,
     /// Pictures the display showed or the system shows without a time.
     pub(crate) frames: AtomicU64,
@@ -161,6 +165,11 @@ pub(crate) struct Status {
 }
 
 impl Status {
+    #[cfg(feature = "models")]
+    pub(crate) fn models(&self) -> MutexGuard<'_, Option<Box<exact_game_hosted::Models>>> {
+        lock(&self.models)
+    }
+
     /// Builds an already-ended status holding one synchronous mount refusal (LLP 1225.004 D3).
     pub(crate) fn ended_refused(reason: String) -> Self {
         let status = Self::default();

@@ -1,6 +1,16 @@
 type FocusedTextContext = { presses: int, reason: string, app: string, control: string, role: string, editable: bool, selectionLength: int, prefix: string }
 
+type MenuCommand = { choice: string, path: string, enabled: bool, shortcut: string }
+type MenuReading = { app: string, reason: string, commands: MenuCommand[512], omitted: int }
+
+type DictationTarget = { recording: string, app: string, reason: string }
+
 module:
   requires device.desktop-accessibility
   requires device.global-shortcuts
   stream focusedTextContext(functionKey: int): FocusedTextContext latest-value
+  stream menuCommands(functionKey: int): MenuReading latest-value
+  async invokeMenuCommand(choice: string) -> string
+  stream dictateHere(functionKey: int): DictationTarget latest-value
+  async insertDictatedText(recording: string, text: string) -> string
+  async dispatchShortcut(recording: string, keys: string) -> string

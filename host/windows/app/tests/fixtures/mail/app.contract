@@ -1,0 +1,22 @@
+component App:
+  state mail = "data:text/html,<meta http-equiv='refresh' content='0;url=https://pages.test/two?refresh'><a href='https://pages.test/two'>Same</a> <a href='https://pages.test/two?window' target='_blank'>Window</a> <a href='nosuch:page'>Elsewhere</a> <a href='%23place'>Place</a><form action='https://pages.test/two'><button>Send</button></form><p id='place'>Place in the mail"
+  state links = 0
+  state link = "none"
+  state loads = 0
+  action follow(e: FrameNavigation):
+    preventDefault()
+    links = links + 1
+    link = `${e.destination} from ${e.url}`
+    if e.destination == "https://pages.test/open"
+      openURL(e.destination)
+  action loaded:
+    loads = loads + 1
+  action next:
+    mail = "data:text/html,<a href='https://pages.test/two?second'>Second</a>"
+  view:
+    column gap=8:
+      text `Link ${links} ${link}`
+      text `Loads ${loads}`
+      button "Next" press=next testId="next"
+      iframe src=mail sandbox="" navigate=follow load=loaded width=300 height=160 aria-label="Mail" testId="mail"
+      iframe "data:text/html,Quiet" sandbox="" width=300 height=40 aria-label="Quiet" testId="quiet"

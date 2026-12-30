@@ -226,6 +226,7 @@ fn only_gesture_products_with_commit_handlers_dispatch_to_native_input() {
 fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
     for (view, gesture, reorder) in [
         ("view", false, false),
+        (r#"view gesture="pinch" pinch=zoom"#, true, false),
         (r#"view gesture="long-press""#, true, false),
         (r#"view heightDragFor="sheet""#, true, false),
         (r#"view reorderFor="cards""#, true, true),
@@ -257,6 +258,8 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
   state cards = ["a", "b"]
   state chosen: string[] = []
   state last = ""
+  action zoom(scale: number, x: number, y: number):
+    last = `${{scale}}`
   action moved(item: string, before: string?):
     last = item
   action grouped(keys: string[], before: string?):
@@ -282,6 +285,9 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             );
             let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
             assert_eq!(linked("GestureBridge.swift"), gesture);
+            let pinch = gesture && (reloadable || view.contains("pinch=zoom"));
+            assert_eq!(linked("PinchFrames.swift"), pinch);
+            assert_eq!(linked("NoPinchFrames.swift"), gesture && !pinch);
             let grips = gesture && (reloadable || reorder);
             assert_eq!(linked("GestureEvents.swift"), gesture);
             assert_eq!(linked("AppleReorder.swift"), grips);
@@ -713,6 +719,13 @@ fn gestures_select_measurement_and_feedback_independently() {
             false,
         ),
         (r#""swipe(left, haptic=none)""#, false, false, false),
+        (r#""swipe(both)" data-count=n"#, false, true, false),
+        (
+            r#"(n == 1 ? "swipe(both, knee=40)" : "swipe(both)")"#,
+            false,
+            true,
+            true,
+        ),
         (r#""swipe(left, haptic=both)""#, false, true, false),
         (
             r#""tap(taps=2)" data-help="haptic=both""#,
@@ -724,7 +737,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             r#"(n == 1 ? "swipe(left)" : "swipe(right)") data-help="haptic=both""#,
             false,
             true,
-            false,
+            true,
         ),
         (
             r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(left, haptic=none)")"#,
@@ -736,7 +749,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(right, haptic=both)")"#,
             false,
             true,
-            false,
+            true,
         ),
         (
             r#"`swipe(left, haptic=${n == 1 ? "both" : "none"})`"#,
@@ -752,6 +765,12 @@ fn gestures_select_measurement_and_feedback_independently() {
         ),
         (r#""tap(taps=2)" dblclick=act"#, false, false, false),
         (r#""long-press""#, false, true, false),
+        (
+            r#"(n == 1 ? "tap(taps=2)" : "long-press")"#,
+            false,
+            true,
+            false,
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
@@ -768,7 +787,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             "{gesture}"
         );
         assert_eq!(
-            links.contains("let changesSwipeCues = true"),
+            links.contains("let changesSwipes = true"),
             changes,
             "{gesture}"
         );

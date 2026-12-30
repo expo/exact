@@ -5,9 +5,11 @@
 //! in the first column, so one run reports each declaration's first error.
 
 use crate::ast::*;
-use crate::lexer::{escape, template_expr_end, LexError, Lexer, Token, TokenKind};
+use crate::lexer::{escape, template_expr_end, LexError, Lexer, SourceToken as Token, TokenKind};
 use crate::members::Deferred;
 use crate::Span;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 mod anatomy;
 mod attrs;
@@ -132,12 +134,12 @@ pub fn parse_source_partial_raw(src: &str, source_id: u32) -> Result<File, Parti
 }
 
 /// Return the original tokens and, for layout, the grammar events from the same parse.
-pub(crate) fn parse_tokens(
-    src: &str,
-    tokens: Vec<Token>,
+pub(crate) fn parse_tokens<'s>(
+    src: &'s str,
+    tokens: Vec<Token<'s>>,
     normalize: bool,
     emit_cst: bool,
-) -> Result<(File, Vec<Token>, Vec<blocks::CstEvent>), SyntaxError> {
+) -> Result<(File, Vec<Token<'s>>, Vec<blocks::CstEvent>), SyntaxError> {
     let mut p = Parser::for_file(tokens, src);
     p.cst = emit_cst.then(blocks::CstSink::default);
     let file = p
@@ -159,6 +161,7 @@ pub(crate) fn parse_cst_events(
     (raw, events)
 }
 
+type WordKind<'a> = TokenKind<Cow<'a, str>>;
 struct Parser<'src> {
     source: &'src str,
     lines: Vec<&'src str>,
@@ -166,7 +169,7 @@ struct Parser<'src> {
     spelling_work: migration::SpellingWork,
     #[cfg(test)]
     expression_work: usize,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'src>>,
     pos: usize,
     last_content_span: Option<Span>,
     names: NameSpans,
@@ -213,6 +216,9 @@ struct Parser<'src> {
     cst: Option<blocks::CstSink>,
     /// When true, `binary()` stops before `===` so `assert lhs === rhs` can consume it.
     stop_before_strict_eq: bool,
+    /// The alias of each `use * as alias` line, with the members called through it
+    /// and the refusals of those that are not called.
+    namespaces: BTreeMap<String, (Vec<UseName>, Vec<SyntaxError>)>,
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -225,18 +231,7 @@ fn duplicate<T>(what: &str, name: &str, span: Span, first: Span) -> R<T> {
     })
 }
 
-/// The place of a task is checked after every body has parsed, so the refusal of a child's body
-/// also names the places where no body helps.
-fn place_before_body(error: &mut SyntaxError) {
-    if error.id == "contract-task-body" {
-        error.message = format!(
-            "a component that a tab or a route shows cannot own a task: declare it in the root. Elsewhere, {}",
-            error.message
-        );
-    }
-}
-
-impl Parser<'_> {
+impl<'src> Parser<'src> {
     fn named_ident(&mut self, owner: Span) -> R<String> {
         let (name, span) = self.ident()?;
         self.names.names.insert(owner, span);
@@ -249,19 +244,19 @@ impl Parser<'_> {
         Ok(name)
     }
 
-    fn peek(&self) -> &Token {
+    fn peek(&self) -> &Token<'src> {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }
 
-    fn peek_kind(&self) -> &TokenKind {
+    fn peek_kind(&self) -> &WordKind<'src> {
         &self.peek().kind
     }
 
-    fn peek2(&self) -> &TokenKind {
+    fn peek2(&self) -> &WordKind<'src> {
         &self.tokens[(self.pos + 1).min(self.tokens.len() - 1)].kind
     }
 
-    fn is_content(token: &Token) -> bool {
+    fn is_content(token: &Token<'_>) -> bool {
         !matches!(
             token.kind,
             TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof
@@ -289,7 +284,7 @@ impl Parser<'_> {
         span
     }
 
-    fn next(&mut self) -> Token {
+    fn next(&mut self) -> Token<'src> {
         let token = self.peek().clone();
         self.bump();
         token
@@ -349,6 +344,10 @@ impl Parser<'_> {
                 Ok(())
             }
             TokenKind::Eof => Ok(()),
+            // The indented cases of a `match` expression end its line too.
+            _ if self.pos > 0 && matches!(self.tokens[self.pos - 1].kind, TokenKind::Dedent) => {
+                Ok(())
+            }
             other => {
                 // `if filter = "all"`: a comparison was meant. `x = a if c else b`:
                 // Python's conditional. `save: action(string)`: a typed action prop.
@@ -442,22 +441,36 @@ impl Parser<'_> {
     /// and a refused component member at the next member.
     fn declarations(&mut self, recover: bool, normalize: bool) -> Result<File, Partial> {
         self.recover = recover;
+        // A call can stand above the `use` line that names its alias.
+        for (at, line) in self.tokens.windows(4).enumerate() {
+            if let [TokenKind::Ident(u), TokenKind::Punct("*"), TokenKind::Ident(a), TokenKind::Ident(alias)] =
+                [&line[0].kind, &line[1].kind, &line[2].kind, &line[3].kind]
+            {
+                let disabled = at > 0 && matches!(self.tokens[at - 1].kind, TokenKind::Punct("/-"));
+                if u == "use" && a == "as" && !disabled {
+                    self.namespaces
+                        .insert(alias.clone().into_owned(), Default::default());
+                }
+            }
+        }
         let mut file = File::default();
         let mut errors = Vec::new();
         loop {
             let start = self.pos;
             self.in_block = false;
-            // The root is the first component of the app's own file.
-            let child = !file.components.is_empty() || self.tokens[0].span.source_id != 0;
-            let mut declared = self.declaration(&mut file);
-            if child {
-                let refused = self.recovered.iter_mut().chain(declared.as_mut().err());
-                refused.for_each(place_before_body);
-            }
+            let declared = self.declaration(&mut file);
             errors.append(&mut self.recovered);
             match declared {
                 Ok(true) => {}
                 Ok(false) => {
+                    for u in &mut file.uses {
+                        if let Some((called, uncalled)) =
+                            (u.namespace.as_ref()).and_then(|alias| self.namespaces.get(alias))
+                        {
+                            u.names.clone_from(called);
+                            u.uncalled.clone_from(uncalled);
+                        }
+                    }
                     let declared = |name: &str| {
                         file.fns.iter().any(|f| f.name == name)
                             || file.shapes.iter().any(|s| s.name == name)
@@ -578,14 +591,14 @@ impl Parser<'_> {
     /// What the declaration refused at token `start` named: a `use` line's
     /// names, else the word after its keyword (`component Card`, `fn total`).
     fn refused(&mut self, start: usize, file: &File) {
-        let line: Vec<&TokenKind> = self.tokens[start..]
+        let line: Vec<&WordKind<'_>> = self.tokens[start..]
             .iter()
             .map(|t| &t.kind)
             .take_while(|k| !matches!(k, TokenKind::Newline | TokenKind::Indent | TokenKind::Eof))
             .collect();
-        let word = |kind: &str, k: &TokenKind| match k {
+        let word = |kind: &str, k: &WordKind<'_>| match k {
             TokenKind::Ident(w) => Some(Hidden {
-                name: w.clone(),
+                name: w.to_string(),
                 kind: kind.into(),
                 component: None,
                 lines: None,
@@ -727,10 +740,10 @@ impl Parser<'_> {
                     file.sources.push(decl);
                 }
                 TokenKind::Ident(w) if w == "test" => file.tests.push(self.test_decl()?),
-                TokenKind::Ident(w) if matches!(w.as_str(), "always" | "after" | "never") => {
+                TokenKind::Ident(w) if matches!(w.as_ref(), "always" | "after" | "never") => {
                     file.properties.push(self.property_decl()?);
                 }
-                TokenKind::Ident(w) if LAUNCH.contains(&w.as_str()) => {
+                TokenKind::Ident(w) if LAUNCH.contains(&w.as_ref()) => {
                     let line = self.step()?;
                     if !is_launch(&line) {
                         return self.err("syntax-expected-declaration", "only media preferences may lead a test file; MIDI preferences belong inside a test");
@@ -781,14 +794,53 @@ impl Parser<'_> {
         Ok(true)
     }
 
-    /// `use A, B as C from "./file.contract"` (LLP 1017 P8, LLP 1091 D2).
+    /// The name `alias.member` that a call through a `use * as alias` line has in this file.
+    fn namespace_member(&mut self, alias: &str, member: String, span: Span) -> String {
+        let local = format!("{alias}.{member}");
+        if let Some((called, _)) = self.namespaces.get_mut(alias) {
+            if !called.iter().any(|n| n.name == member) {
+                called.push(UseName {
+                    name: member,
+                    alias: Some(local.clone()),
+                    span,
+                });
+            }
+        }
+        local
+    }
+
+    /// Refuse `alias.member` where it is not a call. The `.` is the next token.
+    fn namespace_only_calls<T>(&mut self, alias: &str) -> R<T> {
+        self.bump();
+        let (member, _) = self.field_name()?;
+        Err(self.not_a_call(alias, &member))
+    }
+
+    #[cold]
+    fn not_a_call(&self, alias: &str, member: &str) -> SyntaxError {
+        SyntaxError {
+            id: "contract-use-namespace",
+            message: format!("`{alias}`, from `use * as {alias}`, can only be called through, as in `{alias}.{member}(…)` in an expression or an action: import a component, a style or a type by name, as in `use {member} from …`"),
+            span: self.tokens[self.pos - 1].span,
+        }
+    }
+
+    /// `use A, B as C from "./file.contract"` (LLP 1017 P8, LLP 1091 D2), or
+    /// `use * as alias from "./file.contract"`.
     /// Only a `.contract` file may be used: no TypeScript, no behaviours —
     /// data comes from the app's data source and formatting from the roster
     /// or a `fn` (LLP 1004 D4).
     fn use_decl(&mut self) -> R<UseDecl> {
         let span = self.expect_word("use")?;
+        let mut namespace = None;
         let names = if self.at_punct("{") {
             self.parse_grouped_use_names(span)?
+        } else if self.eat_punct("*") {
+            self.expect_word("as")?;
+            let (alias, alias_span) = self.ident()?;
+            self.names.names.insert(span, alias_span);
+            namespace = Some(alias);
+            Vec::new()
         } else {
             let mut names = Vec::new();
             loop {
@@ -857,6 +909,8 @@ impl Parser<'_> {
         self.newline()?;
         Ok(UseDecl {
             names,
+            namespace,
+            uncalled: Vec::new(),
             path,
             by_platform,
             span,
@@ -983,7 +1037,7 @@ impl Parser<'_> {
             let value = self.apply_physical_unit(value)?;
             self.unquoted_unit(&aname, &value)?;
             // A `timeline`'s name is a constant too (LLP 1055.002 D2).
-            let timeline = matches!(aname.as_str(), "animation-timeline" | "animationTimeline")
+            let timeline = matches!(aname.as_ref(), "animation-timeline" | "animationTimeline")
                 && matches!(value, Expr::Ident(..));
             if !timeline && !matches!(value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
                 return Err(SyntaxError {
@@ -994,7 +1048,7 @@ impl Parser<'_> {
             }
             self.record_extent(aspan);
             attrs.push(Attr {
-                name: aname,
+                name: aname.into_owned(),
                 value,
                 span: aspan,
                 written: true,
@@ -1153,7 +1207,10 @@ impl Parser<'_> {
                 span,
             });
         }
-        let name = if name.contains('-') && self.eat_punct(".") {
+        let name = if self.namespaces.contains_key(&name) && self.eat_punct(".") {
+            let (member, at) = self.ident()?;
+            self.namespace_member(&name, member, at)
+        } else if name.contains('-') && self.eat_punct(".") {
             format!("{name}.{}", self.ident()?.0)
         } else {
             name
@@ -1242,7 +1299,14 @@ impl Parser<'_> {
                 ),
             );
         }
-        match word_ref.as_str() {
+        if matches!(self.peek2(), TokenKind::Punct("."))
+            && self.namespaces.contains_key(word_ref.as_ref())
+        {
+            let alias = word_ref.clone();
+            self.bump();
+            return self.namespace_only_calls(&alias);
+        }
+        match word_ref.as_ref() {
             // @ref LLP 1035.005.000 D9 — `provide` is a component section;
             // the nested view form, whose scope was its subtree, is gone.
             "provide" => {
@@ -1292,7 +1356,7 @@ impl Parser<'_> {
             _ if matches!(self.peek2(), TokenKind::Punct("."))
                 && matches!(
                     self.tokens.get(self.pos + 2).map(|t| &t.kind),
-                    Some(TokenKind::Ident(m)) if matches!(m.as_str(), "map" | "filter" | "forEach")
+                    Some(TokenKind::Ident(m)) if matches!(m.as_ref(), "map" | "filter" | "forEach")
                 ) =>
             {
                 let word = word_ref.clone();
@@ -1314,7 +1378,7 @@ impl Parser<'_> {
     }
 }
 
-fn describe(k: &TokenKind) -> String {
+fn describe(k: &WordKind<'_>) -> String {
     match k {
         TokenKind::Ident(w) => format!("`{w}`"),
         TokenKind::Number(n) => format!("number {n}"),

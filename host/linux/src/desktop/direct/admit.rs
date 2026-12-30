@@ -74,11 +74,14 @@ pub(super) fn supports(p: &Plan) -> bool {
         && p.timers.is_empty()
         && !p.has_live_sources()
         && !p.has_timeouts()
+        // Only a GTK window follows the turns of its display.
+        && !exact_core_plan::plan_reads_orientation(p)
         && p.keyframes.is_empty()
         && !exact_core_plan::hover_looks(p)
         && !exact_core_plan::focus_looks(p)
         && !shows_presses(p)
         && !entry::may_show_dialog(p)
+        && !exact_core_plan::lists::uses_strip(p)
         && !exact_core_plan::any_command(p, |name, _| {
             matches!(
                 name,
@@ -126,10 +129,11 @@ fn node(p: &Plan, n: NodesRow, inline: bool) -> bool {
         && node_bindings(p, &n).all(|b| binding(p, kind, &b))
         && n.handlers.iter().all(|id| {
             use exact_plan::EventKind::*;
+            let handler = p.handler(id);
             matches!(
-                p.handler(id).event,
+                handler.event,
                 Press | Hover | Input | Change | Submit | Reachstart | Reachend | Load | Error
-            )
+            ) && !p.hover_pointer(handler)
         })
 }
 
@@ -187,6 +191,7 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                 | AccessibilityBusy
                 | AccessibilityControls
                 | AccessibilityElementsHidden
+                | AccessibilityOrientation
                 | ListStyle
                 | EstimatedItemHeight
                 | Virtualized

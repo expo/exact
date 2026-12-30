@@ -24,9 +24,11 @@ allocationChanges.observe(allocationRoot, {
 function routeAllocation(node, row) {
   const id = row.allocation ?? row.attrs?.['data-exact-visit'];
   if (id == null) {
-    if (allocatedRoutes.has(node)) routeAllocationRemove(node);
-    /* Hiding a tab panel hides its panes without resizing them. */
-    else if ([...allocatedRoutes.keys()].some(pane => node.contains(pane))) scheduleAllocation();
+    if (allocatedRoutes.has(node)) return routeAllocationRemove(node);
+    /* An ancestor can hide a pane without resizing it. */
+    if (!allocationQueued && node.firstElementChild) {
+      for (const pane of allocatedRoutes.keys()) if (node.contains(pane)) return scheduleAllocation();
+    }
     return;
   }
   if (allocationStopped) return;

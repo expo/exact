@@ -8,6 +8,7 @@ struct AppleShareDecoder {
     var text = ""
     var url = ""
     var pictures: [UInt32] = []
+    var files = ShareFiles()
     var excerpt = ShareExcerpt()
     var preview = SharePreview()
     func initialItems() -> [Any]? {
@@ -51,6 +52,8 @@ struct AppleShareDecoder {
       }
     case 14:
       request?.pictures.append(arg)
+    case 132, 133:
+      if request?.files.read(kind, arg) != true { request = nil }
     case 15:
       let next = request
       request = nil
@@ -66,5 +69,28 @@ struct AppleShareDecoder {
     NSLog(
       "Share unavailable. Check the URL, picture, and presentation window. File paths require a grant."
     )
+  }
+}
+
+extension Snapshot {
+  /// What draws a box that has no view, in the order of `order`. A child with a view draws its
+  /// own subtree. `paint` gives what a node draws beside its view, such as a border or a shadow.
+  /// `order` is read last, because asking for a view can mount it.
+  @MainActor func pictureParts<Part: AnyObject>(
+    _ id: UInt32, in order: @autoclosure () -> [Part], view: (UInt32) -> Part?,
+    paint: (UInt32) -> [Part]
+  ) -> [Part] {
+    guard node(id)?.kind == SceneKind.box.rawValue else { return [] }
+    var parts = Set<ObjectIdentifier>()
+    var pending = [id]
+    while let next = pending.popLast() {
+      parts.formUnion(paint(next).map { ObjectIdentifier($0) })
+      if let view = view(next) {
+        parts.insert(ObjectIdentifier(view))
+      } else {
+        pending += children(next)
+      }
+    }
+    return order().filter { parts.contains(ObjectIdentifier($0)) }
   }
 }

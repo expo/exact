@@ -2,6 +2,7 @@
 //! host's decoder takes only its own: a terminal plan is refused by every
 //! GUI host, a GUI plan by the terminal.
 
+use crate::folder::Folder;
 use exact_plan::{Plan, PlanError};
 
 const SOURCE: &str =
@@ -9,8 +10,7 @@ const SOURCE: &str =
 
 #[test]
 fn every_compile_writes_its_surface_and_decoding_refuses_the_other() {
-    let dir = std::env::temp_dir().join(format!("contract-plan-surface-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, SOURCE).unwrap();
     let gui = [
@@ -21,7 +21,6 @@ fn every_compile_writes_its_surface_and_decoding_refuses_the_other() {
         contract::compile_terminal(SOURCE).unwrap(),
         contract::compile_path_terminal(&path).unwrap(),
     ];
-    let _ = std::fs::remove_dir_all(&dir);
     for plan in &gui {
         assert_eq!(plan.surface, "gui");
         let bytes = plan.encode();
@@ -59,7 +58,7 @@ fn every_compile_writes_its_surface_and_decoding_refuses_the_other() {
 /// GUI plan.
 #[test]
 fn a_gui_source_builds_for_the_terminal_with_its_refusals_as_warnings() {
-    let app = crate::diagnostics::App::new("surface");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.contract",
         "component App\n  view\n    column width=120 padding=8\n      text \"Hello\"\n",
@@ -114,7 +113,7 @@ fn terminal_admission_follows_arguments_and_ignores_discarded_fills() {
         "terminal-length"
     );
     contract::compile_terminal(&make("4ch")).unwrap();
-    let app = crate::diagnostics::App::new("terminal-props");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", &src);
     let errors = contract::compile_path_terminal(&path).unwrap_err();
     assert_eq!(errors.len(), 1);
@@ -145,7 +144,7 @@ fn terminal_admission_follows_arguments_and_ignores_discarded_fills() {
 
 #[test]
 fn surface_only_errors_respect_the_normal_limit() {
-    let app = crate::diagnostics::App::new("limit-surface");
+    let app = crate::diagnostics::App::new();
     app.write(
         ".shells/surfaces.json",
         r#"{"playfield":[{"name":"level"}]}"#,
@@ -195,7 +194,7 @@ fn surface_only_errors_respect_the_normal_limit() {
 
 #[test]
 fn shortcuts_and_tool_faces_belong_to_the_main_entry() {
-    let app = crate::diagnostics::App::new("entry-launch-settings");
+    let app = crate::diagnostics::App::new();
     app.write(
         "time.contract",
         "component Timepiece\n  view\n    text \"time\"\n",
@@ -269,7 +268,7 @@ fn cell_calculations_are_checked_before_simplification() {
 
 #[test]
 fn terminal_lengths_follow_design_aliases_and_all_overrides() {
-    let app = crate::diagnostics::App::new("terminal-lengths");
+    let app = crate::diagnostics::App::new();
     for (name, rows, refused) in [
         ("space.sm", "  space.sm = 13px", true),
         ("calc(space.sm * 2)", "  space.sm = 13px", true),

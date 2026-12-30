@@ -343,8 +343,8 @@ impl Renderer {
     }
 
     /// Makes missing resources and writes rows without drawing. Large immutable
-    /// images go first, then queued layers in request order up to the layer
-    /// bound. Submit each frame in order. Empty when no work waits.
+    /// images and geometry go first, then queued layers in request order up to
+    /// the layer bound. Submit each frame in order. Empty when no work waits.
     pub fn upload(&mut self) -> Frame {
         let images = self.uploading_images();
         let mut w = if images {
@@ -381,18 +381,28 @@ impl Renderer {
     }
 
     /// Whether the host must submit another [`Self::upload`] before drawing.
-    /// Immutable images over 2 MiB in total share a 2 MiB budget per upload.
-    /// Smaller sets go with the first frame.
+    /// Immutable images and geometry over 2 MiB in total share a 2 MiB budget
+    /// per upload. Smaller sets go with the first frame, and geometry written
+    /// after it goes with the next one.
     pub fn uploading_images(&self) -> bool {
         self.gpu
             .images
             .as_ref()
-            .is_some_and(|at| at.slot < self.slots.len())
+            .is_some_and(|at| at.pending(self.slots.len()))
     }
 
     /// Whether an immutable upload, layer write or asset update is waiting.
     pub fn writing(&self) -> bool {
         self.uploading_images() || self.gpu.external || !self.gpu.writes.is_empty()
+    }
+
+    /// Whether rows given to [`Self::write_layer`] or [`Self::write_layer_mip`]
+    /// for this layer of the array `name` still wait for a frame.
+    pub fn writing_layer(&self, name: &str, layer: u32) -> bool {
+        let array =
+            |w: &LayerWrite| &self.slots[w.slot as usize].registered.arrays[w.array as usize];
+        let mut writes = self.gpu.writes.iter();
+        writes.any(|w| w.layer == layer && array(w).name == name)
     }
 
     /// The writes the queue of layer writes has room for, for a check that it does

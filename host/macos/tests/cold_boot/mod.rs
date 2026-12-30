@@ -37,7 +37,11 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
         format!(
             "{}\n{}",
             include_str!("ColdBootStartup.swift"),
-            include_str!("../../swift/Launch.swift")
+            concat!(
+                include_str!("../../swift/Launch.swift"),
+                include_str!("../../swift/NoWindowRecord.swift"),
+                include_str!("../../swift/NoWorkerRecord.swift")
+            )
         ),
     )
     .unwrap();
@@ -179,7 +183,11 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         format!(
             "{}\n{}",
             include_str!("LaunchOrder.swift"),
-            include_str!("../../swift/Launch.swift")
+            concat!(
+                include_str!("../../swift/Launch.swift"),
+                include_str!("../../swift/NoWindowRecord.swift"),
+                include_str!("../../swift/NoWorkerRecord.swift")
+            )
         ),
     )
     .unwrap();
@@ -251,6 +259,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     };
     for (declares, args) in [
         ("", &[][..]),
+        ("", &["--login-item"]),
         ("CFBundleURLTypes", &["--waits"]),
         ("CFBundleDocumentTypes", &["--waits"]),
         ("UTExportedTypeDeclarations", &["--waits"]),

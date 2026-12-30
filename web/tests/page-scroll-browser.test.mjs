@@ -283,6 +283,29 @@ published('a page that an overlay covers reports what an action can read', 'page
   await page.waitForFunction(() => scrollY === 200);
 });
 
+published('native drag callbacks leave document and element scroll handlers intact', 'page-drag', `component App:
+  state log = ""
+  action grab:
+    log = "drag"
+  action release(e: ScrollDragEvent):
+    log = e.settling ? "glide" : "rest"
+  action hear(id: string, x: number, y: number):
+    log = \`\${log} \${id}=\${y}\`
+  view:
+    column height="100%":
+      scroll document flex=1 min-height=0 scrolldragstart=grab scroll=hear("page") scrolldragend=release:
+        text log testId="said" position="fixed" top=0
+        scroll height=100 min-height=100 scroll=hear("box") testId="box":
+          text "Inside" min-height=500
+        text "Below" min-height=3000
+`, '/', async page => {
+  await settle(page, 100);
+  expect(await said(page)).toBe(' page=100');
+  await page.getByTestId('box').evaluate(box => { box.scrollTop = 60; });
+  await frames(page);
+  expect(await said(page)).toBe(' page=100 box=60');
+});
+
 published('a move that a scroll handler makes ends too', 'page-moves', `component App:
   state log = ""
   action hear(x: number, y: number):
@@ -430,3 +453,154 @@ published('a wheel on one copy of the children of a component leaves the other t
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=b]')[1].scrollTop === 900);
     expect(await lists.first().evaluate(node => node.scrollTop)).toBe(0);
   });
+
+// Four lists that hold the `children` of their calls. `apart` gives each call a component of its
+// own, which no other call shares.
+const windows = apart => {
+  const ids = ['a', 'b', 'c', 'd'], name = id => `Window${apart ? id.toUpperCase() : ''}`;
+  const body = id => `component ${name(id)}:
+  props:
+    id: string
+    fromEnd: bool
+    loadMore: action
+  slot
+  action seen(e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      loadMore()
+  view:
+    if fromEnd:
+      list id=id height=120 testId=id:
+        view height=1 flex-shrink=0 intersect=seen
+        children
+    else:
+      list id=id height=120 testId=id:
+        children
+        view height=1 flex-shrink=0 intersect=seen
+`;
+  return `component App:
+  state end = false
+  state rows = 20
+  state log = ""
+  action flip:
+    end = !end
+  action add:
+    rows = rows + 5
+  action more(id: string):
+    log = \`\${log}\${id}\`
+  action pick(id: string, row: number):
+    log = \`\${log} \${id}\${row} \`
+  view:
+    column:
+      text log testId="log"
+      button "Flip" press=flip
+      button "Add" press=add
+${ids.map(id => `      ${name(id)}(id="${id}", fromEnd=${{a: 'end', d: '!end'}[id] ?? 'false'}, loadMore=more("${id}")):
+        for i in range(rows) key=i:
+          button \`\${i}\` press=pick("${id}", i) height=40 testId=\`${id}\${i}\`
+`).join('')}${(apart ? ids : ['a']).map(body).join('')}`;
+};
+
+// What a reader of the page finds after each step. Both forms of the page fill one record a mode.
+const found = {};
+for (const apart of [false, true]) published(
+  `lists of ${apart ? 'components of their own' : 'one shared component'} keep their children, scroll and focus`,
+  apart ? 'children-apart' : 'children-shared', windows(apart), '/', async (page, mode) => {
+    const steps = [];
+    const read = async () => {
+      await frames(page);
+      steps.push(await page.evaluate(() => ({
+        lists: ['a', 'b', 'c', 'd'].map(id => {
+          const list = document.querySelector(`[data-testid=${id}]`), top = list.getBoundingClientRect().top;
+          return [list.scrollTop, list.scrollHeight, [...list.children].map(node =>
+            [node.textContent, node.getBoundingClientRect().top - top, node.getBoundingClientRect().height])];
+        }),
+        focus: document.activeElement.dataset.testid ?? '',
+        log: document.querySelector('[data-testid=log]').textContent,
+      })));
+      return steps.at(-1);
+    };
+    const first = await read();
+    expect(first.lists[0][2].length).toBe(21);
+    expect(first.log).toBe('d');
+    await scrollTo(page, 'a', 200);
+    await scrollTo(page, 'b', 90);
+    await page.getByTestId('b3').focus();
+    const moved = await read();
+    expect(moved.lists.map(([top]) => top)).toEqual([200, 90, 0, 0]);
+    await page.getByRole('button', {name: 'Add', exact: true}).evaluate(node => node.click());
+    const added = await read();
+    expect([added.lists[0][0], added.lists[1][0], added.focus]).toEqual([200, 90, 'b3']);
+    expect(added.lists[1][2].length).toBe(26);
+    await page.keyboard.press('Enter');
+    expect((await read()).log).toBe('d b3 ');
+    await scrollTo(page, 'b', 1e9);
+    await page.waitForFunction(() => document.querySelector('[data-testid=log]').textContent.endsWith('b3 b'));
+    await page.getByRole('button', {name: 'Flip', exact: true}).evaluate(node => node.click());
+    // `b` keeps its arm, so its scroll position and focus stay.
+    const flipped = await read();
+    expect([flipped.focus, flipped.lists[1][0] > 800]).toEqual(['b3', true]);
+    await page.getByTestId('c2').click();
+    expect((await read()).log).toContain(' c2 ');
+    found[mode] ??= steps;
+    expect(steps).toEqual(found[mode]);
+  });
+
+published('a saved router captures focus and scroll before deferred commands', 'saved-router', `routes nav:
+  tab home "/" render=build
+  tab about "/about" render=build
+component App:
+  state saved = nav
+  state note = "first"
+  state title = ""
+  action preview:
+    saved = select(nav, "about")
+  action visit(leave: bool):
+    if leave:
+      nav = saved
+      focus("field")
+      scrollBy("box", 0, 90)
+      title = note
+  view:
+    column:
+      button "Preview" press=preview
+      button "Visit" press=visit(true)
+      input id="field" aria-label="Note" bind=note
+      text title testId="title"
+      scroll id="box" height=100:
+        column height=1200:
+          text "List"
+`, '/', async page => {
+  await frames(page);
+  const result = await page.evaluate(() => {
+    const box = document.getElementById('box');
+    const [preview, visit] = document.querySelectorAll('button');
+    const entry = navigation.currentEntry;
+    box.scrollTop = 314;
+    let searches = 0;
+    for (const method of ['querySelector', 'querySelectorAll']) {
+      const query = document.body[method].bind(document.body);
+      document.body[method] = selector => {
+        const found = query(selector);
+        if (found === box || Array.from(found ?? []).includes(box)) searches++;
+        return found;
+      };
+    }
+    preview.focus();
+    preview.click();
+    const previewSearches = searches;
+    visit.focus();
+    visit.click();
+    const {focus, scroll} = entry.getState();
+    return {previewSearches, searches, opener: focus?.at(-1), key: visit.dataset.k,
+      offset: scroll?.nodes[0]?.[2], active: document.activeElement.id, top: box.scrollTop, path: location.pathname};
+  });
+  expect(result.previewSearches).toBe(0);
+  expect(result.searches).toBeGreaterThan(0);
+  expect(result.key).toBeTruthy();
+  expect(result.opener).toBe(result.key);
+  expect(result.offset).toBe(314);
+  expect(result.active).toBe('field');
+  expect(result.top).toBe(90);
+  expect(result.path).toBe('/about');
+  expect(await text(page, 'title')).toBe('first');
+});

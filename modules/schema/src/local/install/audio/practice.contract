@@ -1,4 +1,4 @@
-use SoundCue, TransportPosition, scheduleSounds, transportTime, stopTransport from "local/audio"
+use SoundCue, TransportPosition, loopSounds, transportTime, stopTransport from "local/audio"
 
 data samples: string[] from "./samples.json"
 
@@ -7,7 +7,7 @@ component Practice:
   mutation clock as shape TransportPosition then show
   state status = "Ready"
   action start:
-    send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+    send take = loopSounds(durationMs=2000, samples=samples, cues=[
       SoundCue(sample=0, atMs=250, gain=1),
       SoundCue(sample=0, atMs=750, gain=0.5)
     ])

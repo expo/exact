@@ -282,8 +282,9 @@ fn run(
             ));
         }
         let open = open.clone();
-        let sessions = sessions.clone();
-        suite.with_native_sessions(move || sessions.start(&open))
+        let (sessions, current) = (sessions.clone(), sessions.clone());
+        let direct = native::direct_sends(compiled.plan(), move || current.current());
+        suite.with_native_sessions(move || sessions.start(&open), direct)
     } else {
         suite
     };
@@ -351,7 +352,7 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let call_scope = match &provider {
-        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts.",
+        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts. The walk and its replays also offer the model the local sends that Contract makes itself.",
         Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
         Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
     };
@@ -363,11 +364,16 @@ fn walked(
             context.native = Some(sessions);
             let model = Arc::new(std::sync::Mutex::new(open()));
             let state = Arc::downgrade(&model);
+            let current = state.clone();
+            let direct = native::direct_sends(plan, move || current.upgrade());
             let worker = suite
                 .module_worker_with_native(app, native::bind(model))
                 .map_err(Refusal::NoApp)?
                 .ok_or_else(|| Refusal::NoApp("no app.ts worker".into()))?;
-            World::new(Some(Box::new(native::Native { worker, model: state, open })))
+            let native = native::Native { worker, model: state, open };
+            let mut world = World::new(Some(Box::new(native)));
+            world.direct = Some(direct);
+            world
         }
         (false, _) => World::new(None),
         (true, Provider::App(Some(answers))) => World::new(Some(answers)),
@@ -380,8 +386,8 @@ fn walked(
         },
     };
     if calls && !walk_only {
-        // The app carrier only answers app sources. Even a model bound to app.ts handles
-        // package calls from the script, not direct calls from Contract (LLP 1172.025 A8).
+        // The app carrier only answers app sources. Contract's own calls go to the native
+        // model, where there is one (LLP 1172.025 A8).
         world.module_sources =
             plan.modules.iter().map(|m| plan.str(plan.source(m.source).name).to_owned()).collect();
     }
@@ -509,7 +515,7 @@ fn walked(
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
         world.push("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore".into());
         if left {
-            world.push("native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
+            world.push("unanswered native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
         }
     }
     if let Some(scope) = &walk.orbit_scope {
@@ -605,8 +611,12 @@ fn walked(
         reached.entry(double.package_id().to_string()).or_default();
     }
     if !reached.is_empty() {
-        let cov =
-            exact_module_doubles::ProtocolCoverage::evaluate(&reached, &options.modeled_protocols);
+        let cov = exact_module_doubles::ProtocolCoverage::evaluate_for_app(
+            &reached,
+            &options.modeled_protocols,
+            app,
+            options.platform,
+        );
         world.extend(cov.receipt_lines());
         if !cov.coverage_complete {
             props.push(Claim::authored(

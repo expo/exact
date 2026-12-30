@@ -153,102 +153,7 @@ fn a_delta_publishes_the_snap_reorder_and_paint_order_rows_of_a_whole_projection
     }
 }
 
-const BARS: &str = r#"routes nav
-  home "/"
-    detail "/detail"
-  notfound
-component App
-  state reply = "a"
-  state heading = "Inbox"
-  state feed = true
-  state off = false
-  action open
-    nav = push(nav, "/detail")
-  action close
-    nav = back(nav)
-  action type
-    reply = `${reply}b`
-  action rename
-    heading = `${heading}!`
-  action unname
-    feed = !feed
-  action disable
-    off = !off
-  view
-    main navigationBack="back"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationBar="auto" navigationScroll="feed"
-          header
-            button id="back" press=close
-              text "Back"
-            text heading role="heading" aria-level=1
-            button press=type disabled=off
-              text "Send"
-          list id=(feed ? "feed" : "other") height=300
-            for n in range(ROWS) key=n
-              text `Note ${n}`
-            text reply
-          button "Open" press=open testId=`open-${e.name}`
-          button "Type" press=type testId=`type-${e.name}`
-          button "Rename" press=rename testId=`rename-${e.name}`
-          button "Unname" press=unname testId=`unname-${e.name}`
-          button "Disable" press=disable testId=`disable-${e.name}`
-"#;
-
-/// An edit in place reads the bars' own rows: it publishes its row alone, whatever the length
-/// of the page, unless a bar shows it.
-#[test]
-fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
-    let work = [40, 400].map(|rows| {
-        let plan = contract::compile(&BARS.replace("ROWS", &rows.to_string())).unwrap();
-        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
-        whole.engine.tests.seed = Seed::FullProjection;
-        compare(&mut delta, &mut whole, "open-home");
-        let mut bars = delta.scene.tables().sides.chrome.clone();
-        for step in ["rename-detail", "unname-detail", "unname-detail"] {
-            compare(&mut delta, &mut whole, step);
-            let now = delta.scene.tables().sides.chrome.clone();
-            assert_ne!(now, bars, "{step}");
-            bars = now;
-        }
-        let items = delta.scene.tables().sides.chrome_items.clone();
-        compare(&mut delta, &mut whole, "disable-detail");
-        assert_ne!(delta.scene.tables().sides.chrome_items, items);
-        let work = compare(&mut delta, &mut whole, "type-detail");
-        assert_eq!(delta.scene.tables().sides.chrome, bars);
-        work
-    });
-    assert_eq!(work[0], work[1], "projected, copied, compared and read");
-    // A release build counts nothing.
-    assert!(work[0][0] > 0 || !cfg!(debug_assertions));
-}
-
-/// A bar edit stages a copy of the navigation tree. The copy shares every node that the
-/// edit leaves alone with the tree it was made from.
-#[test]
-fn a_bar_edit_copies_only_the_navigation_nodes_it_changes() {
-    use std::rc::Rc;
-    let copied = [40, 400].map(|rows| {
-        let plan = contract::compile(&BARS.replace("ROWS", &rows.to_string())).unwrap();
-        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
-        whole.engine.tests.seed = Seed::FullProjection;
-        compare(&mut delta, &mut whole, "open-home");
-        let nodes = |h: &Host| {
-            let nav = h.engine.view.last.as_ref().unwrap().nav.as_ref().unwrap();
-            nav.nodes.clone()
-        };
-        let before = nodes(&delta);
-        compare(&mut delta, &mut whole, "rename-detail");
-        let after = nodes(&delta);
-        assert!(before.len() == after.len() && after.len() > rows);
-        after
-            .iter()
-            .filter(|(id, node)| !Rc::ptr_eq(node, &before[id]))
-            .count()
-    });
-    assert_eq!(copied[0], copied[1]);
-    assert!((1..8).contains(&copied[0]), "{copied:?}");
-}
+mod bars;
 
 /// A caption's alignment also republishes the button around it. Without a router that button can
 /// be the visit, and its bar has to stay.
@@ -294,6 +199,37 @@ fn a_caption_edited_in_a_keyed_button_keeps_its_bar() {
     let after = take(&mut engine);
     assert_ne!(after.button_faces, before.button_faces);
     assert_eq!(after.chrome, before.chrome);
+}
+
+/// A row's parent decides its paint order only when the row has a level and no position.
+#[test]
+fn an_inserted_row_reads_its_parent_only_when_its_paint_order_needs_it() {
+    const ROWS: u64 = 64;
+    let [positioned, level] = ["position=\"relative\"", ""].map(|position| {
+        let source = format!(
+            r#"component App
+  state show = false
+  action change
+    show = !show
+  view
+    column
+      button testId="change" press=change
+        text "Change"
+      if show
+        for i in range({ROWS}) key=i
+          column width=360 height=40 z-index=(i % 3) {position}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        let [.., reads] = compare(&mut delta, &mut whole, "change");
+        reads
+    });
+    assert!(
+        level >= positioned + ROWS,
+        "{level} reads with a level alone, {positioned} with a position"
+    );
 }
 
 #[test]
@@ -842,6 +778,26 @@ component App
           button "Close" press=close testId=`close-${e.name}`
 "#;
 
+    #[test]
+    fn a_shared_element_keeps_its_source_when_a_child_arrives() {
+        let source = SHARED.replace("photo-${extra}", "unused").replace(
+            "width=90 height=90",
+            "width=90\n              box height=90\n              if extra == \"4\"\n                box height=30",
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        compare(&mut delta, &mut whole, "two-home");
+        let pair = [("large-2", "photo-2")];
+        assert_eq!(pairs(&mut delta), pair);
+        let photo = delta.node("large-2");
+        let height = |host: &Host| host.scene.item(photo).unwrap().node.height;
+        let before = height(&delta);
+        compare(&mut delta, &mut whole, "rename-photo");
+        assert!(height(&delta) > before);
+        assert_eq!(pairs(&mut delta), pair);
+    }
+
     /// The pairs of shared elements, by `testId`: the one above, then the one it came from.
     fn pairs(h: &mut Host) -> Vec<(&'static str, &'static str)> {
         let mut names = BTreeMap::new();
@@ -1267,4 +1223,127 @@ fn a_later_order_paints_on_top_and_takes_the_touch() {
     let row = delta.scene.parent(l).unwrap();
     let (row, _) = delta.scene.row::<exact_scene::PaintOrder>(row).unwrap();
     assert_eq!((row.rank, row.isolated), (0, 1));
+}
+
+#[test]
+fn changing_header_coverage_ranks_only_the_settled_scene() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state shown = true
+  state front = false
+  state other = false
+  action change
+    shown = !shown
+    front = !front
+  action replace
+    other = !other
+    shown = !shown
+  action raise
+    front = !front
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=(shown ? "auto" : "none")
+          header
+            text "Inbox" role="heading" aria-level=1
+          button "Change" testId="change" press=change
+          button "Replace" testId="replace" press=replace
+          button "Raise" testId="raise" press=raise
+          column height=60 position="relative"
+            view position="absolute" width=60 height=60 z-index=(front ? 3 : 0)
+            view position="absolute" width=60 height=60 z-index=1
+          column
+            for i in range(ROWS) key=(other ? i : i + ROWS)
+              view width=80 height=20 position="relative" z-index=1
+"#;
+    let extra = [8, 64].map(|rows| {
+        let plan = contract::compile(&source.replace("ROWS", &rows.to_string())).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        let change = compare(&mut delta, &mut whole, "change");
+        assert!(delta.scene.tables().sides.covered.is_empty());
+        let raise = compare(&mut delta, &mut whole, "raise");
+        let restore = compare(&mut delta, &mut whole, "change");
+        assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+        let [projected, ..] = compare(&mut delta, &mut whole, "replace");
+        [
+            change[2].abs_diff(raise[2]),
+            restore[2].abs_diff(raise[2]),
+            projected.saturating_sub(rows),
+        ]
+    });
+    // The second layout adds a fixed cost even when every sibling is new.
+    assert_eq!(extra[0], extra[1]);
+}
+
+#[cfg(exact_translate_math)]
+#[test]
+fn header_coverage_recomputes_a_translation_from_the_resized_box() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+component App
+  state shown = true
+  action toggle
+    shown = !shown
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=(shown ? "auto" : "none") height=400
+          header height=60
+            text "Inbox" role="heading" aria-level=1
+          button "Change" testId="toggle" press=toggle height=40
+          view testId="panel" flex-grow=1 translate="0px calc(50% - 1px)"
+"#,
+    )
+    .unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    let panel = delta.node("panel");
+    let offset = |host: &Host| {
+        let h = host.scene.item(panel).unwrap().node.height;
+        let transform = host.scene.row::<exact_scene::Transform>(panel).unwrap().0;
+        assert_eq!(transform.ty, h / 2. - 1.);
+        transform.ty
+    };
+    let covered = offset(&delta);
+    assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+    compare(&mut delta, &mut whole, "toggle");
+    assert!(delta.scene.tables().sides.covered.is_empty());
+    assert!(offset(&delta) < covered);
+    compare(&mut delta, &mut whole, "toggle");
+    assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+    assert_eq!(offset(&delta), covered);
+}
+
+#[test]
+fn nested_insertions_at_one_boundary_follow_preorder() {
+    let plan = contract::compile(
+        r#"component App
+  state shown = false
+  action toggle
+    shown = !shown
+  view
+    column
+      button "Toggle" press=toggle testId="toggle"
+      column
+        column
+          text "First"
+          if shown
+            text "Second"
+        if shown
+          text "Third"
+      if shown
+        text "Fourth"
+"#,
+    )
+    .unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    for _ in 0..3 {
+        let [.., reads] = compare(&mut delta, &mut whole, "toggle");
+        // Read at most the three parents and their three new children.
+        assert!(reads <= 6, "read {reads} rows");
+    }
 }

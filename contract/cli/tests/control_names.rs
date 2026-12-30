@@ -161,6 +161,160 @@ fn every_unnamed_control_is_refused_by_its_reason_and_every_name_is_seen() {
 }
 
 #[test]
+fn a_shared_component_can_supply_the_visible_title_of_a_range() {
+    for uses in [7, 8] {
+        let rows = "      row:\n        Caption()\n".repeat(uses - 1);
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+{rows}      label:
+        row:
+          Caption()
+        input type="range" value="50"
+component Caption:
+  view:
+    text "Volume"
+"#
+        );
+        contract::compile(&source).unwrap();
+        let hidden = source.replace("text \"Volume\"", "text \"Volume\" aria-hidden=true");
+        assert!(contract::compile(&hidden).is_err(), "{uses}");
+    }
+}
+
+#[test]
+fn a_caption_inherits_the_colour_where_its_slot_is_drawn() {
+    for uses in [7, 8] {
+        let calls = "      Wrap():\n        text \"Other\"\n".repeat(uses - 1);
+        for (outer, inner, valid) in [("transparent", "red", true), ("red", "transparent", false)] {
+            let caption = format!(
+                r#"label:
+        row aria-hidden=true color="{outer}":
+          Wrap():
+            text "Volume"
+        input type="range" value="50" aria-label="Volume""#
+            );
+            let entire = format!(
+                r#"row color="{outer}":
+        Wrap():
+          label:
+            text "Volume" aria-hidden=true
+            input type="range" value="50" aria-label="Volume""#
+            );
+            for body in [caption, entire] {
+                let source = format!(
+                    r#"component App:
+  view:
+    column:
+{calls}      {body}
+component Wrap:
+  slot
+  view:
+    row color="{inner}":
+      children
+"#
+                );
+                assert_eq!(contract::compile(&source).is_ok(), valid, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_range_that_names_itself_still_needs_a_caption_in_its_label() {
+    for sibling in ["\"\"", "\"  \"", "``"] {
+        let body = format!("label\n  text \"Volume\" aria-hidden=true\n  text {sibling}\n  input type=\"range\" value=\"50\" aria-label=\"Volume\"");
+        contract::compile(&app(&body)).unwrap();
+        let unnamed = body.replace("aria-label=\"Volume\"", "aria-label=\"\"");
+        assert!(contract::compile(&app(&unnamed)).is_err());
+    }
+    for caption in ["\"\"", "``", "`  `", "`${\"\"}`"] {
+        let label = format!("label\n  text {caption} aria-hidden=true\n  input type=\"range\" value=\"50\" aria-label=\"Volume\"");
+        assert!(contract::compile(&app(&label)).is_err(), "{label}");
+    }
+    let check = |row: &str, text: &str| {
+        contract::compile(&app(&format!(
+            "label\n  row {row}\n    text \"Volume\" aria-hidden=true {text}\n  input type=\"range\" value=\"50\" aria-label=\"Volume\""
+        )))
+    };
+    check("opacity=0.5", "font-size=15").unwrap();
+    check("color=\"transparent\"", "color=\"#ff000080\"").unwrap();
+    for reset in [
+        "none",
+        "\"\"",
+        "\"unset\"",
+        "\"inherit\"",
+        "\"currentColor\"",
+    ] {
+        let ink = format!("color={reset}");
+        assert!(check("color=\"transparent\"", &ink).is_err(), "{reset}");
+    }
+    for (outer, label) in [("", "color=\"transparent\""), ("color=\"transparent\"", "")] {
+        let body = format!("column {outer}\n  label {label}\n    text \"Volume\" aria-hidden=true\n    input type=\"range\" value=\"50\" aria-label=\"Volume\"");
+        assert!(contract::compile(&app(&body)).is_err(), "{body}");
+        let restored = body.replace("aria-hidden=true", "aria-hidden=true color=\"red\"");
+        contract::compile(&app(&restored)).unwrap();
+    }
+    for style in [
+        "opacity=0",
+        "visibility=\"hidden\"",
+        "scale=0",
+        "height=0",
+        "color=\"transparent\"",
+        "color=\"#00000000\"",
+    ] {
+        assert!(check("", style).is_err(), "text {style}");
+        assert!(check(style, "").is_err(), "row {style}");
+    }
+}
+
+#[test]
+fn a_hidden_caption_leaves_the_name_to_the_control() {
+    let source = |name: &str| {
+        format!(
+            r#"component App:
+  view:
+    column:
+      Level(name="Volume")
+      Level(name="{name}")
+component Level(name: string):
+  view:
+    label:
+      row aria-hidden=true:
+        text "Level"
+        text "50"
+      input type="range" value="50" aria-label=name
+"#
+        )
+    };
+    contract::compile(&source("Balance")).unwrap();
+    for blank in ["", "   "] {
+        for name in [
+            "aria-label=name",
+            r#"aria-label=name aria-labelledby="missing""#,
+        ] {
+            let error = contract::compile(&source(blank).replace("aria-label=name", name))
+                .err()
+                .expect("a hidden caption needs a nonblank aria-label");
+            assert_eq!(error.id, "lower-control-unnamed", "{error}");
+        }
+    }
+    for body in [
+        "text \"Level\" aria-hidden=true\ninput value=q placeholder=\"Name\"",
+        "text \"Level\" aria-hidden=true",
+        "input value=q aria-label=\"Name\"",
+        "text \"Level\" display=\"none\"\ninput value=q aria-label=\"Name\"",
+        "text \"Level\" aria-hidden=true\ninput aria-label=\"A\"\ninput aria-label=\"B\"",
+        "text \"Level\" aria-hidden=true\nbutton \"Go\" press=go\ninput aria-label=\"B\"",
+        "select value=q aria-label=\"Size\"\n  option \"One\" value=\"x\"",
+    ] {
+        let label = format!("label\n  {}", body.replace('\n', "\n  "));
+        assert!(contract::compile(&app(&label)).is_err(), "{label}");
+    }
+}
+
+#[test]
 fn press_names_the_non_widget_arm_even_beside_an_unknown_role() {
     for role in [
         r#"(on ? "option" : "group")"#,

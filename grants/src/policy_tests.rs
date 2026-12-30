@@ -459,6 +459,52 @@ fn diff_resolved_reports_secret_presence_new_allow_importers_and_removed_limits(
         .iter()
         .any(|e| e.detail.contains("secret.presence:api_token")));
 
+    // A hold lets one unlock serve reads: adding or lengthening one widens, and removing or
+    // shortening one narrows.
+    let held = |hold: Option<&str>| {
+        let hold = hold.map_or(String::new(), |h| format!(r#", "hold": "{h}""#));
+        AppGrantPolicy::parse_json(&format!(
+            r#"{{
+                "version": 1,
+                "app": [{{
+                    "cap": "secret.keep",
+                    "name": "totp.entries",
+                    "presence": {{
+                        "policy": "user-presence",
+                        "platform": ["apple.accessible=whenUnlockedThisDeviceOnly"]{hold}
+                    }}
+                }}]
+            }}"#
+        ))
+        .unwrap()
+        .resolve(&g)
+        .unwrap()
+    };
+    let (none, short, long) = (held(None), held(Some("90s")), held(Some("5m")));
+    for (before, after, widens) in [
+        (&none, &short, true),
+        (&short, &long, true),
+        (&long, &short, false),
+        (&short, &none, false),
+    ] {
+        let diff = diff_resolved(before, after);
+        assert_eq!(diff.requires_human_approval(), widens);
+        let entries = if widens {
+            &diff.widened
+        } else {
+            &diff.narrowed
+        };
+        assert!(entries
+            .iter()
+            .any(|e| e.detail.contains("secret.presence:totp.entries")));
+    }
+    assert!(diff_resolved(&long, &long).is_empty());
+    assert!(AppGrantPolicy::parse_json(
+        r#"{"version": 1, "app": [{"cap": "secret.keep", "name": "a",
+            "presence": {"policy": "user-presence", "hold": 5}}]}"#
+    )
+    .is_err());
+
     // 2. Adding a package with non-default allowImporters reports allowImporters widening.
     let base = AppGrantPolicy::parse_json(r#"{"version": 1, "app": []}"#)
         .unwrap()

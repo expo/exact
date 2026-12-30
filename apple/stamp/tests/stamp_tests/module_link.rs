@@ -61,6 +61,8 @@ component App:
                 let missing = missing.filter(|_| !module);
                 let result = classify_template(app.path(), sdk, &manifest);
                 assert!(!result.stampable);
+                assert_eq!(result.privacy_manifest.contains("35F9.1"), module);
+                assert_eq!(result.privacy_manifest.contains("C617.1"), module);
                 assert_eq!(
                     result.module_link,
                     missing.is_none(),
@@ -188,6 +190,30 @@ fn a_module_that_runs_at_launch_needs_a_capable_sdk() {
             "{:?}",
             plan.native_reasons
         );
+    }
+}
+
+#[test]
+fn a_notification_event_needs_a_standalone_build() {
+    for (fixture, event) in [
+        ("clicks", "`notificationclick`"),
+        ("shows", "`notificationshow`"),
+    ] {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../modules/packages/notifications/tests")
+            .join(fixture);
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+            assert!(
+                !plan.module_link
+                    && plan
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.kind == "reminder_path_unsupported" && r.detail.contains(event)),
+                "{sdk:?} {:?}",
+                plan.native_reasons
+            );
+        }
     }
 }
 
@@ -490,6 +516,20 @@ fn push_registration_needs_a_standalone_build() {
 }
 
 #[test]
+fn local_push_registration_needs_a_standalone_build() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/push-registration");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "push_unsupported" && r.detail.contains("notifications.push")));
+    }
+}
+
+#[test]
 fn spotlight_requires_a_standalone_host() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/spotlight");
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
@@ -500,4 +540,95 @@ fn spotlight_requires_a_standalone_host() {
             .iter()
             .any(|r| r.detail.contains("app.spotlight")));
     }
+}
+
+#[test]
+fn a_module_that_reads_files_needs_a_standalone_build() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.post","name":"Post"},"packages":["local/post"],
+            "grants":["fs.read app:/tmp"]}),
+    );
+    let module = app.path().join("modules/post");
+    fs::create_dir_all(module.join("apple")).unwrap();
+    fs::write(module.join("apple/Post.swift"), "// provider").unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"use send as post from "local/post"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = post()
+  view:
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    for (needs, linked) in [("", true), ("  requires fs.read\n", false)] {
+        let schema = format!("module:\n{needs}  async send() -> string\n");
+        fs::write(module.join("module.contract"), schema).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.module_link, linked, "{:?}", plan.native_reasons);
+        }
+    }
+}
+
+#[test]
+fn setup_preview_stamps_the_selected_display() {
+    use exact_apple_stamp::stamp::{assemble_selection, Tools};
+    super::signing::with_template(SdkTarget::Simulator, |template, _| {
+        let app = TempDir::new().unwrap();
+        let root = app.path();
+        let module = root.join("modules/words");
+        fs::create_dir_all(module.join("ios")).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read read() -> string\n",
+        )
+        .unwrap();
+        fs::write(module.join("ios/Words.swift"), "").unwrap();
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.words","name":"Words"},"packages":["local/words"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("app.contract"), r#"use read from "local/words"
+component App:
+  resource value = read() as shape string
+  view:
+    text value
+
+preview "Words"(setup="words/sample", now=1800000000000, width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  App()
+"#).unwrap();
+        let req = StampRequest {
+            app_dir: root,
+            host_target: Target::MacArm64,
+            host_env: HostEnvironment {
+                has_xcode: true,
+                ..Default::default()
+            },
+            ..*template
+        };
+        let tools = Tools {
+            link: Some(&|input| {
+                fs::write(input.bundle.join(&input.plist.executable_name), b"linked").unwrap();
+                fs::write(input.bundle.join("ExactModules.json"), b"{}").unwrap();
+                Ok(())
+            }),
+            ..Tools::default()
+        };
+        let result = assemble_selection(&req, tools, Some("Words")).unwrap();
+        assert_eq!(
+            fs::read_to_string(result.bundle_path.join("preview.now")).unwrap(),
+            "1800000000000"
+        );
+        let display = fs::read(result.bundle_path.join("preview.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&display).unwrap(),
+            serde_json::json!({"width":320.0,"height":400.0,"scheme":"dark","text-scale":1.5,"reduced-motion":true})
+        );
+    });
 }

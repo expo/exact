@@ -28,12 +28,21 @@ async function keep(cache, file) {
 }
 
 addEventListener('install', event => event.waitUntil((async () => {
-  const cache = await caches.open(store), left = Object.keys(files)/*later{*/.filter(file => !later.includes(file))/*}else{*//*}later*/, failed = [];
-/*later{*/  // The address of a module's file changes with any file beside it. A copy from an earlier version moves along,
-  // under its own name, because the name decides the content type.
-  const held = (await cache.keys()).map(({url}) => url);
-  for (const url of later.map(key).filter(url => !held.includes(url))) {
-    const earlier = held.find(other => other.endsWith(url.slice(url.lastIndexOf('/'))));
+/*later{*/  const deferred = new Set(later);
+/*}else{*//*}later*/  const cache = await caches.open(store), left = Object.keys(files)/*later{*/.filter(file => !deferred.has(file))/*}else{*//*}later*/, failed = [];
+/*later{*/  // A module's directory changes when any of its files changes. Look up the
+  // first stored copy with the same file name and digest across directories.
+  const nameAndDigest = url => url.slice(url.lastIndexOf('/'));
+  const held = new Set(), copies = new Map();
+  for (const {url} of await cache.keys()) {
+    held.add(url);
+    const id = nameAndDigest(url);
+    if (!copies.has(id)) copies.set(id, url);
+  }
+  for (const file of later) {
+    const url = key(file);
+    if (held.has(url)) continue;
+    const earlier = copies.get(nameAndDigest(url));
     if (earlier) await cache.put(url, await cache.match(earlier)).catch(() => {});
   }
 /*}else{*//*}later*/  await Promise.all([1, 2, 3, 4].map(async () => {

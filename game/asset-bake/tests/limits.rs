@@ -4,6 +4,7 @@
 //! and refuses any past a cap, as a machine out of memory would.
 
 mod common;
+mod models;
 
 use common::encode::{png_of_stream, rgba_png, zlib, Deflate};
 use common::game::declared;
@@ -113,5 +114,42 @@ fn seeded_the_refusal_after_the_sheet_is_held_is_refused() {
     for (name, i) in cases() {
         let (_, largest) = refusal(&i, seeds);
         assert!(largest > BOUND, "{name}: a request of {largest} bytes");
+    }
+}
+
+/// Strips of zeros without normals, whose accessor needs no bytes in the file.
+fn strips(count: usize, primitives: usize, nodes: usize) -> Vec<u8> {
+    let list = |row: &str, n: usize| vec![row; n].join(",");
+    let roots: Vec<_> = (0..nodes).map(|i| i.to_string()).collect();
+    let json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":4}}],
+        "accessors":[{{"componentType":5126,"count":{count},"type":"VEC3"}}],
+        "meshes":[{{"primitives":[{}]}}],"nodes":[{}],"scenes":[{{"nodes":[{}]}}]}}"#,
+        list(r#"{"attributes":{"POSITION":0},"mode":5}"#, primitives),
+        list(r#"{"mesh":0}"#, nodes),
+        roots.join(","),
+    );
+    models::glb(&json, vec![0; 4])
+}
+
+/// The first model's positions fit the limit and its separate corners do not.
+/// The second's corners, counted for every node, exceed 64 bits of bytes; its
+/// largest request is the table of its primitives.
+#[test]
+fn a_model_whose_separate_corners_exceed_the_limit_is_refused_before_they_are_held() {
+    for (count, primitives, nodes, bound) in [
+        (1_200_000, 1, 1, BOUND),
+        (33_554_432, 77_674, 65_535, 128 << 20),
+    ] {
+        let bytes = strips(count, primitives, nodes);
+        LARGEST.with(|l| l.set(0));
+        let fault = exact_game_asset_bake::gltf::bake(&bytes, "strips.glb").err();
+        let largest = LARGEST.with(Cell::get);
+        let message = fault.expect("an oversized model baked").message;
+        assert_eq!(
+            message,
+            "flattened model exceeds 128 MiB or has no geometry"
+        );
+        assert!(largest < bound, "a request of {largest} bytes");
     }
 }

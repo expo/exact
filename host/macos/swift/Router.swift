@@ -117,7 +117,10 @@ final class AppRouteRoots {
           covering(page)
         }
         if e.column != 3 {
-          stacks[e.outlet] = (e.node, stacks[e.outlet] != nil)
+          // The default detail shares its parent's visit. It contributes no Back step.
+          let previous = stacks[e.outlet]
+          let pushed = e.visit & (1 << 63) == 0 ? previous != nil : previous?.pushed == true
+          stacks[e.outlet] = (e.node, pushed)
         }
       } else {
         modals[e.modal_group, default: []].append(e)

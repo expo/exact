@@ -26,6 +26,15 @@ pub(crate) use web_provider::source_web_providers;
 /// Targets accepted by the Contract build command.
 pub const MODULE_TARGETS: &[&str] = &["ios", "macos", "tvos", "android", "web", "linux", "windows"];
 
+pub(crate) fn name_operation_in_refusal(package: &str, slice: &str) -> bool {
+    matches!(
+        (package, slice),
+        (local::NOTIFICATIONS, "badge" | "push")
+            | ("local/documents", "android")
+            | ("local/speech-synthesis", "ios")
+    )
+}
+
 struct ModuleName<'a> {
     source: &'a str,
     declared: &'a str,
@@ -128,13 +137,21 @@ pub(crate) fn import(sources: &Sources, name: &str) -> Option<Span> {
 }
 
 fn module_use(sources: &Sources, name: &str) -> Option<Location> {
-    let at = import(sources, name)?;
+    let resolved = sources
+        .event_names
+        .iter()
+        .find(|(declared, _)| declared == name)
+        .map_or(name, |(_, resolved)| resolved.as_str());
+    let at = import(sources, resolved)?;
     Some((sources.path(at).into(), [at.line, at.col, at.end_col]))
 }
 
 pub(crate) fn module_uses<'p>(plan: &'p Plan, map: &SourceMap) -> BTreeMap<&'p str, Location> {
+    let events = plan.module_events.iter().map(|e| plan.str(e.declared));
     reached(plan)
-        .filter_map(|(_, name, _, _)| Some((name.source, module_use(map.parts().1, name.source)?)))
+        .map(|(_, name, _, _)| name.source)
+        .chain(events)
+        .filter_map(|name| Some((name, module_use(map.parts().1, name)?)))
         .collect()
 }
 
@@ -306,6 +323,13 @@ pub(crate) fn check_target(
             Span::default(),
         )]);
     }
+    if !can_read_split(target) && plan.visits_follow_split() {
+        return Err(vec![name_error(
+            "route-split-target",
+            Plan::VISIT_SPLIT_REMEDY.into(),
+            Span::default(),
+        )]);
+    }
     check_target_with(plan, target, sources, input, |pkg, digest| {
         declaration(pkg, digest, sources, input)
     })
@@ -390,11 +414,6 @@ fn check_target_with(
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
-    if exact_core_plan::lists::uses_menu(plan) {
-        if let Some(error) = list_menu_refusal(target, Span::default()) {
-            return Err(vec![error]);
-        }
-    }
     if plan.pane_slots().next().is_some() {
         let names = "`showPane`, `hidePane` and `paneHidden`";
         if let Some(error) = pane_choice_refusal(target, names, Span::default()) {
@@ -429,6 +448,19 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    if !matches!(target, "web" | "ios" | "macos") && local::hears_reminders(plan).is_some() {
+        let message = format!(
+            "Remove `{}` from `{}` on `{target}`. {}",
+            local::NOTIFICATION_SHOW,
+            local::NOTIFICATIONS,
+            local::SHOW_REFUSAL
+        );
+        errors.push(at_use(
+            local::NOTIFICATION_SHOW,
+            "contract-module-target-unsupported",
+            message,
+        ));
+    }
     let preview = plan
         .views
         .iter()
@@ -475,7 +507,7 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
-                } else if package_reason.is_none() && matches!((pkg, slice), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
+                } else if package_reason.is_none() && name_operation_in_refusal(pkg, slice) {
                     format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
                     let names = || {

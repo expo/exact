@@ -83,20 +83,7 @@ import AppKit
     let to = clock.toValue as? CGFloat ?? 0
     // A delayed step holds the old value to its end, where the last keyframe reads it.
     guard from != to else { return time <= clock.beginTime + clock.duration + 1e-6 ? from : 0 }
-    return (from - to) * (1 - progress(clock, at: time))
-  }
-
-  private nonisolated static func progress(_ clock: CABasicAnimation, at time: CFTimeInterval)
-    -> Double
-  {
-    guard let spring = clock as? CASpringAnimation else { return clock.progress(at: time) }
-    let t = time - spring.beginTime
-    guard t > 0, t < spring.duration else { return t > 0 ? 1 : 0 }
-    // Core Animation damps a stiffer spring critically (CASpringAnimation.allowsOverdamping).
-    let natural = (spring.stiffness / spring.mass).squareRoot()
-    let decay = min(spring.damping / (2 * spring.mass), natural)
-    let wave = (natural * natural - decay * decay).squareRoot()
-    return 1 - exp(-decay * t) * (cos(wave * t) + decay * (wave > 0 ? sin(wave * t) / wave : t))
+    return (from - to) * (1 - clock.motionProgress(at: time))
   }
 
   private static func size(_ layer: CALayer, _ side: String) -> CABasicAnimation? {

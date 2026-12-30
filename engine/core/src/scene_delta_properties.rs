@@ -166,6 +166,11 @@ impl Properties {
     pub fn heading_level(&self) -> Option<u32> {
         self.0.as_ref()?.read(|f| f.own()?.level)
     }
+    /// The visit named by this row, if its navigation key is a number.
+    pub fn navigation_key(&self) -> Option<u64> {
+        self.with_string(StringProperty::NavigationKey, str::parse)?
+            .ok()
+    }
     pub fn navigation_mode(text: &str) -> Result<u32, CoreFault> {
         match text {
             "auto" => Ok(0),
@@ -775,9 +780,18 @@ fn filled(symbol: &str) -> bool {
 }
 impl super::TextNode {
     pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
-        let Some(source) = self.properties.owned(StringProperty::ImageSource)? else {
-            return Ok(None);
-        };
+        self.properties
+            .with_string(StringProperty::ImageSource, |source| {
+                self.resolve_image(source, resolve)
+            })
+            .transpose()
+    }
+
+    fn resolve_image(
+        &self,
+        source: &str,
+        resolve: fn(&str) -> &str,
+    ) -> Result<ImageFields, CoreFault> {
         let symbol = source.strip_prefix("symbol:");
         let kind = if symbol.is_some() {
             2
@@ -792,10 +806,7 @@ impl super::TextNode {
             .map(|l| l.text.ink(l.color, l.dark));
         #[cfg(exact_face_options)]
         let can_fill = symbol.is_some() && !source.starts_with(env!("EXACT_BUTTON_SPINNER"));
-        let source = symbol
-            .map(resolve)
-            .map(alloc::string::String::from)
-            .unwrap_or(source);
+        let source = super::owned_text(symbol.map(resolve).unwrap_or(source))?;
         #[cfg(exact_face_options)]
         let source = match self.layout {
             Some(l) if can_fill && l.text.face.numeric & 8 != 0 && !filled(&source) => {
@@ -803,7 +814,7 @@ impl super::TextNode {
             }
             _ => source,
         };
-        Ok(Some(ImageFields { kind, source, tint }))
+        Ok(ImageFields { kind, source, tint })
     }
     fn typography(&self, heading: bool) -> Option<Typography> {
         let layout = self.layout?;
@@ -882,10 +893,7 @@ impl Turn<'_> {
             .reader
             .for_each_pane(&mut |node: &super::TextNode| {
                 if node.properties.flag(column) == Some(true) {
-                    if let Some(Ok(id)) = node
-                        .properties
-                        .with_string(StringProperty::NavigationKey, str::parse)
-                    {
+                    if let Some(id) = node.properties.navigation_key() {
                         visit(id);
                     }
                 }
@@ -918,10 +926,7 @@ impl Turn<'_> {
         };
         let mut outlets = BTreeSet::<SlotId>::new();
         let mut read = |node: &super::TextNode| {
-            if let Some(Ok(visit)) = node
-                .properties
-                .with_string(StringProperty::NavigationKey, str::parse::<u64>)
-            {
+            if let Some(visit) = node.properties.navigation_key() {
                 keyed.insert(node.id, visit);
             }
             if node.properties.has_string(StringProperty::NavigationBack) {
@@ -947,7 +952,7 @@ impl Turn<'_> {
                 PropertyWrite::String(StringProperty::NavigationKey, Some(_)),
             ) = write
             {
-                reader.prior_row(*id, &mut read);
+                reader.with_row(*id, &mut read);
             }
         }
         for write in &self.session.scratch.writes {

@@ -1,0 +1,4 @@
+type PulseReading = { state: string, bpm: number, ageSeconds: number }
+
+module:
+  stream watchPulse: PulseReading latest-value

@@ -14,6 +14,7 @@ read_plan_features() {
         has_background_layers:--has-background-layers \
         has_background_playback:--has-background-playback= \
         has_border_patterns:--has-border-patterns \
+        has_box_lists:--has-box-lists \
         has_shadows:--has-box-shadows \
         has_bundle_version:--has-bundle-version \
         has_button_value:--has-button-value \
@@ -39,7 +40,11 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_set_range_text:--has-set-range-text \
+        has_file_drops:--has-file-drops \
+        has_file_folders:--has-file-folders \
         has_file_input:--has-file-input \
+        has_focus_groups:--has-focus-groups \
         has_focus_pairs:--has-focus-pairs \
         has_focus_stops:--has-focus-stops \
         has_font_typography:--has-font-typography \
@@ -73,12 +78,16 @@ read_plan_features() {
         has_pinch:--has-pinch \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
+        has_list_strip:--has-list-strip \
+        has_list_transitions:--has-list-transitions \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
         has_markdown_field:--has-markdown-field \
         has_media_artwork:--has-media-artwork \
         has_media_seek:--has-media-seek \
+        has_motion_results:--has-motion-results \
         has_motion_transaction:--has-motion-transaction \
+        has_native_slots:--has-native-slots \
         has_option_groups:--has-option-groups \
         has_option_lines:--has-option-lines \
         has_orientationlock:--has-orientationlock \
@@ -100,6 +109,7 @@ read_plan_features() {
         has_reduced_motion:--has-reduced-motion \
         has_resize:--has-resize \
         has_restoration_state:--has-restoration-state \
+        has_forget:--has-forget \
         has_reveal_results:--has-reveal-results \
         has_root_settings:--has-root-settings \
         has_rounded_clips:--has-rounded-clips \
@@ -126,6 +136,7 @@ read_plan_features() {
         has_slider:--has-slider \
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
+        has_source_pictures:--has-source-pictures \
         has_status_bar:--has-status-bar-style \
         has_swipe_rows:--has-swipe-rows \
         has_swipe_toggles:--has-swipe-toggles \
@@ -149,6 +160,8 @@ read_plan_features() {
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \
+        has_video_start:--has-video-start \
+        has_visibility:--has-visibility \
         has_wakelock:--has-wakelock \
         has_window_requests:--has-window-requests \
         has_wall_clock:--has-wall-clock \
@@ -178,6 +191,8 @@ read_plan_features() {
 }
 
 read_plan_features
+has_field_toolbar=$has_markdown_field
+if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.

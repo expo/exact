@@ -26,13 +26,9 @@ private final class BoxMirror: NativeBackground {
     bindings = bindEdgeBands(box, edges, self, contentView)
   }
 
-  // A move of the box or of an ancestor drops the constraints to the old owner. UIKit still
-  // reports them as active, so look for one where the present owner holds it.
   private func bindAgain() {
-    guard let box = superview, let owner = edgeOwner(box), !bindings.isEmpty,
-      !owner.constraints.contains(bindings[edges.trailingZeroBitCount])
-    else { return }
-    bind()
+    guard let box = superview, let contentView else { return }
+    rebindEdgeBands(box, edges, self, contentView, &bindings)
   }
 
   #if os(macOS)

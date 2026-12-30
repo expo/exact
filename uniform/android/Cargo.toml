@@ -10,7 +10,6 @@ license = "MIT"
 publish = false
 
 [lib]
-name = "exact_uniform"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
@@ -28,6 +27,11 @@ exact-gpu-vulkan = { path = "../../gpu/vulkan" }
 exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }
 jni = { version = "0.22.4", default-features = false }
+
+[dev-dependencies]
+exact-uniform = { path = ".." }
+exact-painted = { path = "../../painted" }
+exact-scene = { path = "../../scene" }
 
 [build-dependencies]
 exact-uniform = { path = ".." }

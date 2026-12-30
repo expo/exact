@@ -6,6 +6,8 @@ use exact_core_scene::{NativeEvent, Observation, Observed, Phase};
 mod arrival_tests;
 #[path = "navigation_tests.rs"]
 mod navigation_tests;
+#[path = "typing_tests.rs"]
+mod typing_tests;
 
 struct Fixed;
 impl Platform for Fixed {
@@ -207,7 +209,10 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
         !edit_queued(),
         "a parked observation belongs to another session"
     );
-    assert_eq!(session.run_next().unwrap().0, Verdict::WrongSession);
+    assert_eq!(
+        session.run_next(&mut false).unwrap().0,
+        Verdict::WrongSession
+    );
     let before = session.base.engine().unwrap().engine.next_turn_index();
     assert!(input.post(raw, owner, shown));
     assert_eq!(edit_queued(), input.edits_text());
@@ -621,7 +626,7 @@ component App:
         };
         assert_eq!(result, 1, "{path}");
         session.publish();
-        let (verdict, recorded) = session.run_next().unwrap();
+        let (verdict, recorded) = session.run_next(&mut false).unwrap();
         let engine = &mut session.base.engine().unwrap().engine;
         let taps = engine.state(&["taps".into()]).unwrap();
         if path == "bypass" {
@@ -709,7 +714,7 @@ component App
         };
         assert_eq!(result, 1, "{path}");
         s.publish();
-        let (verdict, _) = s.run_next().unwrap();
+        let (verdict, _) = s.run_next(&mut false).unwrap();
         let observed = s
             .base
             .engine()
@@ -772,7 +777,7 @@ component App
     };
     s.publish();
     press(&mut s, "open");
-    assert_eq!(s.run_next().unwrap().0, Verdict::Accepted);
+    assert_eq!(s.run_next(&mut false).unwrap().0, Verdict::Accepted);
     s.publish();
     let sheet = s.test_target("sheet");
     let id = ContentOwnerId {
@@ -796,4 +801,73 @@ component App
     );
     s.publish();
     assert_eq!(s.base.engine().unwrap().url(), "/");
+}
+
+#[test]
+fn finishing_composition_restores_the_field_before_the_next_label_edit() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "old"
+  state count = 0
+  action edit(value: string):
+    draft = value
+  action tick:
+    count = count + 1
+  view:
+    column:
+      image "symbol:star"
+      input value=draft input=edit aria-label="Field" testId="field"
+      button "Tick" press=tick testId="tick"
+      text "Total" aria-label=`Position ${count}` testId="count"
+"#,
+    )
+    .unwrap();
+    let mut session = test_session(&plan.encode(), |engine| engine.install_field_policy());
+    let first = session.publish().header;
+    let field = session.test_target("field");
+    let tick = session.test_target("tick").node;
+    let count = session.test_target("count").node;
+    let send = |session: &mut ImageSession, event| {
+        let engine = &mut session.base.engine().unwrap().engine;
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let composition = |h: Header, phase: Phase| {
+        let mut record = Observation::new(
+            h.session,
+            h.revision,
+            h.generation,
+            field.node,
+            field.generation,
+            1,
+            Observed::Composition as u32,
+            phase as u32,
+        );
+        record.value_count = 3;
+        Event::Observed {
+            record,
+            value: b"old".to_vec(),
+        }
+    };
+    send(&mut session, composition(first, Phase::Began));
+    send(&mut session, Input::Text.event(field));
+    send(&mut session, Event::Press { node: tick });
+    let editing = session.publish().header;
+    let editing_text = session
+        .images
+        .producer
+        .snapshot()
+        .row::<scene::Text>(field.node);
+    assert_eq!(editing_text.unwrap().1, "new");
+
+    // The core held "old" during composition. Only the companion needs to restore it.
+    send(&mut session, composition(editing, Phase::Completed));
+    let release = session.publish();
+    assert_eq!(release.texts.len(), 1);
+    assert_eq!(release.utf8, b"old");
+    send(&mut session, Event::Press { node: tick });
+    assert!(session.publish().texts.is_empty());
+    let shown = session.images.producer.snapshot();
+    assert_eq!(shown.row::<scene::Label>(count).unwrap().1, "Position 2");
+    assert_eq!(shown.row::<scene::Text>(field.node).unwrap().1, "old");
 }

@@ -12,33 +12,15 @@ const DENSEST: f32 = 32.;
 /// Keep the numbers of a rectangle far from the end of their type.
 const FAR: f64 = (1 << 28) as f64;
 
-/// How a box is drawn away from its layout: moved, then turned and scaled about its middle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    /// In layout pixels.
-    pub shift: [f64; 2],
-    pub degrees: f64,
-    pub scale: [f64; 2],
-}
-
 /// `x` and `y` of a point become `a·x + c·y + e` and `b·x + d·y + f`, as for a CSS `matrix()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Matrix([f64; 6]);
+pub struct Pose(pub(crate) [f64; 6]);
 
-impl Matrix {
-    fn new(pose: Pose, [x, y]: [f64; 2]) -> Self {
-        // A quarter turn keeps edges exact, which the sine of its radians does not.
-        let (sin, cos) = match pose.degrees.rem_euclid(360.) {
-            0. => (0., 1.),
-            90. => (1., 0.),
-            180. => (0., -1.),
-            270. => (-1., 0.),
-            turn => turn.to_radians().sin_cos(),
-        };
-        let ([across, down], [dx, dy]) = (pose.scale, pose.shift);
-        let [a, b, c, d] = [cos * across, sin * across, -sin * down, cos * down];
-        let (e, f) = (x + dx - a * x - c * y, y + dy - b * x - d * y);
-        Self([a, b, c, d, e, f])
+impl Pose {
+    /// Move the local origin to the box's corner in the enclosing layer.
+    fn placed(self, x: f64, y: f64) -> Self {
+        let [a, b, c, d, e, f] = self.0;
+        Self([a, b, c, d, e + x - a * x - c * y, f + y - b * x - d * y])
     }
 
     fn at(self, x: f64, y: f64) -> (f64, f64) {
@@ -89,18 +71,30 @@ impl Matrix {
     }
 }
 
-/// Where a control or a scroller in a posed box takes the pointer.
+/// Where a target in a posed box takes the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Upright {
     /// From the frame to where the posed box was drawn upright.
-    back: Matrix,
-    part: Rect,
+    back: Pose,
+    /// The whole target, and the part of it that its clips let through.
+    whole: Rect,
+    part: Clip,
 }
 
 impl Upright {
     pub(super) fn contains(&self, x: i32, y: i32) -> bool {
         let (x, y) = self.back.at(f64::from(x) + 0.5, f64::from(y) + 0.5);
-        self.part.contains(x.floor() as i32, y.floor() as i32)
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        let (left, right) = self.part.columns(y, x, x.saturating_add(1));
+        left < right
+    }
+
+    pub(super) fn offset(&self, x: f32, y: f32) -> [f32; 2] {
+        let (x, y) = self.back.at(x.into(), y.into());
+        [
+            (x - f64::from(self.whole.x)) as f32,
+            (y - f64::from(self.whole.y)) as f32,
+        ]
     }
 }
 
@@ -110,13 +104,88 @@ pub(super) struct Layer {
     grid: Grid,
     clip: Clip,
     /// From where the box is upright to where it shows, in layout pixels.
-    turned: Matrix,
+    turned: Pose,
     /// The other way, in layout pixels and from the frame's pixels to the layer's. Nothing for
     /// a box that does not show.
-    back: Option<(Matrix, Matrix)>,
+    back: Option<(Pose, Pose)>,
+    targets: Targets,
+    posed: usize,
+    #[cfg(feature = "places")]
+    places: usize,
+    #[cfg(feature = "places")]
+    enclosed: bool,
+    /// What lies under the box. The box covers it where it shows, and not where it is upright.
+    #[cfg(feature = "native-fields")]
+    covers: Option<super::fields::Covers>,
+    #[cfg(feature = "pages")]
+    pages: Vec<super::PageBox>,
+}
+
+/// The first target of each kind inside a layer or a rounded clip.
+pub(super) struct Targets {
     controls: usize,
     scrollers: usize,
-    posed: usize,
+    #[cfg(feature = "toggles")]
+    labels: usize,
+    #[cfg(feature = "pointing")]
+    hovers: usize,
+    #[cfg(feature = "pointer-events")]
+    pointers: usize,
+}
+
+impl Targets {
+    pub(super) fn start(out: &Painted) -> Self {
+        Self {
+            controls: out.controls.len(),
+            scrollers: out.scrollers.len(),
+            #[cfg(feature = "toggles")]
+            labels: out.labels.len(),
+            #[cfg(feature = "pointing")]
+            hovers: out.hovers.len(),
+            #[cfg(feature = "pointer-events")]
+            pointers: out.pointers.len(),
+        }
+    }
+
+    pub(super) fn rounded(&self, out: &mut Painted, clip: Clip) {
+        self.record(out, Pose([1., 0., 0., 1., 0., 0.]), Some(clip));
+    }
+
+    fn record(&self, out: &mut Painted, back: Pose, mask: Option<Clip>) {
+        let controls = out.controls.iter().enumerate().skip(self.controls);
+        let controls = controls.map(|(at, c)| (Target::Control(at), c.rect, c.clip));
+        let ports = out.scrollers.iter().enumerate().skip(self.scrollers);
+        let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port, s.port));
+        let targets = controls.chain(ports);
+        #[cfg(feature = "toggles")]
+        let targets = targets.chain(
+            out.labels
+                .iter()
+                .enumerate()
+                .skip(self.labels)
+                .map(|(at, c)| (Target::Label(at), c.rect, c.clip)),
+        );
+        #[cfg(feature = "pointing")]
+        let targets = targets.chain(
+            out.hovers
+                .iter()
+                .enumerate()
+                .skip(self.hovers)
+                .map(|(at, c)| (Target::Hover(at), c.rect, c.clip)),
+        );
+        #[cfg(feature = "pointer-events")]
+        let targets = targets.chain(
+            (out.pointers.iter().enumerate().skip(self.pointers))
+                .map(|(at, (p, _))| (Target::Pointer(at), p.rect, p.clip)),
+        );
+        out.posed.extend(targets.map(|(target, whole, clip)| {
+            let part = mask.map_or_else(
+                || Clip::to(whole.intersect(clip)),
+                |m| m.within(whole.intersect(clip)),
+            );
+            (target, Upright { back, whole, part })
+        }));
+    }
 }
 
 /// Draw what follows into a layer, until [`close`].
@@ -128,27 +197,29 @@ pub(super) fn open(
     native: &mut impl Native,
 ) -> Layer {
     let (x, y) = (from.origin.0 + node.x, from.origin.1 + node.y);
-    let middle = [x + node.width / 2., y + node.height / 2.].map(f64::from);
-    let turned = Matrix::new(pose, middle);
+    let turned = pose.placed(x.into(), y.into());
+    // Each unit vector gives the sampling density along that local axis.
+    let [a, b, c, d, _, _] = pose.0;
+    let density = [a.hypot(b), c.hypot(d)];
     let outer = native.grid();
     let shown = outer.clip(from.clip).rect.intersect(out.frame.bounds());
     let mut grid = outer;
     let mut part = Rect::default();
-    let back = turned.inverse().zip(Matrix::pixels(outer).inverse());
-    let back = back.filter(|_| !shown.is_empty() && pose.scale.iter().all(|n| n.abs() >= LEAST));
+    let back = turned.inverse().zip(Pose::pixels(outer).inverse());
+    let back = back.filter(|_| !shown.is_empty() && density.iter().all(|n| n.abs() >= LEAST));
     let back = back.and_then(|(upright, pixels)| {
         let from = upright.after(pixels);
-        let mut fine = pose.scale;
+        let mut fine = density;
         loop {
             let next = outer.denser(fine);
             // The blend at the edges reads one pixel further.
-            let room = Matrix::pixels(next).after(from).around(shown);
+            let room = Pose::pixels(next).after(from).around(shown);
             let room = room.inset([-2; 4]);
             let (now, before) = (next.scale(), outer.scale());
             let sharp = now.0.max(now.1) > DENSEST.max(before.0).max(before.1);
             if !sharp && i64::from(room.w) * i64::from(room.h) <= MOST {
                 (grid, part) = (next.from_pixel((room.x, room.y)), room);
-                return Some((upright, Matrix::pixels(grid).after(from)));
+                return Some((upright, Pose::pixels(grid).after(from)));
             }
             // No grid is coarser than at the least scale.
             if fine.iter().all(|n| n.abs() <= LEAST) {
@@ -158,18 +229,26 @@ pub(super) fn open(
         }
     });
     let whole = Rect::new(0, 0, part.w, part.h);
-    let seen = Matrix::pixels(grid).inverse().filter(|_| back.is_some());
+    let seen = Pose::pixels(grid).inverse().filter(|_| back.is_some());
     let layer = Layer {
         around: std::mem::replace(&mut out.frame, Frame::clear_of(whole)),
         grid: outer,
         clip: from.clip,
         turned,
         back,
-        controls: out.controls.len(),
-        scrollers: out.scrollers.len(),
+        targets: Targets::start(out),
         posed: out.posed.len(),
+        #[cfg(feature = "places")]
+        places: out.places.len(),
+        #[cfg(feature = "places")]
+        enclosed: from.posed,
+        #[cfg(feature = "native-fields")]
+        covers: out.covers.take(),
+        #[cfg(feature = "pages")]
+        pages: std::mem::take(&mut out.pages),
     };
     native.set_grid(grid);
+    from.posed = true;
     from.clip = Clip::to(seen.map_or(whole, |seen| seen.around(whole)));
     layer
 }
@@ -179,26 +258,88 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     let drawn = std::mem::replace(&mut out.frame, layer.around);
     native.set_grid(layer.grid);
     let port = |r: Rect| match layer.back {
-        Some(_) => layer.turned.around(r).intersect(layer.clip.rect),
-        None => Rect::default(),
+        Some(_) if !r.is_empty() => layer.turned.around(r).intersect(layer.clip.rect),
+        _ => Rect::default(),
     };
+    let nested = layer.posed..out.posed.len();
     if let Some((back, _)) = layer.back {
         for (_, inner) in &mut out.posed[layer.posed..] {
             inner.back = inner.back.after(back);
         }
-        let controls = out.controls.iter().enumerate().skip(layer.controls);
-        let controls = controls.map(|(at, c)| (Target::Control(at), c.rect.intersect(c.clip)));
-        let ports = out.scrollers.iter().enumerate().skip(layer.scrollers);
-        let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port));
-        let own = |(target, part)| (target, Upright { back, part });
-        out.posed.extend(controls.chain(ports).map(own));
+        layer.targets.record(out, back, None);
+        #[cfg(feature = "places")]
+        if layer.enclosed {
+            out.posed.extend(
+                out.places
+                    .iter()
+                    .enumerate()
+                    .skip(layer.places)
+                    .map(|(i, c)| {
+                        let part = Clip::to(c.rect.intersect(c.clip));
+                        (
+                            Target::Place(i),
+                            Upright {
+                                back,
+                                whole: c.rect,
+                                part,
+                            },
+                        )
+                    }),
+            );
+        }
     }
-    for control in &mut out.controls[layer.controls..] {
-        control.rect = layer.turned.around(control.rect);
-        control.clip = port(control.clip);
+    let boxes = out.controls[layer.targets.controls..].iter_mut();
+    #[cfg(feature = "toggles")]
+    let boxes = boxes.chain(&mut out.labels[layer.targets.labels..]);
+    #[cfg(feature = "pointing")]
+    let boxes = boxes.chain(&mut out.hovers[layer.targets.hovers..]);
+    #[cfg(feature = "pointer-events")]
+    let boxes = boxes.chain((out.pointers[layer.targets.pointers..].iter_mut()).map(|(p, _)| p));
+    #[cfg(feature = "places")]
+    let boxes = boxes.chain(&mut out.places[layer.places..]);
+    for target in boxes {
+        // Two disjoint rectangles can have overlapping bounds after a turn.
+        target.clip = port(target.rect.intersect(target.clip));
+        target.rect = layer.turned.around(target.rect);
     }
-    for scroller in &mut out.scrollers[layer.scrollers..] {
+    for scroller in &mut out.scrollers[layer.targets.scrollers..] {
         scroller.port = port(scroller.port);
+    }
+    if layer.back.is_some() {
+        // The innermost entry holds the original corners. Map them through
+        // the composed pose, retaining the clips of enclosing layers.
+        for (target, inner) in out.posed[nested].iter().rev() {
+            let Some(ahead) = inner.back.inverse() else {
+                continue;
+            };
+            let c = match *target {
+                Target::Control(i) => &mut out.controls[i],
+                Target::Scroller(_) => continue,
+                #[cfg(feature = "places")]
+                Target::Place(i) => &mut out.places[i],
+                #[cfg(feature = "toggles")]
+                Target::Label(i) => &mut out.labels[i],
+                #[cfg(feature = "pointing")]
+                Target::Hover(i) => &mut out.hovers[i],
+                #[cfg(feature = "pointer-events")]
+                Target::Pointer(i) => &mut out.pointers[i].0,
+            };
+            c.rect = ahead.around(inner.whole);
+            if !inner.part.rect.is_empty() {
+                c.clip = c.clip.intersect(ahead.around(inner.part.rect));
+            }
+        }
+        if layer.clip.round.is_some() {
+            layer.targets.rounded(out, layer.clip);
+        }
+    }
+    #[cfg(feature = "native-fields")]
+    {
+        out.covers = layer.covers;
+    }
+    #[cfg(feature = "pages")]
+    {
+        out.pages = layer.pages;
     }
     let Some((_, back)) = layer.back else {
         return;
@@ -211,6 +352,15 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     let shown = shown.intersect(clip.rect).intersect(out.frame.bounds());
     if shown.is_empty() {
         return;
+    }
+    #[cfg(feature = "native-fields")]
+    if let Some(layout) = Pose::pixels(layer.grid).inverse() {
+        let drawn = layout.around(shown);
+        if let Some(covers) = &mut out.covers {
+            covers.add(drawn);
+        }
+        #[cfg(feature = "pages")]
+        super::pages::cover(&mut out.pages, drawn);
     }
     let mut words = vec![0; shown.w as usize * shown.h as usize];
     let [a, b, ..] = back.0;

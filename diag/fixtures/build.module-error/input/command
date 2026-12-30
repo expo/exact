@@ -1,2 +1,3 @@
 exact build ios --sdk simulator
 exact dev ios --once
+exact module test reader

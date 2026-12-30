@@ -1,14 +1,18 @@
 //! A page as tiles in Core Animation's layers, put together by Core Animation.
 use super::device::open;
 use exact_gpu_device::*;
-use exact_uniform::{Page, Picture, Renderer, Tiles};
-use exact_uniform_apple::layers::Host;
+use exact_uniform::{Page, Picture, Tiles};
+use exact_uniform_apple::{
+    Lease,
+    display::{DISPLAY_WGSL, srgb},
+    layers::{Gpu, Layers as Shown},
+};
 use objc2::{
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGColor, CGColorSpace, kCGColorSpaceSRGB};
+use objc2_core_graphics::{CGColor, CGColorSpace};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::*;
 use objc2_quartz_core::{
@@ -18,18 +22,31 @@ use objc2_quartz_core::{
 use std::{ptr::NonNull, time::Duration};
 
 pub struct Layers {
-    host: Host,
-    tiles: Tiles,
+    gpu: Gpu,
+    /// The page, and what else the GPU draws in the same work, in layers that nothing shows.
+    pages: Vec<(Tiles, Shown)>,
     renderer: Retained<CARenderer>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     seen: Retained<ProtocolObject<dyn MTLTexture>>,
     size: [u32; 2],
+    /// Whether the GPU reads a picture where the CPU wrote it, as an app's view has it.
+    pub lends: bool,
 }
 
 impl Layers {
     /// Layers for a white screen of `size` pixels, `scale` of them to a point.
     pub fn open(size: [u32; 2], scale: u32) -> Self {
-        let (device, [key, _]) = open();
+        Self::on(&srgb(), false, size, scale)
+    }
+
+    /// The same on a display with the colours of `space`, and whether tiles are drawn in them.
+    pub fn on(space: &CGColorSpace, converted: bool, size: [u32; 2], scale: u32) -> Self {
+        let (mut device, [key, _]) = open();
+        let target = exact_gpu_metal::target();
+        let math = exact_gpu_manifest::MetalMathMode::Safe;
+        let display = exact_gpu_bake::bake_metal(DISPLAY_WGSL, &[], target, math).unwrap();
+        let shader = display.reflection.key;
+        device.register_shaders(vec![display]).unwrap();
         let gpu = MTLCreateSystemDefaultDevice().unwrap();
         let queue = gpu.newCommandQueue().unwrap();
         let [width, height] = size.map(|side| side as usize);
@@ -62,7 +79,6 @@ impl Layers {
 
         // SAFETY: The keys are Core Animation's own, and each value has the type of its key.
         let renderer = unsafe {
-            let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).unwrap();
             let keys: [&NSString; 2] = [kCARendererColorSpace, kCARendererMetalCommandQueue];
             let values: [&AnyObject; 2] = [space.as_ref(), queue.as_ref()];
             let options = NSDictionary::from_slices(&keys, &values);
@@ -74,34 +90,59 @@ impl Layers {
         renderer.setLayer(Some(&screen));
         renderer.setBounds(bounds);
         let [width, height] = size;
-        let mut host = Host::new(device, root);
-        host.fit(Size { width, height }, scale_by);
+        let mut gpu = Gpu::open(device, [key, shader], Capabilities::default());
+        let mut shown = Shown::new(root);
+        shown.fit(Size { width, height }, scale_by);
+        if converted {
+            gpu.show_on(space);
+        }
         Self {
-            host,
-            tiles: Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 1)),
+            pages: vec![(gpu.tiles(), shown)],
+            gpu,
             renderer,
             queue,
             seen,
             size,
+            lends: false,
         }
     }
 
     pub fn show(&mut self, page: &Page) {
-        self.tiles.show(page).unwrap();
+        self.pages[0].0.show(page).unwrap();
+    }
+
+    /// Draws another page of `size` pixels in the same work.
+    pub fn draw_too(&mut self, page: &Page, size: [u32; 2], scale: u32) {
+        let (mut tiles, mut shown) = (self.gpu.tiles(), Shown::new(CALayer::new()));
+        tiles.show(page).unwrap();
+        let [width, height] = size;
+        shown.fit(Size { width, height }, scale.into());
+        self.pages.push((tiles, shown));
     }
 
     /// What the layers show once every tile is drawn, as `Screen::draw` gives it.
     pub fn look(&mut self, pictures: &[Picture], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<u8> {
         loop {
-            let plan = self
-                .host
-                .refresh(&mut self.tiles, Some([255; 3]), &scrolled, |_| None, &[]);
-            if !plan.busy && plan.wanted.is_empty() {
-                break;
+            let (gpu, mut done) = (&mut self.gpu, true);
+            for (tiles, shown) in self.pages.iter_mut().rev() {
+                let ground = Some([255; 3]);
+                let plan = shown.refresh(gpu, tiles, ground, &scrolled, |_| None, &[]);
+                done &= !plan.busy && plan.wanted.is_empty();
+                for key in plan.wanted {
+                    let picture = &pictures[key.picture as usize];
+                    if !self.lends {
+                        tiles.give(key, key.resample(picture));
+                        continue;
+                    }
+                    let lease = Lease::new(&key, picture).unwrap();
+                    if let Some(texture) = tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease);
+                    }
+                }
             }
-            for key in plan.wanted {
-                self.tiles
-                    .give(key, key.resample(&pictures[key.picture as usize]));
+            gpu.flush();
+            if done {
+                break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }

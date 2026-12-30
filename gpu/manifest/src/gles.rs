@@ -3,6 +3,10 @@
 //! device may hand the whole artifact to the driver.
 use exact_gpu_device::Stages;
 
+/// Everything an artifact depends on: the language, the translator, how storage is read and the
+/// surface's format. Change it when one of them changes.
+pub const ABI: &str = "gles-310/naga-31.0.1/storage-rgba32ui-1024/rgba8/1";
+
 /// Texels in one row of a storage buffer's texture. At 16 bytes a texel, the 2,048 rows that
 /// ES 3.1 promises (`GL_MAX_TEXTURE_SIZE`) hold 32 MiB.
 pub const STORAGE_ROW: u32 = 1024;

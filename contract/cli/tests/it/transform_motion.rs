@@ -139,21 +139,21 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
-        (sway("transform=\"skewX(5deg)\""), "ios android macos windows"),
-        (sway("transform=\"scale(2) rotate(5deg)\""), "ios android macos windows"),
-        (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "ios android macos windows"),
-        (sway("transform=\"scaleY(0)\""), "windows"),
-        (sway("scale=\"0.5 1\""), "windows"),
+        (sway("transform=\"skewX(5deg)\""), ""),
+        (sway("transform=\"scale(2) rotate(5deg)\""), ""),
+        (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
+        (sway("transform=\"scaleY(0)\""), ""),
+        (sway("scale=\"0.5 1\""), ""),
         (sway("transform=\"rotate(5deg) scale(2)\""), ""),
         (app("svg width=9 height=9 viewBox=\"0 0 9 9\":\n      rect width=9 height=9 transform=\"skewX(5deg)\""), ""),
         // Keyframes that stay a list, beside a function that no property has.
         (
             format!("keyframes up:\n  from transform=\"translateY(8px)\"\n{}", app("column:\n      box scale=2 animation=\"up 1s\"\n      box transform=\"skewX(5deg)\"")),
-            "ios android macos windows",
+            "",
         ),
         // Text that a condition compares is no list.
-        (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), "ios android macos windows"),
-        (app("box transform=(on ? \"skewX(5deg)\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "ios android macos windows"),
+        (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), ""),
+        (app("box transform=(on ? \"skewX(5deg)\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
         (dialog("background-color=\"#00000066\""), ""),
         (dialog("backdrop-filter=\"blur(4px)\""), ""),
         (dialog("background-color=\"oklch(0.7 0.2 30)\""), "ios macos android linux windows"),

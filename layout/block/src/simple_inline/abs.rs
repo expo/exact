@@ -1,22 +1,31 @@
 //! Simple `position: absolute` child placement for the cold block fast path.
 use super::{place_child, zero_gutter_overflow};
+use crate::geometry::plain_align;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
-/// Places the absolute children of `node`, whose border box is `size`, in the slots of
-/// `placed` from `abs_start`. Where both insets of an axis are automatic, the child stands
-/// where the flow would have put it (CSS Positioned Layout 3 §3.5.1). `run` is the block's serial and whether it keeps the
-/// observations of its previous run.
+/// Whether an absolute child has an alignment for the general solver. The block that contains the
+/// child reads one only in an axis without insets. Another block tells its container of any.
+pub(super) fn is_aligned(s: &BoxStyle, contained: bool) -> bool {
+    [(0, [3, 1]), (1, [0, 2])].into_iter().any(|(axis, sides)| {
+        (!contained || sides.map(|side| s.inset[side].is_auto()) == [true; 2])
+            && !plain_align(abspos_self_alignment(s, axis))
+    })
+}
+
+/// Places `absolute`, the boxes that `node` contains, whose border box is `size`, in the slots
+/// of `placed` from `abs_start`. Where both insets of an axis are automatic, the child stands
+/// where the flow would have put it (CSS Positioned Layout 3 §3.5.1). `run` is the block's serial
+/// and whether it keeps the observations of its previous run.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place_simple_abs_children(
     (node, sp, s): (NodeKey, &ConstraintSpace, &BoxStyle),
     size: LayoutSize,
-    kids: &[NodeKey],
+    absolute: Vec<OutOfFlow>,
     abs_start: usize,
-    (static_left, static_tops): (LayoutUnit, &[LayoutUnit]),
     run: (u64, bool),
     patching_list: bool,
     placed: &mut ChildList,
@@ -27,23 +36,22 @@ pub(super) fn place_simple_abs_children(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<()> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
     let containing = AbsoluteParent::new((node, s), (Solver::Block, run), sp.env, size);
     let prev = cold.prev;
     let allow_leaf = cold.has_builtin_leaf();
-    let mut abs_idx = 0usize;
 
-    for &ch in kids {
+    for (slot, static_entry) in (abs_start..).zip(absolute) {
+        let ch = static_entry.node;
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
-        if cs.display == Display::None || cs.position != Position::Absolute {
-            continue;
-        }
         if !cs.has_simple_absolute_sizing()
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
             || !zero_gutter_overflow(cs)
-            || crate::flow::requests_alignment(cs, s)
             || (cinfo.children.is_empty() && childless_needs_tracks(cs))
             || !matches!(
                 cs.display,
@@ -56,18 +64,8 @@ pub(super) fn place_simple_abs_children(
         {
             return None;
         }
-        let static_entry = OutOfFlow {
-            node: ch,
-            static_position: LayoutPoint {
-                x: static_left,
-                y: static_tops[abs_idx],
-            },
-            ..Default::default()
-        };
         let mut abs = containing.resolve(cs, static_entry, tree.calc_table());
         let abs = abs.as_mut()?;
-        let slot = abs_start + abs_idx;
-        abs_idx += 1;
         let (cid, child_run, in_slot, child) = if !cinfo.children.is_empty() {
             let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
             if cinfo.has_leaf || (is_grid && !non_scrolling_overflow(cs)) {
@@ -84,7 +82,7 @@ pub(super) fn place_simple_abs_children(
             {
                 Ok((cid, in_slot)) => (cid, 0, in_slot),
                 Err(earlier) => {
-                    let solved = cold.ask_child(ctx, asked, abs.space, earlier, depth, budget);
+                    let solved = cold.ask_child(ctx, asked, &abs.space, earlier, depth, budget);
                     let (cid, run) = cold.or_general(asked, &abs.space, solved, depth, budget)?;
                     (cid, run, false)
                 }

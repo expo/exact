@@ -1,13 +1,13 @@
 import CoreText
 import SwiftUI
+import UIKit
 import WatchKit
 
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
   @Published private(set) var failure: String?
-  private let driver = WatchDriver(
-    plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText)
+  private let driver: WatchDriver
   #if WATCH_MODULES
     private let modules = WatchModules()
   #endif
@@ -22,6 +22,24 @@ private final class WatchModel: ObservableObject {
       case .failure: .failure
       }
     WKInterfaceDevice.current().play(haptic)
+  }
+
+  /// The session opens at the screen's size, so the first `body` draws the first frame. The
+  /// layout's size follows as a resize.
+  init() {
+    let bounds = WKInterfaceDevice.current().screenBounds
+    let size = WatchSize(
+      width: Float(bounds.width), height: Float(bounds.height),
+      font: Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17)))
+    driver = WatchDriver(
+      plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
+      size: size)
+    #if WATCH_APP_CODE
+      driver.onWake { [weak self] in
+        Task { @MainActor in self?.post(.library) }
+      }
+    #endif
+    frame = driver.initial
   }
 
   func setActive(_ active: Bool) {
@@ -136,7 +154,9 @@ private struct WatchContent: View {
         if next.width > 0 && next.height > 0 { model.post(.size(next)) }
       }
       .onChange(of: phase, initial: true) { _, next in model.setActive(next == .active) }
-      .onChange(of: model.frame?.ack.revision) {
+      // The session holds back every later frame until this one is acknowledged, and the first
+      // frame is there before the view appears.
+      .onChange(of: model.frame?.ack.revision, initial: true) {
         if let frame = model.frame { model.post(.shown(frame.ack)) }
       }
     }

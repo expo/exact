@@ -1,0 +1,72 @@
+routes nav:
+  tab labs "/":
+    appearance "/appearance"
+  tab controls "/controls"
+  tab sound "/sound"
+component App:
+  state mode = "system"
+  state last = "ready"
+  state locked = false
+  state tools = true
+  state held = false
+  action hold:
+    held = !held
+  action toggle:
+    tools = !tools
+  action pick(value: string):
+    if value != "stay":
+      mode = value
+    last = value
+  action edit(value: string):
+    last = value
+  action show:
+    nav = push(nav, "/appearance")
+  action choose(name: string):
+    nav = select(nav, name)
+  action reset:
+    if mode == "system":
+      locked = !locked
+    mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              if e.name == "appearance":
+                column navigationKey=`${e.id}` position="absolute" inset=0:
+                  header:
+                    h2 "Style"
+                    row role="group" inert=held:
+                      select value=mode change=pick disabled=locked aria-label="Appearance":
+                        option "System" value="system"
+                        option "Light" value="light" disabled=true
+                        option "Dark" value="dark"
+                        option "Keep" value="stay"
+                      button "Reset" press=reset
+                  scroll flex=1 min-height=0:
+                    text `Last: ${last}`
+                    button "Hold" press=hold min-height=60
+                    button "Toggle toolbar" press=toggle min-height=60
+                  if tools:
+                    row role="toolbar" toolbarPlacement="bottom":
+                      button "Reshape" press=edit("reshape")
+                      view flex=1
+                      button "Animate" press=edit("animate")
+                      view flex=1
+                      button "Widget" press=edit("widget")
+              else:
+                column navigationKey=`${e.id}` position="absolute" inset=0:
+                  header:
+                    h2 "Labs"
+                  button "Open appearance" press=show min-height=60
+      row role="tablist" aria-label="Tabs":
+        button role="tab" aria-controls="panel-labs" aria-selected=(nav.tab == "labs") press=choose("labs"):
+          image "symbol:mail"
+          text "Labs"
+        button role="tab" aria-controls="panel-controls" aria-selected=(nav.tab == "controls") press=choose("controls"):
+          image "symbol:settings"
+          text "Controls"
+        button role="tab" aria-controls="panel-sound" aria-selected=(nav.tab == "sound") press=choose("sound"):
+          image "symbol:play"
+          text "Sound"

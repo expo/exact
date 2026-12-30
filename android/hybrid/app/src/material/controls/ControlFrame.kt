@@ -74,7 +74,7 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
         if (inside && node.shows()) return true
         if (!inside && node.isScrollable) return false
         if (node.clipEnabled && !place.meets(node.clipX, node.clipY, node.clipW, node.clipH)) return false
-        if (node.isScrollable) place.preTranslate(-node.scrollX, -scene.shownScrollY(node))
+        if (node.isScrollable) place.preTranslate(-scene.shownScrollX(node), -scene.shownScrollY(node))
         return node.children.any { reaches(it, x, y, depth + 1) }
     }
 

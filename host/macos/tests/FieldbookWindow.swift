@@ -1,3 +1,33 @@
+final class FieldbookApplication: NSApplication {
+  var replies: [Bool] = []
+  var choices: [String] = []
+  weak var focusDuringReview: ExactWindow?
+
+  func answerAlert() {
+    func buttons(_ view: NSView) -> [NSButton] {
+      if let button = view as? NSButton { return [button] }
+      return view.subviews.flatMap(buttons)
+    }
+    guard let content = modalWindow?.contentView else { return }
+    let actions = buttons(content)
+    precondition(!choices.isEmpty, "unexpected alert")
+    let choice = choices.removeFirst()
+    if choice != "OK" {
+      let titles = actions.map(\.title)
+      precondition(["Save", "Cancel", "Discard"].allSatisfy(titles.contains))
+      focusDuringReview?.becomeKey()
+    }
+    guard let button = actions.first(where: { $0.title == choice }) else {
+      fatalError("missing alert button \(choice)")
+    }
+    button.performClick(nil)
+  }
+
+  override func reply(toApplicationShouldTerminate approved: Bool) {
+    replies.append(approved)
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     // Rust canonicalizes /tmp to /private/tmp. Compare the same directory on both sides.
@@ -861,17 +891,17 @@ extension ExactMacAppDelegate {
     guard table.selectedRow == 0 else { fatalError("active note not selected") }
     let range = host.views[find("sidebar-size")!] as! SceneRangeView
     precondition(range.setValueFromScript("252"))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    let preferences = MacWorkspaceLayout.load(from: .standard)
-    precondition(
-      preferences.table && preferences.widths["sidebar-size"] == 252, "unrecorded layout")
+    until {
+      let preferences = MacWorkspaceLayout.load(from: .standard)
+      return preferences.table && preferences.widths["sidebar-size"] == 252
+    }
     guard workspace.focus(workspace.options.documentField), window.firstResponder === editor
     else { fatalError("Table failed to return focus to the editor") }
     host.rebuildKeyViewLoopIfNeeded()
     guard editor.nextKeyView != nil else { fatalError("body missing in Tab order") }
     window.setContentSize(NSSize(width: 820, height: 570))
     window.layoutIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    until { range.slider.doubleValue < 252 }
     capture("narrow")
     checkPicture(editor)
     for name in ["save-note", "delete-btn", "editor-body"] {
@@ -903,8 +933,7 @@ extension ExactMacAppDelegate {
     precondition(range.slider.doubleValue < 252, "pane failed to shrink")
     window.setContentSize(NSSize(width: 1160, height: 760))
     window.layoutIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-    precondition(range.slider.doubleValue == 252, "shrink overwrote preferred width")
+    until { range.slider.doubleValue == 252 }
     precondition(timer.frame.width > 135 && timer.frame.maxX <= timerGroup.bounds.maxX)
     table.moveColumn(0, toColumn: 1)
     workspace.toggleTable()
@@ -1047,18 +1076,176 @@ extension ExactMacAppDelegate {
     precondition(selection.title == "Cove at sunrise" && macSameUTF8(selection.body, typedCopy))
     draftEditor.changeOnly = false
     // Exercise the destructive acknowledgement with an isolated, real recovery file.
-    let journal = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-      .first!.appendingPathComponent(Bundle.main.bundleIdentifier!)
-      .appendingPathComponent("library/drafts/0/draft")
+    let library = support.appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("library")
+    let journal = library.appendingPathComponent("drafts/0/draft")
     precondition(FileManager.default.fileExists(atPath: journal.path), "missing checkpoint")
+    let app = NSApp as! FieldbookApplication
+    let responder = Timer(timeInterval: 0.01, repeats: true) { _ in
+      MainActor.assumeIsolated { app.answerAlert() }
+    }
+    RunLoop.main.add(responder, forMode: .modalPanel)
+    defer { responder.invalidate() }
+    app.choices = ["Cancel"]
+    let cancel = MacWorkspace.review(windows: [window]) { _ in fatalError("cancel replied twice") }
+    precondition(cancel == .terminateCancel && macDraftReady(host))
+    precondition(window.isDocumentEdited && FileManager.default.fileExists(atPath: journal.path))
+    var readyToDiscard = false
+    MacWorkspace.save([]) { readyToDiscard = $0 }
+    precondition(readyToDiscard, "discard waited for a save that was never requested")
     pauseMacDraft(host, true)
     var acknowledged: Bool?
     discardMacDraft(host) { acknowledged = $0 }
     precondition(acknowledged == nil, "discard blocked the window thread")
     until { acknowledged != nil }
     precondition(acknowledged == true && !FileManager.default.fileExists(atPath: journal.path))
+    pauseMacDraft(host, false)
     window.resignKey()
     expectDocumentSave()
-    print("Checked workspace edits and draft discard, worker=\(macCoreOffMain)")
+    precondition(host.deliverFieldText(nodeId: bodyID, value: typedCopy + " Draft"))
+    until { macDraftReady(host) && FileManager.default.fileExists(atPath: journal.path) }
+    let generation = library.appendingPathComponent("generation")
+    func counter() -> UInt64 {
+      (try! Data(contentsOf: generation)).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
+    }
+    let registry = windowRegistryStorage as! MacWindowRegistry
+    func sibling(keepClock: Bool = false) -> ExactWindow {
+      let win = registry.openAuxiliaryWindow(
+        planData: planData, url: "/", title: "Fieldbook", size: window.contentLayoutRect.size,
+        reuse: false, epoch: exact_app_auth_epoch(appHandle), present: false)
+      let view = win.sessionView!
+      if !keepClock {
+        cancelAppClock(view)
+        if macCoreOffMain { _ = exact_session_live_clock(view.session!, { 0 }) }
+      }
+      until { macDraftReady(view) && view.testIds.values.contains("editor-body") }
+      return win
+    }
+    let second = sibling()
+    let peer = second.sessionView!
+    let titleID = peer.testIds.first { $0.value == "editor-title" }!.key
+    precondition(peer.snapshot?.text(titleID) != selection.title)
+    peer.deliverFieldText(nodeId: titleID, value: "Second draft")
+    until { second.isDocumentEdited && macDraftReady(peer) }
+    let first = counter()
+    app.choices = ["Save", "Cancel"]
+    precondition(applicationShouldTerminate(app) == .terminateCancel && app.choices.isEmpty)
+    precondition(counter() == first && macDraftReady(host) && macDraftReady(peer))
+    // A corrupt counter makes the store reject the write before publishing the note.
+    let backup = try! Data(contentsOf: generation)
+    try! Data([0]).write(to: generation)
+    let otherJournal = library.appendingPathComponent("drafts/1/draft")
+    var approved: Bool?
+    app.choices = ["Discard", "Save", "OK"]
+    let failed = MacWorkspace.review(windows: [second, window]) { approved = $0 }
+    precondition(failed == .terminateLater && approved == nil)
+    until { approved != nil }
+    precondition(approved == false && macDraftReady(host) && macDraftReady(peer))
+    precondition(window.isDocumentEdited && find("save-error") != nil)
+    precondition(
+      [journal, otherJournal].allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    // Leave the save in progress until after Cancel. Its eventual failure must
+    // still reach the editor, and the other window must keep its recovery file.
+    let lock = try! FileHandle(forUpdating: library.appendingPathComponent("library.lock"))
+    func holdWrites() { precondition(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0) }
+    func releaseWrites() { precondition(flock(lock.fileDescriptor, LOCK_UN) == 0) }
+    holdWrites()
+    approved = nil
+    app.choices = ["Discard", "Save"]
+    let pending = MacWorkspace.review(windows: [second, window]) { approved = $0 }
+    precondition(pending == .terminateLater && approved == nil)
+    let panel = window.attachedSheet!.contentView!
+    let stop = descendant(NSButton.self, panel)!
+    precondition(
+      stop.title == "Cancel"
+        && descendant(NSTextField.self, panel)?.stringValue == "Saving changes…")
+    stop.performClick(nil)
+    until { approved != nil }
+    precondition(approved == false && !workspace.waitingForReview && window.isDocumentEdited)
+    precondition(FileManager.default.fileExists(atPath: otherJournal.path))
+    releaseWrites()
+    until { macDraftReady(host) && find("save-error") != nil }
+    try! backup.write(to: generation)
+
+    precondition(window.makeFirstResponder(draftEditor))
+    draftEditor.changeOnly = true
+    draftEditor.insertText("Final keystroke", replacementRange: NSRange(location: 0, length: 0))
+    app.choices = ["Save"]
+    window.performClose(nil)
+    precondition(!host.retired)
+    until { host.retired }
+    let note = library.appendingPathComponent("1.note")
+    precondition(counter() == first + 1 && !FileManager.default.fileExists(atPath: journal.path))
+    precondition((try! Data(contentsOf: note)).range(of: Data("Final keystroke".utf8)) != nil)
+
+    let third = sibling()
+    let fresh = third.sessionView!
+    let field = fresh.testIds.first { $0.value == "editor-title" }!.key
+    precondition(fresh.snapshot?.text(field) == selection.title)
+    fresh.deliverFieldText(nodeId: field, value: "First draft")
+    until { third.isDocumentEdited && macDraftReady(fresh) }
+    let clean = sibling(keepClock: true)
+    let untouched = clean.sessionView!
+    let clock = untouched.wakeStorage
+    precondition(!clean.isDocumentEdited && clock != nil)
+    app.choices = ["Save", "Save"]
+    app.focusDuringReview = second
+    holdWrites()
+    let quit = applicationShouldTerminate(app)
+    precondition(quit == .terminateLater && app.replies.isEmpty)
+    precondition(second.attachedSheet != nil && third.attachedSheet != nil)
+    // Both writes outlast the two seconds allowed for draining the edit before review.
+    let release = Date().addingTimeInterval(3)
+    while Date() < release && app.replies.isEmpty {
+      _ = RunLoop.main.run(mode: .modalPanel, before: release)
+    }
+    precondition(app.replies.isEmpty && second.attachedSheet != nil && third.attachedSheet != nil)
+    releaseWrites()
+    let deadline = Date().addingTimeInterval(5)
+    while app.replies.isEmpty && Date() < deadline {
+      _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
+    }
+    precondition(app.replies == [true] && !second.isDocumentEdited && !third.isDocumentEdited)
+    precondition(counter() == first + 3 && app.choices.isEmpty)
+    precondition((try! Data(contentsOf: note)).range(of: Data("First draft".utf8)) != nil)
+    precondition(peer.snapshot?.text(titleID) == "Second draft")
+    precondition(!FileManager.default.fileExists(atPath: otherJournal.path))
+    // The test application records the approval and keeps running.
+    until { untouched.wakeStorage === clock && [peer, fresh, untouched].allSatisfy(macDraftReady) }
+    let again = MacWorkspace.review(windows: [second, third, clean]) { _ in
+      fatalError("clean windows needed another review")
+    }
+    precondition(again == .terminateNow)
+    // The caller declines to close the approved window and stays in a modal loop.
+    fresh.deliverFieldText(nodeId: field, value: "Still open")
+    until { third.isDocumentEdited && macDraftReady(fresh) }
+    app.choices = ["Save"]
+    approved = nil
+    let refused = MacWorkspace.review(windows: [third]) { approved = $0 }
+    precondition(refused == .terminateLater)
+    let limit = Date().addingTimeInterval(10)
+    while approved == nil && Date() < limit {
+      _ = RunLoop.main.run(mode: .modalPanel, before: limit)
+    }
+    precondition(approved == true && !third.isDocumentEdited)
+    precondition((fresh.workspaceStorage as! MacWorkspace).waitingForReview == false)
+    precondition((fresh.callsStorage as! MacCalls).draft == .editing)
+    until { macDraftReady(fresh) }
+
+    fresh.deliverFieldText(nodeId: field, value: "Lost worker")
+    until { third.isDocumentEdited && macDraftReady(fresh) }
+    holdWrites()
+    app.choices = ["Save", "OK"]
+    approved = nil
+    let disconnected = MacWorkspace.review(windows: [third]) { approved = $0 }
+    precondition(disconnected == .terminateLater)
+    fresh.callsStorage = nil
+    until { approved != nil }
+    precondition(approved == false && !fresh.retired && third.isDocumentEdited)
+    releaseWrites()
+    clean.close()
+    second.close()
+    third.close()
+    print("Checked workspace edits, close and quit review, worker=\(macCoreOffMain)")
   }
 }

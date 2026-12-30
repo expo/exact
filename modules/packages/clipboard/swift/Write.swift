@@ -32,7 +32,8 @@ extension ExactClipboardModule {
   /// `expiresIn` is in milliseconds. macOS has no expiry, and its build refuses the option.
   func write(
     link: URL? = nil, _ forms: KeyValuePairs<UTType, String>, for call: CallContext,
-    expiresIn: Double? = nil, localOnly: Bool? = nil, to board: ClipboardBoard = .general
+    expiresIn: Double? = nil, localOnly: Bool? = nil, sensitive: Bool? = nil,
+    to board: ClipboardBoard = .general
   ) throws {
     try Task.checkCancellation()
     guard call.foreground, call.userActivation || Self.appIsActive else {
@@ -43,6 +44,8 @@ extension ExactClipboardModule {
       let taken =
         link.map { item.setString($0.absoluteString, forType: .URL) } != false
         && forms.allSatisfy { item.setString($1, forType: .init($0.identifier)) }
+        && (sensitive != true
+          || item.setString("", forType: .init("org.nspasteboard.ConcealedType")))
       // The board is cleared only once the item holds every form.
       if taken { board.prepareForNewContents(with: localOnly == true ? .currentHostOnly : []) }
       guard taken, board.writeObjects([item]) else {
@@ -50,7 +53,9 @@ extension ExactClipboardModule {
           code: "PASTEBOARD_WRITE_FAILED", message: "The pasteboard refused the copy")
       }
     #else
-      var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: localOnly == true]
+      var options: [UIPasteboard.OptionsKey: Any] = [
+        .localOnly: localOnly == true || sensitive == true
+      ]
       if let expiresIn {
         guard expiresIn > 0 else {
           throw ModuleCallError.invalidArgument(field: "expiresIn", detail: "Not above zero")
@@ -64,4 +69,19 @@ extension ExactClipboardModule {
     #endif
     discardCopy()
   }
+}
+
+@MainActor func putPicture(_ data: Data, on board: ClipboardBoard, invalid: ModuleCallError) throws
+{
+  #if os(macOS)
+    let item = NSPasteboardItem()
+    guard item.setData(data, forType: .png) else { throw invalid }
+    board.clearContents()
+    guard board.writeObjects([item]) else {
+      throw ModuleCallError.custom(
+        code: "PASTEBOARD_WRITE_FAILED", message: "The pasteboard refused the picture")
+    }
+  #else
+    board.setData(data, forPasteboardType: UTType.png.identifier)
+  #endif
 }

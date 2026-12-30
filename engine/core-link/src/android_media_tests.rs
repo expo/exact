@@ -68,6 +68,16 @@ fn android_floats_a_video_and_refuses_what_its_small_window_cannot_show() {
         ))
         .unwrap()
     };
+    for enabled in [true, false] {
+        let source = format!(
+            "component App\n  view\n    video \"film.mp4\" canStartPictureInPictureAutomaticallyFromInline={enabled}\n"
+        );
+        let app = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_core_plan::native_tables::android_picture(&app),
+            enabled
+        );
+    }
     let float = r#"requestPictureInPicture("film")"#;
     let film = r#"video "film.mp4" id="film" disablepictureinpicture=true enterpictureinpicture=entered pictureinpictureerror=refused"#;
     let window = r#"requestPictureInPicture("film", presentation="window")"#;

@@ -14,6 +14,7 @@ use syn::{
 
 const DISPATCH: &str = "web.rust-bake-dispatch";
 const BUILD: &str = "web.rust-bake-build";
+const BUILD_DETAIL: &str = "Cannot build the selected Wasm module: ";
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -58,10 +59,7 @@ impl Package {
 }
 
 fn build_error(error: impl std::fmt::Display) -> Refusal {
-    Refusal::new(
-        BUILD,
-        format!("Cannot build the selected Wasm module: {error}"),
-    )
+    Refusal::new(BUILD, format!("{BUILD_DETAIL}{error}"))
 }
 
 fn run(cmd: &mut Command) -> Result<Vec<u8>, Refusal> {
@@ -134,6 +132,8 @@ impl Compiler {
             .arg(manifest)
             .env("CARGO_TARGET_DIR", target)
             .env("CARGO_INCREMENTAL", "0")
+            // `Selection::explain` reads the compiler's errors.
+            .env("CARGO_TERM_COLOR", "never")
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env("RUSTFLAGS", "-C link-arg=--max-memory=67108864");
         if let Compiler::Packed { evaluator, .. } = self {
@@ -161,15 +161,91 @@ impl Compiler {
     }
 }
 
-fn local_entry(path: &Path, app: &Path) -> Result<syn::File, Refusal> {
+/// The one source file that the generated crate compiles.
+struct Selection {
+    source: String,
+    edition: String,
+    /// The path of the file in the app.
+    file: PathBuf,
+    /// The modules that the file declares and other files hold.
+    absent: Vec<String>,
+}
+
+impl Selection {
+    fn new(
+        (file, entry): (PathBuf, syn::File),
+        ty: &syn::Ident,
+        names: &BTreeSet<String>,
+        edition: &str,
+    ) -> Result<Self, Refusal> {
+        let absent = entry
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Mod(module) if module.content.is_none() => Some(module.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        Ok(Self {
+            source: project(entry, ty, names)?,
+            edition: edition.to_owned(),
+            file,
+            absent,
+        })
+    }
+
+    /// Names the module in another file that made the build fail, if one did.
+    fn explain(&self, error: Refusal) -> Refusal {
+        let is_absent = |name: &str| self.absent.iter().any(|absent| absent == name);
+        let is_relative = |path: &str| {
+            path.split("::")
+                .all(|part| matches!(part, "self" | "super" | "crate"))
+        };
+        let absent = error.detail.lines().find_map(|line| {
+            // Quiet Cargo starts its output with the compiler's error.
+            let line = line.strip_prefix(BUILD_DETAIL).unwrap_or(line);
+            let mut quoted = line.split('`').skip(1).step_by(2);
+            match line.get(..12)? {
+                // unresolved imports `super::name`, `other::name`
+                "error[E0432]" => quoted.find_map(|path| match path.rsplit_once("::") {
+                    Some((parent, name)) => {
+                        (is_relative(parent) && is_absent(name)).then_some(name)
+                    }
+                    None => is_absent(path).then_some(path),
+                }),
+                // cannot find `name` in `super`
+                "error[E0433]" => quoted
+                    .next()
+                    .filter(|name| is_absent(name) && quoted.next().is_none_or(is_relative)),
+                // file not found for module `name`, which is nested in an inline module
+                "error[E0583]" => quoted.next(),
+                _ => None,
+            }
+        });
+        let Some(name) = absent else {
+            return error;
+        };
+        let file = self.file.display();
+        Refusal::new(
+            DISPATCH,
+            format!(
+                "exact-web-bake compiles only {file}, which uses module `{name}` from another file. Move that module's code into {file}"
+            ),
+        )
+    }
+}
+
+fn local_entry(path: &Path, app: &Path) -> Result<(PathBuf, syn::File), Refusal> {
     let path = path.canonicalize().map_err(build_error)?;
-    if !path.starts_with(app) {
+    let Ok(file) = path.strip_prefix(app) else {
         return Err(Refusal::new(
             DISPATCH,
             "The selected Rust library must be inside the app",
         ));
-    }
-    syn::parse_file(&fs::read_to_string(path).map_err(build_error)?).map_err(build_error)
+    };
+    let source = fs::read_to_string(&path).map_err(build_error)?;
+    let entry = syn::parse_file(&source).map_err(build_error)?;
+    Ok((file.to_owned(), entry))
 }
 
 struct Export {
@@ -263,7 +339,7 @@ fn package_selection(
     package: &str,
     names: &BTreeSet<String>,
     snapshot: bool,
-) -> Result<(String, String), Refusal> {
+) -> Result<Selection, Refusal> {
     let manifest = std::iter::once(app.join("rust/Cargo.toml"))
         .chain(app.ancestors().map(|dir| dir.join("Cargo.toml")))
         .find(|path| path.is_file())
@@ -274,7 +350,8 @@ fn package_selection(
         .iter()
         .find(|row| row.name == package)
         .ok_or_else(|| Refusal::new(DISPATCH, format!("No Cargo package named {package}")))?;
-    let entry = local_entry(logic.entry(&["cdylib"])?, app)?;
+    let path = logic.entry(&["cdylib"])?;
+    let (file, entry) = local_entry(path, app)?;
     let mut exports = entry
         .items
         .iter()
@@ -298,7 +375,7 @@ fn package_selection(
     if snapshot
         && (!export.stateless
             || export.ty.segments.len() != 1
-            || logic.entry(&["cdylib"])? != app.join("rust/src/lib.rs"))
+            || path != app.join("rust/src/lib.rs"))
     {
         return Err(Refusal::new(
             DISPATCH,
@@ -315,9 +392,10 @@ fn package_selection(
     }
     match export.ty.segments.len() {
         1 => {
-            let source = project(entry, &ty, names)?;
+            let selection = Selection::new((file, entry), &ty, names, &logic.edition)?;
             if snapshot {
-                let tokens = syn::buffer::TokenBuffer::new2(source.parse().map_err(build_error)?);
+                let tokens =
+                    syn::buffer::TokenBuffer::new2(selection.source.parse().map_err(build_error)?);
                 if external_input(tokens.begin()) {
                     return Err(Refusal::new(
                         DISPATCH,
@@ -325,7 +403,7 @@ fn package_selection(
                     ));
                 }
             }
-            Ok((source, logic.edition.clone()))
+            Ok(selection)
         }
         2 => {
             let root = &export.ty.segments[0].ident;
@@ -349,8 +427,12 @@ fn package_selection(
                 .ok_or_else(|| {
                     Refusal::new(DISPATCH, "Cargo metadata has no selected data dependency")
                 })?;
-            let entry = local_entry(data.entry(&["lib", "rlib"])?, app)?;
-            Ok((project(entry, &ty, names)?, data.edition.clone()))
+            Selection::new(
+                local_entry(data.entry(&["lib", "rlib"])?, app)?,
+                &ty,
+                names,
+                &data.edition,
+            )
         }
         _ => Err(Refusal::new(
             DISPATCH,
@@ -600,7 +682,10 @@ pub fn build(
 ) -> Result<Vec<u8>, Refusal> {
     use sha2::{Digest, Sha256};
     let compiler = Compiler::locate()?;
-    let (source, edition) = package_selection(&compiler, app, package, names, snapshot)?;
+    let selection = package_selection(&compiler, app, package, names, snapshot)?;
+    let Selection {
+        source, edition, ..
+    } = &selection;
     let (root, dependency, resolution, default_target) = match &compiler {
         Compiler::Checkout => {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -679,7 +764,8 @@ strip = true
     if let Some(resolution) = resolution {
         write_if_changed(&directory.join("Cargo.lock"), &resolution).map_err(build_error)?;
     }
-    run(&mut compiler.wasm_command(&root, &directory, &target))?;
+    run(&mut compiler.wasm_command(&root, &directory, &target))
+        .map_err(|error| selection.explain(error))?;
     let path = target
         .join("wasm32-unknown-unknown/release")
         .join(format!("{crate_name}.wasm"));
@@ -701,4 +787,65 @@ fn seeded_artifact_lock_excludes_a_second_build_until_release() {
     ));
     drop(guard);
     contender.try_lock().unwrap();
+}
+
+#[test]
+fn explain_names_only_a_module_that_the_file_declares() {
+    let selection = Selection {
+        source: String::new(),
+        edition: "2021".into(),
+        file: "rust/src/lib.rs".into(),
+        absent: vec!["map".into()],
+    };
+    for (error, module) in [
+        (
+            "error[E0433]: cannot find module or crate `map` in this scope",
+            Some("map"),
+        ),
+        ("error[E0433]: cannot find `map` in `super`", Some("map")),
+        (
+            "error[E0433]: cannot find `map` in the crate root",
+            Some("map"),
+        ),
+        ("error[E0432]: unresolved import `map`", Some("map")),
+        (
+            "error[E0432]: unresolved imports `std::none`, `super::super::map`",
+            Some("map"),
+        ),
+        (
+            "error[E0583]: file not found for module `nested`",
+            Some("nested"),
+        ),
+        ("error[E0433]: cannot find `map` in `collections`", None),
+        (
+            "error[E0433]: cannot find module or crate `other` in this scope",
+            None,
+        ),
+        (
+            "error[E0432]: unresolved import `std::collections::map`",
+            None,
+        ),
+        ("error[E0425]: cannot find value `map` in this scope", None),
+    ] {
+        // Quiet Cargo writes no line before the error.
+        for output in [
+            error.to_owned(),
+            format!("   Compiling data v0.0.0\n{error}"),
+        ] {
+            let refusal = selection.explain(build_error(&output));
+            match module {
+                Some(name) => {
+                    assert_eq!(refusal.id, DISPATCH, "{output}");
+                    assert!(
+                        refusal.detail.contains(&format!("module `{name}`")),
+                        "{output}"
+                    );
+                }
+                None => {
+                    assert_eq!(refusal.id, BUILD, "{output}");
+                    assert!(refusal.detail.contains(error), "{output}");
+                }
+            }
+        }
+    }
 }

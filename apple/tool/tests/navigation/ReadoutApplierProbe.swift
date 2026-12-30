@@ -176,7 +176,7 @@ func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
 func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}
 
 final class SceneRevision {
-  let scroll_extents: [UInt32] = []
+  let scroll_extents: [ExactSceneNode] = []
   var header = ExactSceneHeader()
   var nodes: [ExactSceneNode] = []
   var children: [UInt32] = []
@@ -416,6 +416,11 @@ struct ScrollPositionWrites {
 }
 
 final class SessionView: UIView {
+  #if SCROLL
+    var scrollInsets = ViewportScrollInsets()
+    var viewportCover = true
+    var bindPane: (() -> Bool)?
+  #endif
   func pointerGates(_: SceneRevision, _: Snapshot, _: inout Set<UInt32>) {}
   var onProjection: ((UIViewController) -> Void)?
   var onAppearance: (() -> Void)?
@@ -544,6 +549,9 @@ struct ReadoutApplierProbeMain {
   static func main() {
     var failures: [String] = []
     func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg) } }
+    #if SCROLL
+      checkFirstBar(check)
+    #endif
 
     do {
       let host = SessionView(frame: .zero)

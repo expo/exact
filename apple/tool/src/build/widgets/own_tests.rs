@@ -95,7 +95,6 @@ fn a_bundle_that_cannot_be_built_is_refused_with_its_edit() {
             &[swift, "ios/Widgets/a/i.png", "ios/Widgets/b/i.png"],
             "Rename one",
         ),
-        (with("widgets"), &[swift], "Move the widgets into"),
         (
             with("live_activities"),
             &[swift],
@@ -232,10 +231,17 @@ fn mac_widgets_register_the_launch_scheme_and_require_sources() {
     let packages = resolve().unwrap();
     assert_eq!(packages.url_schemes(), ["exact3"]);
     assert!(packages.opens_window_routes());
+    // The app's own bundle replaces `widgets` here. They stay for the other platforms.
+    fs::write(dir.path().join("app.json"), r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":"Widgets"}},
+        "widgets":[{"kind":"shelf","component":"Shelf","props":"Props","refresh":"shelf","families":["systemSmall"],"preview":{}}]}"#).unwrap();
+    let packages = resolve().unwrap();
+    assert!(packages.declared_widgets().is_none());
+    assert_eq!(packages.url_schemes(), ["exact3"]);
     fs::write(
         dir.path().join("app.json"),
         r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":""}}}"#,
     )
     .unwrap();
-    assert!(resolve().unwrap_err().contains("/host/macos/widgetBundle"));
+    let error = resolve().unwrap_err();
+    assert!(error.contains("/host/macos/widgetBundle"), "{error}");
 }

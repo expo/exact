@@ -30,7 +30,6 @@ fn eq_ascii_no_ws(text: &str, target: &str) -> bool {
 }
 
 fn role_flat(text: &str) -> Option<u8> {
-    let text = text.trim();
     let var = strip_prefix_ascii_ci(text, "var(--exact-");
     let exact = match var {
         Some(rest) => Some(&rest[..rest.find([',', ')'])?]),
@@ -69,19 +68,18 @@ fn neutral_named(name: &str, css: &str) -> Option<u8> {
 /// Exact role's bare name is not a colour.
 pub fn role(text: &str) -> Option<u8> {
     let text = text.trim();
-    // The tint as the web writes it (`reference_css`).
-    if let Some(name) =
-        strip_prefix_ascii_ci(text, "var(--exact-accent,").and_then(|rest| rest.strip_suffix(')'))
-    {
-        return role_flat(name)
-            .filter(|&id| role_of(id).is_some_and(web_accent))
-            .or_else(|| neutral_named("AccentColor", name));
-    }
-    // The ink on the accent as the web writes it (`reference_css`).
-    if let Some(name) = strip_prefix_ascii_ci(text, "var(--exact-accent-text,")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        return neutral_named("AccentColorText", name);
+    if let Some(function) = text.strip_suffix(')') {
+        // Only var() can name a role. The accent and its ink use their fallback
+        // to preserve the original name when reading back the browser's CSS.
+        let value = strip_prefix_ascii_ci(function, "var(--exact-")?;
+        if let Some(name) = strip_prefix_ascii_ci(value, "accent,") {
+            return role_flat(name.trim())
+                .filter(|&id| role_of(id).is_some_and(web_accent))
+                .or_else(|| neutral_named("AccentColor", name));
+        }
+        if let Some(name) = strip_prefix_ascii_ci(value, "accent-text,") {
+            return neutral_named("AccentColorText", name);
+        }
     }
     role_flat(text)
 }
@@ -274,7 +272,7 @@ pub fn references(macos: bool) -> Vec<(ColorValue, Box<str>)> {
         .filter_map(|(i, r)| {
             let name = if macos { r.macos } else { r.ios };
             let id = u8::try_from(i).ok()?;
-            (!name.is_empty()).then(|| (ColorValue::Role(id), name.into()))
+            (!name.is_empty() && name != "@fallback").then(|| (ColorValue::Role(id), name.into()))
         })
         .collect();
     if let Ok(table) = PLATFORM.lock() {
@@ -919,6 +917,8 @@ mod tests {
     fn roles_answer_to_css_and_webkit_names_and_their_own_css() {
         let id = role("-exact-secondary-label").unwrap();
         assert_eq!(role("-Exact-Secondary-Label"), Some(id));
+        assert_eq!(role("  VaR(--Exact-Secondary-Label)  "), Some(id));
+        assert_eq!(role("light-dark(red, blue)"), None);
         assert_eq!(
             role("secondary-label"),
             None,
@@ -1001,7 +1001,13 @@ mod tests {
             );
             assert_eq!(ColorValue::parse_light_dark(&css), Some(tint));
         }
-        for name in ["Highlight", "CanvasText", "ButtonText"] {
+        for name in [
+            "Highlight",
+            "CanvasText",
+            "ButtonText",
+            "SelectedItem",
+            "SelectedItemText",
+        ] {
             css.clear();
             reference_css(
                 &mut css,
@@ -1189,6 +1195,7 @@ mod tests {
             ("AccentColorText", "AccentColor"),
             ("ButtonText", "ButtonFace"),
             ("HighlightText", "Highlight"),
+            ("SelectedItemText", "SelectedItem"),
             ("FieldText", "Field"),
         ];
         // Every other role is a text's colour: the labels, the links, the
@@ -1202,7 +1209,10 @@ mod tests {
                     && !name.ends_with("fill")
                     && !name.ends_with("separator")
                     && !["Canvas", "Field", "ButtonFace", "Highlight"].contains(&name)
-                    && name != "AccentColorText"
+                    && !matches!(
+                        name,
+                        "AccentColorText" | "SelectedItem" | "SelectedItemText"
+                    )
             })
             .map(|r| {
                 if is_css_system(r) {

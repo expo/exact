@@ -1,1 +1,1 @@
-exact build ios --unsigned
+exact build ios --unsigned --sdk simulator

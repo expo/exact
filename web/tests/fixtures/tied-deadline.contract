@@ -1,0 +1,17 @@
+component App:
+  state ready = false
+  state log = ""
+  action join:
+    ready = true
+  action first:
+    log = log + "A"
+  action second:
+    log = log + "B"
+  task early when ready:
+    after(10, first)
+  task late mount:
+    after(20, second)
+  view:
+    column:
+      button "Join" press=join testId="join"
+      text log testId="log"

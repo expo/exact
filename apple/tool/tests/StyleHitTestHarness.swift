@@ -4,6 +4,8 @@ import UIKit
 typealias SceneScrollBase = UIScrollView
 typealias SceneControlBase = UIControl
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
+final class ShaderCanvas: UIView {}
+@MainActor func isShaderCanvas(_ view: UIView) -> Bool { view is ShaderCanvas }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
 @MainActor func hasMenuInteraction(_ view: UIView) -> Bool {
@@ -186,6 +188,16 @@ struct StyleHitTestMain {
   static func main() {
     clippedLeaves()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+
+    let canvas = ShaderCanvas(frame: host.bounds)
+    canvas.tag = 1
+    canvas.clipsToBounds = true
+    let button = SceneControl(frame: CGRect(x: 10, y: 10, width: 80, height: 40))
+    canvas.addSubview(button)
+    host.addSubview(canvas)
+    check(host.hitTest(button.center, with: nil) === button, "shader hid a button")
+    check(host.hitTest(canvas.center, with: nil) === host, "shader took the hit")
+    canvas.removeFromSuperview()
 
     // 1. Sibling with higher layer.zPosition added EARLIER in subviews must win hitTest.
     let elevated = SceneControl(frame: CGRect(x: 20, y: 20, width: 100, height: 100))

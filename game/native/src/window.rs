@@ -443,7 +443,7 @@ fn create<G: Game>(
     let attributes = Window::default_attributes()
         .with_title(options.title)
         .with_inner_size(inner);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let attributes = if command.held {
         let scale = command.scale.unwrap_or(1.0);
         let [w, h] = crate::start::sized(command.seed).pixels([width, height], scale)?;
@@ -550,7 +550,6 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         let (command, _) = sized(&window, &self.command, &options)?;
         let ((events, rx), surfaces) = (mpsc::channel(), shared());
         let events = Arc::new(events);
-        #[cfg(windows)]
         if !command.held && command.input.is_none() && !window.has_focus() {
             // A window opened in the background may receive no initial focus loss.
             events
@@ -565,13 +564,13 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         };
         let (seed, early) = (command.seed, self.early.take());
         type Shows<S> = Box<dyn FnOnce([u32; 2], Option<S>) -> Made + Send>;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         let held_window = command.held.then(|| window.clone());
         let display: Shows<E::Screen> = match early.is_some() {
             true => Box::new(move |_, made: Option<E::Screen>| {
                 let screen = made.ok_or("the world's thread made no screen before its world")?;
                 let gpu = Gpu::on(screen, Some(renewal));
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 let gpu = gpu.held_window(held_window);
                 Ok(Box::new(gpu) as Box<dyn Display>)
             }),
@@ -581,7 +580,7 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
                     let (surface, renewal) = handed.take();
                     let made = E::for_window(surface, pixels, seed)?;
                     let gpu = Gpu::window(made, renewal)?;
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
                     let gpu = gpu.held_window(held_window);
                     Ok(Box::new(gpu) as Box<dyn Display>)
                 })

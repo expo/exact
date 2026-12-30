@@ -15,6 +15,9 @@ impl Surface for Ear {
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         self.0.push(match input {
             Input::Message(text) => return cx.describe(text),
+            Input::Pointer(p) if p.kind != PointerKind::Unknown => {
+                format!("{:?} {:?}", p.phase, p.kind)
+            }
             Input::Pointer(p) => format!("{:?} {} at {}", p.phase, p.contact, p.at[0]),
             Input::Wheel(w) => format!("wheel {:?} {}", w.phase, w.delta[1]),
             Input::Pinch(p) => format!("pinch {:?} {}", p.phase, p.scale),
@@ -50,6 +53,7 @@ fn scroll(phase: Option<Phase>, y: f32, momentum: bool) -> Input<'static> {
         precise: phase.is_some(),
         phase,
         momentum,
+        modifiers: Modifiers::default(),
     })
 }
 fn pinch(phase: Phase, scale: f32) -> Input<'static> {
@@ -133,6 +137,136 @@ fn waits(steps: &[Input<'_>]) -> Vec<Input<'static>> {
     steps
 }
 
+const CONTROL: Modifiers = Modifiers {
+    shift: false,
+    control: true,
+    alt: false,
+    meta: false,
+};
+fn with_control(step: Input<'static>) -> Input<'static> {
+    let Input::Wheel(wheel) = step else {
+        return step;
+    };
+    Input::Wheel(Wheel {
+        modifiers: CONTROL,
+        ..wheel
+    })
+}
+
+#[test]
+fn wheel_steps_with_other_modifiers_stay_apart() {
+    let [plain, zoom] = [wheel(None, 1.0), with_control(wheel(None, 1.0))];
+    let three = wheel(None, 3.0);
+    // A busy surface finds one step for each set of modifiers.
+    assert_eq!(
+        waits(&[plain, zoom, plain, zoom, plain]),
+        [three, with_control(wheel(None, 2.0))]
+    );
+
+    let [down, moved, up] = [Phase::Down, Phase::Move, Phase::Up].map(Some);
+    let gesture = [
+        wheel(down, 1.0),
+        wheel(moved, 1.0),
+        with_control(wheel(moved, 5.0)),
+        wheel(moved, 2.0),
+        with_control(wheel(up, 0.0)),
+    ];
+    let momentum = [
+        scroll(down, 1.0, true),
+        scroll(moved, 1.0, true),
+        scroll(up, 0.0, true),
+    ];
+    let joined = [
+        wheel(down, 1.0),
+        wheel(moved, 3.0),
+        with_control(wheel(moved, 5.0)),
+        with_control(wheel(up, 0.0)),
+    ];
+    assert_eq!(
+        waits(&[&gesture[..], &momentum].concat()),
+        [&joined[..], &momentum].concat()
+    );
+}
+
+#[test]
+fn a_press_types_the_text_of_its_layout() {
+    let key = |key, modifiers| Key {
+        key,
+        modifiers,
+        ..Key::new("KeyE", true)
+    };
+    let none = Modifiers::default();
+    let shift = Modifiers {
+        shift: true,
+        ..none
+    };
+    assert_eq!(key("é", none).text(), Some("é"));
+    assert_eq!(key("E", shift).text(), Some("E"));
+    assert_eq!(key("e", CONTROL).text(), None);
+    for name in ["Enter", "Dead", "F1", ""] {
+        assert_eq!(key(name, none).text(), None, "{name}");
+    }
+    let release = Key {
+        down: false,
+        ..key("é", none)
+    };
+    assert_eq!(release.text(), None);
+}
+
+#[test]
+fn a_held_key_repeats_and_its_release_has_its_name() {
+    let key = |down| {
+        Some(Input::Key(Key {
+            key: "é",
+            modifiers: CONTROL,
+            ..Key::new("KeyE", down)
+        }))
+    };
+    let heard = |inputs: &[_]| {
+        let heard = heard(inputs).into_iter();
+        heard
+            .map(|line| (line.contains("repeat: true"), line.contains("\"é\"")))
+            .collect::<Vec<_>>()
+    };
+    let expected = [(false, true), (true, true), (false, true), (false, true)];
+    assert_eq!(
+        heard(&[key(true), key(true), key(false), key(true)]),
+        expected
+    );
+    // A host need not name a release.
+    let plain = Some(Input::Key(Key::new("KeyE", false)));
+    assert_eq!(heard(&[key(true), plain]), [(false, true), (false, true)]);
+    let lost = heard(&[key(true), Some(Input::Focus(false)), key(true), key(false)]);
+    assert_eq!(lost, [(false, true), (false, true), (false, false)]);
+}
+
+#[test]
+fn a_release_finds_room_when_presses_do_not() {
+    let link = Link::new(Arc::new(|| {}));
+    let codes: Vec<_> = (0..MAX_MESSAGES).map(|key| key.to_string()).collect();
+    let press = |code: &str, down| link.key(Key::new(code, down));
+    assert!(!press("0", false));
+    let accepted = codes.iter().filter(|code| press(code, true)).count();
+    assert_eq!(accepted, MAX_MESSAGES - 1);
+    // A repeat without room is dropped, and stays the surface's.
+    assert!(press("0", true));
+    for code in &codes[..accepted] {
+        assert!(press(code, false) && !press(code, false));
+    }
+    let typed = link.take_typed(false);
+    assert_eq!(typed.len(), 2 * accepted);
+    let last = Key::new(&codes[accepted - 1], false);
+    assert_eq!(typed.last().unwrap().input(), Input::Key(last));
+    for code in &codes[..accepted] {
+        assert!(press(code, true));
+    }
+    assert!(link.release_keys());
+    assert!(!link.release_keys());
+    assert!(!press("0", false));
+    assert_eq!(link.take_typed(false).len(), 2 * accepted);
+    assert!(press("0", true));
+}
+
 #[test]
 fn steps_of_one_phase_arrive_as_one() {
     let [down, moved, up] = [Phase::Down, Phase::Move, Phase::Up];
@@ -200,4 +334,16 @@ fn a_busy_frame_keeps_contacts_in_order_and_has_room_for_their_ends() {
     assert_eq!(got[..4], steps[..4]);
     assert!(got.len() <= 257);
     assert_eq!(got[got.len() - 3..], steps[steps.len() - 3..]);
+}
+
+#[test]
+fn contact_zero_keeps_its_device_when_cancelled() {
+    for kind in [PointerKind::Mouse, PointerKind::Touch, PointerKind::Pen] {
+        let mut point = Pointer::new(Phase::Down, [0.; 2]);
+        point.kind = kind;
+        assert_eq!(
+            heard(&[Some(Input::Pointer(point)), None])[..2],
+            [format!("Down {kind:?}"), format!("Cancel {kind:?}")]
+        );
+    }
 }

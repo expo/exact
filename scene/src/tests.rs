@@ -249,15 +249,14 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 
 #[test]
 fn appkit_inherits_native_controls_and_adds_desktop_controls() {
-    assert!(!Kind::Checkbox.presented(Host::Uikit));
     for host in [Host::Uikit, Host::Appkit] {
         assert!(Role::Switch.presented(host));
         assert!(Role::Checkbox.presented(host));
+        assert_eq!(Kind::Checkbox.presented(host), Kind::Switch.presented(host));
         assert_eq!(Kind::Switch.presented(host), Kind::Select.presented(host));
         assert_eq!(Kind::Range.presented(host), Kind::Select.presented(host));
         assert_eq!(Role::Slider.presented(host), Kind::Range.presented(host));
     }
-    assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
     for host in [Host::Uikit, Host::Appkit] {
         assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
@@ -685,6 +684,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let entries = vec![scroll; crate::motion::MAX_ANIMS];
     let mut binding = crate::motion::WireTimeline {
+        view: None,
         source: 3,
         consumer: 4,
         horizontal: true,
@@ -703,11 +703,21 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
         assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
     }
-    for (index, invalid) in [(15, 4), (16, 4), (27, 0)] {
+    for (index, invalid) in [(15, 8), (16, 255), (27, 0)] {
         let mut broken = encoded.clone();
         broken[index] = invalid;
         assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
     }
+    binding.view = Some(crate::motion::WireViewSource {
+        name: 7,
+        horizontal: false,
+        percent_mask: 1,
+        inset: [10., -5.],
+    });
+    binding.percent_mask = 107;
+    let wire = crate::motion::encode_motion(&[], &[], Some(&binding)).unwrap();
+    assert_eq!(decode_wire(&wire).unwrap().timeline.as_ref(), Some(&binding));
+    assert!(decode_wire(&wire[..wire.len() - 1]).is_err());
     binding.range[1] = f32::NAN;
     assert!(crate::motion::encode_motion(&entries, &[], Some(&binding)).is_err());
     // Unknown entry flags (bit 2 = 0x04):
@@ -827,7 +837,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
     );
     assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
 
-    // Valid KeyframeAnim passes Snapshot::apply
+    // A valid row still requires its codec in this product.
     let enter = vec![WireAnim {
         name: "ok".into(),
         duration_ms: 200.0,
@@ -845,7 +855,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         1,
         (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
     );
-    assert!(Snapshot::default().apply(&make_rev(&ok)).is_ok());
+    assert_eq!(Snapshot::default().apply(&make_rev(&ok)).is_ok(), motion::KEYFRAME_WIRE);
 }
 
 #[test]
@@ -938,7 +948,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
 fn image_role_is_shared_but_the_trait_needs_artwork_or_the_accessibility_presenter() {
     assert_eq!(Role::authored("unknown IMG heading"), Ok(Some(Role::Image)));
     assert!(Role::Image.presented(Host::Uikit));
-    assert_eq!(Role::Image.presented(Host::Appkit), cfg!(any(exact_vectors, exact_canvas_images)));
+    assert!(Role::Image.presented(Host::Appkit));
     assert!(exact_scene_images::Role::Image.presented(exact_scene_images::Host::Appkit));
     assert!(!Role::Image.control() && !Role::Image.from_content());
     assert_eq!(Role::SPELLINGS, exact_scene_images::Role::SPELLINGS);
@@ -973,6 +983,7 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
     for (role, access) in [
         ("dialog", group),
         ("grid", group),
+        ("row", "element: false, traits: [], container: .none, named: false"),
         ("treegrid", "element: false, traits: [], container: .semanticGroup, named: false"),
         ("tree", "element: false, traits: [], container: .list, named: false"),
         ("treeitem", "element: true, traits: [], container: .none, named: false"),
@@ -988,4 +999,27 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
         );
         assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
     }
+}
+
+#[test]
+fn in_place_publication_installs_the_staged_text_buffer() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.walked(text("old")).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let staged = text("new").sides;
+    let buffer = staged.texts[&2].1.as_ptr();
+    let delta = producer
+        .publish_delta_in_place(
+            &[1],
+            &[],
+            staged,
+            vec![],
+            |_, _| {},
+            |tables, rows| tables.sides.texts.extend(rows.texts),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(delta.utf8, b"new");
+    producer.acknowledge(&ack(2)).unwrap();
+    assert_eq!(producer.acknowledged_tables().unwrap().sides.texts[&2].1.as_ptr(), buffer);
 }

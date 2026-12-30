@@ -41,10 +41,12 @@ pub(crate) fn try_answer_simple_flex(
         cold,
         budget,
         cold.depth(),
+        None,
     )?;
     Some(Ok(FrameAnswer::Layout(id)))
 }
 
+/// `item`: the container as an item of the one around it, which has resolved its box for `space`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_simple_flex(
@@ -55,6 +57,7 @@ pub(super) fn solve_simple_flex(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
+    item: Option<&SimpleItem>,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -92,9 +95,7 @@ pub(super) fn solve_simple_flex(
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
-    let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
-        | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
-        | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
+    let allowed = support::allowed_solvers(cold);
     let (in_order, reordered) = (OnceCell::new(), OnceCell::new());
     let (mut info, mut allowed, mut again) = (info, allowed, cold.recording_obs());
     let valid = loop {
@@ -124,8 +125,7 @@ pub(super) fn solve_simple_flex(
         cold.note_misfit(node);
         return None;
     };
-    // A container with no in-flow item is sized by its own style alone. Validation has
-    // refused an absolute child whose containing block is not this box.
+    // A container with no in-flow item is sized by its own style alone.
     if visible_kids == 0 {
         let obs_mark = cold.obs_mark();
         let res = solve_abs_only_flex(
@@ -149,17 +149,25 @@ pub(super) fn solve_simple_flex(
 
     let calc = tree.calc_table();
     let mut bounds = SimpleBox::default();
-    bounds.resolve_container(s, space, calc)?;
+    match item {
+        Some(item) => bounds.take_item(item, s, space, calc),
+        None => bounds.resolve_container(s, space, calc)?,
+    }
     let c_edges = bounds.edges;
     let mut c_definite = [false; 2];
-    let mut c_inner = [0, 1].map(|axis| {
-        let specified = bounds.size[axis].filter(|_| !space.ignore_own_size[axis]);
-        let used = space.fixed[axis]
-            .map(|p| p.0)
-            .or_else(|| specified.map(|n| bounds.clamp(axis, n)))?;
-        c_definite[axis] = space.fixed[axis].is_none_or(|p| p.1 .0);
-        Some((used - c_edges[axis]).max(ZERO))
-    });
+    let mut c_inner = [None; 2];
+    for axis in 0..2 {
+        let used = if let Some((size, definite)) = space.fixed[axis] {
+            c_definite[axis] = definite.0;
+            size
+        } else if let Some(n) = bounds.size[axis].filter(|_| !space.ignore_own_size[axis]) {
+            c_definite[axis] = true;
+            bounds.clamp(axis, n)
+        } else {
+            continue;
+        };
+        c_inner[axis] = Some((used - c_edges[axis]).max(ZERO));
+    }
     let mut fit_offer = None;
     if c_inner[0].is_none() {
         if let Available::Definite(offer) = space.available[0] {

@@ -19,6 +19,7 @@ pub(crate) struct Svg {
     /// Its paths are filled even-odd (every one: [`read`] refuses a mix),
     /// else nonzero.
     pub even_odd: bool,
+    pub current_color: bool,
     /// Why it is no one-colour shape, when it is not.
     pub not_template: Option<String>,
     /// What to change in the file so that it is one, beside `not_template`.
@@ -378,17 +379,9 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
         }
     }
     let view_box = view_box.ok_or("it has no `<svg>` with a viewBox (or a width and height)")?;
-    let numbers: Vec<f64> = view_box
-        .split([' ', ','])
-        .filter(|s| !s.is_empty())
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .map_err(|_| format!("its viewBox `{view_box}` is not four numbers"))?;
-    if numbers.len() != 4 || numbers[2] <= 0.0 || numbers[3] <= 0.0 {
-        return Err(format!(
-            "its viewBox `{view_box}` is not four numbers, a positive size"
-        ));
-    }
+    let numbers = exact_num::number_list::<4>(&view_box)
+        .filter(|[_, _, width, height]| *width > 0.0 && *height > 0.0)
+        .ok_or_else(|| format!("its viewBox `{view_box}` is not four numbers, a positive size"))?;
     if paths.is_empty() && why.is_empty() {
         return Err("it has no `<path>`".into());
     }
@@ -413,6 +406,10 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
             )
         });
     }
+    const MAX_SVG: usize = 64 * 1024;
+    if why.is_empty() && text.len() > MAX_SVG {
+        return Err(format!("it is over {} KiB", MAX_SVG / 1024));
+    }
     let mut fixes: Vec<&str> = Vec::new();
     for (_, fix) in &why {
         if !fixes.contains(fix) {
@@ -426,6 +423,7 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
             .collect::<Vec<_>>()
             .join(" "),
         path: paths.join(";"),
+        current_color: fill.as_deref() == Some("currentcolor"),
         even_odd,
         fix: fixes.join("; "),
         not_template: (!why.is_empty()).then(|| {

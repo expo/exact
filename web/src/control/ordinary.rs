@@ -38,11 +38,16 @@ impl Hooks {
             self.text && self.change,
             "else if(n._change){n._edit=(n._edit||0)+1;p.edit=n._edit;controlOffer(n,p);}",
         );
+        // The edit that starts the page's script reaches its own handler afterwards.
         let opening_edit = if self.change {
-            "(r._ed.type==='input'||r._ed.type==='change'&&n._change)"
+            "r._ed?.target===n&&(r._ed.type==='input'||r._ed.type==='change'&&n._change)"
         } else {
-            "r._ed.type==='input'"
+            "r._ed?.target===n&&r._ed.type==='input'"
         };
+        let opened = optional(self.starts_late, || format!("||{opening_edit}"));
+        let drop_opened = optional(self.starts_late, || {
+            format!("if({opening_edit})picks.delete(t.n);else ")
+        });
         let bound_val = pick(self.unbound_text, "value!==undefined&&");
         let persisted = when(self.persisted_text);
         let reload = persisted(if self.upgrades {
@@ -86,8 +91,7 @@ impl Hooks {
                 "const picks=r._picks,held=picks?.held;".to_owned(),
                 format!(
                     "if(t){{\
-                       if(r._ed?.target===n&&{opening_edit})picks.delete(t.n);\
-                       else if(cur!==t.last.value)picks.set(t.n,t.last={{t,value:cur,input:1,change:n!==active}});\
+                       {drop_opened}if(cur!==t.last.value)picks.set(t.n,t.last={{t,value:cur,input:1,change:n!==active}});\
                        t.run=p=>{{{start}if(p.input{reader}){{{input}}}{}if({ran}n===active&&p===t.last&&p.value===n.value)picks.sent=n;}};\
                      }}",
                     pick(self.change, "if(p.change&&n._change)controlRun(n,{type:'change',_early:true,stopPropagation(){}},n._change,p);"),
@@ -113,7 +117,7 @@ impl Hooks {
                  {editable_guard}\
                  {unread}\
                  {kept}\
-                 const seen=cur===value||r._ed?.target===n&&{opening_edit}{logged};\
+                 const seen=cur===value{opened}{logged};\
                  if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));if(!seen){focused}{hold_offer}continue;}}\
                  if(seen)continue;\
                  deliveries.push({queued});\

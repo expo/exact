@@ -95,13 +95,13 @@ async function carrier(mode, fixture = 'scalar', mutate) {
     script = routeSource(site, html)?.source ?? scripts.pop();
     assert.ok(script, 'published route script');
     const document = {
-      head:{insertAdjacentHTML(){}}, activeElement:null,
+      head:{insertAdjacentHTML(){}}, activeElement:null, addEventListener(){},
       createElement(tag) { return new RouteNode(tag, this); },
     };
     body = document.body = new RouteNode('body', document);
     document.currentScript = {parentNode:body, parentElement:body, replaceWith(){}, remove(){}};
     const context = vm.createContext({
-      document, location, navigation, history, URL, crypto, console, performance, structuredClone, setTimeout,
+      document, location, navigation, history, URL, crypto, console, performance, structuredClone, setTimeout, queueMicrotask,
       Element:RouteNode, CSS:routeCSS, matchMedia:routeMedia,
       requestAnimationFrame(){}, scrollTo(){}, addEventListener(){}, scrollX:0, scrollY:0,
       MutationObserver: class { observe() {} disconnect() {} takeRecords(){return [];} },
