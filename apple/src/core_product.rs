@@ -74,22 +74,56 @@ const LINKS: exact_core_plan::Links = {
 };
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = {
-    let mut links = exact_core_link::dynamic_window(COLUMN, true)
-        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
-        .with_wakelock(cfg!(any(exact_wakelock, test)))
-        .with_orientationlock(cfg!(test));
+    #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
+    let columns = {
+        let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+        app.columns
+    };
+    #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
+    let columns = None;
+    let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
     // Hostless tests take the sound operations without a player.
     #[cfg(not(exact_core_product))]
-    {
+    let links = {
         use exact_core_plan::native_tables::NativeTables;
+        let mut links = links;
         links.native = Some(if cfg!(all(exact_sounds, exact_page)) {
             &NativeTables::UIKIT_SEQUENCE_OBSERVER
         } else {
             &NativeTables::UIKIT_OBSERVER
         });
-    }
+        links
+    };
     links
 };
+
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+const fn drawing_links(
+    orientationlock: bool,
+    columns: Option<&'static exact_core_plan::ColumnLink>,
+) -> exact_core_plan::Links {
+    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(any(exact_wakelock, test)))
+        .with_orientationlock(orientationlock);
+    // The GPU session uses dynamic links, but only the app knows its named text styles.
+    if columns.is_some() {
+        links.columns = columns;
+    }
+    links
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn drawing_keeps_the_apps_text_columns_and_orientation_reader() {
+    use exact_core_plan::{COLUMNS, ORIENTATIONLOCK};
+    let plain = drawing_links(false, None);
+    assert!(plain.columns.is_some());
+    assert_eq!(plain.property_mask & ORIENTATIONLOCK, 0);
+    let app = drawing_links(true, Some(&const { COLUMNS.with_visibility() }));
+    assert!(app.columns.unwrap().visibility);
+    assert_ne!(app.property_mask & ORIENTATIONLOCK, 0);
+}
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -341,12 +375,12 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
-/// A worker constructs its engine asynchronously. Canvas construction also starts a drawer.
-/// Inspect the staged plan with the engine's links before either can start.
+/// Inspect the staged plan with the engine's links before starting a worker,
+/// a canvas drawer or a Mac window.
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(exact_delivery_check)]
+#[cfg(any(exact_delivery_check, exact_check_update))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,

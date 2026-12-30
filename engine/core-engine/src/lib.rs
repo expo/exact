@@ -39,6 +39,8 @@ mod page_motion;
 ))]
 pub mod recovery;
 pub mod sounds;
+#[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_app_calls)))]
+mod table_decode;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
@@ -270,7 +272,7 @@ pub use terminal_companion::{
     TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
+pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]

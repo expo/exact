@@ -20,6 +20,13 @@ component App:
       column id="sort" popover="auto" role="menu" toggle=toggled:
         for s in ["Name", "Date", "Size"] key=s:
           button s role="menuitemradio" aria-checked=(sort == s) press=by(s)
+      button "Card Options" popovertarget="cards" testId="cards"
+      column id="cards" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=true press=by("Name"):
+          image "symbol:sf/play"
+          text "Autoplay"
+          if sort == "Date":
+            image "symbol:sf/checkmark"
       button "Options" popovertarget="options" disabled=locked testId="options"
       column id="options" popover="auto" role="menu":
         column role="group" aria-label="Actions":

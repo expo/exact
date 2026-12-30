@@ -311,8 +311,7 @@ pub fn itemize(
 ) -> Result<Itemization, exact_layout::LayoutRefusal> {
     crate::work::finish(async {
         let work = &mut Default::default();
-        let bounds =
-            boundary_steps_compact(&flow.text, flow.cells.len(), Some(flow.is_ascii()), work).await;
+        let bounds = GraphemeBounds::for_flow(flow, work).await;
         itemize_steps(flow, styles, bidi, &bounds, shaper, work).await
     })
 }
@@ -406,42 +405,40 @@ pub(crate) async fn itemize_steps(
     let mut runs = crate::work::Parts::with_capacity(1);
     // Removed format characters belong to the surrounding shaping run. In
     // particular, a discretionary hyphen inside a joining word stays invisible.
-    let mut preceding = bidi.base;
-    let levels = if bidi.levels.is_empty() {
-        Vec::new()
-    } else {
-        crate::work::collect(
-            work,
-            bidi.levels.iter().map(|level| {
-                preceding = level.unwrap_or(preceding);
-                preceding
-            }),
-        )
-        .await
+    let level_at = |i: usize, preceding| {
+        bidi.levels
+            .get(i)
+            .map_or(bidi.base, |l| l.unwrap_or(preceding))
     };
-    let level_at = |idx: usize| levels.get(idx).copied().unwrap_or(bidi.base);
+    let mut preceding = bidi.base;
     let mut i = 0;
     let mut split_at = 0usize;
-    let uniform_single = levels.is_empty() && styles.len() == 1 && splits.is_empty();
+    // Compare the styles once when that takes fewer steps than testing
+    // every cell for a split. Script and font can still split the result.
+    let mut one_span = bidi.levels.is_empty()
+        && splits.is_empty()
+        && !flow.has_non_text
+        && styles.len() <= flow.cells.len();
+    if one_span {
+        for style in styles.iter().skip(1) {
+            charge!(work);
+            if !same_metrics(&styles[0], style) {
+                one_span = false;
+                break;
+            }
+        }
+    }
     while i < flow.cells.len() {
         charge!(work);
         let start = i;
         let c = &flow.cells[i];
         let c_style = flow.style(i);
         let style = &styles[c_style];
-        let level = BidiLevel(level_at(i));
+        let level = BidiLevel(level_at(i, preceding));
+        preceding = level.0;
         i += 1;
-        if !special(c) && uniform_single {
-            while i < flow.cells.len() {
-                let end = (i + 256).min(flow.cells.len());
-                if let Some(pos) = flow.cells[i..end].iter().position(special) {
-                    charge_chunk!(work, pos + 1);
-                    i += pos;
-                    break;
-                }
-                charge_chunk!(work, end - i);
-                i = end;
-            }
+        if one_span {
+            i = flow.cells.len();
         } else if !special(c) {
             while i < flow.cells.len() {
                 charge!(work);
@@ -452,7 +449,7 @@ pub(crate) async fn itemize_steps(
                     split_at += 1;
                 }
                 if special(next)
-                    || level_at(i) != level.0
+                    || level_at(i, level.0) != level.0
                     || (flow.style(i) != c_style && !same_metrics(style, &styles[flow.style(i)]))
                     || splits.get(split_at) == Some(&next_byte)
                 {

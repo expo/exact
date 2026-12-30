@@ -109,13 +109,14 @@ pub fn check_ios_bundles(
     if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
-    let has_world = build::draws_with_gpu(&manifest, plan);
-    let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
+    let gpu = build::draws_with_gpu(&manifest, plan);
+    let standalone_drawing = build::standalone_drawing(&manifest.json, gpu);
+    let canvas = !gpu && selection::app_drawers_requested(plan, app_dir, false);
     if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, canvas) {
         let key = build::app_code::file_name_in(app_dir).to_owned();
         refusals.push(app_error(Some(key), message, None));
     }
-    let standalone = !is_origin && !canvas && !has_world;
+    let standalone = !is_origin && !canvas && standalone_drawing;
     if let Err(message) = push_wakes(plan, standalone) {
         refusals.push(app_error(
             Some(modules::PUSH_MESSAGE.into()),
@@ -145,7 +146,7 @@ pub fn check_ios_bundles(
             None,
         ));
     }
-    let shares = (!is_origin || account) && !canvas && !has_world;
+    let shares = standalone || (account && !canvas && !gpu);
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
@@ -173,7 +174,7 @@ pub fn check_ios_bundles(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
-    if has_world && exact_core_plan::show_file_required(plan) {
+    if !standalone_drawing && exact_core_plan::show_file_required(plan) {
         check(Some(build::sharing::SHOW_FILE));
     }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
@@ -198,7 +199,7 @@ pub fn check_ios_bundles(
             check(Some(refusal));
         }
     }
-    if canvas || has_world {
+    if canvas || !standalone_drawing {
         check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));
@@ -277,7 +278,7 @@ pub fn check_ios_bundles(
         }
     }
     refusals.extend(paste_refusals(plan, canvas, is_origin));
-    refusals.extend(inspect_scene(plan, canvas, has_world).refusals);
+    refusals.extend(inspect_scene(plan, canvas, gpu).refusals);
     if selection::has_node(plan, NodeType::Svg) {
         let (_, vector_refusals) = exact_vector::lower::lower_plan(plan, None);
         refusals.extend(
