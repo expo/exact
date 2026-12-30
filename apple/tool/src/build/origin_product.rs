@@ -401,6 +401,7 @@ pub(super) fn command(
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.hover_look, "-hover-look", "exact_hover_look"),
+        (selected.focus_look, "-focus-look", "exact_focus_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
         (selected.image_fade, "-image-fade", "exact_image_fade"),
         (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),

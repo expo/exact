@@ -56,6 +56,8 @@ ARMv7 requires a source checkout on macOS or Linux. Use it for Contract apps, Ru
 
 To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
 
+To receive [Wear OS data changes](https://developer.android.com/training/wearables/data/events) while the phone app is closed, set `host.android.wearableListenerService` to `{ "name": "com.example.charge.Watch", "path": "/sync" }`. Add `com.google.android.gms:play-services-wearable:19.0.0` to a linked module’s Android SDK. In that module, extend `dev.exact.wear.WearDataService` and override `onDataChanged`. Exact declares the service and checks that Google Play services sent each call. The path matches exactly. Leave the service out of both manifests.
+
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
 
 `host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) and a [live activity](../../modules/BUILTINS.md#show-a-live-activity-on-android) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
@@ -97,6 +99,8 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 ### Draw the app with Exact's renderer
 
 Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans.
+
+On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
 `exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too. `exact check windows` refuses a canvas and a box with `translate`, `rotate`, `scale` or `transform` in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
 
@@ -1403,7 +1407,9 @@ Set the main window's dimensions directly on `host.macos.window`. Each entry in 
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 
-Unnamed windows do not save their frames. The main window saves its frame only if you set `host.macos.workspace`.
+Exact saves the main window's frame only with `host.macos.workspace`. It saves no frame for an unnamed window.
+
+Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window) and without Exact's sign-in. This applies to the main window and any unnamed windows. A local `collection` has only the main window.
 
 ### macOS window appearance
 
@@ -1430,7 +1436,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
-| `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of sandboxed web previews. `"data:"` stands for `data:text/html` documents that a bound `src` holds. |
+| `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of [sandboxed web previews](../../web/INTERACTIONS.md#preview-another-app). `"data:"` stands for `data:text/html` documents that a bound `src` holds, and `"'self'"` for paths from the site root, such as `/embed/card`. |
 | `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. A text field keeps the keys that type or edit. List an `aria-keyshortcuts` chord in `in_editors` to take one of them, and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |

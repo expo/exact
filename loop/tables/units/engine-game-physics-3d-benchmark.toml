@@ -1,4 +1,4 @@
-check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1"
+check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --test all benchmark::benchmark -- --include-ignored --nocapture --test-threads=1"
 
 gate = false
 platform = "macos"

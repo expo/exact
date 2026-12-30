@@ -1,5 +1,5 @@
-# test: --test scenarios recording_replays_every_kill_across_rounds
-# test: --test weapons knife_sweep_reaches_a_fighter_past_low_cover
+# test: --test all scenarios::recording_replays_every_kill_across_rounds
+# test: --test all weapons::knife_sweep_reaches_a_fighter_past_low_cover
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -241,3 +241,3 @@

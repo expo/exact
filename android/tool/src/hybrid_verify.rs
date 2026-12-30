@@ -1301,6 +1301,7 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
+    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
     native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),

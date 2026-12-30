@@ -967,6 +967,7 @@ fn archive_variant(
             "-scroll-clip",
         ),
         (account.is_some_and(|a| a.archive.hover_look), "-hover-look"),
+        (account.is_some_and(|a| a.archive.focus_look), "-focus-look"),
         (
             account.is_some_and(|a| a.archive.scroll_zoom),
             "-scroll-zoom",
@@ -1089,6 +1090,7 @@ fn archive_variant(
             (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
+            (account.archive.focus_look, "exact_focus_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
