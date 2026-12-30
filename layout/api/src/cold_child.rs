@@ -217,6 +217,7 @@ impl ColdObs {
             fragment,
             ineligible: false,
             content_height: ContentHeight::Unread,
+            content_before_height: false,
             intrinsic_sizes: None,
             max_content_only: false,
             allows: false,

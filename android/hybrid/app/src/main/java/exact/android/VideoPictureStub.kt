@@ -11,7 +11,7 @@ internal const val VIDEO_PICTURE = false
 typealias PictureActivity = PlaybackLevelActivity
 
 internal inline fun PictureActivity.bindPicture(
-    videos: ExactVideoHost, scene: SceneState, page: View, holdSize: (Boolean) -> Unit,
+    videos: ExactVideoHost, scene: SceneState, page: View, pageActive: () -> Boolean, holdSize: (Boolean) -> Unit,
     tell: (node: Int, generation: Int, event: Int, value: String) -> Unit,
 ) {}
 internal inline fun measureWindow(
