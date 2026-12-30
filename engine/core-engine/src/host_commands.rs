@@ -126,7 +126,7 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Element, u64),
     /// The `id` of a canvas whose pixels become a file.
-    #[cfg(exact_canvas_capture)]
+    #[cfg(any(not(exact_core_product), exact_canvas_capture))]
     CaptureCanvas(Element, Box<crate::CanvasCapture>),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
@@ -1332,7 +1332,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
-                #[cfg(exact_canvas_capture)]
+                #[cfg(any(not(exact_core_product), exact_canvas_capture))]
                 CaptureCanvas(id, mut capture) => self.named(&id).and_then(|t| {
                     capture.surface = self.canvas_surface(t.slot)?;
                     Some(CaptureCanvas(t.node, capture))
