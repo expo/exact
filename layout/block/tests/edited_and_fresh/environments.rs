@@ -168,3 +168,42 @@ fn an_edit_in_another_environment_asks_nothing_of_the_earlier_one() {
     lay(&mut fresh, all[0], 320, true, false);
     assert_eq!(now, commit(&mut fresh, all[0]));
 }
+
+/// The widths that a box above the edit answered in an earlier environment do not tell whether it
+/// is as wide as before.
+#[test]
+fn an_edit_compares_no_width_of_an_earlier_environment() {
+    let words = |n| text(style(Display::Block), n);
+    let mut float = style(Display::Block);
+    float.float = FloatSide::Right;
+    let inner = node(style(Display::Block), vec![words(2), words(1)]);
+    let beside = node(style(Display::Grid), vec![]);
+    let around = node(style(Display::Block), vec![inner]);
+    let root = block(vec![node(float, vec![around, beside])]);
+    let later = Rc::new(Cell::new(false));
+
+    let (mut kept, all) = page(&root, &[(4, 2), (5, 1)], &later);
+    kept.begin_txn();
+    lay(&mut kept, all[0], 160, false, false);
+    commit(&mut kept, all[0]);
+    kept.begin_txn();
+    kept.txn_set_style(all[3], flex(FlexDirection::Column));
+    lay(&mut kept, all[0], 160, false, false);
+    commit(&mut kept, all[0]);
+    later.set(true);
+    kept.begin_txn();
+    lay(&mut kept, all[0], 80, true, false);
+    commit(&mut kept, all[0]);
+    for words in [2, 1, 3, 2] {
+        kept.begin_txn();
+        kept.txn_set_leaf(all[5], Some(Rc::new(Scaled(words, later.clone()))));
+        lay(&mut kept, all[0], 80, true, false);
+        let now = commit(&mut kept, all[0]);
+
+        let (mut fresh, all) = page(&root, &[(4, 2), (5, words)], &later);
+        fresh.begin_txn();
+        fresh.txn_set_style(all[3], flex(FlexDirection::Column));
+        lay(&mut fresh, all[0], 80, true, false);
+        assert_eq!(now, commit(&mut fresh, all[0]), "{words}");
+    }
+}
