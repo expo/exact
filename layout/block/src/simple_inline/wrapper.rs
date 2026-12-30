@@ -61,6 +61,9 @@ pub(super) fn solve_wrappers(
     if cs.display == Display::None || cs.inset != [LengthValue::Auto; 4] || cs.uses_stretch(1) {
         return None;
     }
+    if crate::button_fits(cs) {
+        return None;
+    }
     let m = block_margins(cs, Some(width), calc).ok()?;
 
     let in_slot = |parent, index, node| Some(arena.prev_child_at(parent, index, node)?.0);

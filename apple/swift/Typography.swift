@@ -207,6 +207,9 @@ extension SessionView {
   _: T, _: CGFloat
 ) {}
 
+@MainActor @inline(__always) private func setColumns<T>(_: T, _: UInt32, _: CGFloat?) {}
+@MainActor @inline(__always) private func drawColumns<T>(_: T) -> Bool { false }
+
 class PlainTypographyLabel: UILabel {
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
   var textContentBounds: CGRect { bounds }
@@ -221,6 +224,7 @@ class PlainTypographyLabel: UILabel {
   }
   fileprivate func drawParagraph(_ projected: UILabel?, in rect: CGRect) {
     var rect = rect
+    if drawColumns(self) { return }
     let shown = projected ?? self
     alignTail(shown, &rect)
     if let lines = normalLines(self, shown, rect.width) {
@@ -395,6 +399,7 @@ extension SessionView {
     let (spacing, dir, dec) = (
       CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0
     )
+    setColumns(label, dec, authored)
     defer { presentNumber(label, (row?.numeric ?? 0) >> 6) }
     let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
     let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
@@ -456,6 +461,7 @@ extension SessionView {
       attributes = lineAttributes(
         label.font, line, label.textAlignment, mode, spacing, dir, hyphenate: hyphenate,
         tightening: tightening, section: section)
+      let dec = dec & 3
       attributes?.merge(textDecoration(dec)) { _, new in new }
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes
@@ -468,6 +474,7 @@ extension SessionView {
   }
   func resetRecycledTypography(_ view: UIView) {
     guard let label = view as? UILabel else { return }
+    setColumns(label, 0, nil)
     presentNumber(label, 0)
     applyTightening(label, 0)
     if let typo = label as? TypographyLabel {
