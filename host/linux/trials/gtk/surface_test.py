@@ -1,6 +1,7 @@
 """Draw an app's own surface in a GTK window on X11 (LLP 1231.000 D11).
 
-    surface_test.py exact            the example, its wheel, keys and messages, its rest, and four terminals
+    surface_test.py exact            the example, its wheel, keys and messages, its rest, and four terminals. It
+                                     sets the keyboard of the display to the US layout.
     surface_test.py --panes exact    the four terminals alone, beside a live Rust query
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
@@ -188,10 +189,17 @@ impl Surface for Probe {
     }
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         let said = match input {
-            Input::Wheel(w) => format!("wheel {} {}", w.delta[1] > 0.0, w.precise),
-            Input::Key(key) => format!("{} {}", key.code, key.down),
+            Input::Wheel(w) => {
+                let [x, y] = w.delta;
+                let axis = if x == 0.0 { "y" } else { "x" };
+                format!("wheel {axis} {} {}{}", x + y > 0.0, w.precise, held(w.modifiers))
+            }
+            Input::Key(key) => {
+                let typed = key.text().map(|text| format!(" types {text}")).unwrap_or_default();
+                format!("{} {} {}{}{typed}", key.code, key.down, key.key, held(key.modifiers))
+            }
             Input::Pointer(p) if p.phase == Phase::Down => {
-                format!("press {:.0} {:.0} {}", p.at[0], p.at[1], p.button)
+                format!("press {:.0} {:.0} {} {:?}", p.at[0], p.at[1], p.button, p.kind.unwrap())
             }
             Input::Message("draws") => {
                 let [width, height] = self.size;
@@ -224,7 +232,33 @@ impl Surface for Probe {
         Ok(next)
     }
 }
+
+/// The names of the modifiers that are down.
+fn held(m: Modifiers) -> String {
+    let names = [(m.shift, " Shift"), (m.control, " Control"), (m.alt, " Alt"), (m.meta, " Meta")];
+    names.iter().filter(|(down, _)| *down).map(|(_, name)| *name).collect()
+}
 """
+# The key codes of X11 on a PC keyboard.
+SHIFT, CONTROL, ALT, ALTGR = 50, 37, 64, 108
+# What a canvas hears of a key with another one held. Android's canvas host has the same cases in
+# `aKeyHasItsLayoutTextAndModifiers`. The layout is the US one with accents.
+KEYS = [
+    (None, 26, "KeyE true e types e"),
+    (SHIFT, 26, "KeyE true E Shift types E"),
+    (CONTROL, 54, "KeyC true c Control"),
+    (ALT, 41, "KeyF true f Alt"),
+    (None, 36, "Enter true Enter"),
+    (None, 79, "Numpad7 true Home"),
+    (ALTGR, 14, "Digit5 true € types €"),
+    (None, 48, "Quote true Dead"),
+    (None, 26, "KeyE true é types é"),
+    (None, 26, "KeyE true e types e"),
+    # The accent goes to the next character that is typed, and not to a chord.
+    (None, 48, "Quote true Dead"),
+    (CONTROL, 26, "KeyE true e Control"),
+    (None, 26, "KeyE true é types é"),
+]
 
 
 def built(cli, folder):
@@ -361,15 +395,12 @@ def heard(cli):
                 sum(shown.pixel(at, y + 8)) > 500 for at in line))
             shown.send("mousemove", x + 30, y + 20)
             shown.send("click", 5)
-            shown.get("Said wheel true false")
+            shown.get("Said wheel y true false")
             shown.send("click", 4)
-            shown.get("Said wheel false false")
+            shown.get("Said wheel y false false")
             shown.send("click", 1)
-            shown.get("Said press 30 20 0")
-            shown.send("keydown", "a")
-            shown.get("Said KeyA true")
-            shown.send("keyup", "a")
-            shown.get("Said KeyA false")
+            shown.get("Said press 30 20 0 Mouse")
+            typed(shown)
             shown.click(shown.get("Grow"))
             shown.click(shown.get("Ask"))
             before = shown.until("the draws", lambda: shown.says("Said draws"))
@@ -393,6 +424,28 @@ def heard(cli):
             shown.get("Failed The surface panicked: told to end")
         scripted(cli, Path(folder))
     print("Probe passed")
+
+
+def typed(shown):
+    """Each key has the text of the layout and the modifiers, and so has the wheel."""
+    subprocess.run(["setxkbmap", "us", "-variant", "intl"], check=True)
+    for held, key, says in KEYS:
+        if held:
+            shown.send("keydown", held)
+        shown.send("keydown", key)
+        shown.get(f"Said {says}")
+        shown.send("keyup", key)
+        code, _, *rest = says.split(" types ")[0].split(" ")
+        shown.get(f"Said {code} false {' '.join(rest)}")
+        if held:
+            shown.send("keyup", held)
+    shown.send("keydown", SHIFT)
+    shown.get("Said ShiftLeft true Shift Shift")
+    shown.send("click", 5)
+    shown.get("Said wheel x true false Shift")
+    shown.send("keyup", SHIFT)
+    shown.get("Said ShiftLeft false Shift")
+    subprocess.run(["setxkbmap", "us"], check=True)
 
 
 def scripted(cli, folder):

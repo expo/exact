@@ -1,9 +1,9 @@
 //! The app's Vulkan canvases. Each generation owns its thread and its return channel (LLP 1009).
 use super::{Host, Input, Sources};
 use display::surface_worker as thread;
-use display::{frame::Grid, Picture};
+use display::{frame::Grid, keymap::Value, Picture};
 use std::sync::{mpsc, Arc};
-use thread::{Inbox, Input as Pass, Output, Point, Said};
+use thread::{Inbox, Input as Pass, Key, Output, Point, Said};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -82,7 +82,7 @@ impl Live {
         self.focused = focused;
         if !focused {
             for code in self.keys.drain(..) {
-                self.inbox.push(Pass::Key { code, down: false });
+                self.inbox.push(Pass::Key(Key::up(code, 0)));
             }
         }
         self.inbox.push(Pass::Focus(focused));
@@ -111,6 +111,8 @@ pub(super) struct Canvases {
     open_file: Option<thread::OpenFile>,
     library: Option<super::SurfaceLibrary>,
     minimized: bool,
+    /// The flags of [`Input::Pointing`].
+    pointing: u8,
     live: Vec<Live>,
     #[cfg(feature = "canvas-capture")]
     pub(super) writer: super::canvas_capture::Writer,
@@ -129,6 +131,7 @@ impl Canvases {
             #[cfg(not(feature = "outside"))]
             open_file: None,
             minimized: false,
+            pointing: 0,
             live: Vec::new(),
             #[cfg(feature = "canvas-capture")]
             writer: super::canvas_capture::Writer::new(calls.capture_files(), wake.clone()),
@@ -402,14 +405,18 @@ impl Canvases {
                 }
                 return false;
             }
-            Input::Physical(code, down) => {
+            Input::Physical(key) => {
                 if let Some(live) = self.live.iter_mut().find(|l| l.focused) {
-                    live.keys.retain(|&key| key != code);
-                    if down {
-                        live.keys.push(code);
+                    live.keys.retain(|&code| code != key.code);
+                    if key.down {
+                        live.keys.push(key.code);
                     }
-                    live.inbox.push(Pass::Key { code, down });
+                    live.inbox.push(Pass::Key(key));
                 }
+                return false;
+            }
+            Input::Pointing(flags) => {
+                self.pointing = flags;
                 return false;
             }
             _ => return false,
@@ -443,10 +450,12 @@ impl Canvases {
                 return false;
             }
         }
-        let flags = held.shift as u8
-            | (held.control as u8) << 1
-            | (held.alt as u8) << 2
-            | (held.meta as u8) << 3;
+        // A turn of the wheel has no modifiers of its own.
+        let flags = if delta.is_some() {
+            self.pointing & 15
+        } else {
+            flags(held) | self.pointing & !15
+        };
         let point = Point {
             kind: delta.is_some() as u8,
             phase: if phase == 1 && !live.captured {
@@ -478,13 +487,68 @@ impl Canvases {
     }
 }
 
-/// Set 1 scan codes agree with the shared key table for the main block. The extended
-/// prefix distinguishes the navigation cluster from the number pad.
+fn flags(held: crate::Held) -> u8 {
+    held.shift as u8 | (held.control as u8) << 1 | (held.alt as u8) << 2 | (held.meta as u8) << 3
+}
+
+/// The flags of [`Input::Pointing`]. Windows
+/// [signs](https://learn.microsoft.com/windows/win32/tablet/system-events-and-mouse-messages) the
+/// mouse messages that it makes from a pen or a finger in their extra information.
 #[cfg(any(windows, test))]
-pub(super) fn physical(lparam: isize) -> Option<&'static str> {
+pub(super) fn pointing(extra: u32, held: crate::Held) -> u8 {
+    let kind = match (extra & 0xffff_ff00 == 0xff51_5700, extra & 0x80 != 0) {
+        (false, _) => 0,
+        (true, true) => 1,
+        (true, false) => 2,
+    };
+    flags(held) | kind << 4
+}
+
+/// The press of a key. `typed` is what Windows made of it, and `layout` answers what the key types
+/// without Control and Alt.
+#[cfg(any(windows, test))]
+pub(super) fn press(
+    (code, name): (&'static str, &'static str),
+    typed: Option<Value>,
+    mut held: crate::Held,
+    layout: impl FnOnce() -> Option<Value>,
+) -> Input {
+    let key = if name.len() > 1 {
+        Value::Name(name)
+    } else {
+        // AltGr arrives as Control and Alt. It has done its work once it chose a character.
+        if typed.is_some() && held.control && held.alt {
+            (held.control, held.alt) = (false, false);
+        }
+        let unlocked = || Value::Name(display::keymap::unlocked(code).unwrap_or(""));
+        typed.or_else(layout).unwrap_or_else(unlocked)
+    };
+    Input::Physical(Key {
+        code,
+        key,
+        flags: flags(held),
+        down: true,
+    })
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn release((code, _): (&'static str, &'static str), held: crate::Held) -> Input {
+    Input::Physical(Key::up(code, flags(held)))
+}
+
+/// The `code` of the key, and its `key` on a US keyboard. Set 1 scan codes agree with the shared
+/// key table for the main block. The extended prefix distinguishes the navigation cluster from the
+/// number pad.
+#[cfg(any(windows, test))]
+pub(super) fn physical(lparam: isize) -> Option<(&'static str, &'static str)> {
     let scan = ((lparam >> 16) & 255) as u32;
     let code = if lparam & (1 << 24) == 0 {
-        scan
+        match scan {
+            0x73 => 89,
+            0x7d => 124,
+            89.. => return None,
+            _ => scan,
+        }
     } else {
         match scan {
             28 => 96,
@@ -507,7 +571,7 @@ pub(super) fn physical(lparam: isize) -> Option<&'static str> {
             _ => return None,
         }
     };
-    display::keymap::key(code, false).map(|(code, _)| code)
+    display::keymap::key(code, false)
 }
 
 #[cfg(all(test, feature = "outside"))]
@@ -517,7 +581,91 @@ mod surface_files;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Display;
+    use crate::{Display, Held};
+
+    fn key_down(code: &'static str) -> Input {
+        press(
+            (code, "a"),
+            Some(Value::Character('a')),
+            Held::default(),
+            || None,
+        )
+    }
+    fn key_up(code: &'static str) -> Input {
+        release((code, "a"), Held::default())
+    }
+
+    /// The cases of `aKeyHasItsLayoutTextAndModifiers` on Android.
+    #[test]
+    fn a_key_has_its_layout_text_and_modifiers() {
+        const E: (&str, &str) = ("KeyE", "e");
+        let none = Held::default();
+        let [mut shift, mut control, mut alt, mut graph] = [none; 4];
+        (shift.shift, control.control, alt.alt) = (true, true, true);
+        (graph.control, graph.alt) = (true, true);
+        let typed = |character| Some(Value::Character(character));
+        let enter = ("Enter", "Enter");
+        for (place, made, held, layout, key, flags) in [
+            (E, typed('e'), none, None, Value::Character('e'), 0),
+            (E, typed('E'), shift, None, Value::Character('E'), 1),
+            (E, typed('é'), none, None, Value::Character('é'), 0),
+            (E, Some(Value::DEAD), none, None, Value::DEAD, 0),
+            // A chord types nothing, and keeps the letter of the layout.
+            (E, None, control, typed('e'), Value::Character('e'), 2),
+            (E, None, alt, typed('e'), Value::Character('e'), 4),
+            (E, None, graph, typed('e'), Value::Character('e'), 6),
+            // AltGr chose the character.
+            (E, typed('€'), graph, None, Value::Character('€'), 0),
+            (enter, None, control, None, Value::Name("Enter"), 2),
+            (("Numpad7", "7"), None, none, None, Value::Name("Home"), 0),
+        ] {
+            let Input::Physical(heard) = press(place, made, held, || layout) else {
+                panic!("a press is a physical key");
+            };
+            let code = place.0;
+            let down = true;
+            let expected = Key {
+                code,
+                key,
+                flags,
+                down,
+            };
+            assert_eq!(heard, expected);
+        }
+    }
+
+    #[test]
+    fn a_point_has_its_device_and_a_wheel_its_modifiers() {
+        let (mut page, _) = mount(
+            r#"component App:
+  view:
+    canvas surface=term() width=60 height=20
+"#,
+        );
+        let mut control = Held::default();
+        control.control = true;
+        let none = Held::default();
+        // A mouse, a finger and a pen, as Windows signs their messages.
+        for (extra, kind) in [(0, 0), (0xff51_5781, 1), (0xff51_5702, 2)] {
+            page.view.surfaces.live[0].inbox.inputs();
+            send(&mut page, Input::Pointing(pointing(extra, control)));
+            send(&mut page, Input::MouseDown(5, 5, control));
+            send(&mut page, Input::Cancel);
+            send(&mut page, Input::Wheel(5, 5, 48.));
+            send(&mut page, Input::Pointing(pointing(extra, none)));
+            send(&mut page, Input::Pan(5, 5, 48.));
+            let inputs = page.view.surfaces.live[0].inbox.inputs();
+            let heard = inputs.iter().filter_map(|pass| match pass {
+                Pass::Point(p) => Some((p.kind, p.phase, p.flags)),
+                _ => None,
+            });
+            let point = kind << 4 | 2;
+            assert_eq!(
+                heard.collect::<Vec<_>>(),
+                [(0, 0, point), (0, 3, point), (1, 255, 2), (1, 255, 0)]
+            );
+        }
+    }
 
     fn mount(source: &str) -> (Display, Vec<Out>) {
         let plan = contract::compile(source).unwrap();
@@ -749,7 +897,7 @@ component App:
                 shift,
                 ..Default::default()
             };
-            send(&mut page, Input::Physical("Tab", true));
+            send(&mut page, key_down("Tab"));
             send(&mut page, Input::Stroke("Tab", held, false));
             assert_eq!(page.host.focus(), Some(node));
             held.control = true;
@@ -761,14 +909,16 @@ component App:
                 live.inbox.inputs().as_slice(),
                 [
                     ..,
-                    Pass::Key {
+                    Pass::Key(Key {
                         code: "Tab",
-                        down: true
-                    },
-                    Pass::Key {
+                        down: true,
+                        ..
+                    }),
+                    Pass::Key(Key {
                         code: "Tab",
-                        down: false
-                    },
+                        down: false,
+                        ..
+                    }),
                     Pass::Focus(false)
                 ]
             ));
@@ -788,13 +938,13 @@ component App:
         send(&mut page, Input::Down(5, 5));
         let node = page.view.surfaces.live[0].node;
         assert_eq!(page.host.focus(), Some(node));
-        send(&mut page, Input::Physical("KeyA", true));
+        send(&mut page, key_down("KeyA"));
         outputs[0].say(Said::Failed("device lost".into()));
         for input in [
             Input::Tick,
             Input::Down(5, 5),
             Input::Stroke("Tab", Default::default(), false),
-            Input::Physical("KeyB", true),
+            key_down("KeyB"),
         ] {
             send(&mut page, input);
             let live = &page.view.surfaces.live[0];
@@ -829,17 +979,17 @@ component App:
             Input::MouseDown(5, 5, held),
             Input::MouseMove(6, 6, held, crate::Button::Down),
             Input::MouseUp(6, 6, held),
-            Input::Physical("KeyA", true),
+            key_down("KeyA"),
             #[cfg(feature = "tray")]
             Input::Typed('a', held, false),
             #[cfg(not(feature = "tray"))]
             Input::Stroke("a", held, false),
-            Input::Physical("KeyA", false),
+            key_up("KeyA"),
         ] {
             send(&mut page, input);
         }
         let inputs = page.view.surfaces.live[0].inbox.inputs();
-        let [.., Pass::Point(down), Pass::Point(moved), Pass::Point(up), Pass::Key { down: true, .. }, Pass::Key { down: false, .. }] =
+        let [.., Pass::Point(down), Pass::Point(moved), Pass::Point(up), Pass::Key(Key { down: true, .. }), Pass::Key(Key { down: false, .. })] =
             inputs.as_slice()
         else {
             panic!("expected the drawer's pointer and key events, got {inputs:?}");
@@ -901,15 +1051,19 @@ component App:
         let frame = &page.host.presented().unwrap().frame;
         assert_eq!(frame.pixel(5, 5), Some(0xff050a0f));
         assert_eq!(frame.pixel(5, 25), Some(0xff28323c));
-        let code = physical(30 << 16).unwrap();
+        let (code, _) = physical(30 << 16).unwrap();
         assert_eq!(code, "KeyA");
-        assert_eq!(physical(0x14b << 16), Some("ArrowLeft"));
+        assert_eq!(physical(0x14b << 16), Some(("ArrowLeft", "ArrowLeft")));
+        // The European key beside Shift, two Japanese ones, and F13.
+        let codes = [86, 0x73, 0x7d, 0x64].map(|scan| physical(scan << 16).map(|key| key.0));
+        let names = [Some("IntlBackslash"), Some("IntlRo"), Some("IntlYen"), None];
+        assert_eq!(codes, names);
         for input in [
             Input::Down(5, 25),
             Input::Up(5, 25),
             Input::Wheel(5, 25, 48.),
-            Input::Physical(code, true),
-            Input::Physical(code, false),
+            key_down(code),
+            key_up(code),
         ] {
             page.dispatch(input, draw).unwrap();
         }
@@ -923,7 +1077,7 @@ component App:
             panic!("the first surface should receive its new arguments, got {first:?}");
         };
         assert_ne!(before, after);
-        let [Pass::Args(_), Pass::Show(true), Pass::Focus(true), Pass::Point(down), Pass::Point(up), Pass::Point(wheel), Pass::Key { down: true, .. }, Pass::Key { down: false, .. }, Pass::Message(message)] =
+        let [Pass::Args(_), Pass::Show(true), Pass::Focus(true), Pass::Point(down), Pass::Point(up), Pass::Point(wheel), Pass::Key(Key { down: true, .. }), Pass::Key(Key { down: false, .. }), Pass::Message(message)] =
             second.as_slice()
         else {
             panic!("input and the reply should reach the second surface in order, got {second:?}");
@@ -939,7 +1093,7 @@ component App:
         ));
         outputs[1].say(Said::Failed("device lost".into()));
         page.dispatch(Input::Tick, draw).unwrap();
-        page.dispatch(Input::Physical(code, true), draw).unwrap();
+        page.dispatch(key_down(code), draw).unwrap();
         assert!(page.view.surfaces.live[1].inbox.inputs().is_empty());
     }
 }

@@ -730,7 +730,7 @@ live_world! {
         };
         let at = [x, y];
         PHASES.get(usize::from(phase)).is_some_and(|&phase| {
-            let pointer = Pointer { phase, at, contact, button, modifiers };
+            let pointer = Pointer { contact, button, modifiers, ..Pointer::new(phase, at) };
             x.is_finite() && y.is_finite() && session.point(pointer, timestamp_s)
         })
     }

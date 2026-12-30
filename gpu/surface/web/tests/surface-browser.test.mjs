@@ -289,8 +289,69 @@ test('the mouse, the wheel, keys and focus arrive in their order',using('probe',
   await page.says('heard','KeyA true');
   await page.evaluate(`document.activeElement.blur()`);
   await page.says('heard','KeyA false');
-  expect(await page.heard()).toEqual(['args é 0.5 true','Hover 0 0 [10.0, 20.0]','Down 0 2 [10.0, 20.0]','Move 0 2 [30.0, 40.0]',
-    'Up 0 2 [30.0, 40.0]','Wheel [0.0, 120.0] false','KeyA true','KeyA false']);
+  expect(await page.heard()).toEqual(['args é 0.5 true','Hover 0 0 [10.0, 20.0] Mouse','Down 0 2 [10.0, 20.0] Mouse',
+    'Move 0 2 [30.0, 40.0] Mouse','Up 0 2 [30.0, 40.0] Mouse','Wheel [0.0, 120.0] false','KeyA true a types a','KeyA false a']);
+}));
+
+test('a key has the text of its layout and its modifiers',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  await page.evaluate(`document.querySelector('canvas').focus()`);
+  const SHIFT=8,CONTROL=2,ALT=1,META=4;
+  const hears=async(code,key,modifiers,press,release=`${code} false ${key}`)=>{
+    const before=(await page.heard()).length;
+    for(const type of ['rawKeyDown','keyUp'])await page.send('Input.dispatchKeyEvent',{type,code,key,modifiers});
+    await page.until(code,`document.querySelector('[data-testid=heard]').textContent.split(';').length>${before+2}`);
+    expect((await page.heard()).slice(before)).toEqual([press,release]);
+  };
+  await hears('KeyE','e',0,'KeyE true e types e');
+  await hears('KeyE','E',SHIFT,'KeyE true E Shift types E','KeyE false E Shift');
+  await hears('KeyC','c',CONTROL,'KeyC true c Control','KeyC false c Control');
+  await hears('KeyF','f',ALT,'KeyF true f Alt','KeyF false f Alt');
+  await hears('KeyC','c',META,'KeyC true c Meta','KeyC false c Meta');
+  await hears('Enter','Enter',0,'Enter true Enter');
+  await hears('Quote','Dead',0,'Quote true Dead');
+  await hears('KeyE','é',0,'KeyE true é types é');
+  // No command of the browser's protocol holds AltGr. Windows sends it as Control and Alt.
+  const press=(key,held)=>page.evaluate(`(()=>{
+    const canvas=document.querySelector('canvas');
+    const event=new KeyboardEvent('keydown',{code:'KeyE',key:'${key}',bubbles:true,cancelable:true,${held}});
+    canvas.dispatchEvent(event);
+    canvas.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyE',key:'${key}',bubbles:true}));
+    return event.defaultPrevented;
+  })()`);
+  const last=async heard=>{
+    await page.says('heard',`${heard};KeyE false `);
+    expect((await page.heard()).at(-2)).toBe(heard);
+  };
+  expect(await press('€','modifierAltGraph:true')).toBe(true);
+  await last('KeyE true € types €');
+  expect(await press('ę','modifierAltGraph:true,ctrlKey:true,altKey:true')).toBe(true);
+  await last('KeyE true ę types ę');
+  expect(await press('ė','altKey:true')).toBe(false);
+  await last('KeyE true ė Alt');
+  await page.evaluate(`Object.defineProperty(navigator,'platform',{value:'MacIntel'})`);
+  expect(await press('´','altKey:true')).toBe(true);
+  await last('KeyE true ´ types ´');
+  expect(await press('ë','altKey:true,metaKey:true')).toBe(false);
+  await last('KeyE true ë Alt Meta');
+}));
+
+test('a wheel has its modifiers, and a contact says what it is',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  const wheel=async(modifiers,heard)=>{
+    await page.mouse('mouseWheel',10,20,{deltaX:0,deltaY:120,modifiers});
+    await page.says('heard',heard);
+  };
+  await wheel(1,'Wheel [0.0, 120.0] false Alt;');
+  await wheel(8,'Wheel [120.0, 0.0] false Shift;');
+  await page.mouse('mouseMoved',10,20,{pointerType:'pen'});
+  await page.says('heard','Hover 0 0 [10.0, 20.0] Pen;');
+  await page.touch('touchStart',[80,50]);
+  await page.says('heard','Down 0 0 [80.0, 50.0] Touch;');
+  await page.touch('touchStart',[80,50],[120,50]);
+  await page.touch('touchMove',[20,50],[180,50]);
+  await page.says('heard','Pinch Down');
+  expect((await page.heard()).filter(text=>text.startsWith('Cancel')).every(text=>text.endsWith(' Touch'))).toBe(true);
 }));
 
 test('two fingers end their contacts and pinch',using('probe','',async page=>{

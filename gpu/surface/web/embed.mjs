@@ -4,6 +4,8 @@ const NO_GPU='This browser has no WebGPU. Show another view from error=.';
 const DOWN=0,MOVE=1,UP=2,CANCEL=3,HOVER=4,LEAVE=5;
 const ERROR=0,MESSAGE=1,RECORD=2,DESCRIPTION=3;
 const MOST_POSTS=64;
+/** The values of `pointerType`, by the number that the surface knows them by. */
+const KINDS=['','mouse','touch','pen'],TOUCH=2<<4;
 /** How far two fingers move apart or together, in points, before they pinch. */
 const SLOP=8;
 /** A trackpad's pinch comes as wheel events, which name no end. */
@@ -102,7 +104,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const modifiers=event=>event.shiftKey|event.ctrlKey<<1|event.altKey<<2|event.metaKey<<3;
   const contacts=new Map();
   const point=(phase,event,contact,button)=>
-    send('pointer',null,phase,contact,button,modifiers(event),...at(event));
+    send('pointer',null,phase,contact,button,modifiers(event)|Math.max(0,KINDS.indexOf(event.pointerType))<<4,...at(event));
 
   // Two fingers that pinch end their contacts, and count for nothing more until they lift.
   let pinch;
@@ -136,7 +138,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       const now=spread();
       if(!pinch.on){
         if(Math.abs(now.apart-pinch.apart)>SLOP){
-          for(const {slot,button,at} of contacts.values())send('pointer',null,CANCEL,slot,button,0,...at);
+          for(const {slot,button,at} of contacts.values())send('pointer',null,CANCEL,slot,button,TOUCH,...at);
           send('pinch',null,DOWN,...now.at,1);
           pinch={...now,on:true};
           return;
@@ -186,7 +188,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     // Firefox counts a wheel's steps in lines only if the mode is read before the distance.
     const mode=event.deltaMode,pixels=mode===WheelEvent.DOM_DELTA_PIXEL;
     const unit=pixels?1:mode===WheelEvent.DOM_DELTA_LINE?LINE:canvas.clientHeight;
-    const right=event.deltaX*unit,down=event.deltaY*unit;
+    let right=event.deltaX*unit,down=event.deltaY*unit;
     if(event.ctrlKey){
       event.preventDefault();
       const scale=Math.exp(-down/100);
@@ -196,29 +198,40 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       send('pinch',null,MOVE,...squeeze.at,scale);
       return;
     }
-    if(leaves(right,down))return;
-    event.preventDefault();
     // No event says what device it is from. A wheel with steps turns by lines, or by 100 or 120
     // pixels a notch. Two cases cannot be told: a trackpad that moves by just that much counts as a
     // wheel, and a wheel whose notch is another size, as on a Mac or a zoomed page, as a trackpad.
     const steps=!pixels||NOTCHES.some(notch=>(down||right)%notch===0);
-    send('wheel',null,Number(!steps),...at(event),right,down);
+    // Shift turns a wheel sideways. Some browsers have done so already.
+    if(steps&&event.shiftKey&&!right)[right,down]=[down,0];
+    if(leaves(right,down))return;
+    event.preventDefault();
+    send('wheel',null,Number(!steps),modifiers(event),...at(event),right,down);
   },{passive:false});
 
+  /** Alt does not count when it chose the character: as AltGr, which Windows sends as Control and
+   * Alt, or as Option on a Mac. */
+  const keyModifiers=event=>{
+    const bits=modifiers(event);
+    if(event.key!=='Dead'&&[...event.key].length>1)return bits;
+    if(event.getModifierState('AltGraph'))return bits&(bits&4?~6:~0);
+    return /Mac|iP/.test(navigator.platform)&&!(bits&10)?bits&~4:bits;
+  };
   const held=new Set();
   const releaseKeys=()=>{
-    for(const code of held)send('key',code,0);
+    for(const code of held)send('key',code,0,0);
     held.clear();
   };
   on(keyTarget,'keydown',event=>{
     if(event.defaultPrevented||event.target!==canvas&&event.target!==keyTarget||!event.code)return;
     held.add(event.code);
-    send('key',event.code,1);
+    const bits=keyModifiers(event);
+    send('key',`${event.code}\n${event.key}`,1,bits);
     // The browser keeps its shortcuts, and Tab leaves the canvas.
-    if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^(Tab|Escape|F\d+)$/.test(event.code))event.preventDefault();
+    if(!(bits&14)&&!/^(Tab|Escape|F\d+)$/.test(event.code))event.preventDefault();
   });
   on(keyTarget,'keyup',event=>{
-    if(held.delete(event.code))send('key',event.code,0);
+    if(held.delete(event.code))send('key',event.code,0,modifiers(event));
     // A Mac tells of no other key that rises while Command is down.
     if(event.key==='Meta')releaseKeys();
   });

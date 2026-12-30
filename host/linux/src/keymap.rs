@@ -2,6 +2,41 @@
 //! Each is named as UI Events names it: the key's place (`KeyboardEvent.code`) and what
 //! it types or is (`KeyboardEvent.key`).
 
+/// A `KeyboardEvent.key`: the name of a key, or the character that the keyboard's layout gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Name(&'static str),
+    Character(char),
+}
+impl Value {
+    pub const DEAD: Self = Self::Name("Dead");
+
+    pub fn text(self, buffer: &mut [u8; 4]) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::Character(character) => character.encode_utf8(buffer),
+        }
+    }
+}
+
+/// What a key of the keypad is while Num Lock is off.
+pub fn unlocked(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "Numpad0" => "Insert",
+        "Numpad1" => "End",
+        "Numpad2" => "ArrowDown",
+        "Numpad3" => "PageDown",
+        "Numpad4" => "ArrowLeft",
+        "Numpad5" => "Clear",
+        "Numpad6" => "ArrowRight",
+        "Numpad7" => "Home",
+        "Numpad8" => "ArrowUp",
+        "Numpad9" => "PageUp",
+        "NumpadDecimal" => "Delete",
+        _ => return None,
+    })
+}
+
 /// The key at a Linux key code (`linux/input-event-codes.h`): its place, and what it is
 /// with Shift up or down.
 pub fn key(code: u32, shift: bool) -> Option<(&'static str, &'static str)> {
@@ -59,6 +94,10 @@ pub fn key(code: u32, shift: bool) -> Option<(&'static str, &'static str)> {
         51 => ("Comma", ",", "<"),
         52 => ("Period", ".", ">"),
         53 => ("Slash", "/", "?"),
+        // The key that a European keyboard has beside the left Shift, and two of a Japanese one.
+        86 => ("IntlBackslash", "<", ">"),
+        89 => ("IntlRo", "\\", "_"),
+        124 => ("IntlYen", "¥", "|"),
         54 => ("ShiftRight", "Shift", "Shift"),
         56 => ("AltLeft", "Alt", "Alt"),
         57 => ("Space", " ", " "),
