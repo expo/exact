@@ -598,6 +598,13 @@ fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
             assert!(why.contains(expected), "{value}: {why}");
         }
     }
+    // A shape in a group can have a paint of its own.
+    let group = "      svg width=20 height=20 viewBox=\"0 0 20 20\":\n        g visibility=\"hidden\":\n          rect width=20 height=20 fill=\"#ff0000\"\n";
+    let why = admit(&(source.to_owned() + group)).unwrap_err();
+    assert!(
+        why.contains("`stroke` of each shape in it to `none`"),
+        "{why}"
+    );
 }
 
 /// The window places a popover, so it shows and hides and does nothing else.
@@ -622,7 +629,7 @@ component App:
       column id="tip" popover="hint" role="tooltip" position-area="bottom" TIP:
         text "Opens the menu" WORDS
 "##;
-    let admits = |slots: &[(&str, &str)]| {
+    let admits = |source: &str, slots: &[(&str, &str)]| {
         let mut source = source.to_owned();
         for slot in ["MENU", "ITEM", "TIP", "WORDS"] {
             let look = slots.iter().find(|(name, _)| *name == slot);
@@ -635,7 +642,7 @@ component App:
     let delayed = format!("{hides} transition=\"visibility 0s 300ms\"");
     for slot in ["MENU", "TIP"] {
         for look in [hides, &delayed, "animation=\"late 600ms\""] {
-            admits(&[(slot, look)]).unwrap();
+            admits(source, &[(slot, look)]).unwrap();
         }
         for (look, expected) in [
             ("scale=2", "A popover only shows and hides on Linux"),
@@ -652,12 +659,15 @@ component App:
                 "no keyframes of opacity on a popover",
             ),
         ] {
-            let why = admits(&[(slot, look)]).unwrap_err();
+            let why = admits(source, &[(slot, look)]).unwrap_err();
             assert!(why.contains(expected), "{slot} {look}: {why}");
         }
     }
-    admits(&[("MENU", hides), ("ITEM", shows)]).unwrap();
+    admits(source, &[("MENU", hides), ("ITEM", shows)]).unwrap();
     // The platform draws the surface around a hint, so nothing stays in a hidden one.
-    let why = admits(&[("TIP", hides), ("WORDS", shows)]).unwrap_err();
-    assert!(why.contains("or a hint hides all"), "{why}");
+    for kind in ["hint", "manual"] {
+        let source = source.replace("popover=\"hint\"", &format!("popover=\"{kind}\""));
+        let why = admits(&source, &[("TIP", hides), ("WORDS", shows)]).unwrap_err();
+        assert!(why.contains("or a hint hides all"), "{kind}: {why}");
+    }
 }

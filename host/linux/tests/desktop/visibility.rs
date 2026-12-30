@@ -1262,6 +1262,35 @@ fn seeded_visible_item_stays_in_a_hidden_menu() {
     }
 }
 
+/// The keys and the first focus of a menu go past an item that is hidden, as in a browser.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_menu_keys_pass_a_hidden_item() {
+    use gdk::Key as K;
+    let source = menu_source("", SWITCHED, "visibility=\"visible\"");
+    let source = source.replace("open = true", "open = false");
+    let mut nest = menu(&source, 1);
+    let press = |nest: &Nest, key: K| {
+        let controllers = nest.0.state.window.observe_controllers();
+        for keys in controllers.iter::<glib::Object>().flatten() {
+            if let Ok(keys) = keys.downcast::<gtk4::EventControllerKey>() {
+                let none = gdk::ModifierType::empty();
+                keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &none]);
+            }
+        }
+    };
+    assert!(nest.widget("more").has_focus());
+    for key in [K::Down, K::Up, K::Home, K::End] {
+        assert!(nest.widget("go").grab_focus());
+        press(&nest, key);
+        assert!(nest.widget("more").has_focus(), "{key:?}");
+    }
+    nest.0.next();
+    nest.0.wait();
+    press(&nest, K::Down);
+    assert!(nest.widget("copy").has_focus());
+}
+
 /// What the check names instead of `visibility` for a shape and for text in a paragraph.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]

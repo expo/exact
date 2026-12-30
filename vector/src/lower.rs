@@ -745,7 +745,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 (StyleId::Visibility, _) => self.refuse(
                     site,
                     format!("visibility on <{}>", ty.svg_tag().unwrap_or("?")),
-                    "Set its `fill` and its `stroke` to `none` while it is hidden",
+                    if container || ty == SvgGroup {
+                        "Set the `fill` and the `stroke` of each shape in it to `none` while it is hidden"
+                    } else {
+                        "Set its `fill` and its `stroke` to `none` while it is hidden"
+                    },
                 ),
                 (s, v) => self.refuse(
                     site,

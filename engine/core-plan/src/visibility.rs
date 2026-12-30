@@ -95,10 +95,12 @@ fn nested(p: &Plan, controls: bool) -> bool {
         if !controls {
             return around.iter().any(hides);
         }
-        // A hint has a surface of the platform around it.
+        // The platform draws a surface around every popover but a menu, which is `auto`.
         let plain = |n: &NodesRow| {
-            let hint =
-                |b: BindingsRow| b.is_prop(PropId::Popover) && b.direct_text(p) == Some("hint");
+            let hint = |b: BindingsRow| {
+                b.is_prop(PropId::Popover)
+                    && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("auto"))
+            };
             n.node_type == NodeType::View as u8 && !node_bindings(p, n).any(hint)
         };
         // The list joins every use of a component, so ask what is around each control.

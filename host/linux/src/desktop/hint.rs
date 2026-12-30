@@ -54,6 +54,10 @@ impl Hints {
             .child(&content)
             .build();
         popover.set_parent(root);
+        let surface = popover.downgrade();
+        native::keep_unread(popover.upcast_ref(), move || {
+            surface.upgrade().is_some_and(|p| p.opacity() == 0.)
+        });
         let hints = Rc::new(Self {
             root: root.clone(),
             tx,

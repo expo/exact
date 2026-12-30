@@ -1,5 +1,5 @@
 //! Hints that a pointer or the keyboard opens beside a button (LLP 1231.000 D27).
-use super::{semantics::mount, *};
+use super::{motion::hidden_from_assistive_technology, semantics::mount, *};
 
 const SOURCE: &str = r#"component App
   state n = 0
@@ -540,6 +540,8 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
     });
 }
 
+const LATE: &str = "keyframes late\n  from visibility=\"hidden\"\n  to visibility=\"hidden\"\n\n";
+
 /// GTK draws a surface around a hint, and it hides with the hint.
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
@@ -548,9 +550,8 @@ fn seeded_hint_shows_after_the_delay_of_its_keyframes() {
         "popover=\"hint\" position-area=\"bottom\"",
         "popover=\"hint\" position-area=\"bottom\" animation=\"late 700ms\"",
     );
-    let late = "keyframes late\n  from visibility=\"hidden\"\n  to visibility=\"hidden\"\n\n";
     with_window::<true, _>(
-        &(late.to_owned() + &source),
+        &(LATE.to_owned() + &source),
         [Some(50), None],
         |desk| async move {
             let one = desk.button("One");
@@ -573,8 +574,50 @@ fn seeded_hint_shows_after_the_delay_of_its_keyframes() {
                 desk.until("the hint shows", || popover.opacity() == 1.)
                     .await;
                 assert!(start.elapsed() > Duration::from_millis(400), "{turn}");
+                assert!(
+                    !hidden_from_assistive_technology(popover.upcast_ref()),
+                    "{turn}"
+                );
                 desk.leave(&one).await;
                 desk.expect("leave", None).await;
+            }
+        },
+    );
+}
+
+/// GTK takes the hidden state away from a surface that it maps. A hint that nobody sees leaves
+/// Escape to the menu or the dialog behind it.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hidden_hint_is_not_read_and_leaves_escape_to_what_is_behind_it() {
+    let source = SOURCE
+        .replace(
+            "id=\"item\" popover=\"hint\"",
+            "id=\"item\" popover=\"hint\" animation=\"late 60s\"",
+        )
+        .replace(
+            "id=\"inside\" popover=\"hint\"",
+            "id=\"inside\" popover=\"hint\" visibility=\"hidden\"",
+        );
+    with_window::<true, _>(
+        &(LATE.to_owned() + &source),
+        [None, Some(0)],
+        |desk| async move {
+            for (opener, inner) in [("Menu", "Item"), ("Open", "Inside")] {
+                desk.button(opener).grab_focus();
+                desk.input(&["key", "Return"]).await;
+                desk.expect(opener, Some(&format!("About {inner}"))).await;
+                glib::timeout_future(Duration::from_millis(200)).await;
+                let (_, popover) = desk.hint().unwrap();
+                assert_eq!(popover.opacity(), 0., "{inner}");
+                assert!(
+                    hidden_from_assistive_technology(popover.upcast_ref()),
+                    "{inner}"
+                );
+                let button = desk.button(inner);
+                assert!(button.is_mapped());
+                desk.input(&["key", "Escape"]).await;
+                desk.until("Escape", || !button.is_mapped()).await;
             }
         },
     );
