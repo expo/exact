@@ -571,7 +571,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             if DRAIN && !WITH_INSETS {
                 // The viewport sample itself is replayed between recorded turns.
-                let verdict = self.present_authored(Verdict::Accepted, &mut Vec::new());
+                let mut writes = Vec::new();
+                let verdict = self.present_authored(Verdict::Accepted, &mut writes);
+                let verdict = self.record_sequence(verdict, &mut writes);
                 if verdict != Verdict::Accepted {
                     return (verdict, arrival);
                 }
