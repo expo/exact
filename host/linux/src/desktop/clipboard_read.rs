@@ -652,18 +652,17 @@ mod tests {
     const OWNER: &str = "EXACT_CLIPBOARD_OWNER";
 
     #[cfg(all(feature = "clipboard-paste", feature = "clipboard-rich"))]
-    fn encoded(kind: &str, bytes: &'static [u8]) -> ContentProvider {
-        ContentProvider::for_bytes(kind, &glib::Bytes::from_static(bytes))
+    fn encoded(kind: &str, bytes: Vec<u8>) -> ContentProvider {
+        ContentProvider::for_bytes(kind, &glib::Bytes::from_owned(bytes))
     }
 
     #[gtk4::test]
     #[ignore = "requires a GTK display with xdotool"]
     #[cfg(all(feature = "clipboard-paste", feature = "clipboard-rich"))]
     fn a_press_pastes_the_picture_that_is_on_the_clipboard() {
-        let photo = encoded(
-            "image/jpeg",
-            include_bytes!("../../../../modules/packages/clipboard/tests/image/assets/photo.jpg"),
-        );
+        let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../modules/packages/clipboard/tests/image/assets/photo.jpg");
+        let photo = encoded("image/jpeg", std::fs::read(photo).unwrap());
         if std::env::var_os(OWNER).is_some() {
             let clipboard = gdk::Display::default().unwrap().clipboard();
             clipboard.set_content(Some(&photo)).unwrap();
@@ -700,7 +699,7 @@ mod tests {
         clipboard.set_content(Some(&tiff)).unwrap();
         paste("2 by 1", "");
         clipboard
-            .set_content(Some(&encoded("image/png", b"no picture")))
+            .set_content(Some(&encoded("image/png", b"no picture".to_vec())))
             .unwrap();
         paste("Refused", "INVALID_IMAGE");
 
