@@ -318,7 +318,8 @@ struct MacPickerFocus {
             include_str!("../swift/SelectionReplacement.swift")
         } else {
             include_str!("../swift/PlainReplacement.swift")
-        }
+        },
+        optional(!selected.markdown_format, "extension SessionView {\n  @inline(__always) func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }\n}\n")
     ] else "struct MacTextReplacement {\n  init(_ host: SessionView, _ ids: @autoclosure () -> [UInt32]) {}\n  func owns(_ id: UInt32, _ generation: UInt32) -> Bool { false }\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }\n}\n");
     swift_sources!(swift; selected.archive_plan.text_ranges => [
         include_str!("../../../apple/selection/EditorText.swift"),

@@ -96,6 +96,11 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         command_sources(&plan),
         expected.map(|file| crate::root().join(file))
     );
+    let [replacement, door, rest @ ..] = &expected;
+    let format = [
+        "apple/selection/WaitingFormats.swift",
+        "apple/swift/FormatMarkdown.swift",
+    ];
     // A resident host can receive these with any later plan.
     let answers = [
         "apple/selection/SelectionResult.swift",
@@ -106,7 +111,10 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
-        assert_eq!(commands.editor_sources, [&expected[..], &answers].concat());
+        assert_eq!(
+            commands.editor_sources,
+            [&[*replacement, *door], &format[..], rest, &answers].concat()
+        );
         let mut sources = Vec::new();
         assert!(!commands.link_modal_blur(false, &mut sources));
         assert!(sources.is_empty());
@@ -205,7 +213,12 @@ fn formatting_takes_the_replacement_door_of_the_captured_session() {
     check_editor(
         &plan,
         "command.format",
-        &["TextReplacement.swift", "ReplaceText.swift"],
+        &[
+            "TextReplacement.swift",
+            "ReplaceText.swift",
+            "WaitingFormats.swift",
+            "FormatMarkdown.swift",
+        ],
     );
 }
 

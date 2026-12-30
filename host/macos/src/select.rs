@@ -65,6 +65,7 @@ macro_rules! selection_flags {
             pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
+            pub(crate) split_preferences: Vec<(u32, String, bool)>,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
@@ -78,6 +79,7 @@ macro_rules! selection_flags {
             pub launch: Vec<String>,
             pub tooltip_delays: [Option<u16>; 2],
             pub(crate) world_selector: String,
+            pub(crate) embedded_session: bool,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
             pub no_std: bool,
@@ -508,6 +510,7 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        markdown_format: true derived(base.markdown_editor && selection::markdown_format(plan)),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         field_atoms: false [hint, standard_library] from exact_core_plan::field_atoms(plan),
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
@@ -633,6 +636,10 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        fullscreen_toolbar: true derived(base.hidden_title && config.window.traffic_lights && base.hidden_bars
+            && (plan.routes.iter().any(|r| r.presentation == exact_plan::RoutePresentation::FullScreen)
+                || plan.bindings.iter().any(|b| b.is_prop(PropId::NavigationPresentation)
+                    && !exact_apple_stamp::popovers::all_closed_words(plan, &b, |s| s != "fullscreen")))),
         wordmark: true from selection::headers::controls(plan).wordmark,
         header_select: true from selection::headers::controls(plan).select,
         header_subtitle: true from selection::header_subtitle(plan),
@@ -871,6 +878,12 @@ pub fn macos_target_triple() -> &'static str {
 
 /// The conditions of the shared Swift sources that hold for a selection.
 pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    swift_conditions(selected)
+        .flat_map(|name| ["-D".to_owned(), name.to_owned()])
+        .collect()
+}
+
+pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = &'static str> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
@@ -882,9 +895,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]
     .into_iter()
-    .filter(|(holds, _)| *holds)
-    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
-    .collect()
+    .filter_map(|(holds, name)| holds.then_some(name))
 }
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
@@ -897,6 +908,15 @@ pub fn swift_target_triple(minimum_os: &str) -> String {
 
 /// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
 pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
+    select_host(plan, config, release, Session::App)
+}
+
+pub(crate) fn select_host(
+    plan: &Plan,
+    config: &MacosAppConfig,
+    release: bool,
+    session: Session,
+) -> SelectedPlan {
     use exact_apple_tool::build::native_views::local;
     select_with_modules(
         plan,
@@ -904,7 +924,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         release,
         local::has_views(plan),
         local::has_calls(plan),
-        false,
+        session,
         false,
     )
 }
@@ -1154,13 +1174,19 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
         })
 }
 
+pub(crate) enum Session {
+    App,
+    Account,
+    Embedded,
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
     release: bool,
     local_views: bool,
     app_modules: bool,
-    account: bool,
+    session: Session,
     widget_values: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
@@ -1173,7 +1199,12 @@ pub(crate) fn select_with_modules(
     }
     // The account view posts a press. Core resolves the window target itself.
     // AppKit's href handler would send a native event this view cannot take.
-    if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {
+    if matches!(session, Session::Account)
+        && s.hrefs
+        && s.multi_window
+        && !s.external_links
+        && only_blank_links(plan)
+    {
         s.hrefs = false;
     }
     let images = s.archive_plan.images;
@@ -1188,6 +1219,12 @@ pub(crate) fn select_with_modules(
         || s.toggle_events
         || context_popover
         || s.archive_plan.interest;
+    if matches!(session, Session::Embedded) {
+        s.embedded_session = true;
+        s.scene_admission = true;
+        s.archive_plan.ibex_carrier = false;
+        s.dialog_commands = s.dialogs;
+    }
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     s.alert_icon = s.dialogs && images && exact_core_plan::alert_icon(plan);
@@ -1305,6 +1342,14 @@ pub(crate) fn select_with_modules(
         images,
     );
 
+    for (index, split) in plan.route_splits.iter().enumerate() {
+        let choice = plan.pane_slots().any(|(row, _)| row == index);
+        if choice || split.max_pane > split.min_pane {
+            let route = plan.routes.get(split.route.0 as usize).unwrap();
+            s.split_preferences
+                .push((split.route.0 + 1, plan.str(route.name).to_owned(), choice));
+        }
+    }
     s.route_dividers.extend(
         plan.route_splits
             .iter()

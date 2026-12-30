@@ -156,12 +156,11 @@ final class SceneNativeViewContainer: ExactNativeView {
       guard !blocked, !isHidden else { return nil }
       let local = convert(point, from: superview)
       guard bounds.contains(local) else { return nil }
-      if let mask = layer?.mask as? CAShapeLayer, let path = mask.path,
-        !path.contains(local)
-      {
+      if let path = (layer?.mask as? CAShapeLayer)?.path, !path.contains(local) {
         return nil
       }
-      return super.hitTest(point)
+      let hit = super.hitTest(point)
+      return hit === self && mount.child != nil ? nil : hit
     }
     override func layout() {
       super.layout()

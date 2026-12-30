@@ -92,15 +92,8 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-        false,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
