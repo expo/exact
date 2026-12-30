@@ -637,6 +637,7 @@ fn main() {
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "split_detail_bar",
         "box_edges",
         "scroll_clip",
         "hover_look",
