@@ -19,7 +19,7 @@ fn build(app: &App, target: &str) -> Option<String> {
 
 #[test]
 fn an_android_build_publishes_the_declaration_beside_the_plan() {
-    let app = App::new("android-collection");
+    let app = App::new();
     app.write("app.contract", NOTES);
     app.write("app.json", MANIFEST);
     assert_eq!(build(&app, "android"), None);
@@ -45,7 +45,7 @@ fn an_android_build_publishes_the_declaration_beside_the_plan() {
 
 #[test]
 fn an_android_build_preserves_an_unrelated_collection_file() {
-    let app = App::new("android-collection-sibling");
+    let app = App::new();
     let sibling = app.write("app.collection", "my records");
     app.write("app.json", MANIFEST);
     app.write("app.contract", HELLO);
@@ -61,7 +61,7 @@ fn an_android_build_preserves_an_unrelated_collection_file() {
 #[cfg(unix)]
 #[test]
 fn an_android_build_with_typescript_retires_the_previous_declaration() {
-    let app = App::new("android-collection-ts");
+    let app = App::new();
     app.write("app.json", MANIFEST);
     app.write("app.ts", "export {}");
     let envelope = app.0.join("app.collection");
@@ -107,7 +107,7 @@ fn an_android_build_refuses_a_collection_that_the_host_cannot_keep() {
         ),
         (unpartitioned.as_str(), Some(SIGN_IN), "exactAccount"),
     ] {
-        let app = App::new("android-collection-refused");
+        let app = App::new();
         app.write("app.contract", source);
         if let Some(manifest) = manifest {
             app.write("app.json", manifest);
@@ -134,7 +134,7 @@ fn an_android_collection_shares_the_plan_with_requests_and_module_calls() {
         )
     );
     let clipboard = r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#;
-    let app = App::new("android-collection-module");
+    let app = App::new();
     app.write("app.contract", &copies);
     app.write("app.json", clipboard);
     app.write("delivery.json", "{}");
@@ -151,7 +151,7 @@ fn an_android_collection_shares_the_plan_with_requests_and_module_calls() {
 
 #[test]
 fn an_android_collection_can_use_a_module_view_or_root_event() {
-    let view = App::new("android-collection-view");
+    let view = App::new();
     view.write(
         "app.json",
         r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":["local/meter"]}"#,
@@ -164,7 +164,7 @@ fn an_android_collection_can_use_a_module_view_or_root_event() {
         "modules/meter/android/Meter.kt",
         "package exact.local.meter\n",
     );
-    let event = App::new("android-collection-event");
+    let event = App::new();
     event.write(
         "app.json",
         r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":{"instrument":{}}}"#,
