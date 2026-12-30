@@ -497,6 +497,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "Reveal.swift",
                 "RevealOffset.swift",
                 "OpenURL.swift",
+                "URLPolicy.swift",
             ],
         );
         for name in ["take_host_commands", "acknowledge_host_commands"] {

@@ -548,6 +548,8 @@ impl Motion {
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
+                // Inside a choice of `order`.
+                ("embedded", census.embed.is_some()),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
                 ("percent", motion.percent_knee),
@@ -884,10 +886,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             .borrow_mut()
             .insert(drags::RESET.into());
     }
+    let own = pick(
+        plan.facts.motion.reorder && plan.facts.route_options.embedded,
+        ",{own:__own}",
+    );
     // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r)).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(
