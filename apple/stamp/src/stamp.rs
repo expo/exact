@@ -6,6 +6,7 @@ use crate::fs_confined::{
 };
 use crate::host_manifest::{HostPackManifest, HostPartPin};
 use crate::plist::{render_info_plist, sanitize_bundle_stem, BundleOverrides};
+pub use crate::publication::Staged;
 use crate::{SdkTarget, StampError, StepEvent};
 use exact_session_host::{BuildPublication, BuildRecord, BuildStatus, BuildStep};
 use exact_toolchain_api::{HostEnvironment, Target};
@@ -280,8 +281,7 @@ pub fn assemble(
     };
 
     let finish = start_step(&mut steps, &mut on_step, "bundle-assembly");
-    let private = signer.is_some() && req.sdk == SdkTarget::Device;
-    let output = crate::publication::Staged::new(req.out_dir, private)?;
+    let output = Staged::new(req.out_dir, req.sdk, signer.is_some())?;
     let stem = sanitize_bundle_stem(&compiled.manifest.name);
     let bundle_name = format!("{stem}.app");
     let bundle_path = output.path().join(&bundle_name);
@@ -509,7 +509,7 @@ pub fn assemble(
     };
     let build_record_path = req.out_dir.join("build-record.json");
     write_json(&output.path().join("build-record.json"), &build_record)?;
-    output.publish(req.out_dir, &product)?;
+    output.publish()?;
     let cohort_path = req.out_dir.join("exact-cohort.json");
     let entitlements_path = req.out_dir.join("entitlements.plist");
 

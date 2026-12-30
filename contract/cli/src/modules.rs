@@ -227,14 +227,14 @@ fn stmts(
                     ));
                     continue;
                 }
-                // Recording starts need a press. A unit mutation lets the action
-                // observe a permission refusal without moving the call to TypeScript.
                 let recording = m.package == local::media::PACKAGE_ID
                     && matches!(
                         m.declared.as_str(),
                         local::media::START | local::media::START_VIDEO
                     );
-                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
+                let image = m.package == local::clipboard::PACKAGE_ID
+                    && m.declared == local::clipboard::WRITE_IMAGE;
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording && !image {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -1178,8 +1178,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
-/// start gets here without an answer, and it reads as `unit`.
+/// A resource's or a mutation's `as shape` against what the module answers. A call with
+/// no payload reports completion as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],

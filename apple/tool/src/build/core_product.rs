@@ -196,9 +196,9 @@ impl Selected {
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
             BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkSimulatorApp => {
-                (Some(Own::Core), false)
-            }
+            BuildAction::LinkPath { core: true, .. }
+            | BuildAction::SignPath { .. }
+            | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             #[cfg(test)]

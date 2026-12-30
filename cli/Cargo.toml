@@ -63,6 +63,8 @@ rustix = { version = "1", features = ["event"] }
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+image = { version = "0.25.10", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
 exact-filesystem = { path = "../filesystem" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
