@@ -172,6 +172,8 @@ paths = [
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/tests/native_views/frames",
     "apple/tool/tests/native_views/restart",
+    "apple/tool/tests/navigation/departure/app.contract",
+    "apple/tool/tests/navigation/departure/app.json",
     "apple/tool/tests/nested_paging/shelf.contract",
     "apple/tool/tests/reader/menu.contract",
     "apple/tool/tests/reader/taps.html",
