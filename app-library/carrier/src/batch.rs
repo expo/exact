@@ -1,12 +1,15 @@
 //! The records of a batch (LLP 1279.000 D3).
-use crate::{Reply, Request, Table};
+use crate::{Reply, Request, Table, Timeout};
 use exact_library_abi::{self as abi, event, limit, work};
 use exact_plan::Value;
 
-/// The tag of a list in the plan's value encoding.
+/// Value tags in the plan's value encoding.
+const NUMBER: u8 = 0;
+const BOOL: u8 = 1;
+const TEXT: u8 = 2;
 const LIST: u8 = 6;
 
-/// A batch of events, encoded as they arrive.
+/// A batch of events, encoded in place as they arrive.
 #[derive(Default)]
 pub(crate) struct Events {
     count: u32,
@@ -16,22 +19,34 @@ pub(crate) struct Events {
 
 impl Events {
     fn begin(&mut self, kind: u8, fields: u32) {
+        if self.records.is_empty() {
+            self.records.extend_from_slice(&[LIST, 0, 0, 0, 0]);
+        }
         self.count += 1;
+        self.records[1..5].copy_from_slice(&self.count.to_le_bytes());
         self.list(fields + 1);
-        self.put(Value::Number(f64::from(kind)));
+        self.whole(u64::from(kind));
     }
 
     fn list(&mut self, length: u32) {
         self.records.push(LIST);
-        self.records.extend(length.to_le_bytes());
+        self.records.extend_from_slice(&length.to_le_bytes());
     }
 
-    fn put(&mut self, value: Value) {
-        self.records.extend(value.to_bytes());
+    fn bool(&mut self, value: bool) {
+        self.records.extend_from_slice(&[BOOL, u8::from(value)]);
+    }
+
+    fn text(&mut self, value: &str) {
+        let length = u32::try_from(value.len()).expect("a value of at most 4 GB");
+        self.records.push(TEXT);
+        self.records.extend_from_slice(&length.to_le_bytes());
+        self.records.extend_from_slice(value.as_bytes());
     }
 
     fn whole(&mut self, n: u64) {
-        self.put(Value::Number(n as f64));
+        self.records.push(NUMBER);
+        self.records.extend_from_slice(&(n as f64).to_le_bytes());
     }
 
     /// Writes the place of a view.
@@ -50,15 +65,15 @@ impl Events {
 
     pub fn opened(&mut self, after_failure: bool) {
         self.begin(event::OPENED, 1);
-        self.put(Value::Bool(after_failure));
+        self.bool(after_failure);
     }
 
     /// `args` is one encoded list.
     pub fn call(&mut self, id: u64, source: &str, args: &[u8], tables: Vec<(u64, Table)>) {
         self.begin(event::CALL, 4);
         self.whole(id);
-        self.put(Value::str(source));
-        self.records.extend(args);
+        self.text(source);
+        self.records.extend_from_slice(args);
         self.list(tables.len() as u32);
         for (handle, table) in tables {
             self.view(handle, table);
@@ -83,15 +98,15 @@ impl Events {
                 self.list(headers.len() as u32);
                 for (name, value) in &headers {
                     self.list(2);
-                    self.put(Value::str(name));
-                    self.put(Value::str(value));
+                    self.text(name);
+                    self.text(value);
                 }
                 self.view(handle, body);
             }
             Err(reason) => {
                 self.begin(event::REPLY_FAILED, 2);
                 self.whole(request);
-                self.put(Value::str(&reason));
+                self.text(&reason);
             }
         }
     }
@@ -99,7 +114,7 @@ impl Events {
     pub fn kept(&mut self, handle: u64, kept: bool) {
         self.begin(event::KEPT, 2);
         self.whole(handle);
-        self.put(Value::Bool(kept));
+        self.bool(kept);
     }
 
     pub fn viewed(&self, handle: u64) -> Option<&Table> {
@@ -110,10 +125,11 @@ impl Events {
 
     /// Run `turn` with the batch, which is valid until it returns.
     pub fn with<T>(&self, turn: impl FnOnce(&abi::Batch) -> T) -> T {
-        let mut records = Vec::with_capacity(5 + self.records.len());
-        records.push(LIST);
-        records.extend(self.count.to_le_bytes());
-        records.extend(&self.records);
+        const EMPTY_LIST: [u8; 5] = [LIST, 0, 0, 0, 0];
+        let records = match self.records.is_empty() {
+            true => &EMPTY_LIST[..],
+            false => &self.records[..],
+        };
         let views: Vec<_> = (self.views.iter())
             .map(|(handle, table)| abi::View {
                 handle: *handle,
@@ -121,7 +137,7 @@ impl Events {
             })
             .collect();
         turn(&abi::Batch {
-            records: bytes(&records),
+            records: bytes(records),
             views: views.as_ptr(),
             view_count: views.len(),
         })
@@ -230,13 +246,21 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::FAIL, [call, code, message]) => {
             Work::Fail(whole(call)?, text(code)?, text(message)?)
         }
-        (work::SEND, [call, request, method, url, headers, body]) => {
+        (work::SEND, [call, request, method, url, headers, body, timeout]) => {
             let headers = headers_of(headers)?;
             let body = match body {
                 Value::Option(None) => None,
                 Value::Option(Some(at)) => {
                     Some(views.get(usize::try_from(whole(at)?).ok()?)?.clone())
                 }
+                _ => return None,
+            };
+            let timeout = match timeout {
+                Value::Option(None) => Timeout::Idle,
+                Value::Option(Some(ms)) => match whole(ms)? {
+                    0 => Timeout::None,
+                    ms => Timeout::LimitMs(ms),
+                },
                 _ => return None,
             };
             let (method, url) = (text(method)?, text(url)?);
@@ -248,6 +272,7 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
                     url,
                     headers,
                     body,
+                    timeout,
                 },
             )
         }

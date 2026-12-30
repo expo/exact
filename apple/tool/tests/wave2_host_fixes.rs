@@ -636,6 +636,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("CHROME_SHEET") {
+        seeds.extend_from_slice(bar_item_seeds::SHEET_SEEDS);
+    }
     if !stdout.contains("CHROME_PRIORITY") {
         seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
     }

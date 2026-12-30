@@ -70,3 +70,18 @@ extension ExactClipboardModule {
     discardCopy()
   }
 }
+
+@MainActor func putPicture(_ data: Data, on board: ClipboardBoard, invalid: ModuleCallError) throws
+{
+  #if os(macOS)
+    let item = NSPasteboardItem()
+    guard item.setData(data, forType: .png) else { throw invalid }
+    board.clearContents()
+    guard board.writeObjects([item]) else {
+      throw ModuleCallError.custom(
+        code: "PASTEBOARD_WRITE_FAILED", message: "The pasteboard refused the picture")
+    }
+  #else
+    board.setData(data, forPasteboardType: UTType.png.identifier)
+  #endif
+}

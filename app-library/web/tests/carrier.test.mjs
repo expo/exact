@@ -823,6 +823,46 @@ describe('app-library wasm32 carrier', () => {
     });
   });
 
+  test('fanOut runs 200 concurrent requests with timeout and spawnWork outlives caller drop', async () => {
+    await eachLanguage(async (language, mod) => {
+      const session = openSession(mod);
+      const fan = session.ask('fanOut', [num(200)]);
+      const tokens = [];
+      for (let i = 0; i < 200; i++) {
+        const [token, req] = await session.sent();
+        expect(req.method, language).toBe('GET');
+        expect(req.timeout, language).toBe(2500);
+        tokens.push(token);
+      }
+      for (const token of tokens) {
+        session.replies.give(token, okReply(200, 'ok'));
+      }
+      expect(decodeValue(await fan), language).toEqual(num(200));
+
+      const spawn = session.ask('spawnWork');
+      let fgToken = null;
+      let bgToken = null;
+      for (let i = 0; i < 2; i++) {
+        const [token, req] = await session.sent();
+        if (req.url.endsWith('/bg')) {
+          expect(req.timeout, language).toBe(0);
+          bgToken = token;
+        } else if (req.url.endsWith('/fg')) {
+          expect(req.timeout, language).toBeNull();
+          fgToken = token;
+        }
+      }
+      expect(fgToken, language).not.toBeNull();
+      expect(bgToken, language).not.toBeNull();
+      session.carrier.drop(spawn.id);
+      expect(await session.stopped(), language).toEqual(fgToken);
+      expect(session.events.length, language).toBe(0);
+      expect(await session.get('signOut'), language).toEqual(unit());
+      expect(await session.stopped(), language).toEqual(bgToken);
+      session.close();
+    });
+  });
+
   test('work that is not allowed ends the library before any of it happens', async () => {
     expect(fixtures.cModule).not.toBeNull();
     for (let how = 0; how <= 14; how++) {
