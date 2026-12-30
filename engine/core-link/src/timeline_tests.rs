@@ -16,7 +16,7 @@ fn a_timeline_source_alone_needs_the_animation_wire() {
 }
 
 #[test]
-fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
+fn apple_scroll_timelines_keep_point_offsets() {
     let source = r#"keyframes fade
   from opacity=0
   to opacity=1
@@ -50,18 +50,19 @@ component App
         timeline(StyleId::AnimationTimeline),
         Declaration::Timeline(Timeline::Consumer(names[1]))
     );
+    let mac = emit_appkit(&plan, false, false, true, false).unwrap();
     for value in [16f32, 4., 80.] {
         assert!(
-            links.contains(&value.to_bits().to_string()),
+            links.contains(&value.to_bits().to_string())
+                && mac.contains(&value.to_bits().to_string()),
             "missing range edge {value}"
         );
     }
-    let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(mac.contains("scroll_timeline_name"), "{mac}");
+    assert!(emit_android(&plan).is_err());
 }
 
 #[test]
-fn only_uikit_drives_a_view_timeline_from_the_nearest_scroller() {
+fn apple_hosts_drive_a_view_timeline_from_the_nearest_scroller() {
     let source = r#"keyframes fade:
   from opacity=0.6
   to opacity=1
@@ -84,13 +85,15 @@ component App:
         let p = plan(value);
         admit_ios(&p, false).unwrap();
         let links = emit_uikit(&p, false, false, true, false).unwrap();
+        let mac = emit_appkit(&p, false, false, true, false).unwrap();
         assert!(
-            links.contains(&format!("Timeline::Consumer({axis})")),
+            [links, mac]
+                .iter()
+                .all(|s| s.contains(&format!("Timeline::Consumer({axis})"))),
             "{value}"
         );
         let android = emit_android(&p).unwrap_err();
         assert!(android.contains("animation_timeline"), "{android}");
-        assert!(emit_appkit(&p, false, false, true, false).is_err());
     }
     let mut timed = emit_uikit(&plan("auto"), false, false, true, false).unwrap();
     let marker = exact_plan::code_links::VIEW_TIMELINES;
@@ -102,6 +105,7 @@ component App:
         plan(r#"--card" view-timeline="--card x 10% 4px" animation-range="entry 0% exit 100%"#);
     admit_ios(&named, false).unwrap();
     let links = emit_uikit(&named, false, false, true, false).unwrap();
+    let mac = emit_appkit(&named, false, false, true, false).unwrap();
     for field in [
         marker,
         "ViewName(",
@@ -109,14 +113,40 @@ component App:
         "ViewInset([1092616192, 1082130432], 1)",
         "Range([0, 1120403456], 107)",
     ] {
-        assert!(links.contains(field), "{field}");
+        assert!(links.contains(field) && mac.contains(field), "{field}");
     }
     assert!(emit_android(&named).is_err());
-    assert!(emit_appkit(&named, false, false, true, false).is_err());
     for value in ["scroll()", "view(10%)", "view(y 4px auto)"] {
         let error = admit_ios(&plan(value), false).unwrap_err();
         assert!(error.contains("animation_timeline"), "{error}");
     }
+}
+
+#[test]
+fn a_plan_without_a_scroller_omits_the_view_source_from_the_motion_wire() {
+    let p = contract::compile(
+        r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column view-timeline="--card" animation="fade 1s linear both":
+      box animation="fade 1s linear both" animation-timeline="--card"
+"#,
+    )
+    .unwrap();
+    let binding = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::ViewTimelineName))
+        .unwrap();
+    let name = exact_core_plan::literal_value(&p, &binding).unwrap();
+    assert!(matches!(
+        crate::parse_style(&p, &binding, &name),
+        Some(exact_core_plan::Declaration::Timeline(
+            exact_core_plan::paint::Timeline::ViewName(0)
+        ))
+    ));
 }
 
 #[test]
