@@ -20,6 +20,7 @@ use std::{
 use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
 const CARRIER_JS: &[u8] = include_bytes!("../../app-library/web/carrier.mjs");
+const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const TARGET: &str = "wasm32-unknown-unknown";
 
 const REQUIRED_EXPORTS: &[(&str, ExternalKind)] = &[
@@ -464,6 +465,11 @@ pub(crate) fn build_direct_module(
     let carrier_file = format!("exact-library.{carrier_hash}.mjs");
     let carrier_path = format!("assets/{carrier_file}");
 
+    let runtime_js = direct_runtime_js(&carrier_file);
+    let runtime_hash = hash12(runtime_js.as_bytes());
+    let runtime_file = format!("exact-direct-rt.{runtime_hash}.mjs");
+    let runtime_path = format!("assets/{runtime_file}");
+
     let mut imports_spec = Vec::with_capacity(imported_fns.len());
     let mut fn_exports = String::new();
     for name in imported_fns {
@@ -524,7 +530,7 @@ pub(crate) fn build_direct_module(
     writeln!(
         js,
         "import {{openDirect}} from {};",
-        quote(&format!("./{carrier_file}"))
+        quote(&format!("./{runtime_file}"))
     )
     .unwrap();
     writeln!(
@@ -578,9 +584,14 @@ pub(crate) fn build_direct_module(
 
     let mut assets = BTreeMap::new();
     assets.insert(direct_path, js.into_bytes());
+    assets.insert(runtime_path, runtime_js.into_bytes());
     assets.insert(carrier_path, CARRIER_JS.to_vec());
     assets.insert(wasm_path.clone(), wasm_bytes.to_vec());
     Ok((direct_file, assets, wasm_path))
+}
+
+fn direct_runtime_js(carrier_file: &str) -> String {
+    DIRECT_RUNTIME_JS.replace("'./carrier.mjs'", &quote(&format!("./{carrier_file}")))
 }
 
 /// Generates the ES module for `rust_sources` alongside the content-addressed `.wasm` and carrier.
@@ -600,11 +611,17 @@ pub(crate) fn build_module(
     let carrier_file = format!("exact-library.{carrier_hash}.mjs");
     let carrier_path = format!("assets/{carrier_file}");
 
-    let js = generate_esm(
+    let runtime_js = direct_runtime_js(&carrier_file);
+    let runtime_hash = hash12(runtime_js.as_bytes());
+    let runtime_file = format!("exact-direct-rt.{runtime_hash}.mjs");
+    let runtime_path = format!("assets/{runtime_file}");
+
+    let (js, uses_direct_rt) = generate_esm(
         plan,
         rust_sources,
         &wasm_file,
         &carrier_file,
+        &runtime_file,
         grants,
         account,
     )?;
@@ -613,9 +630,14 @@ pub(crate) fn build_module(
     let js_hash = hash12(js.as_bytes());
     let asset_path = format!("assets/{module_prefix}.{js_hash}.mjs");
 
+    let mut extra_modules = vec![carrier_path.clone()];
     let mut assets = BTreeMap::new();
     assets.insert(asset_path.clone(), js.into_bytes());
-    assets.insert(carrier_path.clone(), CARRIER_JS.to_vec());
+    assets.insert(carrier_path, CARRIER_JS.to_vec());
+    if uses_direct_rt {
+        assets.insert(runtime_path.clone(), runtime_js.into_bytes());
+        extra_modules.push(runtime_path);
+    }
     assets.insert(wasm_path.clone(), wasm_bytes);
 
     Ok(AppModule {
@@ -623,7 +645,7 @@ pub(crate) fn build_module(
         exports: rust_sources.iter().cloned().collect(),
         assets,
         wasm_path: Some(wasm_path),
-        extra_modules: vec![carrier_path],
+        extra_modules,
         fetch_origins: grants.csp_origins.clone(),
         ..AppModule::default()
     })
@@ -799,9 +821,10 @@ fn generate_esm(
     rust_sources: &[String],
     wasm_file: &str,
     carrier_file: &str,
+    runtime_file: &str,
     grants: &FetchGrants,
     account: bool,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let mut rows = Vec::with_capacity(rust_sources.len());
     let mut needs_writer = false;
     let mut needs_empty_args = false;
@@ -830,18 +853,17 @@ fn generate_esm(
     }
 
     let mut js = String::new();
+    writeln!(
+        js,
+        "import {{start}} from {};",
+        quote(&format!("./{carrier_file}"))
+    )
+    .unwrap();
     if needs_ibsl {
         writeln!(
             js,
-            "import {{start,encodeIbsl as $ibsl}} from {};",
-            quote(&format!("./{carrier_file}"))
-        )
-        .unwrap();
-    } else {
-        writeln!(
-            js,
-            "import {{start}} from {};",
-            quote(&format!("./{carrier_file}"))
+            "import {{encodeIbsl as $ibsl}} from {};",
+            quote(&format!("./{runtime_file}"))
         )
         .unwrap();
     }
@@ -932,7 +954,7 @@ fn generate_esm(
         let sources: Vec<String> = sources.collect();
         writeln!(js, "export {{{},$close as {close}}};", sources.join(",")).unwrap();
     }
-    Ok(js)
+    Ok((js, needs_ibsl))
 }
 
 fn emit_fetch_service(js: &mut String, grants: &FetchGrants) {

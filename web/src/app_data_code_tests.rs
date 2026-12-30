@@ -1113,17 +1113,17 @@ fn flat_record_list_matches_golden_bytes_and_calls_app_rs_table_view() {
         ("name", exact_slab::ColKind::Str, false),
     ])
     .unwrap();
-    let carrier = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let direct_rt = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("app-library/web/carrier.mjs");
+        .join("app-library/web/direct.mjs");
     let golden_js = format!(
         "import {{ pathToFileURL }} from 'node:url';\n\
          const {{ encodeIbsl }} = await import(pathToFileURL({}).href);\n\
          const got = encodeIbsl([{{price:12.5,active:true,name:'hi'}},{{price:4.0,active:false,name:'ok'}}],\
          {},{},{},{},[['price',1,0,{}],['active',4,0,{}],['name',5,0,{}]]);\n\
          console.log(Buffer.from(got).toString('hex'));",
-        serde_json::to_string(&carrier.to_string_lossy().as_ref()).unwrap(),
+        serde_json::to_string(&direct_rt.to_string_lossy().as_ref()).unwrap(),
         layout.schema_id as u32,
         (layout.schema_id >> 32) as u32,
         layout.stride,
@@ -1320,7 +1320,7 @@ export function scoreCatalog(minPrice: number) {
             .unwrap()
     };
     let wasm = find("app.", ".wasm");
-    let carrier = find("exact-library.", ".mjs");
+    let direct_rt = find("exact-direct-rt.", ".mjs");
     let direct_entry = find("exact-direct.", ".mjs");
 
     let script = format!(
@@ -1329,7 +1329,7 @@ import {{ readFileSync }} from 'node:fs';
 import {{ pathToFileURL }} from 'node:url';
 const wasmBytes = readFileSync({wasm_path});
 globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
-const {{ openDirect }} = await import(pathToFileURL({carrier_path}).href);
+const {{ openDirect }} = await import(pathToFileURL({direct_rt_path}).href);
 const direct = await import(pathToFileURL({direct_path}).href);
 const t = direct.table.Order([
   {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
@@ -1374,7 +1374,7 @@ d2.close();
 console.log('WEB_DIRECT_OK');
 "#,
         wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
-        carrier_path = serde_json::to_string(&carrier.to_string_lossy().as_ref()).unwrap(),
+        direct_rt_path = serde_json::to_string(&direct_rt.to_string_lossy().as_ref()).unwrap(),
         direct_path = serde_json::to_string(&direct_entry.to_string_lossy().as_ref()).unwrap(),
     );
     let output = crate::tests::run_js(&script);
