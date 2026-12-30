@@ -621,6 +621,18 @@ traversal and the existing work of discovering inputs and looking up receipts.
 
 ### Mac desktop checks
 
+On a Mac with a window server, `macos-window-checks` runs six AppKit
+exercises serially. To repeat one from the checkout root, use its full name.
+For example, this checks that a dialog in a hidden window appears at the
+coordinates the control socket reports.
+
+```sh
+EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test --locked -p exact-macos --test appkit_hardware control::a_picture_of_a_hidden_window_shows_its_open_dialog -- --ignored --exact --nocapture --test-threads=1
+```
+
+Unlock the screen for `macos-window-snapshot`. It captures an onscreen
+window and reads the uniform renderer's text through accessibility.
+
 Set `EXACT_UNATTENDED_MAC=1` only on a dedicated, unlocked Mac with
 permission to post keyboard events. The daily `cli-studio-native` check
 sends Escape to the Mac preview and verifies that the iOS sheet stays

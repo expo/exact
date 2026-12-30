@@ -72,8 +72,16 @@ fn run_probe_command(exec: &Path, cmd: &mut Command) -> std::process::ExitStatus
     wait_for_probe(exec, child)
 }
 
-fn wait_for_probe(exec: &Path, mut child: std::process::Child) -> std::process::ExitStatus {
-    let deadline = Instant::now() + Duration::from_secs(20);
+fn wait_for_probe(exec: &Path, child: std::process::Child) -> std::process::ExitStatus {
+    wait_for_exit(exec, child, Duration::from_secs(20))
+}
+
+fn wait_for_exit(
+    exec: &Path,
+    mut child: std::process::Child,
+    timeout: Duration,
+) -> std::process::ExitStatus {
+    let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().unwrap() {
             return status;
