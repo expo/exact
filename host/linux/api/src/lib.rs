@@ -916,7 +916,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
-                    || MOTION && !gesture && motion::moves(style)
+                    || MOTION && (!gesture || style == Visibility) && motion::moves(style)
                     || MOTION && motion::names_drag(style)
                 {
                     return Ok(());
@@ -1207,6 +1207,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityBusy
                         | AccessibilityControls
                         | AccessibilityElementsHidden
+                        | AccessibilityOrientation
                         | Command
                         | Commandfor
                         | Closedby

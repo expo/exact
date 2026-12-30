@@ -1,4 +1,5 @@
 use super::*;
+use exact_plan::table_id::ALL_MASK;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -14,12 +15,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         bytes: &[u8],
         literals: bool,
     ) -> Result<(), String> {
-        let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
-        // Development tables use the exact compiler publication as their identity.
-        let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
-        let mut sites =
-            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
+        let input = exact_core_plan::PlanInput::decode_product::<ALL_MASK, false>(bytes)
+            .map_err(|e| e.to_string())?;
+        let admitted = Admitted::<DATA, SELECT>::new(input, *self.admitted.links())?;
+        let (shared, links) = admitted.selection();
+        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), links)?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_native)]
         if self.authored_test() {
@@ -32,7 +32,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            let links = *self.admitted.links();
             let roots = &self.view.sites.roots;
             if literals {
                 let edit = exact_core_plan::presentation::literals::Edit::prepare_save::<SELECT>(

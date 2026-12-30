@@ -387,13 +387,14 @@ private final class ChromeTitle {
   }
 }
 
-/// The covered row at the end of a route that supplies its toolbar items.
+@inline(__always) private func toolbarPage<T>(_: T, _ route: UInt32, _: UInt32) -> UInt32 { route }
+
+/// The covered row at the end of the page that supplies its toolbar items.
 @MainActor
 func bottomToolbar(_ route: UInt32, _ chrome: ExactSceneChrome?, in scene: Snapshot) -> UInt32? {
-  guard let id = scene.children(route).last, id != chrome?.header,
-    let _: ExactSceneCovered = scene.row(id, .covered)
-  else { return nil }
-  return id
+  let page = toolbarPage(scene, route, chrome?.header ?? 0)
+  guard let id = scene.children(page).last, id != chrome?.header else { return nil }
+  return (scene.row(id, .covered) as ExactSceneCovered?)?.node
 }
 
 @MainActor

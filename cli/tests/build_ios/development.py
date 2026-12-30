@@ -43,6 +43,8 @@ def private_tools(chain, field, program, *args, run=dev.run, **kw):
     if field == "Keychain":
         args = ("find-identity", "-p", "codesigning", chain)
     if field == "codesign":
+        # A cold device link can outlast the temporary keychain's idle timeout.
+        tool("security", "unlock-keychain", "-p", "test", chain)
         args = ("--keychain", chain, *args)
     return run(field, program, *args, **kw)
 
@@ -220,6 +222,60 @@ class Publication(Identity):
         self.assertFalse(list(ios.glob(".exact-ios-stage-*")))
 
 
+class SourceSigning(Identity):
+    def test_source(self):
+        input()  # No host pack for either build.
+        app = self.root
+        out = app / ".exact/build/ios/device-signed"
+
+        def build(*profiles):
+            args = ["build", "ios", "--sdk", "device", "--sign-identity", self.pin, "--json"]
+            for profile in profiles:
+                args.extend(["--provisioning-profile", profile.name])
+            print(json.dumps([str(app), args]), flush=True)
+            return json.loads(input())
+
+        def profile(identifier):
+            path = app / (identifier + ".mobileprovision")
+            allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier}
+            path.write_bytes(self.cms(plistlib.dumps(dict(self.profile, Entitlements=allowed))))
+            return path
+
+        def verify(bundle, identifier):
+            tool("codesign", "--verify", "--strict", bundle)
+            grants = plistlib.loads(tool("codesign", "-d", "--entitlements", "-", "--xml", bundle))
+            self.assertEqual(grants[dev.APP], PREFIX + "." + identifier)
+            return grants
+
+        repo = source.parents[3]
+        account = repo / "contract/tests/fixtures/account/app.json"
+        shutil.copy(account, app / "app.json")
+        shutil.copy(account.with_name("app.contract"), app / "app.contract")
+        notebook = json.loads(account.read_text())["app"]["id"]
+        wrong = build(self.path)
+        self.assertIn(notebook, wrong["findings"][0]["message"])
+        self.assertIn(dev.APP, wrong["findings"][0]["message"])
+        self.assertFalse(out.parent.exists())
+        signed = build(profile(notebook))
+        self.assertEqual(signed["verdict"], "pass", signed["findings"])
+        bundle = Path(signed["result"]["bundle"])
+        self.assertEqual(bundle.parent, out)
+        self.assertEqual(verify(bundle, notebook)[GROUPS], [PREFIX + "." + notebook])
+
+        control = repo / "modules/packages/media/tests/record-control"
+        for name in ["app.contract", "app.json"]:
+            shutil.copy(control / name, app / name)
+        voice = json.loads((app / "app.json").read_text())["app"]["id"]
+        signed = build(profile(voice), profile(voice + ".widgets"))
+        self.assertEqual(signed["verdict"], "pass", signed["findings"])
+        bundle = Path(signed["result"]["bundle"])
+        self.assertEqual(bundle.parent, out)
+        verify(bundle / "PlugIns/ExactWidgets.appex", voice + ".widgets")
+        verify(bundle, voice)
+        order = (app / "signed-bundles").read_text().splitlines()
+        self.assertEqual(order[-2:], ["ExactWidgets.appex", bundle.name])
+
+
 class LinkedExtensions(Identity):
     def test_signed_link(self):
         app = self.root
@@ -319,7 +375,7 @@ class Extensions(Identity):
             target = self.root / (identifier + ".mobileprovision")
             allowed = {**self.profile["Entitlements"], dev.APP: PREFIX + "." + identifier,
                        dev.APP_GROUPS: [group] if groups is None else groups}
-            profile = dict(self.profile, Entitlements=allowed, **changes)
+            profile = {**self.profile, "Entitlements": allowed, **changes}
             target.write_bytes(self.cms(plistlib.dumps(profile)))
             return target
 
@@ -346,6 +402,13 @@ class Extensions(Identity):
                     prepare(main, profile(wid, **change))
                 self.assertIn(wid, error.exception.fix)
                 self.assertIn(field, error.exception.fix)
+            distinct = {**self.profile["Entitlements"], dev.APP: TEAM + "." + wid,
+                        GROUPS: [TEAM + ".*"], dev.APP_GROUPS: [group]}
+            different = profile(wid, ApplicationIdentifierPrefix=[TEAM], Entitlements=distinct)
+            prepare(main, different)
+            with patch.dict(extension, {GROUPS: [dev.PREFIX + ID]}):
+                with self.assertRaisesRegex(dev.Refusal, "ApplicationIdentifierPrefix"):
+                    prepare(main, different)
             second = profile(wid)
             unknown = profile(ID + ".other")
             for profiles in [(main,), (main, main), (main, self.path), (main, unknown), (main, second, unknown)]:
@@ -902,7 +965,14 @@ class Domains(Identity):
 
 if __name__ == "__main__":
     if sys.argv[1] == "sign":
-        with patch.object(dev, "run", partial(private_tools, sys.argv[2])):
+        chain = Path(sys.argv[2])
+        def signing_step(field, program, *args, **kw):
+            result = private_tools(chain, field, program, *args, **kw)
+            if field == "codesign":
+                with (chain.parent / "signed-bundles").open("a") as log:
+                    print(args[-1].name, file=log)
+            return result
+        with patch.object(dev, "run", signing_step):
             dev.main()
         sys.exit()
     if sys.argv[1] == "mac":
@@ -911,6 +981,8 @@ if __name__ == "__main__":
         inputs = json.loads(sys.argv[2])
         domains = inputs["manifest"]["host"]["ios"]["associatedDomains"]
         suite = "Domains"
+    elif sys.argv[1] == "source":
+        suite = "SourceSigning"
     elif sys.argv[1] == "link":
         suite = "LinkedExtensions"
     elif sys.argv[1] == "extensions":

@@ -5,16 +5,21 @@ mod chart;
 #[path = "../../../../vector/tests/dashes/desktop.rs"]
 mod desktop;
 
-pub(in crate::desktop) fn open(source: &str) -> (crate::Host, Catalogue) {
-    let plan = contract::compile(source).unwrap();
+pub(in crate::desktop) fn catalogue(plan: &exact_plan::Plan) -> Catalogue {
     let (drawings, refusals) =
-        exact_vector::lower::lower_catalogue(&plan, None, exact_vector::Catalogue::Desktop);
+        exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Desktop);
     assert!(refusals.is_empty(), "{refusals:?}");
     let read = |d: &exact_vector::lower::Lowered| Drawing::read(&d.encode().unwrap()).unwrap();
     let catalogue = drawings.iter().map(|d| (d.site, Arc::new(read(d))));
+    catalogue.collect()
+}
+
+pub(in crate::desktop) fn open(source: &str) -> (crate::Host, Catalogue) {
+    let plan = contract::compile(source).unwrap();
+    let catalogue = catalogue(&plan);
     let mut host = crate::Host::boot(plan, "/", (), (), (300, 400)).unwrap();
     host.frame().unwrap();
-    (host, catalogue.collect())
+    (host, catalogue)
 }
 
 fn graphics(host: &crate::Host, catalogue: &Catalogue) -> HashMap<u32, Graphic> {
