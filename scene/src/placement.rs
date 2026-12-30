@@ -37,19 +37,26 @@ impl PaintOrder {
 impl crate::Tables {
     /// Project layout and transformed frames in scene order. `page` is how far the window has
     /// scrolled the roots. Without `LAYERS`, every box stands in its parent.
-    pub fn action_frames<const LAYERS: bool, K: Copy + Ord>(
+    pub fn action_frames<const LAYERS: bool, K: Copy + Eq>(
         &self,
         page: [f64; 2],
         mut read: impl FnMut(&crate::Node) -> Option<Mounted<K>>,
     ) -> (Frames, Frames) {
-        let mut origins = BTreeMap::new();
-        // Where the layout alone has each box.
-        let mut flats = BTreeMap::new();
-        let mut placements = BTreeMap::new();
+        struct Parent<K> {
+            last: u32,
+            key: K,
+            origin: [f64; 2],
+            flat: [f64; 2],
+            map: Option<Placement>,
+        }
+        let mut parents: Vec<Parent<K>> = Vec::new();
         let mut layout = Frames::new();
         let mut transformed = Frames::new();
         for item in &self.items {
             let node = &item.node;
+            // Items are in preorder. Retire each parent as we enter its last child,
+            // even when that child has since unmounted and the read fails.
+            let done = parents.pop_if(|p| p.last == node.node);
             let Some(mounted) = read(node) else {
                 continue;
             };
@@ -59,15 +66,12 @@ impl crate::Tables {
             if name.is_none() && item.children.is_empty() {
                 continue;
             }
-            let start = [-page[0], -page[1]];
-            let [mut px, mut py] =
-                parent.map_or(start, |p| origins.get(&p).copied().unwrap_or(start));
+            let above = done.as_ref().or_else(|| parents.last()).filter(|p| Some(p.key) == parent);
+            let [mut px, mut py] = above.map_or([-page[0], -page[1]], |p| p.origin);
+            let mut ancestor = above.and_then(|p| p.map);
+            let flat = above.map_or([0.; 2], |p| p.flat);
             let [dx, dy, width, height] = [node.x, node.y, node.width, node.height].map(f64::from);
-            let mut ancestor = parent.and_then(|p| placements.get(&p).copied());
             if LAYERS {
-                let flat: [f64; 2] =
-                    parent.and_then(|p| flats.get(&p).copied()).unwrap_or_default();
-                flats.insert(key, [flat[0] + dx, flat[1] + dy]);
                 let order = PaintOrder::of(&self.sides).get(&u64::from(node.node));
                 if stand == Stand::Parent && order.is_some_and(|(row, _)| row.pinned()) {
                     stand = Stand::Layout;
@@ -81,7 +85,6 @@ impl crate::Tables {
                 }
             }
             let (x, y) = (px + dx, py + dy);
-            #[allow(unused_mut)]
             let mut placement = match stand {
                 Stand::Host(at) => self.sides.shown(node, at),
                 _ => self.sides.placement(ancestor, node, [x, y]),
@@ -103,10 +106,17 @@ impl crate::Tables {
                 layout.insert(id, rect);
             }
             // Only descendants travel with the document, in the port's own axes.
-            origins.insert(key, [x - across, y - down]);
-            if let Some(mut map) = placement {
-                map.shift(-across, -down);
-                placements.insert(key, map);
+            if let Some(&last) = item.children.last() {
+                if let Some(map) = &mut placement {
+                    map.shift(-across, -down);
+                }
+                parents.push(Parent {
+                    last,
+                    key,
+                    origin: [x - across, y - down],
+                    flat: [flat[0] + dx, flat[1] + dy],
+                    map: placement,
+                });
             }
         }
         (layout, transformed)

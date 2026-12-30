@@ -54,15 +54,6 @@ extension AppDelegate {
   }
 }
 
-// A scene connected for an intent can receive its URL before the first layout.
-@MainActor func deferIntentURL(_ screen: ScreenController, _ location: String) -> Bool {
-  guard screen.sessions.isEmpty else { return false }
-  screen.location = location
-  screen.restorationActivity = nil
-  screen.rootedLaunch = false
-  return true
-}
-
 @MainActor func adoptPendingSession(_ app: AppDelegate?, _ area: @autoclosure () -> CGRect)
   -> SessionView?
 {

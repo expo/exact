@@ -243,7 +243,7 @@ pub(super) fn link_and_finalize(
         ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
         ctx.own.config.uikit.push_wakes, "pushmessage", "PushWake.swift" => ["exact_push_wake", "exact_push_pending", "PushWake"];
-        ctx.own.tools.is_some() || ctx.own.packages.has_module("ExactCalls") || ctx.own.config.uikit.push_wakes, "intents.tools, pushmessage or callEvents", "Windowless.swift" => ["openWindowless", "adoptPendingSession", "windowlessSession", "deferIntentURL", "finishWindowlessWake"];
+        ctx.own.tools.is_some() || ctx.own.packages.has_module("ExactCalls") || ctx.own.config.uikit.push_wakes, "intents.tools, pushmessage or callEvents", "Windowless.swift" => ["openWindowless", "adoptPendingSession", "windowlessSession", "finishWindowlessWake"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
