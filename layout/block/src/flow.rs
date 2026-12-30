@@ -365,7 +365,8 @@ impl Child {
             && (band
                 || s.has_intrinsic_bounds(0)
                 || s.aspect_ratio.is_some()
-                || s.leaf_sizing.is_replaced())
+                || s.leaf_sizing.is_replaced()
+                || s.display == Display::Table)
             && resolved_alignment(s, parent_style) == GridAlignment::Standard(AlignSelf::Stretch);
         if automatic && (s.has_intrinsic_bounds(0) || band) {
             if shrink {
@@ -1077,6 +1078,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        false,
                     );
                 }
                 let fits = self.justify.fits_content() || crate::button_fits(s);
@@ -1145,6 +1147,7 @@ impl Child {
                         self.node,
                         &probe,
                         f.height_known(ctx),
+                        true,
                     );
                 }
                 self.reset_band(f);
