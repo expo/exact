@@ -498,8 +498,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || (links.carries_visibility() && visibility::declaration(&b))
-                                || theme::contextual(links)
-                                || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
+                                || theme::contextual(links)))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
                         && exact_core_eval::supported_opcode(op)
                     {
@@ -803,14 +802,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         }
         let button_box = name == Some("Pressable") && sites::button_box(p, &n);
-        if name == Some("Control")
-            && !controls()
-            && !sites::button(p, &n)
-            && sites::progress(p, &n).is_none()
-            && sites::form_control(p, &n).is_none()
-        {
-            a.count_str("layout.control-metrics", 1, true);
-        }
         #[cfg(not(exact_core_product))]
         if keeps_no_drags {
             if let Some(id) = native_tables::private_item(p, &n) {

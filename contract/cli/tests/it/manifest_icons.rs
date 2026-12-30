@@ -45,6 +45,36 @@ fn a_host_takes_the_largest_png_for_its_purpose() {
 }
 
 #[test]
+fn a_square_icon_is_taken_before_a_wider_picture() {
+    let dir = std::env::temp_dir().join(format!("contract-square-icons-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let draw = |name: &str, width, height: u32| {
+        let bytes = [png(width), height.to_be_bytes().to_vec()].concat();
+        fs::write(dir.join(name), bytes).unwrap();
+    };
+    draw("banner.png", 640, 320);
+    draw("small.png", 192, 192);
+    draw("large.png", 512, 512);
+    draw("mask.png", 1024, 1024);
+    let pick = |icons: &str| {
+        let app_json = format!(r#"{{"app":{{"id":"test.icons","name":"Icons"}},"icons":{icons}}}"#);
+        fs::write(dir.join("app.json"), app_json).unwrap();
+        let icon = Manifest::read(&dir).unwrap().square_png_icon(&dir);
+        icon.unwrap().map(|(src, _)| src)
+    };
+    let banner = r#"{"src":"banner.png"}"#;
+    let mask = r#"{"src":"mask.png","purpose":"maskable"}"#;
+    let all = format!(r#"[{banner},{{"src":"small.png"}},{{"src":"large.png"}},{mask}]"#);
+    assert_eq!(pick(&all).as_deref(), Some("large.png"));
+    assert_eq!(
+        pick(&format!("[{banner},{mask}]")).as_deref(),
+        Some("mask.png")
+    );
+    assert_eq!(pick(&format!("[{banner}]")), None);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_android_check_reads_the_tv_banner() {
     let dir = std::env::temp_dir().join(format!("contract-tv-banner-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

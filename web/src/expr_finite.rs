@@ -6,9 +6,10 @@
 
 use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
-use exact_kernel_style::style::calc::ContainerUnit;
+use crate::projection::styles::{disposition, Disposition, Printer};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
@@ -255,19 +256,21 @@ impl Template {
         Some((n, &self.slots[0]))
     }
 
-    fn whole_slots(&self, math: bool) -> bool {
+    /// Whether each slot is a whole number before `px`, or in a math function also before another
+    /// `unit` or alone.
+    fn whole_slots(&self, math: bool, mut unit: impl FnMut(&str) -> bool) -> bool {
         // A digit or decimal point joined to the probe could make a
         // different number or invalid CSS when the slot becomes fractional.
         self.shape.match_indices('#').all(|(at, _)| {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
             let after = &self.shape[at + 1..];
-            let unit = after.split([' ', ')', ',', '*', '/']).next().unwrap();
+            let word = after.split([' ', ')', ',', '*', '/']).next().unwrap();
             (start.is_empty() || start.ends_with(['(', ',', ' ', ']', '*', '/']))
                 && (after.starts_with("px")
                     || math
                         && (after.starts_with(['%', ' ', ')', ',', '*', '/'])
-                            || ContainerUnit::parse(unit).is_some()))
+                            || word.bytes().all(|b| b.is_ascii_alphabetic()) && unit(word)))
         })
     }
 
@@ -325,9 +328,6 @@ fn numeric_css(
         .template
         .as_deref()
         .filter(|_| length || free || id == LineHeight);
-    if id == LineHeight && length_template.is_some_and(|t| t.shape != "#px") {
-        return Err("line-height needs a number or one numeric slot followed by px".into());
-    }
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
@@ -385,7 +385,7 @@ fn numeric_css(
         if !accepted {
             if !(math || grid)
                 || template.slots.is_empty()
-                || !template.whole_slots(math)
+                || !template.whole_slots(math, |unit| map(&Value::str(&format!("1{unit}"))).is_ok())
                 || shape.contains("/*")
                 || !shape.bytes().all(|b| {
                     b.is_ascii_alphanumeric()
@@ -410,25 +410,58 @@ fn numeric_css(
             shape.into()
         };
         let mut parts = shape.split('#');
-        for (slot, prefix) in template.slots.iter().zip(&mut parts) {
-            let before = prefix.strip_suffix(['+', '-']).unwrap_or(prefix);
+        let mut text = Cow::Borrowed(parts.next().unwrap());
+        for (slot, next) in template.slots.iter().zip(parts) {
+            let before = text.strip_suffix(['+', '-']).unwrap_or(&text);
+            let unit = next.bytes().take_while(u8::is_ascii_alphabetic).count();
+            let (unit, rest) = next.split_at(unit);
+            let (slot, unit) = in_pixels(id, slot, unit);
             let number = if math && before.trim_end().ends_with('/') {
-                checked_in(plan, value, slot, prop, "||v<=0")
+                checked_in(plan, value, &slot, prop, "||v<=0")
             } else {
-                checked(slot, signed)
+                checked(&slot, signed)
             };
-            css.push_str(&format!("+{}+{number}", crate::resource::quote(prefix)));
+            css.push_str(&format!("+{}+{number}", crate::resource::quote(&text)));
+            text = format!("{unit}{rest}").into();
         }
-        let tail = crate::resource::quote(parts.next().unwrap());
+        let tail = crate::resource::quote(&text);
         Ok(format!("({css}+{tail}+'{end}')"))
     } else {
         use crate::bindings::styles::{inset, margin};
         let signed =
             inset(id) || margin(id) || matches!(id, Scale | Order | Rotate | X | Y | Cx | Cy);
+        let bare = disposition(id) == Disposition::Print(Printer::Number);
+        // The row refuses the numbers that it refuses as literals.
+        let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
+        let whole = bare && takes(1.0) && !takes(0.5);
+        let below_zero = whole && takes(-1.0);
+        // The compiler refuses a literal zero for a count and for a weight.
+        let positive = matches!(id, Orphans | Widows);
+        let checked = |js: &str, signed| {
+            let domain = match (whole, signed) {
+                (true, true) => "||v!==(v|0)",
+                // A minus sign precedes this number: `-2147483648` fits, and `2147483648` does not.
+                (true, false) if below_zero => "||v<0||-v!==(-v|0)",
+                (true, false) if positive => "||!v||v!==(v&65535)",
+                (true, false) if id == FontWeight => "||!v||v>1000||v!==(v&65535)",
+                (true, false) => "||v!==(v&65535)",
+                (false, true) => "",
+                (false, false) => "||v<0",
+            };
+            checked_in(plan, value, js, prop, domain)
+        };
+        let print = |css: String, number: String, unit: &str| match id {
+            // A literal zero is no perspective. The browser reads `0px` as the nearest one.
+            Perspective => format!("({css}+((v)=>v?v+'px':'none')({number})+'{end}')"),
+            // As for a literal. A browser drops a limit below 1.
+            StrokeMiterlimit => format!("({css}+Math.max(1,{number})+'{end}')"),
+            _ => format!("({css}+{number}+'{unit}{end}')"),
+        };
         let Some(template) = length_template else {
             let unit = match id {
-                FlexGrow | FlexShrink | Scale | Order | LineHeight | AspectRatio => "",
+                LineHeight | AspectRatio => "",
                 Rotate => "deg",
+                _ if bare => "",
                 _ => "px",
             };
             let signed = if free {
@@ -437,10 +470,7 @@ fn numeric_css(
             } else {
                 signed
             };
-            return Ok(format!(
-                "({css}+{}+'{unit}{end}')",
-                checked(&value.js, signed)
-            ));
+            return Ok(print(css, checked(&value.js, signed), unit));
         };
         // The row checks one probe in the unit, as for a literal: a percent alternative on the
         // document root selects its viewport basis.
@@ -450,7 +480,8 @@ fn numeric_css(
             .filter(|(sign, unit)| {
                 matches!(*sign, "" | "-")
                     && (*unit == "%"
-                        || !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic()))
+                        || (bare || !unit.is_empty())
+                            && unit.bytes().all(|b| b.is_ascii_alphabetic()))
                     && map(&Value::str(&format!("{sign}1{unit}"))).is_ok()
             })
             .ok_or_else(|| {
@@ -464,17 +495,20 @@ fn numeric_css(
         if !sign.is_empty() {
             css.push_str("+'-'");
         }
-        let slot = &template.slots[0];
-        let (number, unit) = match cell_pixels(id, &format!("1{unit}")) {
-            Some(scale) => (&format!("({slot})*{scale}"), "px"),
-            None => (slot, unit),
-        };
-        let number = checked(number, signed);
-        // A literal zero is no perspective. The browser reads `0px` as the nearest one.
-        if id == Perspective {
-            return Ok(format!("({css}+((v)=>v?v+'px':'none')({number})+'{end}')"));
-        }
-        Ok(format!("({css}+{number}+'{unit}{end}')"))
+        let (number, unit) = in_pixels(id, &template.slots[0], unit);
+        Ok(print(css, checked(&number, signed), unit))
+    }
+}
+
+/// The number `slot` before `unit`, in pixels where [`cell_pixels`] gives the unit's size.
+fn in_pixels<'a>(
+    id: exact_kernel_style::StyleId,
+    slot: &'a str,
+    unit: &'a str,
+) -> (Cow<'a, str>, &'a str) {
+    match cell_pixels(id, &format!("1{unit}")) {
+        Some(scale) => (format!("({slot})*{scale}").into(), "px"),
+        None => (slot.into(), unit),
     }
 }
 

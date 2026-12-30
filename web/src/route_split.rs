@@ -6,6 +6,9 @@ use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot, SsrNode
 use exact_kernel_style::PropId;
 use exact_plan::{Items, RouteSplitsRow, Value};
 
+#[path = "route_split_storage.rs"]
+mod storage;
+
 const SPLIT_MINIMUM_PX: u16 = 900;
 
 pub(crate) fn pane(plan: &Plan, site: usize) -> bool {
@@ -33,6 +36,25 @@ fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
         }
     }
     None
+}
+
+/// Whether `node` is a page of a stack: it has a key and stands in a loop over visits, with no
+/// element between. The key can be the author's, which need not read the visit. A page that
+/// provides values draws the next visit in a loop of its own inside that one.
+pub(crate) fn visit_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    if node.parent.is_some() || crate::plan::first_prop(plan, node, PropId::NavigationKey).is_none()
+    {
+        return false;
+    }
+    for (_, id) in plan.arm_path(node.arm) {
+        if crate::route_scroll::visits(plan, id).is_some() {
+            return true;
+        }
+        if plan.region(id).parent.is_some() {
+            break;
+        }
+    }
+    false
 }
 
 // Two entries can have the same URL. The stack row identifies the visit.
@@ -1347,35 +1369,13 @@ pub(crate) fn stack_root(node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool 
         })
 }
 
-fn fnv1a64_hex(seed: &str) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in seed.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    format!("{h:016x}")
-}
-
-fn pane_app_hash(plan: &Plan, app_id: Option<&str>) -> String {
-    if let Some(id) = app_id.filter(|s| !s.is_empty()) {
-        return fnv1a64_hex(id);
-    }
-    let mut sig = String::new();
-    for r in &plan.routes {
-        sig.push_str(plan.str(r.name));
-        sig.push(':');
-        sig.push_str(plan.str(r.pattern));
-        sig.push(';');
-    }
-    fnv1a64_hex(&sig)
-}
-
 pub(crate) fn runtime_for(
     plan: &Plan,
     development: bool,
     controls: bool,
     embed: bool,
     app_id: Option<&str>,
+    windows: crate::list_window::Selection,
 ) -> String {
     if !selected(plan) {
         return String::new();
@@ -1407,7 +1407,7 @@ pub(crate) fn runtime_for(
         if resizable {
             js.push_str(&format!(
                 ",routeSplitKeyPrefix='exact:pane:{}:'",
-                pane_app_hash(plan, app_id)
+                storage::app_key(plan, app_id)
             ));
         }
         js.push(';');
@@ -1429,7 +1429,8 @@ pub(crate) fn runtime_for(
         let excluded = crate::grouped::live_exclusion(plan);
         js.push_str(&format!("const routeSplitExcluded={excluded};"));
     }
-    let mut source = include_str!("route-split.js").to_owned();
+    let mut source =
+        include_str!("route-split.js").replace("/*list.preview*/", crate::list_window::PREVIEW);
     // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [
         // The mounted panes still hold the old requests until the push paints.
@@ -1437,6 +1438,11 @@ pub(crate) fn runtime_for(
         ("field-modal", field && pane_modal),
         // A retained range adds comment boundaries but no element to the focus path.
         ("field-ranges", field && crate::viewport_list::enabled(plan)),
+        // A windowed list puts a rail and a slot around each row, and can leave a row unbuilt.
+        ("field-windows", field && windows.enabled()),
+        ("scoped", crate::bindings::scoped(plan)),
+        ("lazy", windows.lazy),
+        ("field-lazy", field && windows.lazy),
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),

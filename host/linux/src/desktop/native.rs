@@ -33,58 +33,83 @@ pub(super) struct DialogSlot {
 pub(super) struct DialogWidgets {
     pub card: gtk4::Frame,
     pub content: gtk4::Overlay,
+    /// The dialog's `::backdrop`, whose events belong to the dialog. GTK draws the page's text and
+    /// controls as widgets, over the painted frame, so its colour needs a widget above them.
+    pub backdrop: gtk4::Box,
     popup: Fixed,
     heard: Cell<Option<Heard>>,
 }
 
-/// The dialog whose events the content reports.
+/// The dialog whose events the widgets report.
 struct Heard {
     target: Target,
-    unmap: Option<glib::SignalHandlerId>,
+    ignored: bool,
+    widgets: Vec<(Widget, Option<glib::SignalHandlerId>)>,
 }
 
 impl DialogWidgets {
     /// Report what the dialog itself hears. All dialogs share these widgets.
     pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
+        let ignored = meta.pointer_ignored;
         let last = self.heard.take();
-        if last.as_ref().is_some_and(|last| last.target == target) {
+        let same = |last: &Heard| last.target == target && last.ignored == ignored;
+        if last.as_ref().is_some_and(same) {
             return self.heard.set(last);
         }
-        if let Some(last) = last {
-            let old = self.content.observe_controllers();
+        for (widget, unmap) in last.into_iter().flat_map(|last| last.widgets) {
+            let old = widget.observe_controllers();
             let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
             for controller in old {
                 let controller = controller.downcast::<gtk4::EventController>().unwrap();
                 // This ends a press.
                 controller.reset();
-                self.content.remove_controller(&controller);
+                widget.remove_controller(&controller);
             }
-            last.unmap.map(|unmap| self.content.disconnect(unmap));
+            unmap.map(|unmap| widget.disconnect(unmap));
         }
-        let content = self.content.upcast_ref();
-        if meta.has_hover {
-            watch_hover(content, target, tx.clone());
-        }
-        #[cfg(feature = "context-menus")]
-        if layers::asks_context(meta) {
-            layers::watch_context(content, target, false, tx);
-        }
+        let hovered = Rc::<crossing::Crossing>::default();
         #[cfg(feature = "commands")]
-        let unmap = (meta.pointer.any())
-            .then(|| {
-                contacts::attach(
-                    content,
+        let trail = Rc::<contacts::Trail>::default();
+        // With `pointer-events="none"`, the pointer is only over what the dialog holds.
+        let widgets: Vec<Widget> = match ignored {
+            true => vec![self.content.clone().upcast()],
+            false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
+        };
+        let attach = |widget: &Widget| {
+            if meta.has_hover {
+                let content = self.content.downgrade();
+                let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
+                let over = (target, layers::crosses(meta));
+                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+            }
+            #[cfg(feature = "context-menus")]
+            if layers::asks_context(meta) {
+                layers::watch_context(widget, target, false, tx);
+            }
+            #[cfg(feature = "commands")]
+            if meta.pointer.any() {
+                let over = contacts::Over::Dialog(self.content.upcast_ref());
+                return contacts::attach(
+                    widget,
                     target,
                     meta.pointer,
-                    contacts::Over::Own,
+                    over,
+                    trail.clone(),
                     tx.clone(),
-                )
-            })
-            .flatten();
-        #[cfg(not(feature = "commands"))]
-        let unmap = None;
-        self.heard.set(Some(Heard { target, unmap }));
+                );
+            }
+            None
+        };
+        let attached = widgets.into_iter().map(|widget| {
+            let unmap = attach(&widget);
+            (widget, unmap)
+        });
+        self.heard.set(Some(Heard {
+            target,
+            ignored,
+            widgets: attached.collect(),
+        }));
     }
 }
 
@@ -118,9 +143,15 @@ impl DialogSlot {
                     .valign(gtk4::Align::Center)
                     .build();
                 card.add_css_class("background");
+                let backdrop = gtk4::Box::builder()
+                    .accessible_role(Ar::Presentation)
+                    .visible(false)
+                    .build();
+                self.root.add_overlay(&backdrop);
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                backdrop.insert_after(&self.root, Some(page));
                 let over = card.downgrade();
                 keep_unread(page.upcast_ref(), move || {
                     over.upgrade().is_some_and(|card| card.get_visible())
@@ -128,6 +159,7 @@ impl DialogSlot {
                 DialogWidgets {
                     card,
                     content,
+                    backdrop,
                     popup,
                     heard: Cell::default(),
                 }
@@ -138,6 +170,7 @@ impl DialogSlot {
         // A hidden parent must not prevent dismissal.
         if dialog.card.get_visible() != visible {
             dialog.card.set_visible(visible);
+            dialog.backdrop.set_visible(visible);
             page.set_sensitive(!visible);
             page.update_state(&[State::Hidden(visible)]);
         }
@@ -163,24 +196,6 @@ pub(super) fn wheel_step(
 ) -> bool {
     // A shifted document still needs its rows from the worker.
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
-}
-
-/// Tell `target` when the pointer comes over the widget and leaves it.
-fn watch_hover(widget: &Widget, target: Target, tx: Sender<Action>) {
-    let controller = gtk4::EventControllerMotion::new();
-    let enter = tx.clone();
-    controller.connect_enter(move |controller, _, _| {
-        if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-            let _ = enter.send(Action::Hover(
-                target,
-                Some([r.x(), r.y(), r.width(), r.height()]),
-            ));
-        }
-    });
-    controller.connect_leave(move |_| {
-        let _ = tx.send(Action::Hover(target, None));
-    });
-    widget.add_controller(controller);
 }
 
 #[derive(Default)]
@@ -467,7 +482,10 @@ impl WidgetImpl for GroupData {
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
-        !self.passive.get() && self.parent_contains(x, y)
+        // A `Fixed` grows around a child that sticks out, and the box does not.
+        let (wide, high) = self.obj().size_request();
+        let boxed = |at: f64, size: i32| size < 0 || at < size.into();
+        !self.passive.get() && boxed(x, wide) && boxed(y, high) && self.parent_contains(x, y)
     }
 }
 
@@ -621,6 +639,7 @@ pub(super) fn restack<'a>(
 }
 
 pub(super) mod content;
+pub(super) mod crossing;
 mod fading;
 mod fields;
 mod hints;
@@ -631,10 +650,9 @@ pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
-pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-#[cfg(feature = "commands")]
+use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
@@ -931,16 +949,35 @@ impl Native {
         if c.meta.semantic_tag.as_deref() == Some("label") {
             forms::label_click(&widget);
         }
-        if c.meta.has_hover {
-            watch_hover(&widget, target, motion);
+        let pointer = || mounts.pointer.get_or_init(Box::default);
+        let own = c.meta.has_hover.then(|| (target, layers::crosses(&c.meta)));
+        let mut hovered: Vec<_> = own.into_iter().collect();
+        hovered.extend(c.around.iter().flat_map(|around| &around.hovers));
+        if !hovered.is_empty() {
+            let hovers = &pointer().hovers;
+            let hovered = hovered.into_iter().map(|over| (over, hovers.of(over.0)));
+            let hovered = hovered.collect();
+            // A fixed box is not in the widget of an element that it is written in.
+            let shown = move |widget: &Widget, over| match over == target {
+                true => Some(widget.clone()),
+                false => named(widget.root()?.upcast_ref(), over),
+            };
+            watch_hover(&widget, hovered, shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let over = match &kept {
-                Some(forms::Kept::Range(slide)) => contacts::Over::Slider(slide.trail.clone()),
-                _ => contacts::Over::Own,
+            let (over, trail) = match &kept {
+                Some(forms::Kept::Range(slide)) => (contacts::Over::Slider, slide.trail.clone()),
+                _ => (contacts::Over::Own, pointer().trails.of(target)),
             };
-            contacts::attach(&widget, target, c.meta.pointer, over, contacts.clone());
+            contacts::attach(
+                &widget,
+                target,
+                c.meta.pointer,
+                over,
+                trail,
+                contacts.clone(),
+            );
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
@@ -961,6 +998,7 @@ impl Native {
                     owner,
                     hears,
                     contacts::Over::Fixed,
+                    pointer().trails.of(owner),
                     context.clone(),
                 );
             }
@@ -1054,7 +1092,6 @@ impl Native {
             // What such an element holds can still tell it, or the element around a fixed box, of
             // the pointer.
             let hears = layers::hears_pointer(&c.meta);
-            #[cfg(feature = "context-menus")]
             let hears = hears || c.around.is_some();
             let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);

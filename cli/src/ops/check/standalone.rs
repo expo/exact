@@ -32,7 +32,12 @@ pub(super) fn check_standalone(
     }
     let release = flag("release");
     let direct = direct_profile(request);
-    let source_ios = standalone && direct && arg("sign-identity").is_none();
+    let signed = arg("sign-identity").is_some();
+    let extensions = map.admitted_manifest().is_some_and(|(m, _)| {
+        m.json.get("share_target").is_some() || exact_apple_tool::build::actor::has_widget_bundle(m)
+    });
+    let source_ios = standalone && direct && (!signed || extensions);
+    let device_build = flag("unsigned") || (signed && extensions);
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
@@ -51,6 +56,31 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if host == "ios" {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
+        {
+            if !source_ios {
+                return Err("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs and use `--sdk simulator` or `--sdk device --unsigned`. Sign device bundles separately.".into());
+            }
+            let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
+                .ok_or("Set app.id before using host.ios.extensions.")?;
+            let sdk = if request.verb == "build" {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?
+            } else {
+                exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
+                    .map_err(|error| error.message)?
+            };
+            exact_apple_tool::build::extensions::check(
+                root,
+                manifest,
+                id,
+                sdk == exact_apple_stamp::SdkTarget::Simulator,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
     use exact_apple_tool::build::app_code;
     if app_code::file(root).is_some() {
         if host == "ios" {
@@ -58,7 +88,7 @@ pub(super) fn check_standalone(
                 return Err(app_code::IOS_STANDALONE.into());
             }
             if request.verb == "build" && !cfg!(windows) {
-                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
             }
         }
         if host == "macos" && !standalone {
@@ -175,7 +205,7 @@ pub(super) fn check_standalone(
         if arg("sign-identity").is_some() {
             let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
             let watch = manifest.watch_bundle_id(id);
-            return Err(format!("The watch app `{watch}` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+            return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
@@ -183,7 +213,7 @@ pub(super) fn check_standalone(
     if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
         if !windows_build && !release {
-            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
         }
         let actor = !release && !manifest.data_actor().is_empty();
         // Collection checks skip `app_module`. Check their compiled grants here too.

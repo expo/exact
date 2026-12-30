@@ -264,7 +264,7 @@ impl Palette {
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
         Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
     }
-    pub(super) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
+    pub(crate) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
         if let Some(c) = self.contrast() {
             // What the app shows stays shown, in the system's colours.
             let shown = |light: u32, dark: u32, ink| match self.pick([light, dark]) & 255 {

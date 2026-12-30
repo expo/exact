@@ -419,6 +419,30 @@ impl ComputedStyle {
         super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
     }
 
+    /// A scroll box defaults to auto on y. Visible computes to auto beside
+    /// hidden, scroll or auto (CSS Overflow 3 §3).
+    pub fn scrollable_axes(&self, scroll_box: bool) -> [bool; 2] {
+        let [x, mut y] = self.overflow;
+        if scroll_box && y == 0 && !self.written(StylePropId::OVERFLOW_Y) {
+            y = 3;
+        }
+        let allowed = |along, other| matches!(along, 2 | 3) || along == 0 && matches!(other, 1..=3);
+        [allowed(x, y), allowed(y, x)]
+    }
+
+    /// Scalar reports follow the only axis with scrollable travel. Style breaks ties,
+    /// including when native insets supply all the travel.
+    pub fn report_across(&self, (x, y): (f64, f64)) -> bool {
+        let [horizontal, vertical] = self.scrollable_axes(true);
+        let across = x > 0. && horizontal;
+        let down = y > 0. && vertical;
+        if across == down {
+            self.horizontal_scroll()
+        } else {
+            across
+        }
+    }
+
     /// A single scrolling axis takes precedence over the layout of the children.
     pub fn horizontal_scroll(&self) -> bool {
         // Layout computes visible (0) opposite hidden (1) as auto (3).

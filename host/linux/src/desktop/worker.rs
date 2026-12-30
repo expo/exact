@@ -28,29 +28,33 @@ impl Control {
     }
 }
 
-/// The nearest elements that a fixed box is written in and that hear of the pointer over it. GTK
-/// tells only those whose widgets hold the box.
-#[cfg(feature = "context-menus")]
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
 pub(super) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    #[cfg(feature = "context-menus")]
     pub context: Option<Target>,
+    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
+    pub hovers: Vec<(Target, bool)>,
 }
 
-#[cfg(feature = "context-menus")]
 impl Around {
     fn hears(&self) -> bool {
         #[cfg(feature = "commands")]
         if self.pointer.is_some() {
             return true;
         }
-        self.context.is_some()
+        #[cfg(feature = "context-menus")]
+        if self.context.is_some() {
+            return true;
+        }
+        !self.hovers.is_empty()
     }
 }
 
 pub(super) struct Control {
     pub palette: paint::Palette,
-    #[cfg(feature = "context-menus")]
     pub around: Option<Box<Around>>,
     #[cfg(feature = "providers")]
     child: Option<String>,
@@ -337,6 +341,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    // The app opened with this choice.
+    let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
@@ -430,7 +436,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
-            #[cfg(feature = "reader")]
+            #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
                 let _ = frames.unbounded_send(Ok(Frame {
@@ -458,6 +464,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             host.follow_window(seen.facts())?;
+            if hours != seen.system.hours {
+                hours = seen.system.hours;
+                host.follow_hours(hours)?;
+            }
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,
@@ -1177,8 +1187,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
-                Action::Hover(t, None) if ends(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}

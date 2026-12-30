@@ -159,6 +159,7 @@ pub(super) fn hooks(
             controls.change,
             census.embed.is_some(),
             census.app_id.as_deref(),
+            census.list_windows,
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(
@@ -184,7 +185,10 @@ pub(super) fn hooks(
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
-    row_hooks.hosted = plan.facts.route_options.hosted;
+    let mount = crate::projection::props::idref::field::mount(plan);
+    row_hooks.hosted = mount.hosted;
+    row_hooks.embedded = mount.embedded;
+    row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
@@ -199,7 +203,6 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
-    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
     row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);

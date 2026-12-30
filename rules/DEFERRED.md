@@ -217,7 +217,9 @@ than the beta still needs that reason answered.
   The panel granted this beta waiver on 2026-12-19, pending owner
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
-  profile. Shop’s native modules are the beta consumer. Physical iPhone
+  profile. The owner waiver of 2026-12-23 releases one development profile
+  per bundle for apps with WidgetKit and share extensions.
+  Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 
@@ -386,12 +388,13 @@ than the beta still needs that reason answered.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
-  and the web, and `target`, the contact size, the movement and the lock
-  keys on Linux.
+  and the web, and `target`, the contact size, the movement, the lock keys
+  and the `PointerEvent` of `hover` on Linux.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
-  installed `system-audio` provider. Its recording is independent of the microphone.
+  installed `system-audio` provider. The waiver covers a level meter and a
+  recording sharing one process tap independently of the microphone.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

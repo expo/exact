@@ -662,3 +662,43 @@ component App:
         }
     }
 }
+
+/// The angles are right, so advice about angles would send the author the wrong way.
+#[test]
+fn a_rotation_whose_condition_the_host_cannot_follow_names_the_condition() {
+    let source = r#"component App:
+  state folded = "|a|"
+  state angle = "45deg"
+  derive shut = folded.includes("|a|")
+  view:
+    column:
+      text "Turn" rotate=(shut ? "0deg" : "90deg")
+"#;
+    let repaired = source.replace(
+        r#"      text "Turn" rotate=(shut ? "0deg" : "90deg")"#,
+        r#"      if shut:
+        text "Turn"
+      else:
+        text "Turn" rotate="90deg""#,
+    );
+    let mixed = format!("{source}      text \"Turn\" rotate=angle\n");
+    for host in ["ios", "android"] {
+        let hints = |source: &str| {
+            let command = format!("exact check {host}");
+            let (out, _) = run(&command, &[("app.contract", source.as_bytes())]);
+            ["value.style.rotate", "value.style.rotate_axis"].map(|key| {
+                let found = finding(&out, key)?;
+                found.expected.clone()
+            })
+        };
+        let condition = |hint: &Option<String>| {
+            let hint = hint.as_deref().unwrap_or_default();
+            hint.contains("`includes()`") && hint.contains("`if` and `else`")
+        };
+        let found = hints(source);
+        assert!(found.iter().all(condition), "{host}: {found:?}");
+        assert_eq!(hints(&repaired), [None, None], "{host}");
+        let both = hints(&mixed);
+        assert!(!both.iter().any(condition), "{host}: {both:?}");
+    }
+}

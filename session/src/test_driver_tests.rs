@@ -72,6 +72,8 @@ mod script_http_tests;
 mod script_secrets_tests;
 #[path = "test_driver_tests/shared_stream_tests.rs"]
 mod shared_stream_tests;
+#[path = "test_driver_tests/sound_tests.rs"]
+mod sound_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -87,6 +89,8 @@ mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
+#[path = "test_driver_tests/own_file_tests.rs"]
+mod own_file_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
 #[path = "test_driver_tests/remember_layout_tests.rs"]
@@ -111,6 +115,8 @@ mod picture_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/sequence_tests.rs"]
+mod sequence_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
 #[path = "test_driver_tests/target_tests.rs"]

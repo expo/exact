@@ -60,6 +60,19 @@ pub(crate) enum WindowReader<'a> {
     Forest(&'a Windows),
 }
 
+/// The `id` of a list, and the lists on covered screens, which can have the same `id`.
+#[derive(Clone, Copy)]
+pub struct ListName<'a> {
+    pub id: &'a str,
+    pub covered: &'a [SlotId],
+}
+
+impl<'a> From<&'a str> for ListName<'a> {
+    fn from(id: &'a str) -> Self {
+        Self { id, covered: &[] }
+    }
+}
+
 impl<'a> WindowReader<'a> {
     pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
@@ -311,15 +324,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// before moving any window so an unrelated sibling is never scrolled or misrouted.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         Ok(self
-            .seek_row(list_id, key, ["start"; 2], None, None, Seek::Prepared)?
+            .seek_row(
+                list_id.into(),
+                key,
+                ["start"; 2],
+                None,
+                None,
+                Seek::Prepared,
+            )?
             .is_some())
     }
 
     /// Return the mounted wrapper, materializing a distant list window when needed. An explicit
     /// offset counts from its top. `align` is for a list of rows and for a horizontal one. One that ends far outside the row counts from the row there.
-    pub fn reveal_row(
+    pub fn reveal_row<'a>(
         &mut self,
-        list_id: &str,
+        list: impl Into<ListName<'a>>,
         key: &Value,
         align: [&str; 2],
         outer: Option<&Value>,
@@ -327,7 +347,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         smooth: bool,
     ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
         let how = if smooth { Seek::Smooth } else { Seek::Instant };
-        self.seek_row(list_id, key, align, outer, offset, how)
+        self.seek_row(list.into(), key, align, outer, offset, how)
     }
 
     /// The indexed top and height include estimates for unmeasured rows.
@@ -338,7 +358,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         outer: Option<&Value>,
     ) -> Option<(SlotId, f64, f64)> {
-        let (slot, list, pos, inside) = self.locate_row(list_id, key, outer)?;
+        let (slot, list, pos, inside) = self.locate_row(list_id.into(), key, outer)?;
         let index = list.index.borrow();
         let port = self.list_port(slot)?;
         let inside = inside.as_ref().map(|(at, section)| (*at, section));
@@ -346,15 +366,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((slot, top + f64::from(port.padding[0]), bottom - top))
     }
 
-    /// The top of a row, and the offsets that show the row at the start and at the end of its
+    /// The top and bottom of a row, and the offsets that show the row at the start and at the end of its
     /// list, clear of scroll padding and with the scroll margin of a mounted row.
     pub fn row_edges(
         &self,
-        list_id: &str,
+        name: ListName<'_>,
         key: &Value,
         outer: Option<&Value>,
-    ) -> Option<(SlotId, f64, [f64; 2])> {
-        let (slot, list, pos, inside) = self.locate_row(list_id, key, outer)?;
+    ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let (slot, list, pos, inside) = self.locate_row(name, key, outer)?;
         let index = list.index.borrow();
         let place = inside.as_ref().map(|(at, _)| *at);
         let within = inside.as_ref().map(|(at, section)| (*at, section));
@@ -363,7 +383,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let margins = self.row_slot(slot, pos, place).map_or([0.; 2], |row| {
             self.clearance(row, true, list.options.across())
         });
-        Some((slot, span[0], self.edges(slot, span, margins)?))
+        Some((slot, span, self.edges(slot, span, margins)?))
     }
 
     fn row_slot(&self, list: SlotId, pos: usize, inside: Option<section::Place>) -> Option<SlotId> {
@@ -380,7 +400,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// whose own key `outer` can give.
     fn locate_row(
         &self,
-        list_id: &str,
+        named: ListName<'_>,
         key: &Value,
         outer: Option<&Value>,
     ) -> Option<(
@@ -397,9 +417,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None => None,
         };
         let reader = self.core.reader();
-        self.mounted_lists().find_map(|(slot, list)| {
+        let covered = |slot| named.covered.contains(&slot);
+        // A list on a covered screen answers only when no other list has the row.
+        let front = self.mounted_lists().filter(|&(slot, _)| !covered(slot));
+        let behind = self.mounted_lists().filter(|&(slot, _)| covered(slot));
+        front.chain(behind).find_map(|(slot, list)| {
             let name = reader.get(slot)?.properties.string(StringProperty::Id)?;
-            if !name.with_str(|name| name == list_id) {
+            if !name.with_str(|name| name == named.id) {
                 return None;
             }
             let position = |key: &str| list.index.borrow().position(key);
@@ -441,6 +465,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles.as_deref(),
             state.theme.as_ref(),
             region.descriptions,
+            state.no_grid,
             &refused,
         );
         let program = rows::Program::new::<SELECT>(
@@ -462,14 +487,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     fn seek_row(
         &mut self,
-        list_id: &str,
+        name: ListName<'_>,
         key: &Value,
         align: [&str; 2],
         outer: Option<&Value>,
         offset: Option<f64>,
         how: Seek,
     ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
-        let Some((slot, list, pos, inside)) = self.locate_row(list_id, key, outer) else {
+        let Some((slot, list, pos, inside)) = self.locate_row(name, key, outer) else {
             return Ok(None);
         };
         let block = align[usize::from(list.options.across())];
@@ -639,7 +664,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     block.as_str().unwrap_or("start"),
                     inline.as_str().unwrap_or("nearest"),
                 ];
-                self.seek_row(id, key, align, outer, offset.as_number(), Seek::Prepared)?;
+                self.seek_row(
+                    id.into(),
+                    key,
+                    align,
+                    outer,
+                    offset.as_number(),
+                    Seek::Prepared,
+                )?;
             }
         }
         for id in self.virtualized_list_slots() {
@@ -1038,10 +1070,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         && (index.estimated_size() != old.options.estimate || index.gap() != gap)
                         || self.rows_resized(old, &index)
                 });
+        let previous = origin + before.0;
         let step = if !report && offset == old.offset + before.0 {
             0.
         } else {
-            offset - (origin + before.0)
+            offset - previous
         };
         let is_teleport = old.port.is_some() && jumps_window(step, height);
         let same_landing = old.jump_buffer.is_some() && step == 0.;
@@ -1066,7 +1099,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         next.lead_mult = if old.port.is_none() || is_teleport || height <= 0.0 {
             [1.0, 1.0]
-        } else if let Some(lead) = directional_lead(step, height) {
+        } else if let Some(lead) =
+            directional_lead(step, height, previous, before.0 + before.1 - height)
+        {
             lead
         } else if step.abs() < 1.0 {
             match old.port {
@@ -1252,6 +1287,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles.as_deref(),
             state.theme.as_ref(),
             region.descriptions,
+            state.no_grid,
             &refused_style,
         );
         let program = rows::Program::new::<SELECT>(
@@ -1334,6 +1370,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);
                     }
+                    refused_style.report(&mut journal);
                     // A scroll mounts rows outside ordinary settlement. Commit their labels
                     // and next deadlines only if the same turn accepts the window.
                     if let Some(live) = state.live_times.as_deref().filter(|_| !confirmed) {

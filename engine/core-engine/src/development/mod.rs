@@ -27,6 +27,8 @@ mod offline_images;
 mod streams;
 mod test_inputs;
 mod touch;
+mod transport;
+pub use transport::Hit;
 mod unlaid;
 mod viewport;
 mod views;
@@ -278,6 +280,7 @@ impl Compiled {
 
 #[derive(Clone)]
 pub(super) struct DevState {
+    transport: Option<Box<transport::Recorder>>,
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
@@ -301,6 +304,8 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    /// Which axis each authored drag used before the latest layout.
+    pub(super) drag_axes: BTreeMap<SlotId, bool>,
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
@@ -314,6 +319,7 @@ pub(super) struct DevState {
 impl DevState {
     fn new(locations: Arc<Locations>, viewport: Viewport) -> Self {
         Self {
+            transport: None,
             authored: false,
             views: None,
             focused: None,
@@ -332,6 +338,7 @@ impl DevState {
             writers: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            drag_axes: BTreeMap::new(),
             list_error: None,
             offline_images: None,
             sizes: None,
@@ -343,6 +350,9 @@ impl DevState {
     }
 
     pub(super) fn opened(&mut self) {
+        if let Some(recorder) = self.transport.as_mut() {
+            recorder.clear();
+        }
         self.focused = None;
         if let Some(autofocus) = self.autofocus.as_mut() {
             **autofocus = Default::default();
@@ -356,6 +366,7 @@ impl DevState {
         if let Some(sizes) = self.sizes.as_mut() {
             **sizes = Default::default();
         }
+        self.drag_axes.clear();
         if let Some(requests) = self.scroll_requests.as_mut() {
             requests.clear();
         }
@@ -493,10 +504,13 @@ impl CoreEngine {
         let plan = &app.plan;
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
+        let silent = !matches!(mode, Mode::Verification) && !plan.sequences.is_empty();
         let hostless = test && exact_core_plan::lists::uses_window(plan);
         // Each configuration has an admission of its own. The plan alone decides `hostless`.
         let (tables, index) = match mode {
             Mode::Verification => (&NativeTables::UNPAINTED, 0),
+            Mode::Authored if silent => (&const { NativeTables::UNPAINTED.silent() }, 1),
+            Mode::Preview if silent => (&const { NativeTables::PREVIEW.silent() }, 2),
             Mode::Authored => (&NativeTables::UNPAINTED, 1),
             Mode::Preview => (&NativeTables::PREVIEW, 2),
         };
@@ -506,6 +520,16 @@ impl CoreEngine {
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
+            if silent {
+                const SOURCES: exact_core_plan::SourceLinks = exact_core_link::DEVELOPMENT_SOURCES
+                    .with_split_reads()
+                    .with_silent_host();
+                links.data = Some(if accounts {
+                    &const { SOURCES.with_accounts() }
+                } else {
+                    &SOURCES
+                });
+            }
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -541,17 +565,20 @@ impl CoreEngine {
                     .clone()
             })
         };
-        const UIKIT: &NativeTables = &NativeTables::UIKIT_TEST;
+        let native = match silent {
+            true => &NativeTables::SILENT_UIKIT_TEST,
+            false => &NativeTables::UIKIT_TEST,
+        };
         let portable = start(StyleColumn::Web, tables, &app.portable, false);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut unlaid = Rc::default();
         let mut engine = match portable {
             Err(mut web) if test || refused => {
-                let uikit = |ignoring| start(StyleColumn::Ios, UIKIT, &app.native, ignoring);
+                let uikit = |ignoring| start(StyleColumn::Ios, native, &app.native, ignoring);
                 let strict = [
                     links(StyleColumn::Web, tables),
-                    links(StyleColumn::Ios, UIKIT),
+                    links(StyleColumn::Ios, native),
                 ];
                 let mut engine = uikit(false);
                 if !test && engine.is_err() && app.left_out().is_none() {
@@ -591,6 +618,12 @@ impl CoreEngine {
         }
         let mut dev = app.dev.clone();
         dev.authored = test;
+        if silent || test && !plan.sounds.is_empty() {
+            let manifest = app.map.compiled_app_root().join("app.json");
+            let manifest = exact_core_link::app_manifest(&manifest)?;
+            let midi = silent && test && app.map.declares_device("midi");
+            dev.transport = Some(Box::new(transport::Recorder::new(&manifest, midi)));
+        }
         dev.unlaid = unlaid;
         if test {
             if views::packages(plan).next().is_some() {

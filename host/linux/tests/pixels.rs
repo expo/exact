@@ -166,6 +166,35 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 }
 
 #[test]
+fn seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word() {
+    use exact_linux::font::width;
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label = |text: &str, styles: &str| page(format!("text \"{text}\" {styles}\n"));
+    let whole = label("extraordinary", "");
+    let broken = label("extra-\\nordinary", "white-space=\"pre-wrap\"");
+    assert!(whole != broken);
+    let narrow = format!("width={}", width("ordinary"));
+    let wide = format!("width={}", width("extraordinary"));
+    assert!(label("extra\u{ad}ordinary", &wide) == whole);
+    assert!(label("extra\u{ad}ordinary", &narrow) == broken);
+    let none = format!("{narrow} hyphens=\"none\"");
+    assert!(label("extra\u{ad}ordinary", &none) == whole);
+    // The hyphen has the ink of the run that it ends.
+    let runs = |first: &str, second: &str, styles: &str| {
+        page(format!(
+            "text {styles}:\n        text \"{first}\" color=\"#ff0000\"\n        text \"{second}\"\n"
+        ))
+    };
+    let broken = runs("extra-\\n", "ordinary", "white-space=\"pre-wrap\"");
+    assert!(runs("extra\u{ad}", "ordinary", &narrow) == broken);
+    assert!(runs("extra\u{ad}", "ordinary", &wide) == runs("extra", "ordinary", ""));
+}
+
+#[test]
 fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
     let text = "Wednesday";
     let width = exact_linux::font::width(text);
@@ -836,6 +865,47 @@ fn seeded_sparse_fills_follow_their_nodes_across_a_rank_change() {
             fills,
             [0x102030ff, 0x304050ff, 0x405060ff, 0x506070ff, 0x203040ff]
         );
+    }
+}
+
+#[test]
+fn seeded_long_walk_keeps_the_last_fill_and_every_target() {
+    let page = r##"component App:
+  state batch = 0
+  action replace:
+    batch = batch + 257
+  view:
+    column width=32 height=40:
+      button "New" testId="new" press=replace width=32 height=8
+      scroll width=32 height=32 testId="page":
+        for n in [ROWS] key=(batch + n):
+          view width=8 height=2 tabindex=0 testId=`row-${n}` background-color=(n == 256 ? "#102030" : "#aabbcc")
+"##;
+    let rows = (0..257)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let plan = contract::compile(&page.replace("ROWS", &rows)).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (32, 40)).unwrap();
+    for batch in 0..3 {
+        if batch > 0 {
+            host.press(host.find("new").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        let last = host.find("row-256").unwrap();
+        for offset in [0, 482] {
+            let scroll = [(host.find("page").unwrap(), offset as f32)].into();
+            let mut view = host.view();
+            view.scroll = &scroll;
+            let painted = exact_linux::paint::paint(&view);
+            assert_eq!(painted.controls.len(), 258);
+            let target = painted.controls.last().unwrap();
+            assert_eq!((target.node, target.rect.y), (last, 520 - offset));
+            assert_eq!(
+                painted.frame.pixel(4, 39),
+                Some(if offset == 0 { 0xffaabbcc } else { 0xff102030 })
+            );
+        }
     }
 }
 

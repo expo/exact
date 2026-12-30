@@ -10,9 +10,15 @@ component App:
   state quiet = false
   state reloads = 0
   state listed = true
+  state mode = "Write"
+  state mirrored = false
   action show(name: string):
     shown = name
     presses = presses + 1
+  action choose(name: string):
+    mode = name
+  action mirror:
+    mirrored = !mirrored
   action rename:
     renamed = !renamed
   action word:
@@ -47,6 +53,19 @@ component App:
         button role="radio" aria-label="Grid" aria-checked=(shown == "grid") disabled=locked press=show("grid"):
           image (missing ? "symbol:sf/exact.unavailable" : "symbol:sf/square.grid.2x2")
       input type="date" bind=until aria-label="Read by" testId="until"
+      row role="radiogroup" aria-label="Mode" direction=(mirrored ? "rtl" : "ltr"):
+        for item in ["Read", "Write", "Listen"] key=item:
+          button role="radio" aria-checked=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
+            text item
+      row role="tablist" aria-label="Modes" direction=(mirrored ? "rtl" : "ltr"):
+        for item in ["Read", "Write", "Listen"] key=item:
+          button role="tab" aria-selected=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
+            text item
+      row role="radiogroup" aria-label="Wide" width=200 direction=(mirrored ? "rtl" : "ltr"):
+        for item in ["Read", "Write", "Listen"] key=item:
+          button role="radio" aria-checked=(mode == item) press=choose(item) width=100 flex-shrink=0:
+            text item
+      button "Mirror" press=mirror
       button "Rename" press=rename
       button "Word" press=word
       button "Lock" press=lock

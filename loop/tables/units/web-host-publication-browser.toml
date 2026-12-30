@@ -120,6 +120,7 @@ paths = [
     "web/tests/support/browser.mjs",
     "web/tests/support/maplibre.js",
     "web/tests/support/media-apps.mjs",
+    "web/tests/support/foreign-forms.mjs",
     "web/tests/support/published-pages.mjs",
     "web/tests/startup-modules-browser.test.mjs",
     "web/tests/tx-split-adoption-browser.test.mjs",

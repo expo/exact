@@ -335,9 +335,15 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
-/// Whether a `text` of the plan is a popover, which takes no room on the page.
+/// Whether a write of `popover` moves an element out of the flow of the page: on a `text`, and on
+/// a box whose value is computed. A box with a literal value mounts outside the flow.
 pub fn uses_text_popover(plan: &Plan) -> bool {
-    node_has(plan, NodeType::Text, PropId::Popover)
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::Popover)
+                && (n.node_type == NodeType::Text as u8 || b.direct_text(plan).is_none())
+        })
+    })
 }
 
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
@@ -765,8 +771,8 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
-    /// A command observer that also schedules one sequence's sounds, on a portable, GTK or
-    /// UIKit host.
+    /// A command observer that also schedules one sequence's sounds, on a portable or GTK
+    /// host.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     pub const SEQUENCE_OBSERVER: Self = Self {
         sequence_observer: true,
@@ -776,9 +782,13 @@ impl NativeTables {
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
+    /// A resident UIKit session whose page schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self::SEQUENCE_OBSERVER.with_vertical_text();
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        if self.sequence_observer && (key == "table.sequences" || key.starts_with("sequences.")) {
+        if self.sequence_metadata(key) {
             return true;
         }
         if self.record_commands

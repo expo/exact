@@ -48,6 +48,8 @@ impl Collecting {
         ) -> Result<Option<(Revision, exact_core_engine::TerminalCompanion)>, String>;
         /// Editor commands belong to the current collection, even when the scene is unchanged.
         pub fn take_editor_commands(&mut self) -> Vec<(String, exact_core_engine::EditorCommand)>;
+        /// The scroll commands of the collection's actions, for a window that scrolls by itself.
+        pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)>;
         /// Has a committed action replaced the displayed modal scope?
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
@@ -168,6 +170,21 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn prefer_midi(
+        &mut self,
+        state: Option<&str>,
+        inputs: Option<&[String]>,
+        outputs: Option<&[String]>,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.prefer_midi(state, inputs, outputs))
+    }
+
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn deliver_midi(&mut self, input: &str, offsets: &[(f64, Vec<u8>)]) -> Result<(), String> {
+        self.dispatch(|engine| engine.deliver_midi(input, offsets))
     }
 
     /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
