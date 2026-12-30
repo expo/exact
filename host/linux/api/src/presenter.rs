@@ -54,7 +54,7 @@ pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
-pub const OPEN_REPAIR: &str = "On Linux `openURL` needs an `iframe` in an app with a collection, an account, reminders, live activities, signed updates or a game, or with Rust queries and no native module or `copyText`. Use a link with the address in `href`, which opens in the browser.";
+pub const OPEN_REPAIR: &str = "On Linux `openURL` needs an `iframe` in an app with a collection, an account, reminders, live activities, signed updates, server regions or a game, or with Rust queries and no native module or `copyText`. Use a link with the address in `href`, which opens in the browser.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 

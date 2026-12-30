@@ -806,7 +806,14 @@ fn debian(
         app_armor(root, id)?;
     }
     #[cfg(unix)]
-    share(root, &[lib.join("app"), control.join("postinst")])?;
+    share(
+        root,
+        &[
+            lib.join("app"),
+            lib.join(api::live::FILE),
+            control.join("postinst"),
+        ],
+    )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])

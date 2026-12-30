@@ -480,8 +480,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
-            // The links below name the command and its place.
-            _ if window::opens_browser(p) => {}
+            // The links below name `openURL` and its place. Beside `openWindow` or `exactPage()`,
+            // the app may be able to keep it.
+            _ if !other_commands && app.workspace.is_none() && window::opens_browser(p) => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {

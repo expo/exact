@@ -45,8 +45,23 @@ component App:
         "copyText(count.toString())",
         "openURL(\"https://help.example/\")",
     );
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
     for (source, more, reason) in [
         (&*sends, &[][..], "can only answer resource queries"),
+        // Without `openWindow` the app can open its address.
+        (&windows, &[], "Linux commands require"),
+        (
+            copy,
+            &[("rust/answers.json", &b"{}"[..])],
+            "in place of rust/answers.json",
+        ),
+        (copy, &[("app.json", uniform)], "uniform renderer draws no"),
         (&*opens, &[], "openURL"),
         (
             module,

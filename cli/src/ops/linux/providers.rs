@@ -458,9 +458,19 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             "{head}component Reader:\n{state}  view:\n    column:\n      button \"Go\" {button}\n"
         );
         write("app.contract", &source);
-        let (app, plan, _) = super::compile(root, false, None)?;
+        let (mut app, plan, _) = super::compile(root, false, None)?;
         super::tests::open(&app, &plan, root).unwrap();
-        Ok::<_, String>(services(&app, &plan, false))
+        let (features, lock) = services(&app, &plan, false);
+        let Some(api::Payload::Providers(data)) = &mut app.payload else {
+            panic!("the app links its providers")
+        };
+        data.queries = Some(api::live::Receipt::new("reader-logic", None));
+        let beside = (
+            format!(r#"{features}", "queries"#),
+            format!("queries-{lock}"),
+        );
+        assert_eq!(services(&app, &plan, false), beside);
+        Ok::<_, String>((features, lock))
     };
     let copy = "  state words = \"\"\n  action go:\n    copyText(words)\n";
     let call =
