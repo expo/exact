@@ -180,8 +180,10 @@ private final class ParagraphContainer: NSTextContainer {
     let container = paragraph.textContainer
     if container.maximumNumberOfLines != lines { container.maximumNumberOfLines = lines }
     if container.lineBreakMode != mode { container.lineBreakMode = mode }
+    // TextKit truncates the first line if the paragraph also requests a tail ellipsis.
+    let wrap = lines > 1 && mode == .byTruncatingTail
     var attributes = lineAttributes(
-      font, height, alignment, mode, CGFloat(row?.spacing ?? 0),
+      font, height, alignment, wrap ? .byWordWrapping : mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue,
       tightening: tightens(row?.numeric ?? 0) ?? false)
     attributes.merge(textDecoration((row?.decoration ?? 0) & 3)) { _, new in new }

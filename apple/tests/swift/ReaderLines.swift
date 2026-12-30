@@ -56,12 +56,15 @@ extension SessionView {
   }
 }
 
-@MainActor private func baselines(_ view: AtomView, from x: CGFloat = 0) -> [CGFloat] {
+@MainActor private func baselines(_ view: AtomView, from x: CGFloat = 0, minimumInk: CGFloat = 0)
+  -> [CGFloat]
+{
   #if canImport(UIKit)
     view.layoutIfNeeded()
     let format = UIGraphicsImageRendererFormat()
     (format.scale, format.preferredRange) = (2, .standard)
     let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image {
+      $0.cgContext.translateBy(x: -view.bounds.minX, y: -view.bounds.minY)
       view.layer.render(in: $0.cgContext)
     }.cgImage!
   #else
@@ -76,12 +79,13 @@ extension SessionView {
   #endif
   let scale = CGFloat(image.height) / view.bounds.height
   let bytes = [UInt8](image.dataProvider!.data! as Data)
-  var (edges, inside) = ([CGFloat](), false)
+  var edges = [CGFloat]()
+  var rows = 0
   let columns = Int(x * scale)..<Int((x + 20) * scale)
   for y in 0..<image.height {
     let ink = columns.contains { bytes[y * image.bytesPerRow + 4 * $0 + 3] >= 128 }
-    if inside && !ink { edges.append(CGFloat(y) / scale) }
-    inside = ink
+    if !ink, rows > 0, CGFloat(rows) / scale >= minimumInk { edges.append(CGFloat(y) / scale) }
+    rows = ink ? rows + 1 : 0
   }
   return edges
 }
@@ -261,6 +265,49 @@ extension SessionView {
       if height != expected || ink != baselines(label) || reader.text != words {
         failures.append(
           "\(mode) reader \(height) at \(ink), label \(expected) at \(baselines(label))")
+      }
+    }
+
+    scene.words = "H H H H H 😀"
+    scene.style.whitespace = white
+    scene.style.clamp = 2
+    for fixed in [false, true] {
+      scene.style.line_height_set = fixed ? 1 : 0
+      scene.style.line_height = 60
+      let height: CGFloat = fixed ? 120 : 90
+      let expected: [CGFloat] = fixed ? [44, 104] : [36, 81]
+      var settings = ExactSceneMeasureParagraph(whitespace: white)
+      (settings.clamp, settings.overflow) = (2, scene.style.overflow)
+      for worker in [false, true] {
+        let m = MultilineLineHeightMain.gapMeasure(
+          [GapRun(text: scene.words, size: 40)], settings, height: fixed ? 60 : nil,
+          worker: worker, width: 110)
+        if m.height != Float(height) || m.baseline != Float(expected[0]) {
+          failures.append("two lines at \(height), worker \(worker) measured \(m)")
+        }
+      }
+      reader.frame.size.height = height
+      applySelectableParagraph(host, 1, reader)
+      let label = TypographyLabel(frame: reader.frame)
+      (label.font, label.textColor) = (font, .black)
+      host.applyTypography(label, 1, text: scene.words)
+      for view in [label as UIView, reader] {
+        // Arial fits three Hs, then two Hs and an ellipsis. Only the dots are under 10 pt tall.
+        let first = baselines(view)
+        let second = baselines(view, from: 40, minimumInk: 10)
+        let tail = baselines(view, from: 85)
+        let letters = baselines(view, from: 85, minimumInk: 10)
+        if first != expected || second != expected || tail != expected || letters != [expected[0]] {
+          failures.append(
+            "two lines at \(height) in \(type(of: view)) got \(first), \(second), \(tail), \(letters)"
+          )
+        }
+      }
+      let used = manager.usageBoundsForTextContainer.height
+      let fitted = label.sizeThatFits(reader.bounds.size).height
+      if used != height || fitted != height || reader.text != scene.words {
+        failures.append(
+          "two lines at \(height) got reader \(used), label \(fitted), text \(reader.text ?? "")")
       }
     }
 
