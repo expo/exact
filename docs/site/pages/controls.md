@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On the web, Linux, iOS and macOS, [set `accept` from state or use `webkitdirectory=true` to choose a folder](contract-grammar.md#records-and-lists).
+On the web, Linux, iOS, macOS and Android, you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
@@ -406,12 +406,35 @@ Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
 
-On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
+On Android, iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 
 The editor draws these in place of the marks on iOS and macOS:
 
 - **Bulleted lists** show a dot for each item, and **quotes** show a bar for each `>` before text. The caret or a selection in the paragraph brings back its `-`, `*`, `+` or `>`.
 - **Tasks** such as `- [ ] Milk` show a checkbox (a circle on iOS), also while the caret is in the paragraph. A press on it writes `[x]` or `[ ]` in `body`. A checked box takes `accent-color`. On iOS, `accent-color` (or an explicit `caret-color`, when set) tints the circle in both states. The box is disabled while the field is not editable.
+
+On Android, outside the selected blocks or when the field loses focus:
+
+- Headings, bold text and links hide their syntax. Code fences hide their marks and keep their lines.
+- A bullet becomes a dot. A task shows an empty or checked box. Move the caret into the task to edit `[ ]` or `[x]`.
+- Each level of a quote shows a vertical bar. A horizontal rule shows a line.
+- Footnote labels and ordered list numbers stay visible in a secondary color. Table separators stay visible.
+
+For a Bold button in a standalone Android app, keep the selection in the field with `retainFocus=true`.
+
+```contract
+component App:
+  state note = "# Plan\n\nSome **bold** text\n\n[Site](https://expo.dev)"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true
+      textarea id="note" bind=note aria-label="Note" markup="markdown"
+      text note markup="markdown"
+```
+
+Put the caret in **Plan** to see `# Plan`. Move it into **bold** to see `**bold**` and hide the heading marker. Select `Some` and press **Bold**. The field writes `**Some**` into `note`. Press Undo immediately to restore the source and select `Some` again. Once you type or delete text, Android places the caret on Undo and Redo. Selection offsets count UTF-16 units in the source, including hidden marks.
 
 ### Format a Markdown draft with a toolbar
 
@@ -927,7 +950,7 @@ Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`
 
 ## Toolbars and grids
 
-On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iOS, the grid has these keys too. For a row of buttons on iOS, use `role="group"` in place of the toolbar below. Each button in the group has its own Tab stop.
+On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. For a row of buttons in the page on iOS, use `role="group"` in place of the toolbar below. Exact adds no arrow keys to that group.
 
 ```contract
 component App:
@@ -981,7 +1004,7 @@ On Android, use `role="toolbar"` in place of `role="group"` in the example above
 
 On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
 
-Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 
@@ -1171,14 +1194,14 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | Roles | Refused on |
 | --- | --- |
 | `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table`, `toolbar` and `tooltip` | iOS |
-| `treegrid` | macOS |
+| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
+| `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `img` | macOS |
+| `img` and `image`, except on a layout box, `button`, `link` or `image` | macOS |
 
 On iOS, put `role="row"` on a layout row and `press` on a button inside it.
 
-These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist`, `tabpanel`, `tree`, `treeitem`, `gridcell` and `option`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
+These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist`, `tabpanel`, `tree`, `treegrid`, `treeitem`, `gridcell` and `option`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
 
 ## Accent colour on controls
 

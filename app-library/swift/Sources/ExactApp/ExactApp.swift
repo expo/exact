@@ -63,6 +63,17 @@ public func reopen() throws {
   runtime.requestReopen()
 }
 
+/// Runs `body` as work owned by the open library rather than by the active call (LLP 1279.000 D3).
+/// Requests started inside `body` name the session as their cause, outlive the call that spawned
+/// them, and are cancelled when the library closes.
+public func spawn(_ body: @escaping @Sendable () async -> Void) throws {
+  guard let runtime = currentRuntimeOnTurnThread() else {
+    throw ExactError.code(
+      "E_CONTEXT", "only the code of a source can do this, on the library's thread")
+  }
+  runtime.startSpawned(body)
+}
+
 /// Returns a waker for the open library, callable from any thread.
 public func waker() throws -> Waker {
   guard let runtime = currentRuntimeOnTurnThread() else {
