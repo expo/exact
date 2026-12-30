@@ -361,6 +361,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         }
         swift.push_str("]\n");
         swift.push_str(include_str!("../swift/SplitPreferences.swift"));
+        let prefix = selected.view_prefix();
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }

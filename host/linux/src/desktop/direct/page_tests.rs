@@ -51,7 +51,8 @@ impl Window {
             input: input.clone(),
             events,
         };
-        let symbols = api::Images::symbols(&plan).unwrap();
+        // A page with other pictures shows none of them here.
+        let symbols = api::Images::symbols(&plan).unwrap_or_default();
         let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
             Ok((symbols, (), ()))
         });
@@ -547,6 +548,56 @@ fn seeded_a_click_lands_on_what_the_page_showed_before_it_scrolled() {
     window.host.scroll_by(10., 100., Amount::Pixels(60.));
     window.click(10., 70.);
     assert_eq!(window.pixel(300, 10), 0x0000aa);
+}
+
+/// The pictures of a page wait until they are near what shows, so the worker needs to know where the
+/// page and each scroller are.
+#[test]
+fn seeded_a_page_with_pictures_tells_each_quarter_of_the_window_that_it_scrolls() {
+    for picture in [true, false] {
+        let source = r##"component App
+  view
+    column
+      scroll height=200 flex-shrink=0
+        view height=900 flex-shrink=0
+        PICTURE
+      view height=900 flex-shrink=0
+"##;
+        let image = "image \"https://photos.example/a.jpg\" width=40 height=40 flex-shrink=0";
+        let view = "view width=40 height=40 flex-shrink=0";
+        let source = source.replace("PICTURE", if picture { image } else { view });
+        let mut window = Window::open(&source, 1);
+        assert_eq!(window.host.frame.pictured, picture);
+        let (input, sent) = mpsc::channel();
+        let worker = std::mem::replace(&mut window.host.input, input);
+        let mut told = |window: &mut Window, y, by| {
+            window.host.scroll_by(20., y, Amount::Pixels(by));
+            let mut told = Vec::new();
+            for action in sent.try_iter() {
+                match action {
+                    Action::Page(at) => told.push(("page", at[1])),
+                    Action::Scrolled(_, at) => told.push(("scroller", at.unwrap()[1])),
+                    _ => {}
+                }
+            }
+            told
+        };
+        // A quarter of the window is 60 pixels.
+        let steps = [
+            told(&mut window, 20., 50.),
+            told(&mut window, 20., 20.),
+            told(&mut window, 20., 50.),
+            told(&mut window, 220., 100.),
+        ];
+        let all = [
+            vec![],
+            vec![("scroller", 70.)],
+            vec![],
+            vec![("page", 100.)],
+        ];
+        assert_eq!(steps, if picture { all } else { Default::default() });
+        window.host.input = worker;
+    }
 }
 
 #[test]
