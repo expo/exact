@@ -10,10 +10,11 @@ module:
   async invert(photo: bytes, note: string, parts: bytes[], mask: bytes?) -> Photo
   async digest(data: bytes) -> string
   async broken(data: bytes) -> bytes
+  async snapshot(revision: number) -> bytes
 ";
 
 const PROVIDER: &str = r#"
-use super::api::{BrokenArgs, Context, DigestArgs, InvertArgs, Operations, Photo, Strip};
+use super::api::{BrokenArgs, Context, DigestArgs, InvertArgs, Operations, Photo, SnapshotArgs, Strip};
 
 #[derive(Default)]
 pub struct Provider;
@@ -36,6 +37,10 @@ impl Operations for Provider {
     fn broken(&mut self, _: &Context, args: BrokenArgs) -> Result<Vec<u8>, String> {
         Err(format!("no picture in {} bytes", args.data.len()))
     }
+
+    fn snapshot(&mut self, _: &Context, args: SnapshotArgs) -> Result<Vec<u8>, String> {
+        Ok(vec![0xa1, args.revision as u8])
+    }
 }
 "#;
 
@@ -48,7 +53,7 @@ const APP: &str = r#"component App:
 "#;
 
 const SCRIPT: &str = r#"
-import { broken, digest, invert } from "local/meter";
+import { broken, digest, invert, snapshot } from "local/meter";
 export async function photo(size: number): Promise<string> {
   const photo = new Uint8Array(size);
   for (let i = 0; i < Math.min(size, 1021); i++) photo[i] = i * 31 + (i >> 8);
@@ -57,6 +62,7 @@ export async function photo(size: number): Promise<string> {
   return await digest({ data: pixels });
 }
 export async function values(): Promise<string> {
+  if ((await snapshot({ revision: 42 })).join() !== "161,42") return "another snapshot";
   const photo = new Uint8Array(256).map((_, i) => i);
   const parts = [new Uint8Array(), new Uint8Array([0, 255])];
   // A note that looks like the place of an array stays a note.
