@@ -286,7 +286,7 @@ pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
 }
 
 pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
-    use crate::{mode::style, projection::props, routes::split::literal_value};
+    use crate::{mode::style, routes::split::literal_value};
     use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
     if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
         return true;
