@@ -120,13 +120,15 @@ than the beta still needs that reason answered.
 
 ## Authoring and verification
 
-- **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
+- **Kept secrets from TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
   for the phone and watch entries of an authenticator app, including
   compiler checks and hostless testing. Each host refuses the import
   until qualified under D5. Stateless calls may read eligible `secret.keep`
   names. Only a one-shot `send` may write or
-  remove them. Sign-in and header credentials stay with the account door.
+  remove them. Under the same waiver a session actor in a standalone iOS or
+  macOS development app without a collection may read, write and remove them
+  in any turn once its module has loaded. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
