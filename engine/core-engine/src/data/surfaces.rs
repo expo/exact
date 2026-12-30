@@ -30,9 +30,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.surface_fields(slot, &names, &values, colour)
     }
 
-    /// Arguments resolved with the appearance and palette of an Apple view.
+    /// The arguments with each colour resolved by what `read` answers for the canvas's place:
+    /// for 0 whether it is dark, for `u32::MAX` a local accent, and for any other key the scene
+    /// role of that number. A colour is RGBA, and a larger number stands for none.
     #[cfg(not(exact_core_no_std))]
-    pub fn apple_surface_args(
+    pub fn placed_surface_args(
         &self,
         node: u32,
         generation: u32,
@@ -40,7 +42,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<Vec<u8>> {
         self.surface_args_with(node, generation, &mut |text| {
             let colour = exact_core_plan::surface_colour_value(&self.plan, text)?;
-            // Zero asks for the scheme, MAX for a local accent. Other keys are scene role numbers.
             if colour.value.eq_ignore_ascii_case("AccentColor") {
                 if let Ok(accent) = u32::try_from(read(u32::MAX)) {
                     return Some(accent.to_be_bytes());

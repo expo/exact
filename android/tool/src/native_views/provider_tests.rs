@@ -405,6 +405,24 @@ fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
     assert!(read("calls.kt").contains(press));
     assert!(!read("calls.kt").contains("writeText"));
+    assert!(!out.join("ReadImage.kt").exists());
+    let pictures = dir.path().join("paste-picture");
+    stage_package(&app.with_file_name("paste-picture"), &pictures);
+    let calls = std::fs::read_to_string(pictures.join("calls.kt")).unwrap();
+    assert!(calls.contains(&press.replace("readText", "readImage")));
+    for file in ["ReadImage.kt", "Picture.kt", "ClipboardFiles.kt"] {
+        assert!(pictures.join(file).is_file(), "{file}");
+    }
+    for file in [
+        "WritePng.kt",
+        "Sanitizer.kt",
+        "WriteImage.kt",
+        "ReadText.kt",
+    ] {
+        assert!(!pictures.join(file).exists(), "{file}");
+    }
+    let manifest = std::fs::read_to_string(pictures.join("AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("ClipboardPictures"));
     for writes in [
         "Write.kt",
         "WriteOptions.kt",
