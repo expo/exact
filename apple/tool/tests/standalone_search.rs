@@ -673,12 +673,13 @@ struct Runner {
     keyboard.sendsEdits = true
     limits(window, SessionView.PlatformTextField())
     limits(window, SessionView.PlatformSearchField())
-    inlineCancel(window)
     keyboard.sendsEdits = false
     for rtl in [false, true] {
       exercise(rtl)
       print("\(rtl ? "RTL" : "LTR") edits, drafts and adopted editors passed")
     }
+    keyboard.sendsEdits = true
+    inlineCancel(window)
     print("STANDALONE_SEARCH_SIM_PASSED")
   }
 
