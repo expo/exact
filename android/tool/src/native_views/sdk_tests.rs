@@ -777,6 +777,12 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     assert!(fs::read_to_string(out.join("release.kt"))
         .unwrap()
         .contains(&expected));
+
+    // A private activity needs no digest, and its task is still compared with the final package.
+    library(&format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name="sdk.Callback" android:taskAffinity="{package}.ring"/></application></manifest>"#
+    ));
+    stage_android_native_views(&plan, &root, &tmp.path().join("private")).unwrap();
 }
 
 const RECORDER: &str = r#"<service android:name="exact.local.one.Recorder$Service" android:exported="false" android:foregroundServiceType="location|mediaPlayback" android:stopWithTask="false">"#;

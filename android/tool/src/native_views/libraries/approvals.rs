@@ -170,6 +170,14 @@ impl Approvals {
         Ok(())
     }
 
+    /// Whether an activity names the task it belongs to, which `check` compares with the package.
+    pub(super) fn names_task(&self) -> bool {
+        self.selected.iter().any(|item| {
+            matches!(item, AndroidComponent(c)
+                if c.attributes.get("taskAffinity").is_some_and(|task| !task.is_empty()))
+        })
+    }
+
     pub(super) fn has_components(&self) -> bool {
         !self.shared.is_empty()
             || self.selected.iter().any(|item| match item {
