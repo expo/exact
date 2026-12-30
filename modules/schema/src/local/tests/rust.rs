@@ -435,30 +435,36 @@ fn a_rust_provider_answers_calls_and_streams() {
         let error = generate(declaration, Target::Ios).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
-    for (declaration, expected, field) in [
+    for (declaration, field) in [
         (
             "  async decode(image: bytes) -> string\n",
-            "argument decode.image. Use bool, number, string or Id<T>",
             "pub image: Vec<u8>,",
         ),
-        (
-            "  read image() -> Image\n",
-            "field Image.data for image. Use bool, number, string, Id<T>",
-            "pub data: Vec<u8>,",
-        ),
+        ("  read image() -> Image\n", "pub data: Vec<u8>,"),
         (
             "  read images() -> bytes[]?\n",
-            "images. Return a scalar or a record",
             "-> Result<Option<Vec<Vec<u8>>>, String>",
         ),
     ] {
-        for target in [Target::Linux, Target::Windows] {
-            let error = generate(declaration, target).unwrap_err();
-            assert!(error.contains(expected), "{error}");
-        }
-        for target in [Target::Ios, Target::Macos, Target::Android, Target::Web] {
+        for target in [
+            Target::Ios,
+            Target::Macos,
+            Target::Android,
+            Target::Web,
+            Target::Linux,
+            Target::Windows,
+        ] {
             let api = generate(declaration, target).unwrap();
             assert!(api.contains(field), "{api}");
+        }
+    }
+    for stream in [
+        "  stream frames(from: string): Image lossless(3)\n",
+        "  stream frames(key: bytes): string lossless(3)\n",
+    ] {
+        for target in [Target::Linux, Target::Windows] {
+            let error = generate(stream, target).unwrap_err();
+            assert!(error.contains("refuses `stream frames`"), "{error}");
         }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);

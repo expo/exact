@@ -3199,7 +3199,7 @@ import against its own `packages` list in `app.json` and its own
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot use custom protocol handlers. It can have [live Rust queries](https://exact.expo.dev/docs/learn/rust-data) if it has no `app.ts`, collection or reminders, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
-| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. Windows refuses published values, views and `present` operations except for the installed `global-pointer` module’s `startListening()`, which requires a user action and opens no window. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. Windows refuses published values, views and `present` operations except for the installed `global-pointer` module’s `startListening()`, which requires a user action and opens no window. The app can also have an `app.ts` that [calls the module](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise), unless it imports `exact:http`. |
 
 An app that declares `surfaces` or `worlds` in `app.json` can use Swift modules
 on iOS and macOS. Build from an Exact checkout. On iOS, `exact dev ios` and
@@ -3397,14 +3397,54 @@ Arguments and results are those of a Linux operation, as in
 `"read-only"` of `Mode` is `Mode::ReadOnly`. Only macOS, Linux, Windows and the
 web take lists and optional values as arguments.
 
-On iOS, macOS, Android and the web, `bytes` can also be an argument, a result, or part
-of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
-they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
-Android that is enough for a photo of 3 MB and an answer of the same size. On
-iOS, macOS and the web, where bytes cross as text, keep each of the two to about
-1 MB, also for a provider in Swift. Keep a larger file in the folder that `context.data_dir()?` gives and
-pass its name. Linux and Windows refuse a module whose operations use `bytes`.
+`bytes` can also be an argument, a result, or part of a result, as in
+`type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
+`Vec<u8>`. Call such an operation from `app.ts`, where they are a `Uint8Array`,
+because Contract has no bytes. This module turns a picture gray:
+
+```text
+module:
+  async gray(pixels: bytes) -> bytes
+```
+
+```rust
+use super::api::{Context, GrayArgs, Operations};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn gray(&mut self, _: &Context, args: GrayArgs) -> Result<Vec<u8>, String> {
+        let mut pixels = args.pixels;
+        for pixel in pixels.chunks_exact_mut(4) {
+            let sum: u32 = pixel[..3].iter().map(|&c| u32::from(c)).sum();
+            pixel[..3].fill((sum / 3) as u8);
+        }
+        Ok(pixels)
+    }
+}
+```
+
+```ts
+import { gray } from "local/picture";
+
+export async function firstGray(): Promise<number> {
+  const pixels = new Uint8Array([30, 60, 90, 255]);
+  return (await gray({ pixels }))[0]; // 60
+}
+```
+
+Contract shows the answer with `resource first = firstGray() as shape number`.
+
+`app.ts` has 64 MiB of memory, and a call whose bytes do not fit fails with an
+error that names the limit. On Android that is enough for a photo of 3 MB and
+an answer of the same size. On Linux and Windows a call can take 10 MB and
+answer with 10 MB. In a release build on a busy Linux server, such a call took
+about 0.3 s, and one with 1 MB each way about 35 ms. On iOS, macOS and the web,
+where bytes cross as text, keep each of the two to about 1 MB, also for a
+provider in Swift. Keep a larger file in the folder that `context.data_dir()?`
+gives and pass its name. On Linux and Windows, a stream cannot carry `bytes`,
+and neither can an operation in `linux/lib.rs` or `windows/lib.rs`.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
 Android, Linux and Windows, and not on the web. Views, published values and

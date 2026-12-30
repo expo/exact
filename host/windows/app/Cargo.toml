@@ -73,7 +73,7 @@ login-item = ["modules", "exact-windows/login-item"]
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
-script = ["standard", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
+script = ["standard", "dep:exact-js-ibex", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
 # Show each `iframe` in a WebView2 (LLP 1271.009).
 web = ["script", "exact-windows/web"]
 # Read the streams that `event_streams` declares (LLP 1016.000 D11).
@@ -86,6 +86,7 @@ standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-win
 exact-linux = { path = "../../linux", optional = true }
 tempfile = { version = "3", optional = true }
 exact-core-plan = { path = "../../../engine/core-plan", optional = true }
+exact-js-ibex = { path = "../../../js/ibex", optional = true }
 exact-plan = { path = "../../../plan" }
 exact-plan-observe = { path = "../../../plan/observe", optional = true }
 exact-windows = { path = "..", features = ["appearance", "directwrite", "semantics", "shell"] }

@@ -173,7 +173,8 @@ fn cross_array(
         let room = http_headroom(vm).saturating_sub(arrays.given_bytes());
         match http_bytes(vm, *args.get(1)?) {
             Some(bytes) if bytes.len() > room => {
-                return Some(Err(vm.make_range_error("out of memory")))
+                let size = bytes.len();
+                return Some(Err(no_room(vm, size)));
             }
             Some(bytes) => arrays
                 .give(bytes)
@@ -181,15 +182,29 @@ fn cross_array(
             None => Err("@give takes an attached byte array".into()),
         }
     } else {
-        let taken = arrays.take(&string_arg(vm, args, 1)?);
-        taken.map(|bytes| {
-            alloc_array_buffer_from_box(vm, bytes.into_boxed_slice()).map(JsValue::from_object)
-        })
+        match arrays.take(&string_arg(vm, args, 1)?) {
+            Ok(bytes) => {
+                let size = bytes.len();
+                let buffer = alloc_array_buffer_from_box(vm, bytes.into_boxed_slice());
+                return Some(match buffer {
+                    Ok(buffer) => Ok(JsValue::from_object(buffer)),
+                    Err(_) => Err(no_room(vm, size)),
+                });
+            }
+            Err(message) => Err(message),
+        }
     };
     Some(match reply {
         Ok(value) => value.map_err(|_| vm.make_range_error("out of memory")),
         Err(message) => Err(vm.make_type_error(&message)),
     })
+}
+
+fn no_room(vm: &mut Vm, bytes: usize) -> JsValue {
+    let limit = vm.heap.max_heap_bytes >> 20;
+    vm.make_range_error(&format!(
+        "app.ts has {limit} MiB of memory, which has no room for these {bytes} bytes"
+    ))
 }
 
 fn string_arg<'a>(vm: &'a Vm, args: &[JsValue], index: usize) -> Option<Cow<'a, str>> {

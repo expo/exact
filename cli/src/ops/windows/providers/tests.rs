@@ -52,6 +52,39 @@ fn seeded_the_identity_follows_the_app_and_its_providers() {
 }
 
 #[test]
+fn seeded_app_ts_calls_a_module_that_carries_bytes() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    const CALL: &str = r#"import { shrink } from "local/meter";
+export async function size(): Promise<number> {
+  return (await shrink({ image: new Uint8Array(3) })).length;
+}
+"#;
+    let build = |script: &str| {
+        let files = [
+            (
+                "app.contract",
+                "component App:\n  mutation size as shape number\n  action go:\n    send size = size()\n  view:\n    button \"Go\" press=go\n",
+            ),
+            (MODULE, "module:\n  async shrink(image: bytes) -> bytes\n"),
+            ("modules/meter/rust/lib.rs", "// The build compiles it."),
+            ("app.ts", script),
+        ];
+        compiled(r#""id":"org.exact.one"}"#, &files)
+    };
+    assert!(build(CALL).unwrap().is_some());
+    let sends = CALL
+        .replacen("\n", "\nimport { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n", 1)
+        .replace(".length", ".length + fetch(\"https://a.test\").length");
+    let error = build(&sends).unwrap_err();
+    assert!(
+        error.contains("cannot both call a native module"),
+        "{error}"
+    );
+}
+
+#[test]
 fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
     let id = r#""id":"org.exact.one"}"#;
     let hidden = [("app.contract", &*page("Read", false)), (MODULE, READ)];
