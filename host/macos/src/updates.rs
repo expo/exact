@@ -43,6 +43,12 @@ pub(crate) fn host_features(
         .chain(vectors)
         .chain(fonts.map(|table| delivery::font_table(&table)))
         .chain(routes)
+        .chain(
+            selected
+                .workspace_save
+                .as_deref()
+                .and_then(|binding| delivery::table_name("workspaceSave#", binding)),
+        )
         .chain(worlds.flatten())
         .collect()
 }
@@ -140,6 +146,65 @@ pub(crate) fn record_host(
         .map_err(|e| format!("record Mac host features: {e:?}"))
 }
 
+pub(super) fn emit_workspace_check(
+    selected: &super::SelectedPlan,
+    delivery: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    use std::fmt::Write;
+    if let Some(binding) = &selected.workspace_save {
+        writeln!(
+            swift,
+            "let macSaveBinding: [UInt8] = {:?}",
+            binding.as_bytes()
+        )
+        .unwrap();
+    }
+    if !delivery || (!selected.archive_plan.mac_table && selected.workspace_save.is_none()) {
+        return;
+    }
+    swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
+    if selected.workspace_save.is_some() {
+        header.push_str(
+            "bool exact_mac_save_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+        );
+        swift.push_str(r#"  let valid = withDecodedPlanBytes(plan) { bytes in
+    exact_mac_save_matches(bytes.baseAddress, bytes.count, macSaveBinding, macSaveBinding.count)
+  }
+  guard valid == true else { return "Keep the installed workspace Save button, write and unsaved indicator." }
+"#);
+    }
+    swift_sources!(swift; selected.archive_plan.mac_table => ["  return macTableRefusal(plan)\n}\n"]
+            else "  return nil\n}\n");
+    if selected.archive_plan.mac_table {
+        writeln!(
+            swift,
+            "private let macTableActivation = {}\nprivate let macTableTypeSelect = {}",
+            selected.workspace_activation, selected.archive_plan.mac_type_select
+        )
+        .unwrap();
+        header.push_str(
+            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t, bool, bool);\n",
+        );
+        swift.push_str(r#"
+private func macTableRefusal(_ plan: Data) -> String? {
+  guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
+    let options = try? JSONDecoder().decode(MacWorkspace.Options.self, from: Data(json.utf8))
+  else { return "Missing workspace settings" }
+  var ids = ([options.rows] + macTableIDs).joined(separator: "\0")
+  let matches = withDecodedPlanBytes(plan) { bytes in
+    ids.withUTF8 {
+      exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count,
+                              macTableActivation, macTableTypeSelect)
+    }
+  }
+  return matches == true ? nil : "The update must match the installed workspace table columns and row actions"
+}
+"#);
+    }
+}
+
 /// Reads the drawings of the plan that runs: the release's, or the bundled ones of the embedded
 /// plan. Views and menus ask for it, so it runs on the main thread.
 fn emit_vectors(swift: &mut String, delivery: bool) {
@@ -157,6 +222,42 @@ fn emit_vectors(swift: &mut String, delivery: bool) {
 }
 "#];
         delivery => ["func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }\n"];
+    }
+}
+
+pub(super) fn emit_checks(
+    selected: &super::SelectedPlan,
+    delivery: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if delivery && selected.archive_plan.update_refusals {
+        selected
+            .archive_plan
+            .link_checks(selected.session_prefix(), header, swift);
+        swift.push_str(
+            r#"
+extension SessionView {
+  func refuse(_ message: String) { presentRefusal(message) }
+}
+@MainActor func observeMacUpdates(_ view: SessionView) {
+  guard let app = NSApp.delegate as? ExactMacAppDelegate,
+    let host = DeliveryHost.attached(to: app) else { return }
+  DeliveryHost.attach(host, to: view)
+  observeDeliveryChecks(view, host)
+}
+@MainActor func stopMacUpdates(_ view: SessionView) {
+  DeliveryHost.attach(nil, to: view)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"
+@inline(__always) func observeMacUpdates(_: SessionView) {}
+@inline(__always) func stopMacUpdates(_: SessionView) {}
+"#,
+        );
     }
 }
 
@@ -279,6 +380,11 @@ fn recorded_with_evaluator(source: &str, worlds: bool, any: bool, update: bool) 
     config.any_expression = any;
     let mut selected = crate::select::select_for_plan(&plan, &config, true);
     selected.worlds = worlds;
+    recorded_host(&plan, &selected, update)
+}
+
+#[cfg(test)]
+fn recorded_host(plan: &exact_plan::Plan, selected: &super::SelectedPlan, update: bool) -> Names {
     let mut fixture = signed::Fixture::new();
     fixture.root.expires_at = u64::from(u32::MAX);
     let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
@@ -291,9 +397,9 @@ fn recorded_with_evaluator(source: &str, worlds: bool, any: bool, update: bool) 
     let bytes = plan.encode();
     let json = record_host(
         bootstrap,
-        &selected,
+        selected,
         fixture.dir.path(),
-        (&plan, &bytes),
+        (plan, &bytes),
         &delivery::NO_VECTORS,
         update,
     );
@@ -311,6 +417,65 @@ fn stage(installed: &Names, listed: Names) -> String {
     let signed = fixture.signed(1, &update);
     let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
     staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn seeded_mac_updates_keep_the_workspace_save_binding() {
+    let source = include_str!("../tests/words/app.contract")
+        .replace(" -exact-type-select=w.reading", "")
+        .replace(
+            "  view:",
+            "  mutation saved as shape bool\n  action save:\n    send saved = writeNote()\n  view:",
+        )
+        .replace(
+            "        header:",
+            r#"        header:
+          text "Edited" testId="dirty"
+          button "Save" testId="save" press=save"#,
+        );
+    let plan = contract::compile(&source).unwrap();
+    let mut config =
+        crate::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
+            .unwrap();
+    for (rows, table) in [("words", false), ("vocabulary", true)] {
+        let workspace = config.workspace.as_mut().unwrap();
+        workspace.rows = rows.into();
+        workspace.unsaved_indicator = Some("dirty".into());
+        workspace.save_button = Some("save".into());
+        config.validate_workspace(&plan).unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.archive_plan.mac_table, table);
+        assert!(selected.archive_plan.ibex_carrier);
+        let (header, swift) = super::emit_with_updates(&selected, true, true, true);
+        assert!(header.contains("exact_mac_save_matches"));
+        assert_eq!(swift.matches("let macSaveBinding:").count(), 1);
+        let mut check = String::new();
+        emit_workspace_check(&selected, true, &mut String::new(), &mut check);
+        assert!(check.contains("let macSaveBinding:"));
+        assert_eq!(swift.matches("func deliverySessionRefusal(").count(), 1);
+        assert!(swift.contains("exact_mac_save_matches(bytes.baseAddress"));
+        assert_eq!(swift.contains("return macTableRefusal(plan)"), table);
+        let installed = recorded_host(&plan, &selected, false);
+        let has_binding = |names: &Names| {
+            names
+                .iter()
+                .any(|s| s.starts_with(exact_delivery::MAC_WORKSPACE_SAVE))
+        };
+        assert!(has_binding(&installed));
+        assert_eq!(
+            stage(&installed, recorded_host(&plan, &selected, true)),
+            "staged"
+        );
+        config.workspace.as_mut().unwrap().save_button = None;
+        let plain = crate::select::select_for_plan(&plan, &config, true);
+        let (_, swift) = super::emit_with_updates(&plain, true, true, true);
+        assert!(!swift.contains("exact_mac_save_matches"));
+        assert_eq!(swift.contains("func deliverySessionRefusal("), table);
+        let removed = recorded_host(&plan, &plain, true);
+        assert!(!has_binding(&removed));
+        let refusal = stage(&installed, removed);
+        assert!(refusal.contains("workspace Save binding"), "{refusal}");
+    }
 }
 
 #[test]
@@ -512,4 +677,33 @@ fn a_large_fixed_evaluator_records_one_digest_for_the_set() {
     );
     let changed = source.replace("n + 350", "n + 351");
     assert!(stage(&installed, recorded(&changed, false)).contains(prefix));
+}
+
+#[test]
+fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
+    let config = crate::MacosAppConfig::defaults_for("reader");
+    for field in ["seq: number", "refusedReason: string", "refusedSeq: number"] {
+        let source = format!(
+            "type Release = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Release\n  view:\n    text \"Reader\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let reads = field.starts_with("refused");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_update_refusals")),
+            reads
+        );
+        let (header, swift) = super::emit_with_updates(&selected, true, false, false);
+        assert_eq!(header.contains("ExactDeliveryStatus"), reads);
+        assert_eq!(swift.contains("observeChecks"), reads);
+        let update = recorded(&source, false);
+        let mut installed = update.clone();
+        assert_eq!(
+            installed.remove("host.macos.v1.core.update_refusals"),
+            reads
+        );
+        if reads {
+            assert!(stage(&installed, update).contains("update_refusals"));
+        }
+    }
 }

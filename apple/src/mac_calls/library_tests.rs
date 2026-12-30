@@ -495,10 +495,16 @@ fn a_source_that_waits_holds_no_other_source() {
     assert_ne!(window.value("first"), Some(NUMBER(1.)));
     // SAFETY: the test owns the worker.
     assert!(!unsafe { exact_mac_calls_idle(window.worker) });
+    let binding = b"save\0dirty\0saved\0writeNote";
+    let begin =
+        |worker| unsafe { exact_mac_calls_begin_save(worker, binding.as_ptr(), binding.len()) };
+    assert!(!begin(window.worker));
     crate::tests::pressed(&mut window.session, "go");
     window.until("first", &NUMBER(1.));
     // SAFETY: as above.
     assert!(unsafe { exact_mac_calls_idle(window.worker) });
+    assert!(begin(window.worker));
+    assert!(!unsafe { exact_mac_calls_end_save(window.worker) });
 }
 
 #[test]

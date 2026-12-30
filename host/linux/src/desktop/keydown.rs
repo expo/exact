@@ -15,7 +15,7 @@ pub(super) struct Watch {
     keys: gtk4::EventControllerLegacy,
     signals: Option<[glib::SignalHandlerId; 2]>,
     task: glib::JoinHandle<()>,
-    scope: Rc<Cell<Scope>>,
+    visit: Rc<Cell<u64>>,
     groups: Rc<groups::Groups>,
 }
 
@@ -32,16 +32,10 @@ impl Drop for Watch {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Scope {
-    visit: u64,
-    hint: bool,
-}
-
 pub(super) struct Mount {
     receipt: u64,
     listen: Option<bool>,
-    scope: Scope,
+    visit: u64,
 }
 
 impl Mount {
@@ -49,10 +43,7 @@ impl Mount {
         Self {
             receipt: frame.receipt.id,
             listen: frame.watch_keys,
-            scope: Scope {
-                visit: frame.visits[1],
-                hint: frame.layers.hint_open(),
-            },
+            visit: frame.visits[1],
         }
     }
 
@@ -68,22 +59,22 @@ impl Mount {
         if self.listen == Some(false) {
             *watch = None;
         } else if self.listen == Some(true) && watch.is_none() {
-            *watch = Some(attach(state, escape.clone(), self.scope));
+            *watch = Some(attach(state, escape.clone(), self.visit));
         }
         if let Some(watch) = watch {
-            watch.scope.set(self.scope);
+            watch.visit.set(self.visit);
         }
     }
 }
 
-fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Watch {
+fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watch {
     let window = &state.window;
     let editors = state.editors.clone();
     let input = state.input.clone();
     let groups = state.groups.groups.clone();
     groups.heard.set(true);
-    let scope = Rc::new(Cell::new(initial));
-    let current = scope.clone();
+    let visit = Rc::new(Cell::new(initial));
+    let current = visit.clone();
     let owner = window.downgrade();
     let focus = Rc::new(Cell::new(0_u64));
     let serial = focus.clone();
@@ -94,7 +85,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         let window = owner
             .upgrade()
             .filter(|w| w.is_active() && w.is_sensitive())?;
-        let scope = current.get();
+        let visit = current.get();
         if menu() {
             return None;
         }
@@ -103,7 +94,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
             Some(_) => Some(native::focused_node(&window)?),
             None => None,
         };
-        Some((scope.visit, node, focus.get()))
+        Some((visit, node, focus.get()))
     };
     let keys = gtk4::EventControllerLegacy::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -118,7 +109,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         held.borrow_mut().clear();
     });
     let weak = window.downgrade();
-    let front = scope.clone();
+    let hint = state.layers.hint_seen();
     #[cfg(feature = "transfers")]
     let transfers = state.transfers.clone();
     keys.connect_event(move |_, event| {
@@ -141,7 +132,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
                 return Proceed;
             }
             let field = gtk4::prelude::GtkWindowExt::focus(&window);
-            if key.keyval() == gdk::Key::Escape && (front.get().hint || escape.owns(&window))
+            if key.keyval() == gdk::Key::Escape && (hint() || escape.owns(&window))
                 || editors.composing(&window)
                 || field.as_ref().is_some_and(secure)
             {
@@ -227,7 +218,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         keys,
         signals: Some([moved, active]),
         task,
-        scope,
+        visit,
         groups,
     }
 }

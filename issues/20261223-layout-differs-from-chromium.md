@@ -151,6 +151,11 @@ grows. Chromium then breaks the column's line at its content height, and the col
   wider than that line. Of 3,000 random pages with a wrapping column around images, boxes and texts, 83 differ in
   this way. Firefox agrees with Exact on 60 of them and with Chromium on 2. Of 6,000 pages that also have ratios
   and padding, 129 differ, and Firefox agrees with Exact on 67 and with Chromium on 10.
+- `justify-items: stretch` on a block, or `justify-self: stretch` in it, does not widen a box with an
+  automatic margin at a side: the margin takes the room (CSS Align 3 §6.1). In a block of 240px a button
+  with 12px of content and `margin-left: auto` is 12px wide and ends at the right edge. Chromium makes it
+  240px wide. The same holds for a table, an image, and a box with a height and a ratio. Firefox does not
+  stretch in a block at all, and so agrees with Exact on these.
 - A scroll bar takes no room, as on iOS, Android and a Mac with a trackpad, where it is drawn over
   the content. Chromium on Linux and Windows takes 15px from a box with `overflow: scroll`, and from one
   with `overflow: auto` whose content is larger. Whether hosts with such bars should take the room is

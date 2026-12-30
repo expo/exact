@@ -226,6 +226,7 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
     let flag = |bit: u8| flags >> bit & 1 == 1;
     let input = match (kind, step) {
         (0, Some(phase)) => Input::Pointer(Pointer {
+            kind: exact_gpu_surface::PointerKind::Unknown,
             phase,
             at: place,
             contact,
