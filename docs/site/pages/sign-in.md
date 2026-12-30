@@ -523,7 +523,9 @@ resource visits = visit(draftText) as shape number else empty()
 
 The first call returns 1. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation starts a fresh count. Keep credentials in the declared request header and pass the data you need to the actor.
 
-The account actor must return one result per call. If a source leaves a timer running, returns an async iterator or leaves its promise pending, the call fails with “An account dataActor must return one result without waiting for a host operation or timer”. The next call starts with fresh module state. The account actor cannot use `fetch`, WebSockets or `local/storage`. The macOS account host refuses `dataActor`.
+The account actor must return one result per call. If a source leaves a timer running, returns an async iterator or leaves its promise pending, the call fails with “An account dataActor must return one result without waiting for a host operation or timer”. The next call starts with fresh module state.
+
+With `dataActor`, no function in `app.ts` can use `fetch`, `WebSocket` or `local/storage`. Read the data with a declared HTTP source and pass the result to the actor. Keep records in the account collection. Test the app with `exact test --target ios`, because `exact test` without a target refuses `dataActor` in an app with a collection. The macOS account host refuses `dataActor`.
 
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS

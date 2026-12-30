@@ -183,6 +183,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android, iOS, macOS | `storage.documents` | None |
+| [`fit-actions`](https://exact.expo.dev/docs/learn/styles#swiftuis-spacing) | Standalone iOS and macOS | None | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-pointer`](#record-clicks-in-other-apps) | Standalone macOS, Windows | `device.global-pointer` | None |
@@ -5423,6 +5424,19 @@ override var keyView: NSView? { field }
 Exact reads `keyView` again when the person presses Tab, so a widget can
 replace that view without a props update. Return `nil`, the default, to leave
 the widget out of the Tab order.
+
+If a widget has several controls, return the first enabled one from `keyView`.
+Tab skips the whole widget if that view cannot take focus. Link the others in
+Tab order with `nextKeyView`. Exact connects the last control to the next stop
+on the page.
+
+A plain `NSButton` follows the system's Keyboard Navigation setting, but not
+`host.macos.keyboardNavigation` in `app.json`. To follow both, subclass
+`NSButton` and override `canBecomeKeyView`. Return `false` for a disabled or
+hidden button. Otherwise, find the nearest ancestor that conforms to
+`ExactButtonNavigation` and return its `visitsButtons`. The
+[action row](schema/src/local/install/fit-actions/Provider.swift) links its
+buttons and follows both settings.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
