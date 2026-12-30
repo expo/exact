@@ -64,6 +64,39 @@ fn line_sources(entry: &str) -> [String; 8] {
 }
 
 #[test]
+#[ignore = "reads label and selectable text pixels on the simulator"]
+fn inline_and_selectable_line_boxes() {
+    let mut sources = line_sources("static func main() {\n    checkReaderLines()\n    exit(0)");
+    sources[7] += include_str!("../../../tests/swift/ReaderLines.swift");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (n, source) in sources.iter().enumerate() {
+        let path = tmp.path().join(format!("Source{n}.swift"));
+        fs::write(&path, source).unwrap();
+        files.push(path);
+    }
+    let apple = repo_root().join("apple");
+    for file in [
+        "fonts/AtomPill",
+        "fonts/NoAtomPress",
+        "fonts/ShownWords",
+        "fonts/RunRoom",
+        "selection/ParagraphStorage",
+        "selection/SelectableParagraph",
+        "selection/NoParagraphLinks",
+    ] {
+        files.push(apple.join(format!("{file}.swift")));
+    }
+    let bin = tmp.path().join("readers");
+    let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
+    let sim = Simulator::named("inline-lines").unwrap();
+    let output = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap();
+    eprintln!("{output}");
+    assert!(output.contains("READERS_PASSED"));
+}
+
+#[test]
 #[ignore = "reads vertical columns from a UIKit label on the simulator"]
 fn vertical_japanese_preview() {
     let mut sources = line_sources("static func main() {\n    verticalPreview()");

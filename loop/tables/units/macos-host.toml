@@ -188,6 +188,7 @@ paths = [
     "engine/core-link/src/reader.rs",
     "apple/scene/SceneReads.swift",
     "apple/swift/FittingWidth.swift",
+    "apple/tests/swift/ReaderLines.swift",
     "scene/images/generator",
     "scene/tables/scene.json",
     "apple/include",

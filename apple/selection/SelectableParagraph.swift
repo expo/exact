@@ -48,6 +48,11 @@ private final class ParagraphContainer: NSTextContainer {
   #if TYPOGRAPHY
     private var breaks: PrewrapBreaks?
 
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      resizeReader(textLayoutManager)
+    }
+
     fileprivate func setPrewrap(_ enabled: Bool) {
       guard enabled || breaks != nil, let manager = textLayoutManager else { return }
       if manager.delegate !== breaks { breaks = nil }
@@ -81,7 +86,8 @@ private final class ParagraphContainer: NSTextContainer {
   {
     #if TYPOGRAPHY
       let painted = labelHighlights(host, id)?(source) ?? source
-      return paragraphText(level(painted), white)
+      let text = paragraphText(level(painted), white)
+      return readerLines(text, self, host.platformFont(id))
     #else
       return source
     #endif
@@ -219,3 +225,9 @@ private final class ParagraphContainer: NSTextContainer {
 @inline(__always) private func columnReader(_: some UIView, _ type: UIView.Type) -> UIView.Type {
   type
 }
+
+// A reader in an app with custom fonts links the concrete overloads.
+@inline(__always) private func readerLines<T>(
+  _ text: T, _: UITextView, _: @autoclosure () -> UIFont
+) -> T { text }
+@inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

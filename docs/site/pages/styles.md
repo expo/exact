@@ -190,6 +190,21 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+
+With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
+
+```text
+font "Poppins" = "assets/Poppins-Regular.ttf"
+
+component App:
+  view:
+    text user-select="text" white-space="pre-line" font-family="Poppins" font-size=16:
+      text "One\n"
+      text "two" font-size=32
+      text "\nthree"
+```
+
 A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
 
 | `line-height` on a 20 px `column` | Its own lines | A 40 px `text` inside |

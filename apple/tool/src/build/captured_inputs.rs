@@ -417,7 +417,11 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(
-            self.growing_textarea && self.font_lines,
+            self.font_lines
+                && (self.growing_textarea
+                    || sources
+                        .iter()
+                        .any(|p| p.ends_with("selection/SelectableParagraph.swift"))),
             "fonts/EditorLines",
         );
         sources.swift(self.field_selection, "swift/TextAreaSelection");

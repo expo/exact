@@ -16,6 +16,10 @@ import CoreText
   typealias AtomView = NSView
 #endif
 
+@inline(__always) private func readerPill<T>(_ bounds: T, _: [NSAttributedString.Key: Any]) -> T {
+  bounds
+}
+
 /// The room beside a pill's label, in points. An icon of -1 is as tall as the capitals.
 struct AtomRoom: Hashable {
   private(set) var inset, icon, gap: CGFloat
@@ -187,9 +191,9 @@ final class AtomPill: NSTextAttachment {
   ) -> CGRect { place(line.width) }
 
   override func attachmentBounds(
-    for _: [NSAttributedString.Key: Any], location _: any NSTextLocation,
+    for attributes: [NSAttributedString.Key: Any], location _: any NSTextLocation,
     textContainer _: NSTextContainer?, proposedLineFragment line: CGRect, position _: CGPoint
-  ) -> CGRect { place(line.width) }
+  ) -> CGRect { readerPill(place(line.width), attributes) }
 
   override func image(
     forBounds bounds: CGRect, textContainer: NSTextContainer?, characterIndex at: Int

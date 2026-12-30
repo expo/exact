@@ -551,10 +551,16 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let fonts = dir.path().join("assets/fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
-    for (style, named) in [
-        (r#"font-style="italic""#, false),
-        (r#"font-family="ui-serif""#, false),
-        (r#"font-family="Georgia, serif""#, true),
+    for (style, named, reader) in [
+        (r#"font-style="italic""#, false, false),
+        (r#"font-family="ui-serif""#, false, false),
+        (r#"font-family="Georgia, serif""#, true, false),
+        (r#"font-family="ui-serif" user-select="text""#, false, true),
+        (
+            r#"font-family="Georgia, serif" user-select="text""#,
+            true,
+            true,
+        ),
     ] {
         let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
         let app = contract::compile(&source).unwrap();
@@ -570,7 +576,13 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
                 &Selected::of(&BuildAction::Link),
             )
             .unwrap();
+            hooks.select_editors(false, false, &mut sources);
             let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
+            assert_eq!(
+                links("fonts/EditorLines.swift"),
+                reload || named && reader,
+                "{style}"
+            );
             assert!(links("fonts/FontsHost.swift"));
             for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
                 assert_eq!(links(rule), reload || named, "{style}");

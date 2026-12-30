@@ -169,6 +169,38 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     run_swift(&source, Some(header));
 }
 
+#[test]
+fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
+    let cfg = MacosAppConfig::defaults_for("Lines");
+    for (style, linked) in [
+        (r#"user-select="text""#, false),
+        (r#"font-family="Georgia, serif""#, false),
+        (r#"font-family="Georgia, serif" user-select="text""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(links.contains("func readerParagraph("), linked, "{style}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_inline_and_selectable_line_boxes() {
+    run_appkit(&[
+        include_str!("../../../apple/swift/FittingWidth.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../../../apple/fonts/NoAtomPress.swift"),
+        include_str!("../../../apple/fonts/ShownWords.swift"),
+        include_str!("../../../apple/fonts/RunRoom.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../../../apple/fonts/EditorLines.swift"),
+        include_str!("../../../apple/tests/swift/ReaderLines.swift"),
+        "MainActor.assumeIsolated { checkReaderLines() }",
+    ]);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_appkit_idle_layer_memory_and_pixel_parity() {
