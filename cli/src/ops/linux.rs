@@ -219,8 +219,7 @@ pub(super) fn check_collection(
 /// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
 /// whether the app has canvases or signed updates.
 fn draws(root: &Path, app: &api::App, more: bool) -> Result<(), String> {
-    let plain =
-        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none());
+    let plain = matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none() && data.queries.is_none());
     if plain && !more || !providers::uniform(root)? {
         return Ok(());
     }
@@ -362,10 +361,7 @@ fn described(
             .any(|v| plan.str(v.package).starts_with("local/"))
         || providers::uniform(root)?
     {
-        if package.is_some() {
-            return Err("Linux module calls cannot be combined with a Rust query worker".into());
-        }
-        let app = providers::describe(map, plan, dev, release.is_some())?;
+        let app = providers::describe(map, plan, dev, release.is_some(), package.as_deref())?;
         return Ok((app, None));
     }
     if let Some(package) = package {
@@ -515,6 +511,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || plan.reads_event_facts()
         || api::names_client(plan)
         || api::asks_by_post(plan)
+        || api::opens_browser(plan)
         || api::reads_formats(plan)
         || exact_core_plan::uses_motion_results(plan)
 }
@@ -560,6 +557,16 @@ fn stamp(
         } else {
             app
         };
+        let seal = |app: &api::App| -> std::io::Result<Option<api::App>> {
+            let Some(worker) = &worker else {
+                return Ok(None);
+            };
+            let sibling = dir.path().join(api::live::FILE);
+            fs::copy(worker, &sibling)?;
+            let mut bound = app.clone();
+            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
+            Ok(Some(bound))
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
@@ -568,6 +575,8 @@ fn stamp(
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
             } else {
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
                 providers::link(root, app, plan, release.is_some(), dir.path())
             }
             .map_err(std::io::Error::other)?;
@@ -592,16 +601,8 @@ fn stamp(
                 serde_json::to_vec_pretty(&profile.report())?,
             )?;
         }
-        let mut bound;
-        let app = if let Some(worker) = worker {
-            let sibling = dir.path().join(api::live::FILE);
-            fs::copy(worker, &sibling)?;
-            bound = app.clone();
-            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
-            &bound
-        } else {
-            app
-        };
+        let bound = seal(app)?;
+        let app = bound.as_ref().unwrap_or(app);
         let bytes = api::encode(app, plan).map_err(std::io::Error::other)?;
         fs::write(dir.path().join("app.exact"), bytes)?;
         Ok(dir)

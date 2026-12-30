@@ -215,8 +215,15 @@ pub(super) fn describe(
     plan: &Plan,
     dev: bool,
     release: bool,
+    package: Option<&str>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
+    if let Some(name) = package {
+        if root.join("rust").exists() {
+            return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
+        }
+        exact_engine_carrier::live::resource_queries(root, name, plan, false)?;
+    }
     if root.join("app.ibc").exists() {
         return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
@@ -238,6 +245,7 @@ pub(super) fn describe(
     }
     let linked = api::providers::Linked {
         input: sources.identity(),
+        queries: package.map(|name| api::live::Receipt::new(name, None)),
         collection: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
@@ -289,6 +297,7 @@ pub(super) fn window(
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
+        queries: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
             .transpose()?,
@@ -740,7 +749,7 @@ component App:
     let contract::PortCompiled::Ordinary(plan, map) = compiled else {
         panic!("the app has no collection");
     };
-    let app = describe(&map, &plan, false, false).unwrap();
+    let app = describe(&map, &plan, false, false, None).unwrap();
     assert!(app.surfaces.unwrap().names.contains("meter"));
 }
 
@@ -806,6 +815,7 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
         Transport::Sends => ("sends", "sends.lock"),
     };
     let mut features = extra.to_owned();
+    let mut lock = lock.to_owned();
     if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
         for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
@@ -819,9 +829,13 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     }
     if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
-        return (features, format!("commands-{lock}"));
+        lock = format!("commands-{lock}");
     }
-    (features, lock.to_owned())
+    if api::live::receipt(app).is_some() {
+        features.push_str(r#"", "queries"#);
+        lock = format!("queries-{lock}");
+    }
+    (features, lock)
 }
 
 pub(super) fn link(

@@ -1,4 +1,72 @@
-use super::{run, Files};
+use super::{live_files, run, Files};
+
+#[test]
+fn linux_runs_live_rust_queries_beside_local_modules_and_the_clipboard() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let module = r#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let copy = r#"component App:
+  resource count = articles(1) as shape number
+  action copy:
+    copyText(count.toString())
+  view:
+    button "Copy" press=copy
+"#;
+    let check = |source: &str, more: &[(&'static str, &'static [u8])]| {
+        let mut files = live_files(source.as_bytes(), manifest);
+        files.push((
+            "modules/meter/module.contract",
+            b"module:\n  async read() -> string\n",
+        ));
+        files.push(("modules/meter/linux/lib.rs", b""));
+        files.extend(more);
+        let (out, _) = run("exact check linux", &files);
+        let messages: Vec<_> = out.findings.iter().map(|d| d.message.clone()).collect();
+        (out.exit_code, messages.join("\n"))
+    };
+    let both = copy.replace(
+        "    copyText(",
+        "    openURL(\"https://help.example/\")\n    copyText(",
+    );
+    for source in [module, copy, &*both] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    let opens = copy.replace(
+        "copyText(count.toString())",
+        "openURL(\"https://help.example/\")",
+    );
+    for (source, more, reason) in [
+        (&*sends, &[][..], "can only answer resource queries"),
+        (&*opens, &[], "openURL"),
+        (
+            module,
+            &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
+            "alongside a script",
+        ),
+        (
+            module,
+            &[(
+                "data/src/lib.rs",
+                &b"fn grants(&self) -> &str { \"secret.keep token\" }"[..],
+            )],
+            "secret.keep token",
+        ),
+    ] {
+        let (code, message) = check(source, more);
+        assert_ne!(code, 0, "{reason}");
+        assert!(message.contains(reason), "{reason}: {message}");
+    }
+}
 
 #[test]
 fn seeded_linux_service_planning_reads_declarations_without_running_rust() {
@@ -628,16 +696,34 @@ component Notes:
 }
 
 #[test]
-fn linux_names_a_link_for_an_open_url_without_an_iframe() {
-    let source = r#"component App:
+fn linux_opens_an_address_except_in_an_app_with_a_collection() {
+    let source = r#"type Note = { id: string, title: string }
+COLLECTION
+component App:
   action help:
     openURL("https://help.example/")
   view:
-    button "Help" press=help
+    column:
+      button "Help" press=help
+      LIST
 "#;
-    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-    let (out, _) = run("exact check linux", files);
+    let check = |collection: &str, list: &str| {
+        let source = source
+            .replace("COLLECTION", collection)
+            .replace("LIST", list);
+        let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        (source, out)
+    };
+    let (_, plain) = check("", r#"text "Ask""#);
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let (source, out) = check(
+        "collection notes: Note key id origin",
+        r#"list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          text n.title"#,
+    );
     let [found] = &out.findings[..] else {
         panic!("{:?}", out.findings)
     };

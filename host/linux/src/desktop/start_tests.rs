@@ -230,6 +230,33 @@ fn label(root: &gtk4::Widget, text: &str) -> Option<gtk4::Label> {
     children.find_map(|child| label(&child, text))
 }
 
+/// The window that shows `text`.
+async fn shown(text: &str) -> Window {
+    let window = until(text, || {
+        let mut windows = Window::list_toplevels().into_iter();
+        windows.find(|w| label(w, text).is_some())
+    });
+    window.await.downcast().unwrap()
+}
+
+fn button(window: &Window, text: &str) -> gtk4::Button {
+    let label = label(window.upcast_ref(), text).unwrap();
+    let button = label.ancestor(gtk4::Button::static_type()).unwrap();
+    button.downcast().unwrap()
+}
+
+async fn focus(window: &Window) {
+    let title = window.title().unwrap();
+    let search = ["search", "--sync", "--onlyvisible", "--name"];
+    let mut focus = std::process::Command::new("xdotool")
+        .args(search)
+        .args([&*title, "windowfocus"])
+        .spawn()
+        .unwrap();
+    until("focus", || window.is_active().then_some(())).await;
+    focus.wait().unwrap();
+}
+
 /// The address of a service that answers one request in this process.
 fn service() -> String {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -274,33 +301,14 @@ component App:
     let seen = Rc::new(Cell::new(None));
     let found = seen.clone();
     glib::MainContext::default().spawn_local(async move {
-        let window = until("words", || {
-            let mut windows = Window::list_toplevels().into_iter();
-            windows.find(|w| label(w, "Two teas").is_some())
-        })
-        .await;
-        let window: Window = window.downcast().unwrap();
-        let copy = label(window.upcast_ref(), "Copy").unwrap();
-        let button = copy.ancestor(gtk4::Button::static_type()).unwrap();
+        let window = shown("Two teas").await;
+        let button = button(&window, "Copy");
         // The window's own size leaves out the border that GTK draws without a compositor.
         let surface = window.surface().unwrap();
         let size = (surface.width(), surface.height());
         let loaded = fonts::width("Square") != plain;
-        let title = window.title().unwrap();
-        let mut focus = std::process::Command::new("xdotool")
-            .args([
-                "search",
-                "--sync",
-                "--onlyvisible",
-                "--name",
-                &title,
-                "windowfocus",
-            ])
-            .spawn()
-            .unwrap();
-        until("focus", || window.is_active().then_some(())).await;
-        focus.wait().unwrap();
-        button.downcast::<gtk4::Button>().unwrap().emit_clicked();
+        focus(&window).await;
+        button.emit_clicked();
         let clipboard = window.clipboard();
         until("copy", || clipboard.is_local().then_some(())).await;
         let text = clipboard.read_text_future().await.unwrap();
@@ -312,4 +320,182 @@ component App:
     present_providers(app).unwrap();
     let copied = Some("note: Two teas".to_owned());
     assert_eq!(seen.take(), Some(((700, 420), true, copied)));
+}
+
+/// The application in `root`, whose words a worker beside it answers. The worker is a script
+/// that gives every call the same text.
+#[cfg(feature = "queries")]
+fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
+    use std::os::unix::fs::PermissionsExt;
+    let source = NOTE
+        .replace(
+            "derive words = \"Two teas\"",
+            "resource words = note() as shape string",
+        )
+        .replace(
+            "  view:",
+            "    openURL(\"https://help.example/tea\")\n  view:",
+        );
+    write(root, &source);
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let mut words = exact_plan::bytes::Writer::default();
+    exact_plan::Value::from("Two teas").encode(&mut words);
+    let reply = exact_engine_carrier::Answered {
+        key: 77,
+        reply: exact_engine_api::Reply::Called(Ok(words.into_vec())),
+    };
+    let reply = serde_json::to_string(&reply).unwrap();
+    let reply = reply.replace("77", "'\"$key\"'");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r call; do
+    key=${{call#*'"key":'}}
+    key=${{key%%,*}}
+    echo 'exact-carrier {reply}'
+done
+"#
+    );
+    let worker = root.join(api::live::FILE);
+    std::fs::write(&worker, script).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let linked = api::providers::Linked {
+        queries: Some(api::live::Receipt::new("note-logic", None)),
+        ..Default::default()
+    };
+    let (release, _) = linux_providers(root, &plan, b"", |_| None).unwrap();
+    let mut app = linked.describe(root, &plan, false).unwrap();
+    assert!(api::encode(&app, &plan).is_err());
+    api::live::seal(&mut app, &plan, &worker).unwrap();
+    let release = serde_json::to_vec(&release).unwrap();
+    (api::encode(&app, &plan).unwrap(), release)
+}
+
+#[cfg(feature = "queries")]
+#[test]
+fn an_app_beside_the_clipboard_refuses_the_query_worker_of_another_build() {
+    let root = tempfile::tempdir().unwrap();
+    let (bundle, release) = pack_live(root.path());
+    let worker = root.path().join(api::live::FILE);
+    let mut other = std::fs::read(&worker).unwrap();
+    other.push(b'\n');
+    std::fs::write(&worker, other).unwrap();
+    let app = embedded(&bundle, &release, root.path());
+    assert_eq!(
+        present_providers(app).unwrap_err(),
+        "Linux query worker and plan do not match"
+    );
+}
+
+#[cfg(all(feature = "queries", feature = "commands"))]
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_a_press_copies_the_answer_of_a_live_query_and_opens_the_browser() {
+    // Another process owns GTK. Its browser writes each address to a file.
+    let name = "a_press_copies_the_answer_of_a_live_query_and_opens_the_browser";
+    let data = tempfile::tempdir().unwrap();
+    let applications = data.path().join("applications");
+    std::fs::create_dir(&applications).unwrap();
+    let browser = data.path().join("browser");
+    let (exec, opened) = (browser.display(), "https://help.example/tea\n");
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$1\" > \"$0.new\" && mv \"$0.new\" \"$0.opened\"\n";
+    std::fs::write(&browser, script).unwrap();
+    let entry = format!("[Desktop Entry]\nType=Application\nName=Browser\nExec=/bin/sh {exec} %u\nMimeType=x-scheme-handler/https;\n");
+    std::fs::write(applications.join("browser.desktop"), entry).unwrap();
+    let choice = "[Default Applications]\nx-scheme-handler/https=browser.desktop\n";
+    std::fs::write(applications.join("mimeapps.list"), choice).unwrap();
+    if !alone(name, |child| {
+        child.env("XDG_DATA_HOME", data.path());
+        child.env("XDG_CONFIG_HOME", data.path());
+    }) {
+        return;
+    }
+    let data = std::path::PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let (bundle, release) = pack_live(root.path());
+    let seen = Rc::new(Cell::new(None));
+    let found = seen.clone();
+    gtk4::init().unwrap();
+    glib::MainContext::default().spawn_local(async move {
+        let window = shown("Two teas").await;
+        focus(&window).await;
+        button(&window, "Copy").emit_clicked();
+        let clipboard = window.clipboard();
+        until("copy", || clipboard.is_local().then_some(())).await;
+        let text = clipboard.read_text_future().await.unwrap();
+        let address = until("address", || {
+            std::fs::read_to_string(data.join("browser.opened")).ok()
+        });
+        found.set(Some((text.map(String::from), address.await)));
+        window.close();
+    });
+    let mut app = embedded(&bundle, &release, root.path());
+    app.entry = LaunchUrl::at("/notes/2");
+    present_providers(app).unwrap();
+    let copied = Some("note: Two teas".to_owned());
+    assert_eq!(seen.take(), Some((copied, opened.to_owned())));
+}
+
+/// Keeps the texts that actions copy.
+#[derive(Default)]
+struct Copies(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::Calls for Copies {
+    fn write_text(&self, text: &str) {
+        self.0.lock().unwrap().push(text.into());
+    }
+    fn call(&mut self, _: &str, _: &[exact_plan::Value], _: crate::Answer) {}
+}
+
+#[test]
+fn enter_in_a_field_and_a_choice_copy_as_a_press_does() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    let choice = r#"
+      select id="tea" value=words change=choose aria-label="Tea":
+        option "Green" value="green"
+        option "Black" value="black""#;
+    let source = format!(
+        r#"component App:
+  state words = "green"
+  action choose(value: string):
+    words = value
+    copyText(value)
+  action copy:
+    copyText(words)
+  view:
+    column:
+      input id="field" bind=words submit=copy aria-label="Words"{}
+"#,
+        if cfg!(feature = "commands") {
+            choice
+        } else {
+            ""
+        }
+    );
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let links = api::providers::links(&plan);
+    let calls = Copies::default();
+    let copied = calls.0.clone();
+    let mut host: crate::Host<Copies, ()> =
+        crate::Host::boot_product(plan, "/", calls, (), (300, 400), links).unwrap();
+    host.frame().unwrap();
+    host.submit(host.find("field").unwrap()).unwrap();
+    let entered = std::mem::take(&mut *copied.lock().unwrap());
+    #[cfg(feature = "commands")]
+    {
+        use backend::Backend;
+        let node = host.find("tea").unwrap();
+        let choices = exact_core_engine::forms::Choices::read(&host.snapshot(), node);
+        let choice = choices.unwrap().options.remove(1);
+        let target = Target {
+            visit: 1,
+            node,
+            generation: host.live_generation(node).unwrap(),
+        };
+        let chosen = Action::Choose(target, 0, Box::new(choice));
+        host.input(chosen).unwrap();
+        assert_eq!(*copied.lock().unwrap(), ["black"], "a choice");
+    }
+    assert_eq!(entered, ["green"], "Enter");
 }
