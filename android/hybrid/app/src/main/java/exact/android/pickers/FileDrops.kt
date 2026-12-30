@@ -133,7 +133,7 @@ internal class FileDrops(
         }
         if (uris.isEmpty()) return false
         val release = runCatching { grant(event) }.getOrNull()
-        entered.drop(1).forEach(::leave)
+        for (index in 1 until entered.size) leave(entered[index])
         entered = emptyList()
         pending = hit
         if (release == null) {

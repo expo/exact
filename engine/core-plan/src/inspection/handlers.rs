@@ -254,7 +254,7 @@ impl Handlers<'_> {
                 {
                     (name != Some("Video")).then_some("handlers.picture-target")
                 }
-                // On Android a player or surface can bring this event to an app without images.
+                // On Android a file import, player or surface can bring this event to an app without images.
                 E::Error if no_images && name == Some("Image") => {
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
