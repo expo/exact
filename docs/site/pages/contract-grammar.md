@@ -1225,6 +1225,8 @@ On Linux, a file input's `cancel` action runs once when the person closes the fi
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply the seven fields from `path` to `duration`. You can leave out `relativePath`, which is then empty. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
+A phone passes on a photo as its camera saved it: at full size, and from an iPhone often as HEIC, which Android and most browsers do not show. Before you send it to other people, make a smaller JPEG: on a phone in a [module](../../@main/modules/AUTHORING.md#hash-a-picked-file) that opens the file, and on the web with a `canvas` in [`pickFiles`](../../@main/web/DATA.md).
+
 On Android, iOS, Linux, macOS and Windows, add `error=failedImport` to handle a failed copy. If any chosen file cannot be copied, the action runs once with `"copy-failed"`. The app receives none of the files. The button keeps its title, and `input`, `change` and `cancel` stay silent. Keep the previous draft in place by updating it only in `change`, as in the example below.
 
 Without an `error` action, iOS posts an accessibility announcement, and Android, Linux, macOS and Windows show a message. On Linux and Windows, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input for the other hosts, whether you name one in the command or under `host` in `app.json`. The web takes `error` only on a folder input.
