@@ -113,6 +113,7 @@ pub fn build_dev_selection(
 /// Keep both in the launcher's private directory outside the signed Mac bundle.
 pub struct Preview {
     pub launch: contract::previews::PreviewLaunch,
+    pub setup_location: Option<String>,
     pub sites: Vec<u8>,
 }
 
@@ -152,6 +153,7 @@ pub fn build_dev_launch(
     let preview = if let Some(launch) = compiled.map.preview_launch() {
         Some(Preview {
             launch: launch.clone(),
+            setup_location: compiled.map.preview_setup_location(),
             sites: compiled
                 .map
                 .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?,
@@ -177,6 +179,7 @@ pub fn build_dev_launch(
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     plan::check_groups(
         &plan::app_groups(&manifest, widget_group.as_deref()),
+        widget_group.as_deref(),
         &options,
         &compiled.packages,
     )?;
@@ -198,7 +201,7 @@ pub fn build_dev_launch(
             config,
             &options,
             compiled,
-            &ReleaseOptions::default(),
+            &mut ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
             inputs.as_deref_mut(),

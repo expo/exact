@@ -37,7 +37,7 @@ export const edits = {
     column
       button press=advance testId="advance"
         text "Advance"
-      text \`\${count}\` testId="accepted"${list(windowed, '[0]', `            input readonly=false value=(count < 2 ? "A" : "B") aria-label="Draft" testId="draft"`)}
+      text \`\${count}\` testId="accepted"${list(windowed, '[0]', `            input readonly=false value=(count < 2 ? "A" : "B") aria-label=\`Draft \${count}\` testId="draft"`)}
 `,
   focus: windowed => `component App
   state rows = ["A", "B"]

@@ -47,6 +47,9 @@ impl LinkedValues {
             (linked_bodies(plan, images)?, None)
         };
         let mut styles = std::collections::BTreeSet::new();
+        if any_expression.is_some() {
+            styles.insert(length_reader_key());
+        }
         each_style(plan, |_, key| {
             styles.insert(key);
         })?;
@@ -99,6 +102,13 @@ pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<Strin
         };
         Some(exact_core_link::instruction(step.op, call))
     })
+}
+
+fn length_reader_key() -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(exact_core_plan::update_lengths::READER)
+    )
 }
 
 fn each_style(
@@ -162,11 +172,19 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
+        let lengths = self
+            .links
+            .styles
+            .binary_search(&length_reader_key())
+            .is_ok();
         let mut last = None;
         each_style(plan, |id, key| {
             if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
                 last = Some(id);
                 let row = plan.binding(id);
+                if lengths && exact_core_link::reads_update_length(plan, &row) {
+                    return;
+                }
                 missing(
                     row.style_id().map_or("style", |id| id.name()),
                     row.expr.offset,
@@ -816,6 +834,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub opening_display: bool,
     pub app_socket: bool,
     pub restoration_state: bool,
     pub catalogue: &'a str,
@@ -838,6 +857,7 @@ pub(super) struct AccountArchive<'a> {
     pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
@@ -896,12 +916,14 @@ fn archive_variant(
         (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
+        (account.is_some_and(|a| a.touch_facts), "-touch-facts"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
+        (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -1061,6 +1083,7 @@ fn archive_variant(
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
             (account.window_rotors, "exact_window_rotors"),
+            (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
@@ -1072,6 +1095,7 @@ fn archive_variant(
             (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
+            (account.touch_facts, "exact_touch_facts"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
             (app.account_modal_panels, "exact_popovers"),

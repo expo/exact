@@ -212,12 +212,30 @@ pub(super) fn face<const HARDWARE: bool>(
                 }
                 return CONTROL_RADII;
             }
+            #[cfg(feature = "toggles")]
+            if kind == Kind::Color {
+                let value = field_value(view.snapshot, view.companion, view.typed, id);
+                let ink = faded(crate::host::choosing::colour(value), alpha);
+                let inside = grid.rect(bounds.inset([4; 4]));
+                let queue = |quads: &mut Vec<Quad>| solid(quads, inside, SQUARE, clip, ink);
+                if !HARDWARE || !batch.as_deref_mut().is_some_and(queue) {
+                    finish::<HARDWARE>(frame, batch, native);
+                    frame.fill(inside, SQUARE, clip, ink);
+                }
+                return CONTROL_RADII;
+            }
             let label = if cfg!(feature = "toggles") && kind == Kind::File {
                 view.typed
                     .get(&id)
                     .cloned()
                     .or_else(|| view.snapshot.name(id).filter(|name| !name.is_empty()))
-                    .unwrap_or_else(|| "Choose file".into())
+                    .unwrap_or_else(|| {
+                        #[cfg(all(feature = "slider", feature = "toggles"))]
+                        if view.suggestions.is_some_and(|e| e.takes_folder(id)) {
+                            return "Choose folder".into();
+                        }
+                        "Choose file".into()
+                    })
             } else {
                 label(view.snapshot, id)
             };

@@ -107,7 +107,7 @@ unsafe extern "C" fn close<P>(module: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| drop(module)));
 }
 
-#[cfg(exact_linux_images)]
+#[cfg(exact_desktop_images)]
 /// A still in straight-alpha sRGB, top row first, with the original upright size.
 pub struct Srgb {
     pub natural: (u32, u32),
@@ -116,13 +116,13 @@ pub struct Srgb {
     pub rgba: Vec<u8>,
 }
 
-#[cfg(exact_linux_images)]
+#[cfg(exact_desktop_images)]
 /// Inspect the signature first. Return None for another format. The target is
 /// the box in device pixels, 2048 on both axes before the layout knows the box,
 /// or u32::MAX on both axes for the original.
 pub type ImageDecoder = fn(&[u8], (u32, u32)) -> Option<Result<Srgb, String>>;
 
-#[cfg(exact_linux_images)]
+#[cfg(exact_desktop_images)]
 pub const fn decoder<P: super::api::Operations>() -> Option<super::interface::Decode> {
     if P::IMAGE_DECODER.is_some() {
         Some(decode::<P>)
@@ -131,7 +131,7 @@ pub const fn decoder<P: super::api::Operations>() -> Option<super::interface::De
     }
 }
 
-#[cfg(exact_linux_images)]
+#[cfg(exact_desktop_images)]
 unsafe extern "C" fn decode<P: super::api::Operations>(
     bytes: *const u8,
     length: usize,

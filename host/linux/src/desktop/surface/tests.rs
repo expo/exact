@@ -408,6 +408,84 @@ component Pairs:
     });
 }
 
+/// A mode and a dial of the design reach a canvas with the page that shows them on its box, each
+/// once. A canvas with no box to repaint hears them too.
+#[test]
+fn seeded_a_canvas_follows_a_mode_and_a_dial_with_its_box() {
+    let design = "forma t
+
+axes
+  palette = calm | vivid
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  board = light-dark(#fafafa, oklch(0.3 0.04 250))
+    when palette=vivid: light-dark(oklch(0.9 0.1 120), #000000)
+  ink = oklch(0.54 0.11 hue)
+";
+    let source = r#"component App:
+  action more:
+    setMode("palette", "vivid")
+  action turn:
+    setDial("hue", 40)
+  action dark:
+    setScheme("dark")
+  view:
+    column:
+      button "More" press=more
+      button "Turn" press=turn
+      button "Dark" press=dark
+      BOXES
+      canvas surface=left(tint=color("board")) width=20 height=10
+      canvas surface=left(tint=color("ink")) width=20 height=10
+"#;
+    let boxed = "box width=20 height=10 background-color=\"board\"
+      box width=20 height=10 background-color=\"ink\"";
+    let mut runs = Vec::new();
+    for boxed in [boxed, "text \"Alone\""] {
+        let source = source.replace("BOXES", boxed);
+        plan_worker(designed(design, &source), |input, pages| {
+            let mut window = Window {
+                input,
+                pages,
+                page: Frame::default(),
+                passed: Vec::new(),
+            };
+            window.shows("Dark");
+            let [shown, drawn] = window.colours();
+            if !shown.is_empty() {
+                assert_eq!(drawn, shown);
+            }
+            let [board, ink] = [0, 1].map(|at| window.canvases()[at].0);
+            let mut now = drawn;
+            let mut run = vec![now.clone()];
+            for (press, changed) in [("More", board), ("Turn", ink), ("Dark", board)] {
+                window.press(press);
+                while window.passed.is_empty() {
+                    if let Some(page) = window.next() {
+                        window.present(page);
+                    }
+                }
+                let [Pass::Args(key, args)] = &window.passed[..] else {
+                    panic!("{press}: the surfaces heard {:?}", window.heard())
+                };
+                assert_eq!(*key, changed, "{press}");
+                now[usize::from(*key == ink)] = colour(args);
+                window.passed.clear();
+                let shown = boxes(&window.page);
+                if !shown.is_empty() {
+                    assert_eq!(now, shown, "{press}");
+                }
+                run.push(now.clone());
+            }
+            runs.push(run);
+        });
+    }
+    assert_eq!(runs[0], runs[1]);
+}
+
 /// `auto` gives up the accent around it: a box and a canvas go back to the design's accent, or
 /// to the desktop's when the design has none. Outside a scope both show the default blue.
 #[test]

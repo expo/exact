@@ -14,7 +14,7 @@ use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
 use crate::components_slots::{self, Scrolled};
 use crate::labelled_by::untyped;
-use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Span};
+use contract_syntax::{inline::calls, is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -693,8 +693,10 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
-        if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
-            inline_edits.insert(&expanded.instances[instance as usize].component);
+        let component = &expanded.instances[instance as usize].component;
+        let large = || !single_use(component) && !calls::fits_once(action);
+        if instance != 0 && (calls::joins_record_edits(action) || large()) {
+            inline_edits.insert(component);
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);

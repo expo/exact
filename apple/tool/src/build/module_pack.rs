@@ -3,6 +3,15 @@ use super::*;
 use exact_apple_stamp::host_manifest::{sha256_hex, HostPackManifest};
 use std::{cell::RefCell, collections::BTreeSet, ffi::OsStr};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kit {
+    Published,
+    LocalApp,
+    LocalPreview,
+}
+
+pub(super) const PREVIEW_HOST: &str = "ExactPreviewHost.o";
+
 const FILES: &[&str] = &[
     "ExactHost.o",
     "libExactSession.a",
@@ -26,10 +35,27 @@ struct Index {
 }
 
 impl Index {
+    fn host_object(&self, preview: bool) -> Result<&'static str> {
+        Ok(if preview {
+            reject_if!(!self.files.contains_key(PREVIEW_HOST) =>
+                "For a preview with setup, install an iOS Simulator SDK with preview display support.");
+            PREVIEW_HOST
+        } else {
+            reject_if!(!self.files.contains_key("ExactHost.o") =>
+                "This module kit lacks ExactHost.o. Rebuild the kit for the app or install the full iOS Simulator SDK.");
+            "ExactHost.o"
+        })
+    }
+
     fn read(dir: &Path, manifest: &HostPackManifest) -> Result<Self> {
         let mut files = BTreeMap::new();
-        for name in FILES {
+        let preview = manifest.target == SdkTarget::Simulator.artifact_target()
+            && dir.join(PREVIEW_HOST).is_file();
+        for name in FILES.iter().copied().chain(preview.then_some(PREVIEW_HOST)) {
             let path = dir.join(name);
+            if preview && name == "ExactHost.o" && !path.exists() {
+                continue;
+            }
             let bytes =
                 exact_apple_stamp::fs_confined::read_no_follow(&path).map_err(|e| e.to_string())?;
             files.insert(name.to_string(), sha256_hex(&bytes));
@@ -43,7 +69,7 @@ impl Index {
     }
 }
 
-pub(super) fn pack(out: &Path, host: &HostPackManifest, sim: bool, quick: bool) -> Result<()> {
+pub(super) fn pack(out: &Path, host: &HostPackManifest, sim: bool, kit: Kit) -> Result<()> {
     let dir = out.join("apple/modules");
     // Exercise both directions of the registration ABI. The sample's providers,
     // registration, resources and plan are never part of the published kit.
@@ -53,9 +79,18 @@ pub(super) fn pack(out: &Path, host: &HostPackManifest, sim: bool, quick: bool) 
         true,
         false,
         None,
-        BuildAction::ModuleHost(&dir, quick),
+        match kit {
+            Kit::LocalPreview => BuildAction::ModulePreview(&dir),
+            Kit::LocalApp => BuildAction::ModuleHost(&dir, true),
+            Kit::Published => BuildAction::ModuleHost(&dir, false),
+        },
         None,
     )?;
+    if kit == Kit::LocalPreview {
+        fs::rename(dir.join("ExactHost.o"), dir.join(PREVIEW_HOST))?;
+    }
+    reject_if!(sim && kit != Kit::LocalApp && !dir.join(PREVIEW_HOST).is_file() =>
+        "missing Simulator preview host");
     let index = Index::read(&dir, host)?;
     fs::write(dir.join("index.json"), serde_json::to_vec_pretty(&index)?)?;
     Ok(())
@@ -240,6 +275,7 @@ pub fn check_selection(app: &Path, preview: Option<&str>) -> Result<()> {
         actor::check(&plan, &map)?;
     }
     let mut packages = native_views::local::ios(&plan, app)?;
+    packages.preview_setup(app, &map)?;
     return_if!(!packages.can_reuse_host() => Ok(()));
     packages.enable_installed_abi();
     let manifest = if preview.is_some() {
@@ -287,6 +323,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let simulator = request.sdk == SdkTarget::Simulator;
     let app = request.app_dir;
     let (dir, index) = checked_dir(request.host_pack_dir, host)?;
+    let object = index.host_object(map.preview_launch().is_some())?;
     crate::admit::admit_ios_plan(plan, app, false).map_err(|errs| {
         errs.into_iter()
             .map(|e| e.message)
@@ -299,6 +336,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         }
     }
     let mut packages = native_views::local::ios(plan, app)?;
+    packages.preview_setup(app, map)?;
     packages.warn_short_purposes();
     #[cfg(target_os = "macos")]
     if reuse.is_none() {
@@ -349,6 +387,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             };
             let linker = query(&["--find", "ld"])?;
             inputs.extend([
+                ("host object".into(), object.into()),
                 ("app name".into(), plist.executable_name.clone()),
                 ("iOS deployment target".into(), triple.clone()),
                 ("simulator entitlements".into(), entitlements.plist(true)),
@@ -386,10 +425,8 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     if alarm {
         args.extend(strings(widgets::alarms::WEAK_LINK));
     }
-    for name in FILES
-        .iter()
-        .filter(|file| file.ends_with(".a") || file.ends_with(".o"))
-    {
+    args.push(dir.join(object).display().to_string());
+    for name in FILES.iter().filter(|file| file.ends_with(".a")) {
         args.push(dir.join(name).display().to_string());
     }
     args.extend(frameworks(false, true));

@@ -107,11 +107,24 @@ pub(super) fn release_inputs(
     ))
 }
 
+pub(super) fn check_module(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    release: bool,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
+) -> Result<(), String> {
+    match bundles {
+        Some(bundles) => bundles.check_module(plan, map, release),
+        None => exact_apple_tool::build::actor::check_module(plan, map, release),
+    }
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(
     ctx: &AdmissionContext<'_>,
     request: &exact_op::Request,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
 ) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
@@ -158,7 +171,7 @@ pub(super) fn app_module(
         // `app_code::check_android` already reports the malformed export line.
         return None;
     }
-    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
+    let message = check_module(ctx.plan, ctx.map, release, bundles).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 

@@ -1166,8 +1166,7 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// A collection selects its own engine before the native call providers bind, so only Linux
-    /// answers the calls that it links.
+    /// Check the providers linked by the collection's own engine.
     fn refuse_calls_beside_collection(
         &self,
         own: &[(usize, PackageUse<'_>)],
@@ -1187,7 +1186,15 @@ impl Loader<'_, '_> {
                     || !crate::answers_in_tests(reader.name, name, &m.request)
                     || !reader.operations.contains_key(name)
                     || refused
-                    || linked && host == "linux"
+                    || linked
+                        && (host == "linux"
+                            || host == "ios"
+                                && reader.name == local::calls::PACKAGE_ID
+                                && self
+                                    .units
+                                    .iter()
+                                    .flat_map(|u| u.file.collections())
+                                    .all(|c| c.partition.is_none()))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                 {
                     continue;

@@ -473,3 +473,49 @@ fn a_grids_columns_follow_the_height_a_column_gives_it() {
         assert_boxes(page, &boxes);
     }
 }
+
+/// Both browsers' boxes. While a grid's columns are sized without its height, its row is 40px high.
+/// There a second item of `height: 50%` breaks the wrapping column in it, which is then 200px wide.
+/// In a column of definite height the row around the grid has a definite height too (CSS Flexbox 1
+/// §9.8), and the grid's row stretches to 200px before its columns are sized.
+#[test]
+fn a_grid_as_high_as_its_row_keeps_a_wrapping_column_in_one_line() {
+    let bar = |width, height| {
+        let mut bar = style(Display::Block);
+        bar.size = [px(width), height];
+        bar
+    };
+    let half = bar(100., LengthValue::Percent(0.5));
+    let mut least = bar(100., LengthValue::Auto);
+    least.min_size[1] = LengthValue::Percent(0.5);
+    let mut basis = bar(100., LengthValue::Auto);
+    basis.flex_basis = LengthValue::Percent(0.5);
+    for second in [half, least, basis] {
+        for track in [GridTrackSize::Auto, GridTrackSize::Fr(1.)] {
+            let mut wrapping = style(Display::Flex);
+            wrapping.flex_direction = FlexDirection::Column;
+            wrapping.flex_wrap = FlexWrap::Wrap;
+            let items = [bar(100., px(40.)), second.clone()].map(|item| node(item, vec![]));
+            let mut grid = style(Display::Grid);
+            grid.grid.columns = vec![track];
+            let grid = node(grid, vec![node(wrapping, items.into())]);
+            let row = node(
+                style(Display::Flex),
+                vec![grid, node(bar(40., px(200.)), vec![])],
+            );
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.size[1] = px(200.);
+            let boxes = [
+                [0., 0., 320., 200.],
+                [0., 0., 320., 200.],
+                [0., 0., 100., 200.],
+                [0., 0., 100., 200.],
+                [0., 0., 100., 40.],
+                [0., 40., 100., 100.],
+                [100., 0., 40., 200.],
+            ];
+            assert_boxes(node(column, vec![row]), &boxes);
+        }
+    }
+}

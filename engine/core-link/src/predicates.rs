@@ -321,17 +321,15 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
     })
 }
 
-/// Whether a canvas passes its surface a colour that is a role, not a fixed one.
+/// Whether a canvas passes its surface a colour that is a role in some mode, not a fixed one.
 fn passes_colour_role(p: &Plan) -> bool {
-    let mut args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    use exact_core_plan::{surface_colour, surface_colours, surface_role};
+    let args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    let mut texts = args.filter_map(|arg| surface_colour(p, arg));
     p.has_surface_colors()
-        && args.any(|arg| {
-            exact_core_plan::surface_colour(p, arg)
-                .and_then(|text| exact_core_plan::surface_colour_value(p, text))
-                .is_some_and(|colour| {
-                    let text = colour.own.unwrap_or(colour.value);
-                    exact_core_plan::scheme_colour(text, false).is_none()
-                })
+        && texts.any(|text| {
+            surface_colours(p, text)
+                .any(|colour| surface_role(&colour.own.unwrap_or(colour.value)).is_some())
         })
 }
 

@@ -309,18 +309,8 @@ impl SourceMap {
                 format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web, iOS or macOS."),
             ));
         }
-        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
-        if let Some(span) = apple_atoms {
-            errors.push(refusal(
-                "lower-atom-field",
-                span,
-                "`android` draws `atomFaces` in a plain `textarea`. Remove `markup=\"markdown\"` and `atompress` from the field.".into(),
-            ));
-        }
         if matches!(target, "ios" | "macos" | "android") {
-            let undrawn = sites
-                .undrawn_atoms
-                .filter(|_| sites.undrawn_atoms != apple_atoms);
+            let undrawn = sites.undrawn_atoms;
             errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",
@@ -397,12 +387,7 @@ impl SourceMap {
             .as_ref()
             .or(sites.transform.as_ref())
         {
-            errors.extend(transform_list_error(
-                target,
-                name.as_deref(),
-                sites.animated_transform.is_some(),
-                *span,
-            ));
+            errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
         errors.extend(
             sites

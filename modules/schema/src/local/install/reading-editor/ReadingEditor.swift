@@ -1,7 +1,13 @@
+import CoreText
 import ExactAppModules
-import Foundation
 
 import enum ExactModules.ModuleCallError
+
+#if os(iOS)
+  import UIKit
+#else
+  import AppKit
+#endif
 
 final class ReadingEditorModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
@@ -26,7 +32,10 @@ final class Editor: LocalReadingEditor_ReadingEditor {
   }
 
   override func update(_ props: Props) throws {
-    try receive(props.document)
+    let typography = try ReadingFont(
+      family: props.fontFamily, size: props.fontSize, lang: props.lang)
+    try receive(props.document, typography: typography)
+    editReadingTitle = props.editReadingTitle
     field.setReturnKey(props.returnKey)
   }
 
@@ -49,20 +58,50 @@ final class Editor: LocalReadingEditor_ReadingEditor {
   private var untouched: (prefix: Int, suffix: Int)?
   private var deferred: ReadingDocument?
 
-  private func receive(_ next: ReadingDocument) throws {
-    if let current = deferred ?? document, next.revision <= current.revision { return }
-    guard next.isValid else {
+  private func receive(_ next: ReadingDocument, typography: ReadingFont) throws {
+    let replace = (deferred ?? document).map { next.revision > $0.revision } ?? true
+    guard !replace || next.isValid else {
       throw ModuleCallError.invalidArgument(
         field: "document",
         detail:
           "Use an integer revision and ordered, nonoverlapping readings on whole characters in UTF-16 offsets."
       )
     }
+    if field.typography != typography {
+      field.typography = typography
+      if !replace || field.isConverting { field.updateStyle() }
+    }
+    guard replace else { return }
     if field.isConverting {
       deferred = next
       return
     }
     reset(next)
+  }
+
+  private(set) var editReadingTitle = ""
+  var selectionVersion = 0
+
+  private func selectedReading(_ range: NSRange) -> ReadingSelection? {
+    guard !editReadingTitle.isEmpty, field.owner === self, field.selects(range),
+      !field.isConverting, untouched == nil, deferred == nil, let document,
+      let span = document.readings.first(where: {
+        $0.start == Double(range.location) && $0.end == Double(NSMaxRange(range))
+      })
+    else { return nil }
+    return ReadingSelection(
+      revision: document.revision, start: span.start, end: span.end, reading: span.reading)
+  }
+
+  func readingAction(_ range: NSRange) -> (() -> Void)? {
+    guard let selection = selectedReading(range) else { return nil }
+    let version = selectionVersion
+    return { [weak self] in
+      guard let self, version == self.selectionVersion,
+        self.selectedReading(range) == selection
+      else { return }
+      try? self.emitEditReading(selection)
+    }
   }
 
   private func correct(_ replacement: Reading, revision: Double) {
@@ -89,6 +128,11 @@ final class Editor: LocalReadingEditor_ReadingEditor {
   }
 
   private func annotate(_ next: ReadingDocument) {
+    let hasRuby = !next.readings.isEmpty
+    if field.hasRuby != hasRuby {
+      field.hasRuby = hasRuby
+      field.updateStyle()
+    }
     document = next
     next.annotate(field.storage)
     field.invalidateFit()
@@ -100,9 +144,9 @@ final class Editor: LocalReadingEditor_ReadingEditor {
     let textStorage = field.storage
     textStorage.delegate = nil
     field.clearMark()
-    if document == nil || !textStorage.string.utf16.elementsEqual(next.text.utf16) {
-      field.updateStyle(replacingText: next.text)
-    }
+    let replace = document == nil || !textStorage.string.utf16.elementsEqual(next.text.utf16)
+    field.hasRuby = !next.readings.isEmpty
+    field.updateStyle(replacingText: replace ? next.text : nil)
     let length = textStorage.length
     field.selection = NSMaxRange(selection) <= length ? selection : NSRange(length..<length)
     annotate(next)
@@ -153,5 +197,27 @@ final class Editor: LocalReadingEditor_ReadingEditor {
     }
     history.endUndoGrouping()
     history.disableUndoRegistration()
+  }
+}
+
+extension ReadingView {
+  func updateStyle(replacingText text: String? = nil) {
+    let font = typography.resolve(in: self)
+    let paragraph = NSMutableParagraphStyle()
+    if hasRuby { paragraph.lineSpacing = ceil((font.ascender - font.descender) / 2) }
+    applyStyle(font: font, paragraph: paragraph)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    base[language] = typography.lang
+    if let text {
+      storage.setAttributedString(NSAttributedString(string: text, attributes: base))
+    } else {
+      let range = NSRange(0..<storage.length)
+      storage.beginEditing()
+      if typography.lang == nil { storage.removeAttribute(language, range: range) }
+      storage.addAttributes(base, range: range)
+      storage.endEditing()
+    }
+    typingAttributes = base
+    invalidateFit()
   }
 }

@@ -9,14 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
 const OWN_BUILD_ONLY: [(&str, &str); 19] = [
+    (
+        "apple/swift/BundledPlan.swift",
+        "lends immutable bundle bytes to the decoder where the template owns a copy",
+    ),
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
         "offers a switch the taps beside its row; the template's styled boxes offer them to any child",
-    ),
-    (
-        "apple/list-placement/",
-        "holds rows in place; an app that opens at the end is refused (LLP 1172.002.001)",
     ),
     (
         "apple/worker/",
@@ -254,6 +254,8 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
         "apple/panes/ContentPane.swift",
         "apple/share-files/ShareFiles.swift",
         "apple/swift/Reports.swift",
+        "apple/list-placement/ListPlacement.swift",
+        "apple/list-placement/AppliedPlacement.swift",
     ] {
         assert!(template.names.contains(reader), "{reader}");
     }
@@ -267,10 +269,16 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     fs::write(&geometry, GEOMETRY).unwrap();
     let split = app.path().join("split.contract");
     fs::write(&split, SPLIT).unwrap();
+    let paged = app.path().join("paged.contract");
+    let mut body = String::from("component App\n  state n = 0\n  view\n    column\n");
+    for i in 0..6000 {
+        body.push_str(&format!("      text (n + {i})\n"));
+    }
+    fs::write(&paged, body).unwrap();
     let fixtures = ["apple/tool/tests", "contract/corpus", "host/macos/tests"];
     let fixtures = fixtures.iter().flat_map(|dir| files(dir, "contract"));
     let mut left_out = BTreeMap::new();
-    for fixture in fixtures.chain([geometry, split]) {
+    for fixture in fixtures.chain([geometry, split, paged]) {
         fs::copy(&fixture, &source).unwrap();
         let stamp = classify::classify(&ClassifyRequest {
             app_dir: app.path(),

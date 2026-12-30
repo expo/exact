@@ -186,6 +186,42 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
 }
 
 #[test]
+fn button_metrics_capture_each_case_a_caption_can_show() {
+    let words = |transform: &str| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state mode = "none"
+  action change(next: string):
+    mode = next
+  view:
+    column text-transform={transform}:
+      text "Aside" text-transform="lowercase"
+      Save(change=change)
+component Save(change: action(string)):
+  view:
+    button "No" press=change("uppercase")
+      -exact-control-size="regular" -exact-sizing-titles=["No", "Straße"]
+"#
+        ))
+        .unwrap();
+        let content = button_metrics::content(&plan);
+        let words = content.titles[&(1, 3)].iter().cloned();
+        words.collect::<Vec<_>>().join(" ")
+    };
+    for (transform, captured) in [
+        (r#""none""#, "No Straße"),
+        (r#""uppercase""#, "NO No STRASSE Straße"),
+        (
+            r#"(mode == "none" ? "none" : "uppercase")"#,
+            "NO No STRASSE Straße",
+        ),
+        ("mode", "NO No STRASSE Straße no straße"),
+    ] {
+        assert_eq!(words(transform), captured, "{transform}");
+    }
+}
+
+#[test]
 fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let button = button_plan(r#"-exact-control-size="regular""#);

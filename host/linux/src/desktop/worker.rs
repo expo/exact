@@ -12,8 +12,9 @@ mod intersect;
 pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
+pub(super) use crate::host::motion_ends::Ended;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -278,7 +279,7 @@ pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
 
 #[cfg(test)]
 #[path = "../../tests/desktop/projection.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub(super) struct Channels {
     pub open_web: Box<dyn Fn(String) + Send>,

@@ -487,6 +487,7 @@ component App:
 
 - `let` names a value. It cannot be assigned again (`type-let-reassign`), and each branch of an `if` has its own `let` names.
 - An action can call another action, as `reset` calls `add`. No action can call itself, directly or through others (`syntax-call-cycle`).
+- An action that calls others holds at most 1,024 statements, with a copy of each action that it calls (`syntax-call-size`). A call to an action of 16 or more statements and parameters that only writes state is not copied and counts as one statement, so 100 cases can each call the same large action. The called action is still copied if it leads a chain of more than eight actions, if one of its parameters or a state can hold a keyboard, mouse, pointer or focus event, if a component used with `key=`, or with a task in a repeated row, calls its own action, or if the app has a synced collection. The compiler reads every copy, so the actions with calls that expand past 1,024 statements can expand to 16,384 together, and each use of a component counts its actions again.
 - `if`, `elif`, `else` and `match` choose which statements run.
 
 ### Keep a setting across launches
@@ -1306,7 +1307,7 @@ component App:
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
-- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the activity is signed in. Sign in again when the token expires.
+- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
 - On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.

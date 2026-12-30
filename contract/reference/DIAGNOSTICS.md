@@ -113,6 +113,8 @@ component A:
 ```text
 `…` expands past the limit of … ….
 `…` expands to … …. The limit is ….
+`…` expands to … …. With the actions before it that expand past …, that makes …. The limit is ….
+`…` holds … …. The limit is ….
 ```
 
 ### `syntax-call-target`
@@ -10425,7 +10427,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.
+Remove notificationclick on …. Use tapUrl on Linux. iOS, macOS, Android and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -10736,6 +10738,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-standard-unavailable`
 
 ```text
+`…` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`.
 cannot verify `…`'s compiled declaration; restore it or rebuild from source
 standard module `…` is not available in this tree; remove its import and uses or restore its pinned checkout declaration and use the package's root name
 ```
@@ -11385,7 +11388,6 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
-On `ios` only `hover` sends `…`. … Or target ….
 On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
@@ -11420,7 +11422,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-does not answer `…` yet: only the web hands a model to a running game
+`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
 ```
 
 ### `mouse-detail-target`
@@ -11472,7 +11474,8 @@ This plan is for another platform. Rebuild it for ….
 ### `permission-target`
 
 ```text
-does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake
+For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
+`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`
@@ -11509,7 +11512,7 @@ does not answer `requestPermission("accelerometer", …)`, which a browser needs
 ### `surface-color-target`
 
 ```text
-`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
+`…=color("…")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For …, name a token whose colours the design writes, or a colour role
 `…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS and Linux do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 

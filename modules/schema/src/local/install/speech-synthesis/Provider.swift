@@ -294,7 +294,11 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func stop(id: String? = nil) {
-    if let id, !isCurrent(id) { return }
+    if let id {
+      let active = submitted.first { $0.id == state.utterance }
+      let head = active ?? submitted.first { !$0.began }
+      guard head?.id == id else { return }
+    }
     cancelLookups()
     stopSubmitted()
     clearIfIdle()

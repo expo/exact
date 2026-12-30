@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -110,6 +111,8 @@ class ImageStore(
         AppFiles.forApp(context.filesDir, context.cacheDir),
     ) { it.url }
     private val deliveredInSession = ConcurrentHashMap.newKeySet<String>()
+    /** Those of them that can be another picture when they are decoded again. */
+    private val changing = ConcurrentHashMap.newKeySet<String>()
     private val failures = FailureHistory()
     private val pendingUrls = ConcurrentLinkedQueue<String>()
     private val notifyScheduled = AtomicBoolean(false)
@@ -356,6 +359,9 @@ class ImageStore(
             image.bitmap.recycle()
         }
     }
+
+    /** Whether [url] is the same picture when the scene names it again. A file of the app can be another by then. */
+    fun stays(url: String) = url in deliveredInSession && url !in changing || bundledAssetPath(url) != null
 
     /** Drops every size of [url], which no scene shows again. */
     fun forget(url: String) {
@@ -647,6 +653,7 @@ class ImageStore(
                         if (shutdown.get()) return@enqueueDecode
                         val probe = decodeBitmap(Encoded(reply.body), 64, 64, 0)
                         if (probe != null && !shutdown.get()) {
+                            changing.add(url)
                             diskCache.storeAsync(url, reply.headers, reply.body)
                         }
                     }
@@ -747,6 +754,9 @@ class ImageStore(
             if (!noStore && deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
+            // Without a `storeUrl` the server was asked, and said that the stored file is still right.
+            val changes = if (headers == null) encoded.changes else storeUrl == null || ImageDiskCache.asksAgain(headers)
+            if (changes) changing.add(flight.url) else changing.remove(flight.url)
             if (!noStore && encoded.bytes != null && headers != null && storeUrl != null) {
                 diskCache.storeAsync(storeUrl, headers, encoded.bytes)
             }
@@ -782,6 +792,7 @@ class ImageStore(
         private val kept: ImageDiskCache.CachedEntry? = null,
     ) {
         val isEmpty get() = bytes == null && asset == null && kept == null
+        val changes get() = kept?.meta?.let { it.noCache || it.mustRevalidate } == true
 
         fun source(): ImageDecoder.Source? = when {
             asset != null -> ImageDecoder.createSource(assets, asset)
@@ -840,8 +851,12 @@ class ImageStore(
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                // The uniform renderer shows the colours of the file, as on every platform.
-                if (!UNIFORM) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                if (UNIFORM) {
+                    // The renderer reads the pixels as sRGB, and shows all the colours that they have.
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                } else {
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                }
                 val nw = info.size.width
                 val nh = info.size.height
                 if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
