@@ -591,6 +591,8 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
 #[test]
 fn bundled_plan_requests_safe_mapping() {
     let applier = include_str!("../swift/Applier.swift");
+    let retained = include_str!("../swift/BundledPlan.swift");
+    assert!(retained.contains("NSData(contentsOf: url, options: .mappedIfSafe)"));
     let (_, loader) = applier.split_once("func loadBundledPlan()").unwrap();
     let (body, _) = loader.split_once("\n}").unwrap();
     assert!(body.contains("Data(contentsOf: url, options: .mappedIfSafe)"));
