@@ -271,6 +271,7 @@ fn use_contexts<'a>(
                 } else if (at.plain || at.in_text)
                     && !at.bad
                     && !reads_place
+                    && !(at.popover && around.root_uses.contains(name.as_str()))
                     && !(at.boxed && boxed(name))
                     && (!at.cell || task_frames.contains_key(name))
                 {
@@ -366,6 +367,10 @@ struct Around<'a> {
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
     /// that the plan has directly in their paragraph.
     runs: bool,
+    /// Components with a `Node::Use` before any enclosing `Node::Element` in their view.
+    /// Such a body cannot be shared directly under a `popover` because `inline_non_compiled_body_uses`
+    /// expands bodies with `popover_child = false` while `$pop` lowering starts with `popover = true`.
+    root_uses: BTreeSet<&'a str>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -399,6 +404,20 @@ impl<'a> Around<'a> {
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
             runs,
+            root_uses: {
+                fn has_root_use(nodes: &[Node]) -> bool {
+                    nodes.iter().any(|n| match n {
+                        Node::Element { .. } => false,
+                        Node::Use { .. } => true,
+                        _ => n.child_lists().any(has_root_use),
+                    })
+                }
+                components
+                    .iter()
+                    .filter(|c| has_root_use(&c.view))
+                    .map(|c| c.name.as_str())
+                    .collect()
+            },
         }
     }
 
@@ -839,7 +858,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict),
+                (keyed.contains(c.name.as_str()), strict, options.web_target),
                 &around.tied,
                 &options.declared_views,
             )

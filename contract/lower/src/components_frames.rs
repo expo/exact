@@ -65,9 +65,12 @@ const FRAMED_ROLES: &[&str] = &[
     "separator",
 ];
 
-fn framed_placed(a: &Attr) -> bool {
+fn framed_placed(a: &Attr, allow_popover: bool) -> bool {
     if a.name == "role" {
         return !matches!(&a.value, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str()));
+    }
+    if allow_popover && a.name == "popover" {
+        return false;
     }
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
@@ -76,7 +79,7 @@ fn framed_placed(a: &Attr) -> bool {
 pub(crate) fn placed_role(c: &Component) -> bool {
     Node::walk(&c.view).any(|n| {
         matches!(n, Node::Element { attrs, .. }
-            if attrs.iter().any(|a| a.name == "role" && framed_placed(a)))
+            if attrs.iter().any(|a| a.name == "role" && framed_placed(a, false)))
     })
 }
 
@@ -93,7 +96,7 @@ pub(crate) fn native_look(a: &Attr) -> bool {
 fn framed_element(
     tag: &str,
     attrs: &[Attr],
-    (in_svg, classes, modules): (bool, Option<&BTreeSet<&str>>, bool),
+    (in_svg, classes, modules, web_target): (bool, Option<&BTreeSet<&str>>, bool, bool),
 ) -> Result<(), &'static str> {
     // Native buttons need the caller's header, popover or dialog context.
     let native = |a: &Attr| {
@@ -113,9 +116,13 @@ fn framed_element(
     {
         return Err("disallowed-body-tag");
     }
+    let is_alertdialog = attrs
+        .iter()
+        .any(|a| a.name == "role" && matches!(&a.value, Expr::Str(r, _) if r == "alertdialog"));
+    let allow_popover = web_target && !is_alertdialog;
     if attrs
         .iter()
-        .any(|a| framed_placed(a) || (classes.is_none() && a.name == "class"))
+        .any(|a| framed_placed(a, allow_popover) || (classes.is_none() && a.name == "class"))
     {
         return Err("placed-or-ambient-attr");
     }
@@ -137,7 +144,7 @@ pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool 
                 "strong" | "em" => "text",
                 tag => tag,
             };
-            framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
+            framed_element(tag, &attrs, (in_svg, classes, false, false)).is_ok()
         }
         Node::MatchArms { .. }
         | Node::Empty(_)
@@ -159,7 +166,7 @@ pub(crate) fn framed_candidate<'a>(
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict): (bool, bool),
+    (keyed, strict, web_target): (bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -202,17 +209,18 @@ pub(crate) fn framed_candidate<'a>(
     let Some(root_tag) = root_element_tag(&c.view) else {
         return Err("disallowed-view-root");
     };
-    let in_svg = root_tag == "svg";
+    let svg_root = root_tag == "svg";
     let icon = crate::components_drawings::drawings(c).is_some();
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     let mut scrolls = false;
     let mut placed_views = false;
-    let mut pending: Vec<&Node> = c.view.iter().rev().collect();
-    while let Some(n) = pending.pop() {
+    let mut pending: Vec<(&Node, bool)> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
+    while let Some((n, in_svg)) = pending.pop() {
+        let mut child_in_svg = in_svg;
         match n {
-            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
+            Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
             }
             Node::Element {
@@ -249,19 +257,22 @@ pub(crate) fn framed_candidate<'a>(
                     }
                     let plain = |a: &&Attr| a.name != "listStyle";
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
-                    framed_element("view", &attrs, (false, classes, keyed))?;
+                    framed_element("view", &attrs, (false, classes, keyed, web_target))?;
                     scrolls = true;
                 } else {
                     let declared = views.contains_key(tag);
                     placed_views |= declared;
-                    framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
+                    framed_element(tag, attrs, (in_svg, classes, keyed || declared, web_target))?;
                 }
                 if tag == "svg" && !in_svg {
-                    // The vector compiler bakes a drawing before a call supplies its arguments.
-                    if !crate::components_svg_tint::is_fixed_drawing(attrs, children) {
-                        return Err("computed-svg");
+                    if !web_target {
+                        // The native vector compiler bakes a drawing before a call supplies its arguments.
+                        if !crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                            return Err("computed-svg");
+                        }
+                        continue;
                     }
-                    continue;
+                    child_in_svg = true;
                 }
             }
             // The caller lowers `children` without the body's `with style`.
@@ -286,7 +297,7 @@ pub(crate) fn framed_candidate<'a>(
             _ => {}
         }
         for children in n.child_lists().into_iter().rev() {
-            pending.extend(children.iter().rev());
+            pending.extend(children.iter().rev().map(|k| (k, child_in_svg)));
         }
     }
     if placed_views && !keyed && !crate::native_typed::views_fit(c, ct, types, views) {

@@ -265,3 +265,78 @@ component Card(pick: action):
         compare(name, outcomes, &[]).unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+#[test]
+fn web_target_frames_non_alertdialog_popovers_and_computed_svgs() {
+    let lower_for = |src: &str, web_target: bool| {
+        let file = contract_syntax::parse(src).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let run = |tier| {
+            let mut options = LowerOptions::default();
+            options.web_target = web_target;
+            let (plan, _) = contract_lower::lower_all_with_options(
+                &checked,
+                &analysis,
+                None,
+                false,
+                contract_lower::Profile::Web,
+                None,
+                tier,
+                options,
+                None,
+            )
+            .unwrap();
+            plan
+        };
+        (run(ComponentTier::Frames), run(ComponentTier::Inline))
+    };
+
+    let popover = r#"component App:
+  view:
+    column:
+      Tip(label="First")
+      Tip(label="Second")
+component Tip(label: string):
+  state n = 0
+  action tap:
+    n = n + 1
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${label} ${n}`
+      view popover="auto":
+        text label
+"#;
+    let (web_shared, web_inline) = lower_for(popover, true);
+    assert_eq!(uses(&web_shared), [("Tip", 2)]);
+    compare(
+        "web popover",
+        (Outcome::Accepted(web_shared), Outcome::Accepted(web_inline)),
+        &[],
+    )
+    .unwrap();
+    let (native_shared, _) = lower_for(popover, false);
+    assert_eq!(uses(&native_shared), []);
+
+    let alert = popover.replace(
+        r#"popover="auto""#,
+        r#"popover="manual" role="alertdialog""#,
+    );
+    let (alert_shared, _) = lower_for(&alert, true);
+    assert_eq!(uses(&alert_shared), []);
+
+    let svg = cards(
+        r#"      svg width=10 height=10 viewBox="0 0 10 10":
+        circle cx=5 cy=5 r=size
+"#,
+    );
+    let (svg_shared, svg_inline) = lower_for(&svg, true);
+    assert_eq!(uses(&svg_shared), [("Card", 4)]);
+    compare(
+        "web computed svg",
+        (Outcome::Accepted(svg_shared), Outcome::Accepted(svg_inline)),
+        &[],
+    )
+    .unwrap();
+}
