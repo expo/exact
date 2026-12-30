@@ -40,7 +40,8 @@ pub(super) struct Placement {
     pub(super) revealed: bool,
     /// A reveal ran since the last host report.
     directed: bool,
-    /// Passes that measured rows before the end of a replacement, since the last report.
+    /// Passes that measured rows before the end of a replacement, since the last report or
+    /// change of the rows.
     pub(super) steps_back: u8,
     /// An element reveal may leave a prepared window ahead of the clip.
     resume_at_clip: bool,

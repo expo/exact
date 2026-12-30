@@ -1224,6 +1224,9 @@ mod replacement {
             assert_eq!(offset, maximum);
             assert!(!s.list(id).unwrap().index.borrow().range_measured(0..1));
             assert!(s.window_preparation(id).is_none());
+            // The next replacement gets passes of its own.
+            replace(&mut s, id, 300..370, places);
+            assert_eq!(s.window_position(id), Some((7700., 7990.)));
         }
     }
 
