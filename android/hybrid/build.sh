@@ -626,6 +626,7 @@ for option in \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_selection_events:--cfg exact_selection_events" \
+    "$has_visibility:--cfg exact_canvas_visibility" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
@@ -676,7 +677,6 @@ for option in \
     "$has_placement:android_placement" \
     "$has_press_detail:press_detail" \
     "$has_exit_motion:exit_motion" \
-    "$has_visibility:canvas_visibility" \
     "$has_keyframes:android_keyframes" \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \

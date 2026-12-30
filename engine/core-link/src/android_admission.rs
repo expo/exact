@@ -477,6 +477,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             } else if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(PropId::Popover)) {
                 "popover"
             } else if exact_core_plan::literal_text(p, &node, PropId::SemanticTag) == Some("dialog")
+                || exact_core_plan::node_bindings(p, &node).any(|b| {
+                    b.is_prop(PropId::AccessibilityRole)
+                        && binding_closed_values(p, &b, |v| {
+                            (!exact_core_plan::native_tables::is_alertdialog_role(v.as_str()?))
+                                .then_some(())
+                        })
+                        .is_none()
+                })
             {
                 "dialog"
             } else if node.node_type == NodeType::Text as u8

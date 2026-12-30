@@ -200,6 +200,13 @@ fn android_visibility_selects_only_drawn_subtrees() {
         contract::compile(&format!("component Drawer:\n  state open = true\n  view:\n    column:\n      column {style}:\n        {child}\n")).unwrap()
     };
     let bound = r#"visibility=(open ? "visible" : "hidden")"#;
+    let passive =
+        contract::compile("component App:\n  view:\n    text \"Never\" visibility=\"hidden\"\n")
+            .unwrap();
+    let source = crate::emit_android(&passive).unwrap();
+    assert!(!source.contains("Some(exact_core_eval::run)"));
+    assert!(!source.contains("with_canvas_visibility"));
+    assert_eq!(super::answer(&passive, "--has-visibility"), Some(false));
     let inherited = panel(
         bound,
         r#"text "Settings" visibility=(open ? some("hidden") : none)"#,
@@ -325,4 +332,18 @@ fn only_a_transition_on_a_box_with_a_list_selects_the_android_player() {
             "{node}"
         );
     }
+}
+
+#[test]
+fn android_visibility_alert_dialog() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      view role="alertdialog" aria-label="Alert"
+"#,
+    )
+    .unwrap();
+    assert!(crate::emit_android(&plan).unwrap_err().contains("dialog"));
 }

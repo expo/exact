@@ -115,7 +115,7 @@ column visibility=(open ? "visible" : "hidden"):
   button "Settings" press=toggle
 ```
 
-Android hides the whole panel together. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.
+Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.
 
 Keyframes can hold a popover back after it opens. This menu shows 300 ms after the press, on the web and on Linux:
 

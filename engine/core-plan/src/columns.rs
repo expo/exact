@@ -59,7 +59,7 @@ impl ColumnLink {
         false
     }
 
-    pub(crate) fn visibility(&self) -> bool {
+    pub fn visibility(&self) -> bool {
         #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
         return self.visibility;
         #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]

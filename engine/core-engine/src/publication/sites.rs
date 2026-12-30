@@ -131,6 +131,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             && self.dialogs
     }
 
+    // A press can arrive before the host sees the next frame. Read the live row.
+    pub(crate) fn canvas_hidden(&self, row: &TextNode) -> bool {
+        self.columns.is_some_and(|c| {
+            c.visibility()
+                && (c.state)(&row.properties).authored.0 & exact_scene::state::DISPLAYNONE != 0
+        })
+    }
+
     pub fn new(
         shared: exact_core_plan::PlanRef,
         _uses: &exact_core_plan::Counts,
