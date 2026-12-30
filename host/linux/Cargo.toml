@@ -187,6 +187,7 @@ kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
+windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
 # Say which hint the pointer or the focus asks for, for a host that draws it (LLP 1271.005).
 hints = ["pointing"]

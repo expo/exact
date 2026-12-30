@@ -254,6 +254,8 @@ pub use transport::{byte_specimens, carrier_bindings};
 mod launch_link_tests;
 
 #[cfg(test)]
+mod duo_lab_tests;
+#[cfg(test)]
 mod origin_tests;
 
 #[cfg(test)]

@@ -242,10 +242,10 @@ fn apple_swift_target(
     env: &[(&str, &str)],
 ) -> Result<(&'static str, String), String> {
     let apple = apple_target(target).map_err(|_| format!("app.swift does not target {target}"))?;
-    let host = if apple.sdk == "macosx" {
-        crate::Host::Macos
-    } else {
-        crate::Host::Ios
+    let host = match apple.sdk {
+        "macosx" => crate::Host::Macos,
+        "watchsimulator" | "watchos" => crate::Host::Watchos,
+        _ => crate::Host::Ios,
     };
     let req = crate::capabilities::minimum_os("swift", host)
         .expect("swift minimum OS requirement in capabilities.toml");
