@@ -947,24 +947,59 @@ component App:
 
 #[test]
 fn list_calls_share_their_code_and_charge_the_callers_counter() {
-    let html = build(
-        r#"component App:
+    let source = r#"component App:
   state tags: string[] = []
-  action add:
-    tags = tags.includes("north") ? tags.slice(1) : tags.concat(["north"])
-  action remove:
-    tags = tags.includes("south") ? tags.slice(1) : tags.concat(["south"])
+  state total = 0
+  action north:
+    total = total + tags.concat(tags).length
+    tags = tags.includes("north") ? tags.slice(0, 1) : tags
+  action south:
+    total = total + tags.concat(tags).length
+    tags = tags.includes("south") ? tags : tags.slice(0, 1)
   view:
     column:
-      button "North" press=add
-      button "South" press=remove
-      text `${tags.length}`
-"#,
-    )
-    .unwrap();
+      button "North" press=north
+      button "South" press=south
+      text `${tags.length}:${total}`
+"#;
+    let html = build(source).unwrap();
     for name in ["$countIncludes", "$countSlice", "$countConcat"] {
         assert_eq!(html.matches(&format!("function {name}(")).count(), 1);
         let calls = html.replace(&format!("function {name}("), "");
         assert_eq!(calls.matches(&format!("{name}($step,")).count(), 2);
     }
+
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let scope = crate::expr::Scope {
+        turns: true,
+        ..Default::default()
+    };
+    let [north, south] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const assert = require('node:assert/strict');
+const north = () => {{ {north} }}, south = () => {{ {south} }};
+const writes = [], write = (i, v) => writes.push([i, v]);
+// Concatenation leaves two steps. The first match costs one, the slice one more.
+const s0 = Array(32767).fill('east'), s1 = 0, finite = x => x;
+s0[0] = 'north';
+north();
+assert.deepEqual(writes, [[1, 65534], [0, ['north']]]);
+writes.length = 0;
+s0[0] = 'east';
+s0[1] = 'north';
+s0[2] = 'south';
+assert.throws(north, /IterationLimit/);
+assert.deepEqual(writes, []);
+assert.throws(south, /IterationLimit/);
+assert.deepEqual(writes, []);"#
+    ));
 }

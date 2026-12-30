@@ -31,6 +31,34 @@ fn extends_state_key(plan: &Plan) -> bool {
         .any(|arm| owners.contains(&arm))
 }
 
+// A shared component body can belong to a row through any of its callers.
+fn repeated_default(plan: &Plan, reached: &[u32]) -> bool {
+    let mut pending: Vec<_> = reached
+        .iter()
+        .filter_map(|&id| {
+            let owner = plan.slots[id as usize].owner?;
+            (!plan.delayed_slot(id as usize) && !plan.conditional_mutations().contains_key(&id))
+                .then_some(owner)
+        })
+        .collect();
+    let callers = std::cell::LazyCell::new(|| kept::callers(plan));
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(owner) = pending.pop() {
+        if !seen.insert(owner) {
+            continue;
+        }
+        if plan.repeated(Some(owner)) {
+            return true;
+        }
+        for (_, region) in plan.arm_path(Some(owner)) {
+            if let Some(arms) = callers.get(&region) {
+                pending.extend(arms.iter().flatten().copied());
+            }
+        }
+    }
+    false
+}
+
 pub(crate) struct InstancePaths {
     depths: Vec<isize>,
     pub(crate) cache: bool,
@@ -176,7 +204,7 @@ pub(crate) fn instances(
         && reached.len() >= 64
         && !plan.direct_local_defaults()
         && runtime.contains("read()[slot]")
-        && plan.regions.iter().any(|r| r.kind == RegionKind::Each);
+        && repeated_default(plan, reached);
     if share {
         head.push_str("let defaults=false;");
         runtime = runtime.replace(

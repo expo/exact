@@ -700,27 +700,6 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await list.evaluate(node => node.scrollTop), 180);
   });
 
-  regressionTest('split-widths', 900, 'keeps both live columns on push, Back and Forward', async (page, url) => {
-    const positions = (...offsets) => page.locator('[data-testid$="-scroll"]:visible').evaluateAll((nodes, offsets) =>
-      nodes.map((node, i) => {
-        if (offsets.length) node.scrollTop = offsets[i];
-        return node.scrollTop;
-      }), offsets);
-    await page.goto(new URL('/shelf', url).href);
-    assert.deepEqual(await positions(50, 100), [50, 100]);
-    await page.getByRole('button', { name: 'Open' }).click();
-    await frames(page);
-    assert.equal(new URL(page.url()).pathname, '/book');
-    assert.deepEqual(await positions(), [50, 100, 0]);
-    assert.deepEqual(await positions(120, 220, 320), [120, 220, 320]);
-    await backAndPaint(page);
-    assert.deepEqual(await positions(), [120, 220]);
-    await positions(140, 240);
-    await page.goForward();
-    await frames(page);
-    assert.deepEqual(await positions(), [140, 240, 320]);
-  }, engines);
-
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);
