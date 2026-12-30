@@ -120,10 +120,13 @@ test('a modal blocks both visits to the same split URL',async()=>{
 async function refusal(evaluate){return evaluate(`(()=>{const states=[[get('count').textContent,document.body.exact.verdict]];click('refuse');states.push([get('count').textContent,document.body.exact.verdict]);click('accept');states.push([get('count').textContent,document.body.exact.verdict]);return states;})()`)}
 const wantedRefusal=[['0','Accepted'],['0','CommitRefused'],['2','Accepted']];
 test('a refused local preparation cannot supply a later accepted version',async()=>{
- expect(await page('refusal',refusal)).toEqual(wantedRefusal);
+ for(const name of ['refusal','refusal-local'])expect(await page(name,refusal),name).toEqual(wantedRefusal);
 });
 test('keeping speculative entries is refused by the same retry outcome check',async()=>{
  expect(await page('refusal',refusal,s=>once(s,'function putBack(saved){cacheRefuse();',"function putBack(saved){if(typeof cacheUndo!=='undefined')cacheUndo=null;"))).not.toEqual(wantedRefusal);
+});
+test('sharing the saved cells with the turn is refused by the same retry outcome check',async()=>{
+ expect(await page('refusal-local',refusal,s=>once(s,'[k,{...v}]','[k,v]'))).not.toEqual(wantedRefusal);
 });
 
 async function covered(evaluate){return evaluate(`(()=>{for(const id of [0,1]){const n=get('draft-'+id);n.value='edited'+id;n.dispatchEvent(new InputEvent('input',{bubbles:true,data:n.value}));}click('other');click('remove');click('restore');click('home');return [0,1].map(id=>get('draft-'+id).value);})()`)}

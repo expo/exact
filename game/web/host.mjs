@@ -135,6 +135,7 @@ export async function open(canvas, options = {}) {
   const { onError: _, ...workerOptions } = options;
   delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
+  else if (EMBED) delete workerOptions.onMessage;
   if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
   workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */
@@ -212,6 +213,14 @@ export async function open(canvas, options = {}) {
         sends.set(id, size);
         return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { releaseSend(id); throw error; });
       },
+    } : {}),
+    ...(MODELS ? {
+      async loadModel(place, upload) {
+        if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass the name of a place and the bytes that Converted::bundle wrote');
+        const bytes = (ArrayBuffer.isView(upload) ? new Uint8Array(upload.buffer, upload.byteOffset, upload.byteLength) : new Uint8Array(upload)).slice().buffer;
+        return request('loadModel', { place, bytes }, [bytes]);
+      },
+      unloadModel: async place => request('unloadModel', { place }),
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
     ...(FRAME_RATE ? { onFrame(listener) {

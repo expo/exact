@@ -58,7 +58,10 @@ extension SessionView {
     }
     failure = nil
   }
-  private func drainImmediateCommands() { drainLinkedCommands(self) }
+  private func drainImmediateCommands() {
+    drainLinkedCommands(self)
+    syncDeparture(self)
+  }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
