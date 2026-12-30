@@ -337,12 +337,12 @@ impl View {
     }
 
     /// Gives the picture that the scene names by `source`, a new one of it, or the same one again after
-    /// [`Self::missing`] named it.
+    /// it was let go of.
     pub fn picture(&mut self, source: &str, bitmap: Bitmap) {
         let mut given = self.given.iter();
         let before = given.find_map(|(number, of)| (of == source).then_some(*number));
         let same = before.filter(|number| {
-            self.workers.waits(*number) && self.pictures.size(source) == Some(bitmap.size)
+            !self.workers.holds(*number) && self.pictures.size(source) == Some(bitmap.size)
         });
         let number = same.unwrap_or_else(|| {
             // A surface lowers its page again for one that it lacks.
@@ -383,6 +383,14 @@ impl View {
         let given = &self.given;
         let number = self.workers.let_go(|number| given.contains_key(number))?;
         self.given.get(&number)
+    }
+
+    /// Lets go of a picture that the host has no room for.
+    pub fn drop(&mut self, source: &str) {
+        let given = self.given.iter().find(|(_, of)| *of == source);
+        if let Some((&number, _)) = given {
+            self.workers.release(number);
+        }
     }
 
     /// Gives the source of a picture that is wanted again.

@@ -129,6 +129,8 @@ open class ExactActivity : SourcePictureActivity() {
                 if (INLINE_ATOMS) it.fields.redrawPills(readyImageUrls)
             }
             if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
+            // How much room these take is known only now.
+            syncSceneImages()
         }
     }
 
