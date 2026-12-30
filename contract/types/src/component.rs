@@ -587,8 +587,15 @@ pub(crate) fn check_component_expanded(
             // source's.
             if shapes.declared.contains(&p.source) {
                 sink.push(TypeError::new("type-placeholder-shape", format!(
-                        "`{}`'s placeholder calls the shape `{}`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
-                        r.name, p.source
+                        "`{}`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+                        r.name
+                    ), p.span));
+                continue;
+            }
+            if shapes.fns.contains_key(&p.source) {
+                sink.push(TypeError::new("type-placeholder-fn", format!(
+                        "`{}`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+                        r.name
                     ), p.span));
                 continue;
             }

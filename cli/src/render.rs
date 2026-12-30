@@ -1,7 +1,8 @@
 //! An envelope for a terminal: what a person acts on, never contradicting
-//! the JSON form, which is the complete result.
+//! the JSON form, which is the complete result. A finding that repeats is said once, with the
+//! places of the others.
 
-use exact_diag::render_argv;
+use exact_diag::{render_argv, Diagnostic, Range};
 use exact_op::Envelope;
 
 pub fn envelope(e: &Envelope) -> String {
@@ -13,8 +14,12 @@ pub fn envelope(e: &Envelope) -> String {
         }
         out.push('\n');
     }
-    for d in &e.findings {
-        out.push_str(&exact_diag::render(d));
+    // With the same range in both, two findings differ only in what they say.
+    let cause = |d: &Diagnostic| d.clone().range(Range::in_text("", "", 0, 0));
+    for places in e.findings.chunk_by(|a, b| cause(a) == cause(b)) {
+        out.push_str(&exact_diag::render(&places[0]));
+        let others = places[1..].iter().filter_map(|d| d.range.as_ref());
+        out.extend(others.map(|r| format!("  also at   {}:{}:{}\n", r.file, r.line, r.column)));
         out.push('\n');
     }
     if !e.next.is_empty() {
