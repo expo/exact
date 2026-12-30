@@ -190,9 +190,9 @@ export async function title(): Promise<string> { return "Meter"; }"#,
 
 #[test]
 fn a_uniform_windows_app_has_its_own_program_and_is_refused_what_it_cannot_draw() {
-    let run = |command: &str, renderer: &str, scale: &str| {
+    let run = |command: &str, renderer: &str, style: &str| {
         let source = format!(
-            "component App:\n  state read = false\n  action start:\n    read = true\n  view:\n    column{scale}:\n      text(\"Ready\", role=\"heading\", aria-level=1)\n      button \"Read\" press=start\n"
+            "component App:\n  state read = false\n  action start:\n    read = true\n  view:\n    column{style}:\n      text(\"Ready\", role=\"heading\", aria-level=1)\n      button \"Read\" press=start\n"
         );
         let manifest = format!(
             r#"{{"app":{{"id":"org.exact.alike","name":"Alike"}},"renderer":"{renderer}"}}"#
@@ -212,8 +212,13 @@ fn a_uniform_windows_app_has_its_own_program_and_is_refused_what_it_cannot_draw(
     ] {
         let (made, found) = run("exact build windows --plan", renderer, "");
         assert_eq!((made.as_str(), &*found), (Some(mode), ""));
-        let (_, found) = run("exact check windows", renderer, "(scale=2)");
-        assert_eq!(found.is_empty(), refused.is_empty(), "{found}");
-        assert!(found.contains(refused), "{found}");
+        for style in [
+            "(scale=2)",
+            r#"(transform="skewX(-3deg) scaleY(1.06)", transform-origin="50% 0")"#,
+        ] {
+            let (_, found) = run("exact check windows", renderer, style);
+            assert_eq!(found.is_empty(), refused.is_empty(), "{found}");
+            assert!(found.contains(refused), "{found}");
+        }
     }
 }
