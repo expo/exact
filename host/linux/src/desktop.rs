@@ -537,7 +537,9 @@ impl WindowState {
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
-                    && c.port.as_ref().is_some_and(|p| p.rows.is_some())
+                    && c.port
+                        .as_ref()
+                        .is_some_and(|p| p.rows.is_some() && !p.across)
                     && !ordering
                     && !c.modal
                     && c.keys.is_none()
@@ -550,6 +552,9 @@ impl WindowState {
                 child.apply(c.child_data()?.1)?;
             }
             if popup {
+                if let Some(motion) = &self.motion {
+                    motion.place(&c, &native.widget);
+                }
                 self.widgets.insert(target, native);
                 continue;
             }

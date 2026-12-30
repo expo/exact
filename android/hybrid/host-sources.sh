@@ -25,6 +25,12 @@ for f in "$host_dir"/*.kt; do
                 fi
             fi
             ;;
+        LibraryHttpStub.kt)
+            if [ "$has_library_http" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/LibraryHttpEngine.kt"
+                f="$host_dir/appcode/LibraryHttp.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt"
@@ -249,7 +255,7 @@ for f in "$host_dir"/*.kt; do
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
-        "$has_app_http:ibex/AppHttp.kt" \
+        "$has_ibex_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \

@@ -36,12 +36,18 @@ fn seeded_only_a_grant_that_reaches_a_local_address_opens_plain_http() {
     let check = |grants, attribute, file, all| read(dump(""), grants, attribute, file, all);
     let entries = HashMap::from([(FILE, &b""[..])]);
     let local = "        E: domain (line=1)\n            T: '127.0.0.1'\n";
+    let relay = module(&[PLAIN[0]]);
+    let video = with_video(PlainHttp::NONE, true);
     for plain in [false, true] {
-        let check_video = |xml| {
-            verify_with_app_code(&tree(named), &entries, None, plain, true, false, |_| {
-                Ok(xml)
-            })
-        };
+        let folder = tempfile::tempdir().unwrap();
+        let config = config(plain, &video).unwrap();
+        stage(folder.path(), "<application/>", &config).unwrap();
+        let xml = std::fs::read_to_string(folder.path().join("xml/exact_network.xml")).unwrap();
+        assert!(xml.contains("<domain>127.0.0.1</domain>"));
+        assert_eq!(xml.contains(NAME), plain);
+        let module = plain.then_some(relay.as_slice());
+        let check_video =
+            |xml| verify_with_app_code(&tree(named), &entries, module, &video, false, |_| Ok(xml));
         let xml = if plain {
             dump(local)
         } else {
@@ -153,8 +159,7 @@ fn the_client_sends_plain_http_under_the_name_that_the_configuration_opens() {
     let manifest = stage(
         folder.path(),
         "<manifest><application android:label=\"a\"/></manifest>",
-        true,
-        false,
+        &config(true, &PlainHttp::NONE).unwrap(),
     );
     let named = "<application android:networkSecurityConfig=\"@xml/exact_network\" android:label";
     assert!(manifest.unwrap().contains(named));
@@ -168,13 +173,6 @@ fn the_client_sends_plain_http_under_the_name_that_the_configuration_opens() {
     assert!(opened[0].has_tag_name("domain-config"));
     let names = opened[0].descendants().filter(|node| node.is_text());
     assert_eq!(names.map(|n| n.text().unwrap()).collect::<Vec<_>>(), [NAME]);
-    for plain in [false, true] {
-        let folder = tempfile::tempdir().unwrap();
-        stage(folder.path(), "<application/>", plain, true).unwrap();
-        let xml = std::fs::read_to_string(folder.path().join("xml/exact_network.xml")).unwrap();
-        assert!(xml.contains("<domain>127.0.0.1</domain>"));
-        assert_eq!(xml.contains(NAME), plain);
-    }
 }
 
 #[test]
@@ -246,4 +244,39 @@ fn offline_checks_each_media_and_frame_address() {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         assert!(check_offline(&plan, None).is_err(), "{view}");
     }
+}
+
+#[test]
+fn compiled_code_opens_the_addresses_of_its_grants_and_no_others() {
+    let grants = |lines: &[&str]| exact_grants::GrantSet::parse(&lines.join("\n")).unwrap();
+    let hosts = grants(&[
+        "net.fetch http://127.0.0.1:4173",
+        "net.fetch http://[fd00::7]:1400",
+        "net.fetch https://api.example.com",
+        "net.fetch http://example.com",
+    ]);
+    let opened = config(false, &hosts.plain_http()).unwrap();
+    let video = with_video(hosts.plain_http(), true);
+    assert_eq!(config(false, &video).unwrap(), opened);
+    let other = grants(&["net.fetch http://[fd00::7]:1400"]).plain_http();
+    assert_eq!(config(false, &with_video(other, true)).unwrap(), opened);
+    assert!(opened.contains("<domain>127.0.0.1</domain><domain>fd00::7</domain></domain-config>"));
+    assert!(
+        !opened.contains("example.com") && !opened.contains(NAME),
+        "{opened}"
+    );
+    let network = grants(&["net.fetch local-network"]).plain_http();
+    assert!(config(true, &network).unwrap().contains("<base-config"));
+    let closed = grants(&["net.fetch https://api.example.com"]).plain_http();
+    assert_eq!(config(false, &closed), None);
+
+    let tree = "N: android=x\n  E: manifest (line=2)\n      E: application (line=5)\n        A: http://schemas.android.com/apk/res/android:networkSecurityConfig(0x01010527)=@0x7f020000\n";
+    let entries = HashMap::from([(FILE, &b""[..])]);
+    let read = "E: network-security-config (line=1)\n    E: domain-config (line=1)\n        E: domain (line=1)\n            T: '127.0.0.1'\n        E: domain (line=1)\n            T: 'fd00::7'\n";
+    let check = |plain: &PlainHttp| {
+        verify_with_app_code(tree, &entries, None, plain, false, |_| Ok(read.into()))
+    };
+    check(&hosts.plain_http()).unwrap();
+    assert!(check(&network).unwrap_err().contains("not the one"));
+    assert!(check(&closed).unwrap_err().contains("does not need"));
 }

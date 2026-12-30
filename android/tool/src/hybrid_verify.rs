@@ -1307,14 +1307,16 @@ fn verify_folder(
     )?;
     let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
-        _ => false,
+        _ => exact_grants::PlainHttp::NONE,
     };
     native_views::network::verify_with_app_code(
         &tree,
         &entries,
         ibc_bytes,
-        app_code_plain_http,
-        exact_core_plan::native_tables::video_start(&decoded_plan),
+        &native_views::network::with_video(
+            app_code_plain_http,
+            exact_core_plan::native_tables::video_start(&decoded_plan),
+        ),
         expected.allow_cleartext,
         |file| tools.compiled_xml(file),
     )?;
