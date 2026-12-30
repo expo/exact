@@ -177,27 +177,45 @@ fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, Strin
     }
     None
 }
-fn possible_id(plan: &crate::plan::Plan, site: usize, name: &str) -> bool {
+enum RowIds {
+    Keyed(String, String),
+    Choices(BTreeSet<String>),
+}
+
+fn row_ids(plan: &Plan, site: usize) -> RowIds {
+    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
+        return RowIds::Keyed(prefix, suffix);
+    }
+    let mut names = BTreeSet::new();
+    if let Some(binding) = binding(plan, site, PropId::Id) {
+        let result = crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
+            names.insert(v.text().to_owned());
+            Ok(crate::resource::quote(v.text()))
+        });
+        if result.is_err() {
+            names.clear();
+        }
+    }
+    RowIds::Choices(names)
+}
+
+fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
-    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
-        return name
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix(&suffix))
-            .is_some();
+    // Other references can ask about the same computed ID under different names.
+    let mut rows = declarations(plan).rows.borrow_mut();
+    // A cached derive prints a read where an inline derive printed its body.
+    let key = (site, plan.facts.derive_cache.get());
+    match rows.entry(key).or_insert_with(|| row_ids(plan, site)) {
+        RowIds::Keyed(prefix, suffix) => name
+            .strip_prefix(prefix.as_str())
+            .and_then(|s| s.strip_suffix(suffix.as_str()))
+            .is_some(),
+        RowIds::Choices(names) => names.contains(name),
     }
-    let Some(binding) = binding(plan, site, PropId::Id) else {
-        return false;
-    };
-    let mut found = false;
-    crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
-        found |= v.text() == name;
-        Ok(crate::resource::quote(v.text()))
-    })
-    .is_ok()
-        && found
 }
+
 fn existing_target(
     plan: &crate::plan::Plan,
     from: Option<usize>,
@@ -320,6 +338,7 @@ fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
 
 #[derive(Default)]
 pub(crate) struct Declarations {
+    rows: std::cell::RefCell<BTreeMap<(usize, bool), RowIds>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
     fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
     dynamic: Vec<usize>,
@@ -1091,4 +1110,36 @@ pub(super) fn expression(
         }
     };
     Ok(super::script_attribute(name, &lowered))
+}
+
+#[test]
+fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
+    let compiled = contract::compile(
+        r#"component App:
+  state left = false
+  state custom = "other"
+  derive label = left ? "west" : "east"
+  view:
+    column:
+      text "Choice" id=label
+      text "Open" id=(left ? "partial" : custom)
+      for i in range(2) key=i:
+        text "Row" id=`row-${i}-label`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let ids = declarations(&plan);
+    let &[choice, open, row] = ids.dynamic.as_slice() else {
+        panic!("expected three computed IDs")
+    };
+    for cached in [false, true] {
+        plan.facts.derive_cache.set(cached);
+        assert!(possible_id(&plan, choice, "west"));
+        assert!(possible_id(&plan, choice, "east"));
+        assert!(!possible_id(&plan, open, "partial"));
+        assert!(possible_id(&plan, row, "row-0-label"));
+        assert!(!possible_id(&plan, row, "row-0"));
+        assert_eq!(ids.rows.borrow().len(), if cached { 6 } else { 3 });
+    }
 }

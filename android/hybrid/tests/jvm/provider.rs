@@ -20,7 +20,10 @@ pub fn run(module: &str, provider: &str) {
         None,
         &mut sources,
     );
-    if name == "audio" {
+    if name == "recognition" {
+        sources.push(hybrid.join("tests/jvm/speech/Activity.kt"));
+    }
+    if name == "audio" || name == "recognition" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
     }
     if name != "speech" {
@@ -162,4 +165,10 @@ pub(super) fn widgets() {
 #[ignore = "compiles the installed Kotlin provider and its session context"]
 fn kv_storage_keeps_drafts_in_the_session_and_preferences_in_app_files() {
     run("kv-storage", "KvStorage");
+}
+
+#[test]
+#[ignore = "compiles the installed speech provider against a controllable recognizer"]
+fn recognition_keeps_the_last_words_of_one_foreground_take() {
+    run("speech", "Recognition");
 }

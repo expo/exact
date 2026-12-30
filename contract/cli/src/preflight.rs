@@ -999,6 +999,17 @@ impl ModuleRequirements {
                 );
             }
         }
+        if name == local::SIGN_IN {
+            if let Err(message) = local::legacy_google(manifest) {
+                let key = local::GOOGLE_ANDROID_LEGACY;
+                issues.named(
+                    "manifest-value",
+                    format!("{config_path}/{}", segment(key)),
+                    key,
+                    message,
+                );
+            }
+        }
         if let Some(config) = manifest["config"][name].as_object() {
             let known: BTreeSet<_> = self
                 .slices
@@ -1006,6 +1017,7 @@ impl ModuleRequirements {
                 .chain(self.target_requirements.values())
                 .flat_map(|row| row.required_config_keys.iter().map(String::as_str))
                 .chain((name == local::SIGN_IN).then_some(local::GOOGLE_IOS_CLIENT))
+                .chain((name == local::SIGN_IN).then_some(local::GOOGLE_ANDROID_LEGACY))
                 .collect();
             for key in config.keys().filter(|key| !known.contains(key.as_str())) {
                 issues.unknown(key, known.iter().copied(), &config_path);

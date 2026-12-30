@@ -830,19 +830,24 @@ type Manifest = (String, Vec<u8>, Option<String>);
 
 const ANDROID: &str = "http://schemas.android.com/apk/res/android";
 
-const TTS: &str = "android.intent.action.TTS_SERVICE";
-
-fn tts_query(intent: roxmltree::Node) -> bool {
-    let Some(action) = intent.first_element_child() else {
-        return false;
-    };
-    intent.tag_name() == "intent".into()
-        && intent.attributes().len() == 0
-        && action.tag_name() == "action".into()
-        && action.next_sibling_element().is_none()
-        && action.first_element_child().is_none()
-        && action.attributes().len() == 1
-        && action.attribute((ANDROID, "name")) == Some(TTS)
+fn speech_query(intent: roxmltree::Node) -> Option<&'static str> {
+    let action = intent.first_element_child()?;
+    if intent.tag_name() != "intent".into()
+        || intent.attributes().len() != 0
+        || action.tag_name() != "action".into()
+        || action.next_sibling_element().is_some()
+        || action.first_element_child().is_some()
+        || action.attributes().len() != 1
+    {
+        return None;
+    }
+    let name = action.attribute((ANDROID, "name"))?;
+    [
+        "android.intent.action.TTS_SERVICE",
+        "android.speech.RecognitionService",
+    ]
+    .into_iter()
+    .find(|allowed| *allowed == name)
 }
 
 mod manifest;

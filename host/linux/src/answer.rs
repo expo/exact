@@ -19,7 +19,7 @@ pub(crate) enum Mail {
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
     /// The app's data source asks for its live queries to be read again.
-    #[cfg(feature = "queries")]
+    #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
@@ -152,12 +152,22 @@ impl Answer {
         self.call
     }
 
-    #[cfg(any(test, feature = "services", feature = "queries"))]
+    #[cfg(any(
+        test,
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
         &self.mailbox
     }
 
-    #[cfg(any(test, feature = "services"))]
+    #[cfg(any(
+        test,
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -192,9 +202,14 @@ impl Answer {
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
         self.complete(value.map_err(|message| {
-            // The word that the other hosts give for it (LLP 1172.008.003 D4).
-            let denied = message.starts_with("PermissionDenied: ");
-            let code = denied.then(|| "PermissionDenied".to_owned());
+            // The words that the other hosts give for it (LLP 1172.008.003 D4). A message such as
+            // `INVALID_IMAGE` is its own code.
+            let named =
+                !message.is_empty() && message.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+            let code = match message.starts_with("PermissionDenied: ") {
+                true => Some("PermissionDenied".to_owned()),
+                false => named.then(|| message.clone()),
+            };
             CallFailure::with_source_code(kind, message, code)
         }));
     }

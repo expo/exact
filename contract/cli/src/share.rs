@@ -30,7 +30,11 @@ pub(crate) fn name_sends(
     }
     let mut sends = Vec::new();
     for action in file.components.iter_mut().flat_map(|c| &mut c.actions) {
-        name_in(&mut action.body, &mut sends);
+        each_send(&mut action.body, &mut |source, args, span| {
+            if source == "share" && args.iter().any(|arg| matches!(arg, Expr::NamedArg(..))) {
+                sends.push((source, span));
+            }
+        });
     }
     let Some(own) = file.sources.iter().find(|s| s.name == "share") else {
         sends
@@ -57,32 +61,31 @@ pub(crate) fn name_sends(
     }
 }
 
-/// Each `send` of a `share` that names its arguments.
-fn name_in<'a>(body: &'a mut [Stmt], sends: &mut Vec<(&'a mut String, Span)>) {
+/// Visits each `send` of an action: its source, its arguments and its place.
+pub(crate) fn each_send<'a>(
+    body: &'a mut [Stmt],
+    visit: &mut impl FnMut(&'a mut String, &[Expr], Span),
+) {
     for stmt in body {
         match stmt {
             Stmt::Send {
                 source, args, span, ..
-            } if source == "share" => {
-                if args.iter().any(|arg| matches!(arg, Expr::NamedArg(..))) {
-                    sends.push((source, *span));
-                }
-            }
+            } => visit(source, args, *span),
             Stmt::If {
                 then, otherwise, ..
             } => {
-                name_in(then, sends);
-                name_in(otherwise, sends);
+                each_send(then, visit);
+                each_send(otherwise, visit);
             }
             Stmt::Match { some, none, .. } => {
-                name_in(&mut some.1, sends);
-                name_in(none, sends);
+                each_send(&mut some.1, visit);
+                each_send(none, visit);
             }
             Stmt::MatchArms { arms, .. } => {
                 arms.iter_mut()
-                    .for_each(|arm| name_in(&mut arm.body, sends));
+                    .for_each(|arm| each_send(&mut arm.body, visit));
             }
-            Stmt::Call { body, .. } => name_in(body, sends),
+            Stmt::Call { body, .. } => each_send(body, visit),
             _ => {}
         }
     }
@@ -110,24 +113,34 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
     let message = format!(
         "`{target}` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. {instead}."
     );
+    let sites = map.map_or_else(Default::default, |map| {
+        let actions = (0..plan.actions.len() as u32).map(exact_plan::ActionsId);
+        map.call_sites(plan, actions, |op, _| sends(&op))
+    });
+    refused_at(sites, "share-outcome-target", &message)
+}
+
+/// The refusal at each site, or one without a place where the plan has no map.
+pub(crate) fn refused_at<'a>(
+    sites: impl IntoIterator<Item = (&'a std::path::Path, Span)>,
+    id: &'static str,
+    message: &str,
+) -> Vec<CompileError> {
     let refused = |file: Option<&std::path::Path>, span| {
         let mut error = CompileError::from(contract_lower::LowerError {
-            id: "share-outcome-target",
-            message: message.clone(),
+            id,
+            message: message.into(),
             span,
         });
         error.file = file.map(Into::into);
         error
     };
-    let sites = map.map_or_else(Default::default, |map| {
-        let actions = (0..plan.actions.len() as u32).map(exact_plan::ActionsId);
-        map.call_sites(plan, actions, |op, _| sends(&op))
-    });
-    if sites.is_empty() {
-        return vec![refused(None, Span::default())];
-    }
-    let sites = sites.into_iter();
-    sites
+    let placed: Vec<_> = (sites.into_iter())
         .map(|(file, span)| refused(Some(file), span))
-        .collect()
+        .collect();
+    if placed.is_empty() {
+        vec![refused(None, Span::default())]
+    } else {
+        placed
+    }
 }

@@ -968,7 +968,6 @@ impl FragmentArena {
     pub fn retain(&self, id: FragmentId) {
         self.store.borrow_mut().retain(id)
     }
-    #[inline]
     pub fn release(&self, id: FragmentId) {
         self.store.borrow_mut().release(id)
     }
@@ -1045,7 +1044,6 @@ impl FragmentArena {
     pub(crate) fn intern_normalized_space(&self, norm: &ConstraintSpace) -> SpaceId {
         self.store.borrow_mut().pack_normalized(norm)
     }
-    #[inline]
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {
         self.store.borrow().space(&id)
     }

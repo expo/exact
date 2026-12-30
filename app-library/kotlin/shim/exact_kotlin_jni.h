@@ -38,6 +38,10 @@ int32_t kotlin_test_check_jni_bridge_private(void);
 void *kotlin_test_get_java_vm(void);
 void *kotlin_test_make_counting_loader(void);
 int32_t kotlin_test_counting_loader_hits(void);
+int32_t kotlin_test_open_mid_failure_closes(const exact_host *host);
+int32_t kotlin_test_second_loader_registers_natives(
+    const char *jar_path, const exact_host *host
+);
 #ifndef __ANDROID__
 int32_t kotlin_create_jvm(const char *classpath, int32_t check_jni);
 #endif
