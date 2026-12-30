@@ -602,15 +602,7 @@ impl<E: Engine> SessionState<E> {
 
     pub fn take(&mut self) -> Option<Revision> {
         match self.engine().and_then(Engine::take_revision) {
-            #[cfg(not(exact_native))]
-            Ok(r) => r,
-            #[cfg(exact_native)]
-            Ok(mut r) => {
-                if let Some(r) = &mut r {
-                    start_on_uptime(r, self.uptime_at_zero());
-                }
-                r
-            }
+            Ok(r) => r.map(|r| start_on_uptime(r, self.uptime_at_zero())),
             Err(e) => {
                 self.error = e;
                 None
@@ -630,7 +622,7 @@ impl<E: Engine> SessionState<E> {
 /// Move the start times of keyframe animations from the clock of `performanceNow()` to the uptime
 /// that the presenter reads, whose value at the session's zero is `origin`.
 #[cfg(exact_native)]
-pub fn start_on_uptime(revision: &mut Revision, origin: f64) {
+pub fn start_on_uptime(mut revision: Revision, origin: f64) -> Revision {
     use exact_scene::motion::{anim_flag::HAS_START, KEYFRAME_WIRE};
     if KEYFRAME_WIRE {
         for row in &mut revision.keyframe_anims {
@@ -639,6 +631,13 @@ pub fn start_on_uptime(revision: &mut Revision, origin: f64) {
             }
         }
     }
+    revision
+}
+
+/// A build without keyframe rows has no start to move.
+#[cfg(not(exact_native))]
+pub fn start_on_uptime(revision: Revision, _: f64) -> Revision {
+    revision
 }
 
 mod constructors;

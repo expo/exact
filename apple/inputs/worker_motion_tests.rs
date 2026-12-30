@@ -190,9 +190,8 @@ component App:
     // The verifier's engine admits what iOS does.
     let worker = WorkerSession::start(
         move |_| {
-            let (plan, map) =
-                contract::compile_path_source_mapped("app.contract".as_ref(), source)
-                    .map_err(|e| e.to_string())?;
+            let (plan, map) = contract::compile_path_source_mapped("app.contract".as_ref(), source)
+                .map_err(|e| e.to_string())?;
             let app = exact_core_engine::Compiled::mapped(plan, &map, ".")?;
             CoreEngine::compiled_for_verification(&app, 7)
         },

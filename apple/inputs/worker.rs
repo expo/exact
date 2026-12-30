@@ -616,15 +616,9 @@ impl Engine for WorkerCore {
             .engine
             .prepare_list_viewports()
             .map_err(|v| format!("initial list measurement: {v:?}"))?;
-        #[cfg(not(exact_native))]
+        let origin = self.clock.lock().unwrap().host_origin.unwrap_or(0.);
         let rev = self.loaded.take_revision()?;
-        #[cfg(exact_native)]
-        let mut rev = self.loaded.take_revision()?;
-        #[cfg(exact_native)]
-        if let Some(r) = &mut rev {
-            let origin = self.clock.lock().unwrap().host_origin;
-            exact_apple_session::start_on_uptime(r, origin.unwrap_or(0.));
-        }
+        let rev = rev.map(|r| exact_apple_session::start_on_uptime(r, origin));
         if let Some(ref r) = rev {
             let _scrolls_changed = Self::record_scroll_nodes_from(&mut self.live_scroll_nodes, r);
             #[cfg(any(exact_host_appkit, test))]

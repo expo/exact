@@ -1,5 +1,7 @@
 use super::*;
 mod activities;
+#[cfg(exact_native)]
+mod animation_start;
 mod buttons;
 mod dates;
 #[cfg(unix)]
@@ -1176,28 +1178,6 @@ fn ibex_live_clock_anchors_at_construction_and_validates_samples() {
     // Committed engine time floors elapsed so a late lend never moves time backward.
     let floored = fresh.resolve_uptime_anchor(|| uptime, 5_000.).unwrap();
     assert!(uptime - floored >= 5_000.);
-}
-
-#[cfg(exact_native)]
-#[test]
-fn a_start_time_reaches_the_presenter_as_uptime() {
-    let source = "keyframes fade:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    column:\n      box animation=\"fade 1s linear both\" -exact-animation-start-time=250\n      box animation=\"fade 1s linear both\"\n";
-    let host = exact_core_engine::HostInputs {
-        viewport: host_viewport(390., 700., 17.),
-        platform: Box::new(StyledFixed),
-        column: exact_core_plan::StyleColumn::Ios,
-    };
-    let mut links = exact_core_link::dynamic(host.column);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
-    let plan = contract::compile(source).unwrap();
-    let engine = CoreEngine::selected(&plan, 1, host, links).unwrap();
-    let mut session = Session::prepared::<false>(engine).unwrap();
-    // The device has run for longer than the row can count.
-    session.commit_uptime_anchor(2_f64.powi(32) + 1_000.5);
-    session.engine().unwrap().open("/").unwrap();
-    let starts = presented(&mut session).keyframe_anims;
-    let starts: Vec<_> = starts.iter().map(|row| row.start).collect();
-    assert_eq!(starts, [1250, 0]);
 }
 
 #[cfg(not(feature = "ibex-carrier"))]
