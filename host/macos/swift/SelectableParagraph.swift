@@ -49,10 +49,17 @@ import AppKit
   ) {
     let old = reader(view)
     let row: ExactSceneText? = snapshot.row(id, .text)
-    let standalone = (row?.selectable ?? 0) != 0
     let rect = view.label?.contentRect(view.bounds) ?? view.bounds
-    let next =
-      standalone ? old ?? MacParagraph(frame: rect) : inheritedReader(host, snapshot, id, old, rect)
+    let next: MacParagraph?
+    if (row?.selectable ?? 0) == 0 {
+      next = nil
+    } else if let group = inheritedReader(host, snapshot, id, old, rect) {
+      next = group
+    } else if let old, type(of: old) == MacParagraph.self {
+      next = old
+    } else {
+      next = MacParagraph(frame: rect)
+    }
     if old !== next {
       old?.removeFromSuperview()
       view.needsDisplay = true

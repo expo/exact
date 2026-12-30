@@ -941,6 +941,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         if selection {
             let id = NodesId(i as u32);
             row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
+            // An explicit AppKit reader owns its text even inside a selectable box.
+            if host == AdmissionHost::AppKit
+                && node.node_type == exact_schema::NodeType::Text as u8
+                && node_bindings(plan, &node).any(|b| crate::selection_binding(plan, &b))
+            {
+                row.selection = Some(true);
+            }
         }
         if row.styled()
             || row.smooth_scroll

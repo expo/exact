@@ -614,6 +614,13 @@ fn select_across_paragraphs_on_appkit() {
         "SelectionGroup",
         r#"component App:
   state last = "The second paragraph."
+  state visible = true
+  state clicked = false
+  action inspect:
+    preventDefault()
+    clicked = true
+  action hide:
+    visible = false
   action replace:
     last = "Updated"
   view:
@@ -625,8 +632,18 @@ fn select_across_paragraphs_on_appkit() {
         text "group"
       text "Independent" user-select="text" testId="own"
       column:
-        text last testId="last"
+        if visible:
+          text last testId="last"
       button "Replace" testId="replace" press=replace
+      button "Hide" testId="hide" press=hide
+      column user-select="text":
+        text testId="runs":
+          text "One"
+          text "Two" font-weight=700
+        text "[Read](https://example.org)" markup="markdown" data-markdown-links="true" testId="markdown"
+        text "Actions" contextmenu=inspect testId="actions"
+      if clicked:
+        text "Opened" testId="opened" user-select="none"
 "#,
         include_str!("SelectionGroupWindow.swift"),
     );

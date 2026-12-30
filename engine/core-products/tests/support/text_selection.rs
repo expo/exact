@@ -85,7 +85,9 @@ fn check_presenter<const SELECT: u32, const CONTROLS_SELECT: u32>(
         .is_some_and(|n| n.selection_groups || n.selectable_paragraphs));
     let tables = selectable.native.unwrap();
     assert_eq!(tables.selection_groups, group);
-    assert_eq!(tables.selectable_paragraphs, !group);
+    let paragraphs =
+        !group || exact_core_plan::AdmissionHost::CURRENT == exact_core_plan::AdmissionHost::AppKit;
+    assert_eq!(tables.selectable_paragraphs, paragraphs);
     for links in [passive, selectable] {
         let report = links.admit_linked::<false, SELECT>(&plan).unwrap();
         assert!(report.missing.is_empty(), "{:?}", report.missing);
@@ -107,7 +109,7 @@ fn check_presenter<const SELECT: u32, const CONTROLS_SELECT: u32>(
     let report = selectable.admit_linked::<false, SELECT>(&changed).unwrap();
     assert_eq!(
         selectable.publishes_selectable_text::<SELECT>(&changed, &report.used),
-        !group
+        paragraphs
     );
     let mut selected = product(&changed, selectable).unwrap();
     let mut full = CoreEngine::new(&changed, 7, inputs()).unwrap();

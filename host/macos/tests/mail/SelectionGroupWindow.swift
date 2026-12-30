@@ -16,6 +16,12 @@ extension ExactMacAppDelegate {
     func reader(_ name: String) -> MacParagraph {
       MacParagraph.reader(host.views[find(name)!] as! SceneTextView)!
     }
+    func transfer(to view: MacParagraph) {
+      precondition(window.makeFirstResponder(view))
+      var settled = false
+      DispatchQueue.main.async { settled = true }
+      until { settled }
+    }
     let first = reader("first")
     let last = reader("last")
     let board = NSPasteboard.withUniqueName()
@@ -48,12 +54,19 @@ extension ExactMacAppDelegate {
     check(span)
     precondition(first.selectedRange() == NSRange(location: 4, length: 16))
     precondition(last.selectedRange() == NSRange(location: 0, length: 10))
-    let menu = last.menu(for: event(.rightMouseDown, last, 5))!
-    let copy = menu.items.first { $0.action == #selector(NSText.copy(_:)) }!
-    precondition(first.validateMenuItem(copy))
-    check(span)
+    func menuCopy(_ view: MacParagraph, _ offset: Int, _ expected: String) {
+      let menu = view.menu(for: event(.rightMouseDown, view, offset))!
+      let copy = menu.items.first { $0.action == #selector(NSText.copy(_:)) }!
+      precondition(view.validateMenuItem(copy) && first.validateMenuItem(copy))
+      precondition(host.editorData.selectionGroup != nil)
+      board.clearContents()
+      precondition(NSApp.sendAction(copy.action!, to: view, from: board))
+      precondition(board.string(forType: .string) == expected)
+      check(expected)
+    }
+    menuCopy(last, 5, span)
     // A window transfers focus before it delivers the Shift-click.
-    precondition(window.makeFirstResponder(last))
+    transfer(to: last)
     last.mouseDown(with: event(.leftMouseDown, last, 3, shift: true))
     check("first paragraph.\n\nThe")
     last.mouseDown(with: event(.leftMouseDown, last, 10))
@@ -63,8 +76,9 @@ extension ExactMacAppDelegate {
     first.mouseDown(with: event(.leftMouseDown, first, first.string.utf16.count))
     first.mouseDragged(with: event(.leftMouseDragged, last, 3))
     first.mouseUp(with: event(.leftMouseUp, last, 3))
-    precondition(first.validateMenuItem(copy))
-    check("\n\nThe")
+    menuCopy(first, first.string.utf16.count, "\n\nThe")
+    transfer(to: reader("own"))
+    precondition(host.editorData.selectionGroup == nil && last.selectedRange().length == 0)
     last.selectAll(nil)
     check("The first paragraph.\n\nThe second paragraph.")
     last.setSelectedRange(NSRange(location: 0, length: 3))
@@ -83,10 +97,46 @@ extension ExactMacAppDelegate {
       view.selectAll(nil)
       check(expected)
     }
+    let runs = reader("runs")
+    runs.selectAll(nil)
+    check("OneTwo\n\nRead\n\nActions")
+    let markdown = reader("markdown")
+    let link = markdown.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL
+    precondition(link?.absoluteString == "https://example.org")
+    let clicks = GroupLinkClicks()
+    markdown.delegate = clicks
+    NSApp.postEvent(event(.leftMouseUp, markdown, 1), atStart: true)
+    markdown.mouseDown(with: event(.leftMouseDown, markdown, 1))
+    precondition(clicks.destination == link)
+    markdown.delegate = nil
+    let actions = reader("actions")
+    precondition(actions.menu(for: event(.rightMouseDown, actions, 2)) == nil)
+    until { find("opened") != nil }
     precondition(window.makeFirstResponder(first))
     first.selectAll(nil)
     precondition(host.performAccessiblePress(find("replace")!))
     until { last.string == "Updated" }
     precondition(first.selectedRange().length == 0 && last.selectedRange().length == 0)
+    first.selectAll(nil)
+    check("The first paragraph.\n\nUpdated")
+    precondition(host.performAccessiblePress(find("hide")!))
+    until { find("last") == nil }
+    precondition(host.editorData.selectionGroup == nil && first.selectedRange().length == 0)
+    first.selectAll(nil)
+    check(first.string)
+
+    let view = first.superview as! SceneTextView
+    MacParagraph.configure(host, view, host.snapshot!, find("own")!, true, false)
+    let standalone = MacParagraph.reader(view)!
+    precondition(type(of: standalone) == MacParagraph.self && standalone !== first)
+  }
+}
+
+private final class GroupLinkClicks: NSObject, NSTextViewDelegate {
+  var destination: URL?
+
+  func textView(_ textView: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
+    destination = link as? URL
+    return true
   }
 }

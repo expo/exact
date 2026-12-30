@@ -745,7 +745,7 @@ pub(super) fn push_admission_missing(
                 if ctx.plan.node(*id).node_type == exact_schema::NodeType::View as u8
                     && exact_core_plan::selection_binding(ctx.plan, &ctx.plan.binding(*binding)))
         })) {
-            let hint = "Put `user-select=\"text\"` on a column or row around the paragraphs. Move press, hover and focus to a separate control.";
+            let hint = "Put `user-select=\"text\"` on a column or row around the paragraphs. Move event handlers, focus attributes and `href` to a separate control.";
             (format!("The {host} host cannot apply `user-select` to this box ({uses}). {hint}"), Some(hint.into()))
         } else if let Some(refusal) = (key == "theme.contextual")
             .then(|| exact_core_plan::modes::refusal(ctx.plan))

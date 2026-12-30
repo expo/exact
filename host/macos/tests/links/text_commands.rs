@@ -429,6 +429,20 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
 "#;
     let dir = tempfile::tempdir().unwrap();
     for (app, paired) in [
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column user-select=\"text\":\n      text \"Read\" contextmenu=aim",
+            ),
+            true,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column contextPopover=\"actions\":\n      row user-select=\"text\":\n        text \"Read\"",
+            ),
+            true,
+        ),
         (source.to_owned(), true),
         (
             source.replace(

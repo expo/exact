@@ -1238,7 +1238,8 @@ fn selectable_box_needs_a_passive_owner() {
         let refused = check(&focusable);
         let error = finding(&refused, "value.style.user_select").unwrap();
         assert_eq!(error.range.as_ref().unwrap().line, 3);
-        assert!(error.expected.as_deref().unwrap().contains("focus"));
+        let remedy = error.expected.as_deref().unwrap();
+        assert!(remedy.contains("focus") && remedy.contains("handlers") && remedy.contains("href"));
         let repaired = check(source);
         assert_eq!(repaired.verdict, Verdict::Pass, "{:?}", repaired.findings);
     }

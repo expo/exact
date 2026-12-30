@@ -10,7 +10,7 @@ extension Snapshot {
       current == id || node.kind == SceneKind.box.rawValue
     {
       if let boundary: ExactSceneTextSelection = row(current, .textselection) {
-        return boundary.enabled == 1 ? current : nil
+        return current != id && boundary.enabled == 1 ? current : nil
       }
       guard let parent = UInt32(exactly: parent(current)) else { break }
       current = parent
@@ -102,10 +102,16 @@ extension Snapshot {
     parts.contains { $0.reader === reader }
   }
 
-  fileprivate func click(_ reader: MacGroupReader, _ event: NSEvent, extending: Bool) {
-    guard let part = parts.first(where: { $0.reader === reader }) else { return }
+  fileprivate func position(_ reader: MacGroupReader, _ event: NSEvent) -> Int? {
+    guard let part = parts.first(where: { $0.reader === reader }) else { return nil }
     let point = reader.convert(event.locationInWindow, from: nil)
-    let position = min(part.end, part.start + reader.characterIndexForInsertion(at: point))
+    let index = reader.characterIndexForInsertion(at: point)
+    guard index != NSNotFound else { return nil }
+    return part.start + min(part.text.utf16.count, index)
+  }
+
+  fileprivate func click(_ reader: MacGroupReader, _ event: NSEvent, extending: Bool) {
+    guard let position = position(reader, event) else { return }
     if !extending { anchor = position }
     extend(to: position)
   }
@@ -196,9 +202,15 @@ extension Snapshot {
     super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
   }
 
+  private func hitsLink(_ event: NSEvent) -> Bool {
+    guard let window, let storage = textStorage else { return false }
+    let index = characterIndex(for: window.convertPoint(toScreen: event.locationInWindow))
+    return index < storage.length && storage.attribute(.link, at: index, effectiveRange: nil) != nil
+  }
+
   override func mouseDown(with event: NSEvent) {
     if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
-    if event.clickCount > 1 {
+    if event.clickCount > 1 || (!event.modifierFlags.contains(.shift) && hitsLink(event)) {
       if let host = sessionView { active?.clear(host) }
       window?.makeFirstResponder(self)
       return super.mouseDown(with: event)
@@ -216,12 +228,11 @@ extension Snapshot {
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-    let selected = selectedRange()
-    if let host = sessionView,
-      selected.length == 0 || index < selected.location || index > NSMaxRange(selected)
+    // At a paragraph break the group can include the click even when the local range is empty.
+    if let host = sessionView, let group = active, let index = group.position(self, event),
+      !(group.span.location...NSMaxRange(group.span)).contains(index)
     {
-      active?.clear(host)
+      group.clear(host)
       window?.makeFirstResponder(self)
     }
     return super.menu(for: event)

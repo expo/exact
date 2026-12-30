@@ -549,6 +549,12 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             true,
             false,
         ),
+        (
+            r#"row user-select="text":
+      text "[Read](https://example.org)" markup="markdown" data-markdown-links="true""#,
+            true,
+            true,
+        ),
         (r#"text "Read" user-select="none""#, false, false),
         (r#"text "Read" user-select="text""#, true, false),
         (r#"text "Read" tabindex=0 user-select="none""#, false, false),
@@ -1483,5 +1489,44 @@ fn article_readers_skip_unsupported_paragraphs() {
         });
         assert!(report.missing.is_empty(), "{body} {:?}", report.missing);
         assert_eq!(selected, expected, "{body}");
+    }
+}
+
+#[test]
+fn appkit_only_groups_paragraphs_that_can_inherit_selection() {
+    let config = MacosAppConfig::defaults_for("Reader");
+    for (view, grouped, readers) in [
+        (
+            ":\n      text:\n        text \"One\"\n        text \"Two\"",
+            true,
+            1,
+        ),
+        (
+            ":\n      text \"Read\" overflow-wrap=\"anywhere\"",
+            false,
+            0,
+        ),
+        (":\n      text \"Read\" user-select=\"text\"", false, 1),
+        (":\n      text \"Read\" user-select=\"none\"", false, 0),
+        (
+            ":\n      scroll height=30:\n        text \"Read\"",
+            false,
+            0,
+        ),
+        (":\n      button \"Open\"", false, 0),
+        ("", false, 0),
+        (" contextmenu=mark:\n      text \"Read\"", false, 0),
+    ] {
+        let source = format!(
+            "component App:\n  state seen = false\n  action mark:\n    seen = true\n  view:\n    column user-select=\"text\"{view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let features = select_for_plan(&plan, &config, true);
+        assert_eq!(features.selection_groups, grouped, "{view}");
+        let selected = exact_core_plan::paragraph_readers::<{ u32::MAX }>(
+            &plan,
+            exact_core_plan::AdmissionHost::AppKit,
+        );
+        assert_eq!(selected.count(), readers, "{view}");
     }
 }
