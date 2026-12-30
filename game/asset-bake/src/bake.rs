@@ -1125,10 +1125,6 @@ fn facts(inputs: &Inputs, held: &[(String, Kind, Settings, Made)], seeds: Seeds)
     encode(&Facts::new(rows))
 }
 
-/// The ledger: delivered, CPU and GPU bytes by kind and by group, largest first;
-/// and each delivered budget the manifest states, refused over, naming the
-/// largest records.
-#[allow(clippy::too_many_arguments)]
 /// The geometry of a model of any version, checked before.
 fn geometry(record: &[u8]) -> ModelRecord<'_> {
     motion(record)
@@ -1137,6 +1133,10 @@ fn geometry(record: &[u8]) -> ModelRecord<'_> {
         .geometry
 }
 
+/// The ledger: delivered, CPU and GPU bytes by kind and by group, largest first;
+/// and each delivered budget the manifest states, refused over, naming the
+/// largest records.
+#[allow(clippy::too_many_arguments)]
 fn ledger(
     held: &[(String, Kind, Settings, Made)],
     entries: &[Entry],
