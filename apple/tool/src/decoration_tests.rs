@@ -137,12 +137,14 @@ component App:
         let output = emit(&plan, false, false, true, false).unwrap();
         assert!(output.contains("\"found\") => Some([2,"));
     }
-    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
-    let error = link::check_decorations(&plan, AndroidCanvas).unwrap_err();
-    assert!(
-        error.contains("`decorations`") && error.contains("`text`"),
-        "{error}"
-    );
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk, UIKit};
+    for (host, name) in [(AndroidCanvas, "Android"), (Gtk, "Linux")] {
+        let error = link::check_decorations(&plan, host).unwrap_err();
+        assert!(
+            error.starts_with(name) && error.contains("`decorations`") && error.contains("`text`"),
+            "{error}"
+        );
+    }
     for (style, reason) in [
         (r#"text-align="justify""#, "Tier-2"),
         (r#"writing-mode="vertical-rl""#, "writing-mode"),
