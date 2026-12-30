@@ -64,6 +64,18 @@ private final class ActionRow: ExactNativeView {
 
   func update(_ next: [FitAction], gap: CGFloat) {
     guard items != next || self.gap != gap else { return }
+    // Availability changes leave the measured titles and key loop intact.
+    if self.gap == gap,
+      items.elementsEqual(
+        next,
+        by: {
+          $0.id == $1.id && $0.titles == $1.titles && $0.symbol == $1.symbol
+        })
+    {
+      items = next
+      updateAvailability()
+      return
+    }
     self.gap = gap
     var previous = Dictionary(uniqueKeysWithValues: zip(items.map(\.id), buttons))
     #if os(macOS)
@@ -84,6 +96,7 @@ private final class ActionRow: ExactNativeView {
       addSubview(button)
       return button
     }
+    updateAvailability()
     for button in previous.values { button.removeFromSuperview() }
     #if os(macOS)
       for (a, b) in zip(buttons, buttons.dropFirst()) { a.nextKeyView = b }
@@ -98,7 +111,14 @@ private final class ActionRow: ExactNativeView {
     fit()
   }
 
+  private func updateAvailability() {
+    for (item, button) in zip(items, buttons) {
+      button.isEnabled = !item.disabled
+    }
+  }
+
   @objc private func press(_ sender: ActionButton) {
+    guard sender.isEnabled else { return }
     if let index = buttons.firstIndex(of: sender) { activate?(items[index].id) }
   }
 

@@ -46,6 +46,12 @@ extension ExactMacAppDelegate {
     }
     tab(buttons[0])
     tab(buttons[1])
+    let frames = buttons.map(\.frame)
+    precondition(host.performAccessiblePress(nextID))
+    wait("First action still enabled") { !buttons[0].isEnabled }
+    precondition(buttons.map(\.frame) == frames && buttons[1].isEnabled)
+    precondition(buttons[0].cell?.isAccessibilityEnabled() == false)
+    precondition(!buttons[0].canBecomeKeyView)
     for width in [slot, slot - 1, slot + 10] {
       window.setContentSize(NSSize(width: width * 2 + 8, height: 300))
       let expected = width < slot ? compact : full
@@ -65,6 +71,12 @@ extension ExactMacAppDelegate {
       if width < slot {
         precondition(buttons[1].bounds.height > sizes[1].height)
         let picked = host.testIds.first { $0.value == "picked" }!.key
+        buttons[0].performClick(nil)
+        _ = buttons[0].cell?.accessibilityPerformPress()
+        precondition(host.performAccessiblePress(nextID))
+        wait("First action still disabled") { buttons[0].isEnabled }
+        precondition(window.firstResponder === buttons[1] && controls() == buttons)
+        precondition(host.snapshot?.text(picked) != "hard")
         for (button, id) in zip(buttons, ["hard", "easy"]) {
           _ = button.cell?.accessibilityPerformPress()
           wait("Missing press") { host.snapshot?.text(picked) == id }
@@ -106,8 +118,8 @@ extension ExactMacAppDelegate {
     tab(last)
 
     let instance = container("row")!.instance!
-    let a = #"{"id":"hard","titles":["One"]}"#
-    let b = #"{"id":"easy","titles":["Two"]}"#
+    let a = #"{"id":"hard","disabled":false,"titles":["One"]}"#
+    let b = #"{"id":"easy","disabled":false,"titles":["Two"]}"#
     func replace(_ records: [String]) {
       try! instance.setProps(["items": "[" + records.joined(separator: ",") + "]", "spacing": "8"])
       host.rebuildKeyViewLoopIfNeeded()
@@ -137,7 +149,10 @@ extension ExactMacAppDelegate {
 
     let row = instance.view
     row.frame.size.width = 208
-    replace([#"{"id":"easy","titles":["A very long word and a lot of words to wrap here"]}"#, a])
+    replace([
+      #"{"id":"easy","disabled":false,"titles":["A very long word and a lot of words to wrap here"]}"#,
+      a,
+    ])
     let required = one.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100, height: 10000))
     precondition(
       required.height > one.intrinsicContentSize.height && one.frame.height >= required.height)
