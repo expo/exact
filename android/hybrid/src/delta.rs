@@ -31,13 +31,37 @@ pub use wire::*;
 /// A computed filter can contain entries that the compiler would reject in a literal.
 #[cfg(all(exact_native, exact_file_input))]
 fn file_accept(list: &str) -> String {
+    filtered_accept(list, |_warning| {
+        #[cfg(any(test, exact_android_diagnostics))]
+        crate::log_warning(Some(_warning));
+    })
+}
+
+#[cfg(all(test, exact_native, exact_file_input))]
+#[test]
+fn invalid_accept_entries_are_named_in_android_warnings() {
+    let mut warnings = Vec::new();
+    let list = filtered_accept("bad, .csv, x\0y", |line| warnings.push(line));
+    assert_eq!(list, ".csv");
+    assert_eq!(
+        warnings,
+        [
+            "A file input ignores `bad` in `accept`.",
+            "A file input ignores `x�y` in `accept`.",
+        ]
+    );
+}
+
+#[cfg(all(exact_native, exact_file_input))]
+fn filtered_accept(list: &str, mut warn: impl FnMut(String)) -> String {
     list.split(',')
         .map(str::trim)
         .filter(|token| !token.is_empty())
         .filter(|token| {
             let valid = exact_schema::control::file_filter(token);
-            if cfg!(debug_assertions) && !valid {
-                eprintln!("A file input ignores `{token}` in `accept`.");
+            if cfg!(any(test, exact_android_diagnostics)) && !valid {
+                let token = token.replace('\0', "�");
+                warn(format!("A file input ignores `{token}` in `accept`."));
             }
             valid
         })

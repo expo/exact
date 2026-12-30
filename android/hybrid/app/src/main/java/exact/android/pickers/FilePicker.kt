@@ -86,7 +86,7 @@ internal class FileAccept(accept: String) {
     }
 
     fun takes(name: String, mime: String): Boolean {
-        val type = mime.lowercase()
+        val type = Intent.normalizeMimeType(mime)
         return tokens.isEmpty() || tokens.indices.any { i ->
             val token = tokens[i]
             (token.startsWith(".") && name.endsWith(token, ignoreCase = true)) ||
