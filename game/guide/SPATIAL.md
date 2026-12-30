@@ -865,7 +865,7 @@ The loop that calls `step` needs the `Renderer`. A `Session`, which the window a
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.
 
 ```sh
-cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --test gltf packing -- --nocapture
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --test all gltf::packing -- --nocapture
 ```
 
 1. **In your game's `build.rs`**, pass the rigid record from `gltf::bake` to `pack`. Keep `exact-game-asset-bake` in build dependencies. Read each four-byte vertex field as a separate column of little-endian words. Using bits as keys keeps `-0.0` distinct from `0.0`. Vertices that share a position keep their own colours, normals and UVs.
@@ -880,7 +880,7 @@ To measure your own rigid `.glb` files, use the same asset root as the game. Pic
 
 ```sh
 EXACT_MODEL_CORPUS=/path/to/assets cargo test --locked --manifest-path game/Cargo.toml \
-  -p exact-game-asset-bake --test gltf external_models_bake -- --ignored --exact --nocapture
+  -p exact-game-asset-bake --test all gltf::external_models_bake -- --ignored --exact --nocapture
 ```
 
 `CORPUS_PACKING` counts each distinct baked model once and reports raw and packed bytes before compression. The test checks every restored record against its bake after timing the import. Pictures and the archive index are outside both totals.

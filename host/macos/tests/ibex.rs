@@ -695,3 +695,7 @@ fn repeat_button() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 mod forms;
+
+#[cfg(target_os = "macos")]
+#[path = "ibex/crop.rs"]
+mod crop;

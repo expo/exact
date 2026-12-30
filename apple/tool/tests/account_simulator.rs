@@ -1039,7 +1039,8 @@ fn checkpoint(
 #[test]
 #[ignore = "runs the account actor in a development app on the iOS Simulator"]
 fn account_actor_uses_the_sources_in_the_archive() {
-    let app = notebook_auth(|source| {
+    let idp = provider(0, "acct-a");
+    let app = notebook_at(port(&idp), |source| {
         source
             .replace(
                 "  action signIn:",
@@ -1063,7 +1064,17 @@ fn account_actor_uses_the_sources_in_the_archive() {
     std::fs::write(path, manifest.to_string()).unwrap();
     std::fs::write(
         app.path().join("app.ts"),
-        "let n = 0; export function visit(): number { return ++n }",
+        format!(
+            r#"import {{fetch}} from "exact:http"
+export const grants = "net.fetch {0}"
+let n = 0
+export async function visit(): Promise<number> {{
+  const response = await fetch("{0}/api/me", {{}})
+  if (response.status !== 200) return -1
+  return ++n
+}}"#,
+            idp.issuer()
+        ),
     )
     .unwrap();
     let options = build::Options {
@@ -1076,13 +1087,16 @@ fn account_actor_uses_the_sources_in_the_archive() {
     assert!(held.iter().any(|s| s == "_exact_account_origin_begin"));
 
     let driver = Driver::build_in(app.path().join("driver"));
-    let device = simulator::Simulator::fresh_named("f3-actor-account-token").unwrap();
+    let device = simulator::Simulator::fresh_named("f3-mac-account-actor").unwrap();
     device.install(&product).unwrap();
     driver.drive(
         &device,
         &product.identifier,
         &[
             "launch",
+            "tap Sign in",
+            "sheet required",
+            "wait Profile acct-a",
             "wait Visits Ready",
             "tap Count",
             "wait Visits 1",

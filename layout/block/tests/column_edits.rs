@@ -2,7 +2,7 @@
 //! that child's first piece on and takes the rest back from the record of
 //! the last cut once a continuation is a recorded one; and an edited layout
 //! equals a fresh layout of the same tree.
-mod common;
+use crate::common;
 
 use common::{block, px, space};
 use exact_layout::*;
