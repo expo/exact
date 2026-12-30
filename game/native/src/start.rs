@@ -2,7 +2,7 @@
 //! its seed and the producers that draw it.
 use crate::{held, Consumer, DirectoryStore, Reader, Seed, Wake, World};
 use exact_game_asset::Shelf;
-use exact_game_core::{Game, Identity};
+use exact_game_core::{Game, Identity, Sim};
 use exact_game_durable::Store;
 use exact_game_render_core::Renderer;
 use exact_game_session::{NativeProducers, Origin, Refusal, Session};
@@ -37,6 +37,7 @@ pub struct Start<G: Game> {
     args: G::Args,
     seed: u64,
     producers: NativeProducers,
+    pub(crate) max_fps: Option<fn(&Sim, bool) -> u32>,
     consumer: Option<Arc<AttachConsumer>>,
     surface: Option<fn() -> Box<dyn crate::Surface>>,
     store: Option<Box<Path>>,
@@ -54,6 +55,7 @@ impl<G: Game> Clone for Start<G> {
             args: self.args.clone(),
             seed: self.seed,
             producers: self.producers.clone(),
+            max_fps: self.max_fps,
             consumer: self.consumer.clone(),
             surface: self.surface,
             store: self.store.clone(),
@@ -75,6 +77,7 @@ impl<G: Game> Start<G> {
             identity,
             args,
             seed: 0,
+            max_fps: None,
             producers: Arc::new(|_| {}),
             consumer: None,
             surface: None,
@@ -84,6 +87,18 @@ impl<G: Game> Start<G> {
             shaders: None,
             #[cfg(all(unix, any(test, feature = "save-on-signals")))]
             watch: None,
+        }
+    }
+
+    /// Limits live window draws per second without changing the tick rate.
+    /// The function reads the simulation and whether the window has focus.
+    /// Return zero for display pacing. For example, to draw at most 60 frames
+    /// per second in play and 30 while unfocused, use
+    /// `start.max_fps(|_, focused| if focused { 60 } else { 30 })`.
+    pub fn max_fps(self, limit: fn(&Sim, bool) -> u32) -> Self {
+        Start {
+            max_fps: Some(limit),
+            ..self
         }
     }
 

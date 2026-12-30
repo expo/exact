@@ -395,6 +395,58 @@ fn on_display<G: Game<Args = DriftArgs>>(
     Ok((count, summary, holding))
 }
 
+#[test]
+fn frame_limits_follow_focus_and_game_settings_without_delaying_ticks() -> Check {
+    let ms = Duration::from_millis;
+    for mailbox in [false, true] {
+        let time = Simulated::new(
+            ms(1000),
+            vec![
+                (ms(200), Event::Focus(false)),
+                (ms(450), Event::Focus(true)),
+            ],
+        );
+        let count = Count {
+            now: Some(time.now.clone()),
+            vsync: Some(ms(5)),
+            mailbox,
+            ..Count::default()
+        };
+        let mut options = drift_as::<Marked<20>>(DriftArgs::default());
+        options.bindings = None;
+        let mut world = world_of(options, None, Box::new(count.clone()))?;
+        world.apply(Event::Period(ms(5)))?;
+        world.session.advance(1)?;
+        world.max_fps(|sim, focused| {
+            if !focused {
+                5
+            } else if sim.tick().0 < 10 {
+                20
+            } else if sim.tick().0 < 15 {
+                10
+            } else {
+                0
+            }
+        });
+        let summary = simulate(world, time)?;
+        let frames = [
+            count.between(ms(0), ms(200)),
+            count.between(ms(200), ms(450)),
+            count.between(ms(450), ms(700)),
+            count.between(ms(700), ms(1000)),
+        ];
+        assert_eq!(summary.ticks, 20);
+        assert_eq!(frames, [4, 1, 3, 60], "mailbox={mailbox}");
+        assert_eq!(count.unheld.load(Ordering::SeqCst), 0);
+        // The FIFO wait acquires one more texture as the window closes.
+        assert_eq!(
+            count.acquires.load(Ordering::SeqCst),
+            summary.frames + u64::from(!mailbox)
+        );
+    }
+    Ok(())
+}
+
 type Half = Marked<30>;
 
 fn paced(seed: Option<Seed>) -> Check {

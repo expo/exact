@@ -324,6 +324,12 @@ pub enum Next {
     Stop,
 }
 
+struct FrameLimit {
+    rate: fn(&Sim, bool) -> u32,
+    focused: bool,
+    last: Option<Duration>,
+}
+
 /// What holds of a world between turns.
 #[derive(Default)]
 struct On {
@@ -442,6 +448,7 @@ pub struct World {
     /// Where each frame shown is kept, whole and encoded (`--frames`).
     pub frames: Option<Vec<u8>>,
     on: On,
+    limit: Option<Box<FrameLimit>>,
     summary: Summary,
     consumer: Option<(Reader, Consumer)>,
     surface: Option<SurfaceBridge>,
@@ -518,6 +525,7 @@ impl World {
             takes,
             store: None,
             losses_without_frame: 0,
+            limit: None,
             seed: None,
         })
     }
@@ -800,6 +808,9 @@ impl World {
                 }
             }
             event => {
+                if let (Some(limit), Event::Focus(focused)) = (&mut self.limit, &event) {
+                    limit.focused = *focused;
+                }
                 let pointer = matches!(event, Event::Pointer(..));
                 if pointer && !self.is(Seed::PointerBeforeSize) {
                     self.follow()?;
@@ -957,11 +968,35 @@ impl World {
         Ok(self.session.live_turn(due, phase)?)
     }
 
+    /// Installs the live draw limit described by [`crate::Start::max_fps`].
+    pub fn max_fps(&mut self, rate: fn(&Sim, bool) -> u32) {
+        self.limit = Some(Box::new(FrameLimit {
+            rate,
+            focused: true,
+            last: None,
+        }));
+    }
+
+    fn frame_deadline(&self) -> Option<Duration> {
+        let limit = self.limit.as_ref()?;
+        let last = limit.last?;
+        let fps = (limit.rate)(self.sim(), limit.focused);
+        if fps == 0 {
+            return None;
+        }
+        let interval = Duration::from_nanos(NANOS_PER_SECOND.div_ceil(u64::from(fps)));
+        Some(last.saturating_add(interval.max(self.on.period)))
+    }
+
     /// One turn: follow the size, run the ticks due at `now`, and draw if the view
     /// changed or a frame is owed, when the window can be seen. A world with nothing
     /// changing, no input and nothing owed that can be shown waits on events; a
     /// covered world that moves ticks at the game's rate and draws nothing.
     pub fn turn(&mut self, now: Duration) -> Result<Next, String> {
+        self.turn_with_display(now, true)
+    }
+
+    fn turn_with_display(&mut self, now: Duration, can_draw: bool) -> Result<Next, String> {
         if self.on.closed {
             return Ok(Next::Stop);
         }
@@ -1031,7 +1066,12 @@ impl World {
         }
         let draws = self.session.arrived() || self.is(Seed::DrawsArriving);
         let (mut shown, mut encoded) = (None, Duration::ZERO);
-        if draws && shows && !failed && (owed || wants) {
+        let pending = draws && shows && !failed && (owed || wants);
+        let deferred = pending && self.frame_deadline().is_some_and(|at| now < at);
+        if pending && can_draw && !deferred {
+            if let Some(limit) = &mut self.limit {
+                limit.last = Some(now);
+            }
             if self.timing && self.summary.times.is_empty() {
                 self.display.presents(false);
             }
@@ -1066,6 +1106,7 @@ impl World {
                 Some(Shown::Again) => "not shown",
                 Some(Shown::Lost(_)) => "device lost",
                 _ if shows && !failed && !draws => "start arriving",
+                _ if pending && (deferred || !can_draw) => "frame limit",
                 _ => skipped(),
             });
         }
@@ -1077,7 +1118,9 @@ impl World {
         Ok(match shown {
             Some(Shown::Done(_) | Shown::Lost(_)) => Next::Frame,
             _ if again => Next::Sleep(self.on.period),
-            _ if owed => Next::Frame,
+            // A tick may have lifted the limit after we skipped acquisition.
+            _ if pending && !can_draw && !deferred => Next::Sleep(Duration::ZERO),
+            _ if owed || deferred => Next::Frame,
             _ if always || !self.session.rest(wants || self.pending_input()) => {
                 Next::Sleep(self.session.clock().until_next())
             }
@@ -1183,6 +1226,7 @@ impl World {
                 request(wanted);
             }
         };
+        let mut read_at = Duration::ZERO;
         let (mut timer, mut next) = (None::<Duration>, Next::Sleep(Duration::ZERO));
         loop {
             let turn = caught(|| {
@@ -1192,21 +1236,32 @@ impl World {
                 let unpaced = self.is(Seed::MailboxUnpaced);
                 let paced = !by_ticks && (self.display.paced() || unpaced);
                 let now = time.now();
-                let until = match next {
-                    Next::Stop => return Ok(false),
-                    Next::Wait => None,
-                    Next::Frame if paced => Some(now),
-                    Next::Frame => {
+                let deadline = self.frame_deadline();
+                let until = match (next, deadline) {
+                    (Next::Stop, _) => return Ok(false),
+                    (Next::Wait, _) => None,
+                    (Next::Frame, Some(at)) => {
+                        // Keep ticking between draws without holding a drawable.
+                        timer = None;
+                        Some(at.min(read_at.saturating_add(self.session.clock().until_next())))
+                    }
+                    (Next::Frame, None) if paced => Some(now),
+                    (Next::Frame, None) => {
                         let deadline = next_deadline(timer, now, period);
                         timer = Some(deadline);
                         Some(deadline)
                     }
-                    Next::Sleep(wait) => Some(now.saturating_add(wait)),
+                    (Next::Sleep(wait), _) => Some(now.saturating_add(wait)),
                 };
                 let until = [until, Some(now)][usize::from(self.is(Seed::PollsAtRest))];
                 let kept = self.is(Seed::IgnoresDisconnect);
-                if !self.take(&events, &mut time, until, next == Next::Frame, &mut publish)?
-                    && !kept
+                if !self.take(
+                    &events,
+                    &mut time,
+                    until,
+                    next == Next::Frame && deadline.is_none(),
+                    &mut publish,
+                )? && !kept
                 {
                     return Ok(false);
                 }
@@ -1215,8 +1270,9 @@ impl World {
                 let draws = next != Next::Wait || self.session.nudged() || self.on.owed;
                 // A size that came during the wait discards the texture held: it is
                 // followed, and the texture acquired again, before input is read.
+                let can_draw = self.frame_deadline().is_none_or(|at| time.now() >= at);
                 let mut acquires =
-                    draws && !(self.on.closed || hidden(&self.on) || late || by_ticks);
+                    draws && can_draw && !(self.on.closed || hidden(&self.on) || late || by_ticks);
                 while std::mem::take(&mut acquires) {
                     self.follow()?;
                     let acquired = Some((self.display.acquire()?, self.display.configured()));
@@ -1236,7 +1292,8 @@ impl World {
                         self.on.size.is_some() && !(self.on.closed || hidden(&self.on) || stale);
                 }
                 let frames = self.summary.times.len();
-                next = self.turn(time.now())?;
+                read_at = time.now();
+                next = self.turn_with_display(read_at, can_draw)?;
                 if let Some(timed) = self.summary.times.get_mut(frames) {
                     timed.presented = time.now();
                 }
