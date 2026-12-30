@@ -218,37 +218,14 @@ pub fn unanswered(app: &Path) -> bool {
     !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
 }
 
-/// Check the resource provider independently of whether the host also links its drawer.
-pub fn resource_queries(
-    app: &Path,
-    package: &str,
-    plan: &exact_plan::Plan,
-    origin: bool,
-) -> Result<Selection, String> {
+/// Check the source that answers the app's resources and mutations, whether or not the host also
+/// links its drawer.
+pub fn admit(app: &Path, package: &str, origin: bool) -> Result<Selection, String> {
     let refusal = |why: &str| {
-        format!("rust.module.package `{package}` {why}. Use resource queries in a standalone app or export the sources from app.ts instead.")
+        format!("rust.module.package `{package}` {why}. Otherwise, export the sources from app.ts.")
     };
-    let sends_to_app = || {
-        plan.actions.iter().any(|action| {
-            exact_plan::bytecode::instructions_of(plan.code_at(action.body))
-                .flatten()
-                .any(|step| {
-                    step.op == exact_plan::Opcode::Send
-                        && exact_core_plan::app_source_names(plan)
-                            .any(|name| name == plan.str(exact_plan::StrId(step.args[1] as u32)))
-                })
-        })
-    };
-    if origin
-        || sends_to_app()
-        || exact_core_plan::app_source_names(plan).any(|name| {
-            !plan
-                .resources
-                .iter()
-                .any(|row| plan.str(row.source) == name)
-        })
-    {
-        return Err(refusal("can only answer resource queries"));
+    if origin {
+        return Err(refusal("needs an app without a collection"));
     }
     if app.join("app.ibc").is_dir() {
         return Err(refusal("needs the app.ibc directory removed"));

@@ -109,7 +109,7 @@ pub(super) fn link_and_finalize(
                     || ctx.hooks.window_host,
             )?
         };
-        if let BuildAction::ModuleHost(dir, _) = action {
+        if let BuildAction::ModuleHost(dir, _) | BuildAction::ModulePreview(dir) = action {
             module_pack::export(ctx.out, &archive, dir)?;
             return Ok(None);
         }

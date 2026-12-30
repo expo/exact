@@ -47,7 +47,8 @@ impl Layout {
         // If the line already fits the measured item, its content must
         // keep the percentage basis that produced that measurement.
         let measured_auto = parent.flex_wrap != FlexWrap::Nowrap || self.c.inner[b].is_none();
-        let unchanged = item.axis == 0 && item.stretched(&self.c, line_cross) == item.natural;
+        let unchanged =
+            item.axis == 0 && item.stretched(style, &self.c, line_cross) == item.natural;
         let unchanged_fit =
             unchanged && measured_auto && (ratio_content_floor || item.cross.is_some());
         let adjusted = b == 1 && self.c.content_limits.any();
@@ -72,7 +73,7 @@ impl Layout {
             let refitted = b == 0
                 && item.axis == 1
                 && parent.flex_wrap != FlexWrap::Nowrap
-                && item.stretched(&self.c, line_cross) != item.natural;
+                && item.stretched(style, &self.c, line_cross) != item.natural;
             space.ignore_own_size[1] |= refitted && wraps_as_column(style);
             // As in Chromium, the rows of a grid that its maximum height cut keep their sizes
             // only while the grid keeps its width.
