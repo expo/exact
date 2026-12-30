@@ -61,10 +61,87 @@ final class SpeechSynthesisModule: ExactModule {
     reader.voices()
   }
 
+  #if os(iOS)
+    private var monitor: SpeechAudioMonitor?
+
+    func speechSynthesisAudioStatus(context: CallContext) -> AsyncStream<SpeechSynthesisAudioStatus>
+    {
+      let audio = monitor ?? SpeechAudioMonitor()
+      monitor = audio
+      return audio.statuses()
+    }
+  #endif
+
   override func destroy() {
+    #if os(iOS)
+      monitor?.close()
+      monitor = nil
+    #endif
     reader.close()
   }
 }
+
+#if os(iOS)
+  @MainActor
+  private final class SpeechAudioMonitor {
+    private let session = AVAudioSession.sharedInstance()
+    private var volume: NSKeyValueObservation?
+    private var observers = [NSObjectProtocol]()
+    private var listeners = [UUID: AsyncStream<SpeechSynthesisAudioStatus>.Continuation]()
+    private var last: SpeechSynthesisAudioStatus?
+
+    func statuses() -> AsyncStream<SpeechSynthesisAudioStatus> {
+      let key = UUID()
+      return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { listener in
+        if listeners.isEmpty {
+          volume = session.observe(\.outputVolume) { [weak self] _, _ in
+            Task { @MainActor in self?.refresh() }
+          }
+          for name in [
+            AVAudioSession.routeChangeNotification,
+            AVAudioSession.silenceSecondaryAudioHintNotification,
+            SpeechReader.activation,
+          ] {
+            observers.append(
+              NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: nil
+              ) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+              })
+          }
+        }
+        listener.yield(refresh())
+        listeners[key] = listener
+        listener.onTermination = { [weak self] _ in
+          Task { @MainActor in
+            self?.listeners[key] = nil
+            if self?.listeners.isEmpty == true { self?.close() }
+          }
+        }
+      }
+    }
+
+    @discardableResult
+    private func refresh() -> SpeechSynthesisAudioStatus {
+      let status = SpeechSynthesisAudioStatus(
+        outputVolumeZero: session.outputVolume == 0,
+        secondaryAudioShouldBeSilencedHint: session.secondaryAudioShouldBeSilencedHint)
+      if status != last {
+        last = status
+        for listener in listeners.values { listener.yield(status) }
+      }
+      return status
+    }
+
+    func close() {
+      volume = nil
+      for observer in observers { NotificationCenter.default.removeObserver(observer) }
+      observers.removeAll()
+      for listener in listeners.values { listener.finish() }
+      listeners.removeAll()
+    }
+  }
+#endif
 
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
@@ -294,7 +371,11 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func stop(id: String? = nil) {
-    if let id, !isCurrent(id) { return }
+    if let id {
+      let active = submitted.first { $0.id == state.utterance }
+      let head = active ?? submitted.first { !$0.began }
+      guard head?.id == id else { return }
+    }
     cancelLookups()
     stopSubmitted()
     clearIfIdle()

@@ -1214,6 +1214,8 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
+        #[cfg(feature = "custom-sidebar")]
+        sidebar: None,
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
         veil: Default::default(),
