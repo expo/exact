@@ -60,7 +60,7 @@ impl Gpu {
             commands: vec![],
             bytes: vec![],
         };
-        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT);
+        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT, true);
         submissions.submit(&mut device, &frame);
         Self {
             device,
@@ -91,7 +91,7 @@ impl Gpu {
         let first = FIRST + self.renderers * RANGE;
         self.renderers += 1;
         let renderer = Renderer::new(self.shaders[0], Format::Bgra8Unorm, first);
-        Tiles::new(renderer.with(KIT).on(self.asked))
+        Tiles::new(renderer.with(KIT).on(self.asked).packed())
     }
 
     /// Hears what the GPU has done. Gives the number of the last work that is.
