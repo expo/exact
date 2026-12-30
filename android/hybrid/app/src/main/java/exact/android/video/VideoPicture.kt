@@ -56,17 +56,19 @@ open class PictureActivity : PlaybackLevelActivity() {
     private lateinit var videos: ExactVideoHost
     private lateinit var scene: SceneState
     private lateinit var page: View
+    private lateinit var pageActive: () -> Boolean
     private lateinit var holdSize: (Boolean) -> Unit
     private lateinit var tell: (node: Int, generation: Int, event: Int, value: String) -> Unit
 
     /** The page's window hears of no size while [holdSize] has the value true. */
     internal fun bindPicture(
-        videos: ExactVideoHost, scene: SceneState, page: View, holdSize: (Boolean) -> Unit,
+        videos: ExactVideoHost, scene: SceneState, page: View, pageActive: () -> Boolean, holdSize: (Boolean) -> Unit,
         tell: (node: Int, generation: Int, event: Int, value: String) -> Unit,
     ) {
         this.videos = videos
         this.scene = scene
         this.page = page
+        this.pageActive = pageActive
         this.holdSize = holdSize
         this.tell = tell
         videos.onFilm = ::filmChanged
@@ -89,7 +91,7 @@ open class PictureActivity : PlaybackLevelActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (resumed && phase == Phase.PAGE && ::videos.isInitialized && offered) {
+        if (resumed && phase == Phase.PAGE && ::videos.isInitialized && pageActive() && offered) {
             videos.automaticFilm()?.let { request(it, automatic = true) }
         }
     }

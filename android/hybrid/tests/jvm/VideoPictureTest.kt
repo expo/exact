@@ -26,9 +26,10 @@ internal object VideoPictureTest {
         val film: SceneNode = clip.scene.nodes.getValue(1)
         private val told = mutableListOf<String>()
         private var holds = false
+        var dialogOpen = false
 
         init {
-            activity.bindPicture(clip.host, clip.scene, page, { holds = it }) { node, generation, event, value ->
+            activity.bindPicture(clip.host, clip.scene, page, { !dialogOpen }, { holds = it }) { node, generation, event, value ->
                 told += "$node.${generation - film.generation} ${NAMES[event - 58]} $value".trim()
             }
             activity.onStart()
@@ -118,6 +119,15 @@ internal object VideoPictureTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        val covered = Room(1 shl 12)
+        covered.dialogOpen = true
+        covered.activity.onUserLeaveHint()
+        check(covered.activity.picture == null) { "Home floated a video behind a dialog" }
+        covered.dialogOpen = false
+        covered.activity.onUserLeaveHint()
+        check(covered.activity.picture != null)
+        covered.clip.host.onDestroy()
+        for (error in listOf(true, false)) releasedPlayer(error)
         val manual = Room()
         manual.float()
         check(manual.activity.picture!!.actions.singleOrNull()?.title == "Pause") { "No Pause in a playing window" }
@@ -202,6 +212,14 @@ internal object VideoPictureTest {
         room.looksSmall(false)
     }
 
+    private fun releasedPlayer(error: Boolean) {
+        val room = Room()
+        room.float()
+        if (error) room.clip.player.fail() else room.clip.row(PAUSED, file = "next.mp4")
+        check(room.activity.picture!!.actions.single().title == "Play") { "stale Pause, error $error" }
+        room.clip.host.onDestroy()
+    }
+
     private fun staysPaused(flags: Int, close: Boolean) {
         val room = Room(flags)
         room.float()
@@ -211,7 +229,11 @@ internal object VideoPictureTest {
         room.clip.told("", "an unrelated broadcast")
         activity.receiver!!.onReceive(activity, pause)
         room.clip.told("pause", "Pause in the window")
-        if (flags != 0) check(ExactVideoControls.latest.displayedPlaying == false) { "stale controls" }
+        if (flags != 0) {
+            check(ExactVideoControls.latest.displayedPlaying == false) { "stale controls" }
+            room.clip.row(PLAYING)
+            check("start" !in room.clip.player.take()) { "removing inline controls cancelled Pause" }
+        }
         val original = room.clip.player
         room.mode(false)
         if (close) {
@@ -221,10 +243,22 @@ internal object VideoPictureTest {
             room.resume()
             room.clip.leaveAndReturn()
         }
+        val preparing = MediaPlayer.latest
+        check(preparing !== original)
+        room.clip.leaveAndReturn {
+            room.clip.row(PAUSED)
+            room.clip.row(PLAYING)
+        }
         val player = MediaPlayer.latest
-        check(player !== original)
+        check(player !== preparing)
         player.prepare()
         check("start" !in player.take()) { "resumed after pause, flags $flags, close $close" }
+        room.clip.row(PAUSED)
+        room.clip.row(PLAYING)
+        check("start" !in player.take()) { "the app cancelled the viewer's pause" }
+        room.clip.row(PLAYING, file = "next.mp4")
+        MediaPlayer.latest.prepare()
+        check("start" in MediaPlayer.latest.take()) { "the next source inherited Pause" }
         room.clip.host.onDestroy()
     }
 

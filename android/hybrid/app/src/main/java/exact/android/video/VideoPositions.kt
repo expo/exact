@@ -5,6 +5,10 @@ import android.view.Surface
 import android.view.TextureView
 import exact.android.ExactVideoHost.VideoSpec
 
+internal enum class PlaybackOverride(val paused: Boolean) {
+    PLAY(false), PAUSE(true), WINDOW_PLAY(false), WINDOW_PAUSE(true)
+}
+
 internal class VideoBinding(
     val nodeId: Int,
     val view: TextureView,
@@ -13,7 +17,7 @@ internal class VideoBinding(
     var player: MediaPlayer? = null
     var surface: Surface? = null
     var controls: ExactVideoControls? = null
-    var userPausedOverride: Boolean? = null
+    var userPausedOverride: PlaybackOverride? = null
     var userMutedOverride: Boolean? = null
     var prepared: Boolean = false
     var completed: Boolean = false
@@ -77,7 +81,7 @@ internal class SavedPlaybackPosition(
     var completed: Boolean,
     var ended: Boolean,
     val durationMs: Int,
-    var userPausedOverride: Boolean? = null,
+    var userPausedOverride: PlaybackOverride? = null,
     var userMutedOverride: Boolean? = null,
     var authoredPaused: Boolean = true,
     var authoredMuted: Boolean = false,
@@ -106,7 +110,7 @@ internal class VideoPositionStore {
         ended: Boolean = completed,
         durationMs: Int = 0,
         controls: Boolean = false,
-        userPausedOverride: Boolean? = null,
+        userPausedOverride: PlaybackOverride? = null,
         userMutedOverride: Boolean? = null,
         authoredPaused: Boolean = true,
         authoredMuted: Boolean = false,
@@ -122,7 +126,7 @@ internal class VideoPositionStore {
             completed = completed,
             ended = ended,
             durationMs = durationMs,
-            userPausedOverride = if (controls) userPausedOverride else null,
+            userPausedOverride = userPausedOverride,
             userMutedOverride = if (controls) userMutedOverride else null,
             authoredPaused = authoredPaused,
             authoredMuted = authoredMuted,
@@ -149,7 +153,7 @@ internal class VideoPositionStore {
             positions.remove(nodeId)
             return
         }
-        if ((!VIDEO_PICTURE && !spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
+        saved.userPausedOverride = spec.keepPause(saved.userPausedOverride, saved.authoredPaused)
         if (!spec.controls || saved.authoredMuted != spec.muted) saved.userMutedOverride = null
         if (saved.authoredPosition != spec.position) spec.positionMs?.let(saved::move)
         // Play starts over only if the seek left the playhead at the end.

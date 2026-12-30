@@ -1334,10 +1334,11 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture` and `poster`.
 
-On Android, tap a floating video to pause or resume it. To float a playing
-video when the viewer presses Home or switches apps, set
+On Android, the floating video window includes a Play or Pause button.
+To float a playing video when the viewer presses Home or switches apps, set
 `canStartPictureInPictureAutomaticallyFromInline=true`. The default is
-`false`. The same enter and leave events tell you when the window opens
+`false`. A video behind an open dialog stays on the page.
+The same enter and leave events tell you when the window opens
 and closes, whether Home or your button started it. If Android refuses
 to open the window, only a request from your app sends
 `pictureinpictureerror`.
