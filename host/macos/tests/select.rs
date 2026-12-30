@@ -1358,6 +1358,24 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
 }
 
 #[test]
+fn a_box_can_be_an_image_without_linking_artwork() {
+    let config = MacosAppConfig::defaults_for("Rating");
+    for role in ["group", "image", "img"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    row role="{role}" aria-label="Rated 2 of 3":
+      text "★★☆"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(!selected.archive_plan.images);
+        assert_eq!(selected.image_role, role != "group");
+    }
+}
+
+#[test]
 fn only_selection_roles_link_window_emphasis() {
     let cfg = MacosAppConfig::defaults_for("Selection");
     let folder = contract::compile(

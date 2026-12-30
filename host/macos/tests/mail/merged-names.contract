@@ -19,5 +19,9 @@ component App:
         button "Open" press=add testId="open"
       column testId="layout":
         text "Notes"
+      row role=(painted ? "image" : "group") aria-label="Rated 2 of 3":
+        text "★"
+        text "★"
+        text "☆"
       button "Add" press=add testId="add"
       button "Strip" press=strip testId="strip"

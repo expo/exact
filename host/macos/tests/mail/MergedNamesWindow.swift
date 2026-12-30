@@ -34,6 +34,13 @@ extension ExactMacAppDelegate {
     precondition(today.accessibilityRole() == .group && tomorrow.accessibilityRole() == .group)
     precondition(item("Open")?.isDescendant(of: tomorrow) == true, "the button left its group")
     precondition(host.views[find("layout")] == nil, "a box without a name got a view")
+    let rating = wait("Rated 2 of 3")
+    precondition(rating.accessibilityRole() == .image)
+    precondition(elements(rating).isEmpty, "the stars are separate stops")
+    let star = rating.subviews.first!
+    let center = CGPoint(x: star.bounds.midX, y: star.bounds.midY)
+    let point = window.convertPoint(toScreen: star.convert(center, to: nil))
+    precondition(star.accessibilityHitTest(point) as? NSView === rating)
 
     let revision = host.snapshot!.header.revision
     press("strip")
@@ -43,6 +50,9 @@ extension ExactMacAppDelegate {
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
     }
     precondition(item("Today, 2 tasks, due") === today, "the summary went with its background")
+    precondition(item("Rated 2 of 3") === rating && rating.accessibilityRole() == .group)
+    precondition(elements(rating).count == 3, "the group lost its stars")
+    precondition(star.accessibilityHitTest(point) as? NSView === star)
 
     press("add")
     precondition(wait("Today, 3 tasks, due") === today, "Add replaced the summary")

@@ -428,14 +428,18 @@ extension SessionView {
             direct
             ? (upInert || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.authoredInert) != 0)
             : snapshot.inert(id)
-          let hidden = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidesChildren = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidden =
+            hidesChildren && (!macosHasImageRole || upHidden || snapshot.hiddenByAuthor(id))
           if !set.contains(id)
             && (placementSet.contains(id)
               || !applyInheritedState(id, snapshot, inert: inert, hidden: inert || hidden))
           {
             set.insert(id)
           }
-          snapshot.withChildren(id) { for child in $0 { stack.append((child, inert, hidden)) } }
+          snapshot.withChildren(id) {
+            for child in $0 { stack.append((child, inert, hidesChildren)) }
+          }
         }
         touched = set.union(seen)
       }
@@ -1340,6 +1344,7 @@ func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
 /// The AX API mapping of https://www.w3.org/TR/core-aam-1.2/; an unnamed region is no landmark.
 func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { true }) -> MacAXRole {
   if role == .region { return (.group, named() ? .init(rawValue: "AXLandmarkRegion") : nil) }
+  if macosHasImageRole && role == .image { return (.image, nil) }
   if let mapped = axRoles[role] { return mapped }
   return (pressable && role != .group && role != .dialog ? .button : .group, nil)
 }

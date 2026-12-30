@@ -559,6 +559,7 @@ selection_flags! {
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from selection::frame_timers(plan),
+        image_role: true => "macosHasImageRole" from selection::has_role(plan, &["image", "img"]),
         heading: true => "macosHasHeading" from plan.bindings.iter().any(|b| {
             b.is_prop(PropId::AccessibilityRole)
                 && b.direct_text(plan).is_none_or(|r| r == exact_scene::Role::Heading.name())
