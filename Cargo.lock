@@ -812,6 +812,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
  "toml",
  "url",
 ]
@@ -1734,10 +1735,13 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-secrets",
+ "exact-service-http",
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
+ "socket2",
  "tempfile",
  "ureq",
  "url",
@@ -3522,6 +3526,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3619,6 +3625,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",

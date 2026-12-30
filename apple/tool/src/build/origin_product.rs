@@ -101,6 +101,18 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags
 }
 
+pub(super) fn account_actor(sources: &[String], args: &mut Vec<String>) {
+    let sources = sources.join("\n");
+    args.extend([
+        "--features".into(),
+        "account-actor".into(),
+        "--config".into(),
+        format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
+        "--config".into(),
+        "env.EXACT_DATA_ACTOR.force=true".into(),
+    ]);
+}
+
 pub(super) fn target_directory(
     out: &Path,
     selected: OriginArchive,
@@ -112,6 +124,13 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if !plan.data_actor.is_empty() {
+        let key =
+            exact_apple_stamp::host_manifest::sha256_hex(plan.data_actor.join("\n").as_bytes());
+        directory
+            .as_mut_os_string()
+            .push(format!("-actor-{}", &key[..12]));
+    }
     if !flags.is_empty() || plan.debug_info {
         // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
         let choices = [
@@ -167,6 +186,9 @@ pub fn build_target_origin_archive_with_options(
         }
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
+    if account && !plan.data_actor.is_empty() {
+        account_actor(&plan.data_actor, &mut args);
+    }
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
