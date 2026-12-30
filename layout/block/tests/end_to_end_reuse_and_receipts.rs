@@ -1,10 +1,7 @@
 #![forbid(unsafe_code)]
-mod common;
-#[path = "common/policies.rs"]
-mod policies;
-#[path = "common/uncached.rs"]
-mod uncached;
-use common::*;
+use crate::common::*;
+use crate::policies;
+use crate::uncached;
 use exact_layout::*;
 use std::collections::{HashMap, HashSet};
 use std::{fs, path::Path, rc::Rc};
