@@ -50,16 +50,26 @@ pub(crate) struct TableRows {
     next: Option<usize>,
     /// The heights of the cells before they fill their rows, in a table with a height.
     pub contents: BTreeMap<NodeKey, LayoutUnit>,
+    /// The height that a flex container or a grid gives the table with its captions, and the
+    /// table's own limits, which hold without them.
+    pub given: Option<(LayoutUnit, [LayoutUnit; 2])>,
     /// Whether the captions are part of the height to share out.
     captions_inside: bool,
+    /// Whether a column flex container has measured the height of the table.
+    pub in_column: bool,
+    /// The height of the rows and captions before they share out the height of the table.
+    pub content: LayoutUnit,
+    /// How many row groups have no visible row.
+    empty_groups: usize,
     /// Row groups, and rows, in the order of the table's grid.
     pub holders: [Vec<Holder>; 2],
 }
 
 impl TableRows {
-    pub fn new(count: usize, captions_inside: bool) -> Self {
+    pub fn new(count: usize, captions_inside: bool, empty_groups: usize) -> Self {
         Self {
             captions_inside,
+            empty_groups,
             rows: vec![Row::default(); count],
             heights: vec![0; count],
             ..Self::default()
@@ -157,6 +167,7 @@ impl TableRows {
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
         }
+        self.content = unit(height(&self.heights, gap));
         self.stretch_groups(i64::from(basis.raw()), gap);
         for index in 0..self.groups.len() {
             self.fill_group(index, gap);
@@ -167,14 +178,29 @@ impl TableRows {
         true
     }
 
-    /// The height that the captions of a table without rows add to its own.
-    pub fn captions_alone(&self, gap: LayoutUnit) -> Option<LayoutUnit> {
-        let outside = if self.captions_inside {
-            0
+    /// The height of the captions and of the spacing between them and the rows.
+    pub fn captions(&self, gap: LayoutUnit) -> LayoutUnit {
+        let gap = i64::from(gap.raw());
+        let captions = self.rows.iter().zip(&self.heights);
+        let captions = captions.filter(|(row, _)| row.caption);
+        let sum = captions.map(|(_, height)| height + gap).sum::<i64>();
+        let alone = self.rows.iter().all(|row| row.caption);
+        unit(if alone { (sum - gap).max(0) } else { sum })
+    }
+
+    /// What the captions add to the height that the rows share.
+    pub fn captions_outside(&self, gap: LayoutUnit) -> LayoutUnit {
+        if self.captions_inside {
+            LayoutUnit::ZERO
         } else {
-            height(&self.heights, gap.raw().into())
-        };
-        self.groups.is_empty().then(|| unit(outside))
+            self.captions(gap)
+        }
+    }
+
+    /// Whether the rows can be lower than the height of the table: it has none, or a row group
+    /// without one takes some of it.
+    pub fn may_leave_height(&self) -> bool {
+        self.groups.is_empty() || self.empty_groups > 0
     }
 
     /// Rows outside any group share one with their neighbours. A group is as high as its
@@ -227,13 +253,15 @@ impl TableRows {
     }
 
     /// Share what `total` leaves among the groups: percentage groups up to their share, then
-    /// bodies before the head and foot, and those without a height before the rest.
+    /// bodies before the head and foot, and those without a height before the rest. A group
+    /// without a visible row takes only its spacing.
     fn stretch_groups(&mut self, mut total: i64, gap: i64) {
         if self.captions_inside {
             let captions = self.rows.iter().zip(&self.heights);
             let captions = captions.filter(|(row, _)| row.caption);
             total -= captions.map(|(_, height)| height + gap).sum::<i64>();
         }
+        total -= gap * self.empty_groups as i64;
         let groups = &self.groups;
         let mut heights: Vec<_> = groups.iter().map(|group| group.height).collect();
         let left = total - height(&heights, gap);

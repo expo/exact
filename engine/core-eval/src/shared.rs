@@ -44,11 +44,9 @@ fn readers(plan: &Plan) -> Vec<Option<bool>> {
     let mut loads = alloc::vec![0u8; plan.derives.len()];
     let mut count = |body, sites| {
         let code = plan.code_at(body);
-        for step in instructions(&code).flatten() {
-            if step.op == Opcode::LoadDerive {
-                if let Some(n) = loads.get_mut(step.args[0] as usize) {
-                    *n = n.saturating_add(sites);
-                }
+        for derive in exact_plan::bytecode::loaded_derives(&code) {
+            if let Some(n) = loads.get_mut(derive.0 as usize) {
+                *n = n.saturating_add(sites);
             }
         }
     };

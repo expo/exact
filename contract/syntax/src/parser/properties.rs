@@ -8,7 +8,7 @@ impl Parser<'_> {
         let TokenKind::Ident(word) = token.kind else {
             unreachable!()
         };
-        let kind = match word.as_str() {
+        let kind = match word.as_ref() {
             "always" => PropertyKind::Always,
             "after" if self.at_ident("clock") => {
                 self.next();
@@ -123,7 +123,7 @@ impl Parser<'_> {
                 return self.err("syntax-property-frame", "frame lines are admitted only inside `after`; `always` takes `expect state` lines");
             }
             let (word, _) = self.ident()?;
-            match word.as_str() {
+            match word.as_ref() {
                 "only" => {
                     self.expect_word("writes")?;
                     let mut names = Vec::new();

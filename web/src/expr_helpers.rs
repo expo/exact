@@ -279,6 +279,10 @@ impl Helper {
             Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
                 crate::events::compact_script(self.source()).into()
             }
+            StringExtent => self
+                .source()
+                .replace("MAX_STRING", &exact_plan::strings::MAX_STRING.to_string())
+                .into(),
             _ => self.source().into(),
         }
     }
@@ -543,7 +547,7 @@ impl Helpers {
 
 fn concat_limit() -> &'static str {
     concat!(
-        "const $fits=(a,b,limit)=>{const length=a.length+b.length;",
+        "const $fits=(a,b,limit=MAX_STRING)=>{const length=a.length+b.length;",
         "if(length*3<=limit)return true;if(length>limit)return false;",
         "let bytes=0;for(const s of [a,b])for(const c of s){const n=c.codePointAt(0);",
         "bytes+=n<128?1:n<2048?2:n<65536?3:4;if(bytes>limit)return false}return true};",
@@ -551,12 +555,9 @@ fn concat_limit() -> &'static str {
 }
 
 pub(crate) fn concat_fits(left: &str, right: &str) -> String {
-    format!("$fits({left},{right},{})", exact_plan::strings::MAX_STRING)
+    format!("$fits({left},{right})")
 }
 
 pub(crate) fn checked_concat(left: &str, right: &str) -> String {
-    format!(
-        "$concat({left},{right},{})",
-        exact_plan::strings::MAX_STRING
-    )
+    format!("$concat({left},{right})")
 }
