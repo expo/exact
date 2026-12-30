@@ -9,21 +9,37 @@ mod support;
 use exact_apple_account_origin::{
     exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin, Startup,
 };
+use exact_engine_api::{Answered, Engine as _, Event, Question, Verdict};
 use exact_plan::Value;
 use support::*;
 
-#[test]
-fn the_clock_and_bundle_reach_every_mount() {
-    let world = World::local().with(true, &[
+fn clock_world() -> World {
+    World::local().with(true, &[
         ("  epochAtZero: number,", "  timeZone: string,\n  locale: string,\n  firstDayOfWeek: number,\n"),
         ("type Clock =", "type Build = { version: string, buildNumber: string }\n"),
         ("  resource wall =", "  resource binary = exactDelivery() as shape Build\n"),
         ("      if !signedIn && !pending", "      text binary.version + binary.buildNumber + wall.timeZone + wall.locale + wall.firstDayOfWeek.toString()\n"),
-    ]);
-    {
-        let mut device = world.launch(Startup::Active);
-        assert!(device.engine().wall_time().epoch_at_zero > 0.);
+    ])
+}
+
+#[test]
+fn activation_ignores_elapsed_time_between_device_samples() {
+    let world = clock_world();
+    let mut device = world.launch(Startup::Active);
+    assert!(device.engine().wall_time().epoch_at_zero > 0.);
+    let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut device.origin)) };
+    let wakes = device.signal.count();
+    unsafe {
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        exact_account_view_free(view);
     }
+    assert_eq!(device.signal.count(), wakes);
+}
+
+#[test]
+fn the_clock_and_bundle_reach_every_mount() {
+    let world = clock_world();
     let mut launch = world.launching();
     launch.product.prepare = |engine| {
         engine.set_wall_clock(|facts| {
@@ -78,6 +94,26 @@ fn the_clock_and_bundle_reach_every_mount() {
             activate(&mut host);
             assert_eq!(host.engine().resource("wall"), Some(&clock(locale, 1.)));
             assert_eq!(host.draft(), "2027-01-03");
+            host.engine().set_wall_clock(|_| Err("clock unavailable"));
+            let Ok(Answered::Node(Some(node))) = host.engine().sync(Question::Find {
+                test_id: "draft".into(),
+            }) else {
+                panic!("the draft field is missing");
+            };
+            let edit = Event::Text {
+                node,
+                text: "2027-01-04".into(),
+            };
+            assert_eq!(host.engine().post(edit), Verdict::Queued);
+            let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
+            let wakes = host.signal.count();
+            unsafe {
+                assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+                exact_account_view_free(view);
+            }
+            assert!(host.signal.count() > wakes);
+            host.settle();
+            assert_eq!(host.draft(), "2027-01-04");
             host.press("sign-out");
         }
     }

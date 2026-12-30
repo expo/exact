@@ -286,18 +286,26 @@ pub struct SurfaceMessage {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Refresh regional settings without moving the session's time origin.
+    /// Elapsed time alone must not publish a turn on activation.
+    #[cfg(any(exact_wall_clock, feature = "development"))]
+    pub fn refresh_place(&mut self) -> Result<bool, &'static str> {
+        let Some(sample) = self.timing.wall_clock else {
+            return Ok(false);
+        };
+        self.try_update_host_facts(|facts| {
+            let (_, offset) = sample(facts)?;
+            facts.utc_offset = offset;
+            Ok(())
+        })
+    }
+
     /// Pair the wall sample with the session's elapsed reading without advancing
     /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        self.refresh_wall_clock_changed().map(drop)
-    }
-
-    /// Whether the sample published a change for the host to present.
-    #[cfg(any(exact_wall_clock, feature = "development"))]
-    pub fn refresh_wall_clock_changed(&mut self) -> Result<bool, &'static str> {
         let Some(session) = &self.session else {
-            return Ok(false);
+            return Ok(());
         };
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
@@ -306,9 +314,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(any(exact_wall_clock, feature = "development"))]
-    pub(super) fn sample_wall_clock(&mut self, elapsed: f64) -> Result<bool, &'static str> {
+    pub(super) fn sample_wall_clock(&mut self, elapsed: f64) -> Result<(), &'static str> {
         let Some(sample) = self.timing.wall_clock else {
-            return Ok(false);
+            return Ok(());
         };
         self.try_update_host_facts(|facts| {
             let (epoch, offset) = sample(facts)?;
@@ -316,6 +324,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             facts.utc_offset = offset;
             Ok(())
         })
+        .map(drop)
     }
 
     /// Publish a change to the place, host resources or live time elements in one turn.

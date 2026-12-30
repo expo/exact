@@ -309,29 +309,27 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
 
 #[cfg(exact_wall_clock)]
 entry!(exact_account_view_refresh_wall_clock(v) -> i32 {
+    let mut ran = false;
     let changed = v.call(|engine| {
         let before = engine.next_turn_index();
         let mut sample = Ok(false);
         engine.measured(|core| {
-            sample = core.refresh_wall_clock_changed();
+            sample = core.refresh_place();
             match sample {
                 Ok(true) => Verdict::Accepted,
                 Ok(false) => Verdict::Idle,
                 Err(_) => Verdict::CommitRefused,
             }
         });
-        // measured also drains input already posted by the view.
-        Ok(sample? || engine.next_turn_index() != before)
+        // A refused sample can follow input that measured already committed.
+        ran = engine.next_turn_index() != before;
+        sample.map_err(Into::into)
     });
-    match changed {
-        Some(true) => {
-            v.prune();
-            v.post_released();
-            1
-        }
-        Some(false) => 0,
-        None => -1,
+    if ran || changed == Some(true) {
+        v.prune();
+        v.post_released();
     }
+    changed.map_or(-1, |updated| i32::from(updated || ran))
 });
 
 #[cfg(exact_page)]
