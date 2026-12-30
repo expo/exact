@@ -809,6 +809,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub app_socket: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
@@ -1012,6 +1013,9 @@ fn archive_variant(
         .map(|a| a.archive.colour_suffix())
         .unwrap_or_default();
     let mut name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
+    if account.is_some_and(|a| a.app_socket) {
+        name.push_str("-socket");
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1036,7 +1040,7 @@ fn archive_variant(
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
         if !app.account_actor.is_empty() {
-            origin_product::account_actor(&app.account_actor, &mut args);
+            origin_product::account_actor(&app.account_actor, account.app_socket, &mut args);
         }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
