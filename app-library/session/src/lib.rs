@@ -2,7 +2,8 @@
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply};
 pub use exact_library_carrier::{
-    abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Token,
+    abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Timeout,
+    Token,
 };
 use std::{
     any::Any,
@@ -105,6 +106,8 @@ pub struct Libraries<Cap> {
     /// The calls that a library has, by ticket: which library, its number there, and the capability.
     asked: BTreeMap<u64, (usize, u64, Cap)>,
     answered: Arc<Answered>,
+    /// When true, each installed carrier wakes `answered.wake` when its worker finishes a turn.
+    notify_idle: bool,
     /// Ends the services of each library as the session closes, though a library's own thread can
     /// still be in a turn.
     _closes: Vec<Box<dyn Any + Send>>,
@@ -154,8 +157,15 @@ impl<Cap> Libraries<Cap> {
                 answers: Mutex::default(),
                 wake: Box::new(wake),
             }),
+            notify_idle: false,
             _closes: Vec::new(),
         }
+    }
+
+    /// Wakes the session whenever a carrier worker finishes all pending turns (used by hostless
+    /// test settlement without adding idle wakes to production hosts).
+    pub fn notify_on_idle(&mut self) {
+        self.notify_idle = true;
     }
 
     /// Computes table layouts for installed library sources from `plan`.
@@ -230,7 +240,16 @@ impl<Cap> Libraries<Cap> {
         for library in loaded {
             let (services, closes) = services(grants)?;
             self._closes.push(Box::new(closes));
-            let carrier = Carrier::start(library.clone(), services);
+            let carrier = if self.notify_idle {
+                let answered = self.answered.clone();
+                Carrier::start_with_idle(
+                    library.clone(),
+                    services,
+                    Arc::new(move || (answered.wake)()),
+                )
+            } else {
+                Carrier::start(library.clone(), services)
+            };
             self.open.push((library, carrier));
         }
         Ok(())
@@ -390,6 +409,11 @@ impl<Cap> Libraries<Cap> {
         self.asked.is_empty() && self.failed.is_empty()
     }
 
+    /// Whether any installed carrier worker currently has queued messages or an active turn.
+    pub fn is_busy(&self) -> bool {
+        self.open.iter().any(|(_, carrier)| carrier.is_busy())
+    }
+
     /// Whether any active call is not yet parked (or a queued answer has not been drained yet).
     pub fn has_unparked(&self, is_parked: impl Fn(&Cap) -> bool) -> bool {
         !self.failed.is_empty()
@@ -408,6 +432,7 @@ impl Services for NoNetwork {
     }
 
     fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
 }
 
 #[cfg(test)]

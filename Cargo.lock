@@ -3364,6 +3364,7 @@ dependencies = [
 name = "exact-library-session"
 version = "0.1.0"
 dependencies = [
+ "exact-app",
  "exact-engine-api",
  "exact-grants",
  "exact-library-carrier",
@@ -3425,6 +3426,7 @@ dependencies = [
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-ts-build",
  "exact-js-value",
  "exact-layout",
  "exact-linux",
@@ -5141,6 +5143,7 @@ dependencies = [
  "base64",
  "contract",
  "exact-core-plan",
+ "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -5150,6 +5153,7 @@ dependencies = [
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-secrets",
  "exact-service-authority",
  "exact-service-http",
  "exact-windows",

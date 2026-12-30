@@ -3,6 +3,7 @@ package exact.app
 
 internal object Abi {
     const val VERSION = 1
+    const val SESSION = 0L
     const val LIMIT_RECORDS = 4096
     const val LIMIT_BYTES = 16777216
     const val LIMIT_KEPT = 268435456

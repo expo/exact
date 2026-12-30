@@ -23,6 +23,8 @@ struct Table {
 #[serde(deny_unknown_fields)]
 struct Abi {
     version: u32,
+    session: u64,
+    session_doc: String,
     limit: Vec<LimitConst>,
     export: Vec<NamedConst>,
     event: Vec<NamedConst>,
@@ -316,6 +318,13 @@ fn emit(table: &Table) -> String {
 
     // ABI constants
     writeln!(out, "pub const ABI_VERSION: u32 = {};", table.abi.version).unwrap();
+    writeln!(out, "pub const ABI_SESSION: u64 = {};", table.abi.session).unwrap();
+    writeln!(
+        out,
+        "pub const ABI_SESSION_DOC: &str = {:?};",
+        table.abi.session_doc
+    )
+    .unwrap();
     for lim in &table.abi.limit {
         writeln!(out, "pub const LIMIT_{}: usize = {};", lim.name, lim.value).unwrap();
     }

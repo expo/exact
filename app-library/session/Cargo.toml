@@ -25,6 +25,7 @@ exact-service-http = { path = "../../services/http", optional = true }
 libloading = { version = "0.8", optional = true }
 
 [dev-dependencies]
+exact-app = { path = "../sdk" }
 exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
 
 [lints.rust]

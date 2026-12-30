@@ -97,9 +97,9 @@ static int32_t app_turn(void *raw, const exact_batch *events, exact_batch *work)
                 if (!r_skip(&r)) { free(w.buf); return 1; }
                 pending_t *p = (pending_t *)malloc(sizeof(pending_t));
                 p->call_id = id; p->req_id = ++st->next_req; p->with_status = false; p->next = st->wait; st->wait = p;
-                w_list(&w, 7); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
+                w_list(&w, 8); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
                 w_cstr(&w, "GET"); w_cstr(&w, "https://api.example.test/profile");
-                w_list(&w, 0); w_u8(&w, EXACT_NONE);
+                w_list(&w, 0); w_u8(&w, EXACT_NONE); w_u8(&w, EXACT_NONE);
                 emitted++;
             } else if (slen == 8 && memcmp(src, "saveItem", 8) == 0) {
                 const char *arg = NULL; uint32_t alen = 0;
@@ -108,19 +108,19 @@ static int32_t app_turn(void *raw, const exact_batch *events, exact_batch *work)
                 p->call_id = id; p->req_id = ++st->next_req; p->next = st->wait; st->wait = p;
                 if (alen == 6 && memcmp(arg, "denied", 6) == 0) {
                     p->with_status = false;
-                    w_list(&w, 7); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
+                    w_list(&w, 8); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
                     w_cstr(&w, "GET"); w_cstr(&w, "https://denied.example.test/nope");
-                    w_list(&w, 0); w_u8(&w, EXACT_NONE);
+                    w_list(&w, 0); w_u8(&w, EXACT_NONE); w_u8(&w, EXACT_NONE);
                 } else {
                     p->with_status = true;
                     st->view.handle = 0;
                     st->view.bytes.data = TEA_JSON;
                     st->view.bytes.length = 5;
                     has_view = true;
-                    w_list(&w, 7); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
+                    w_list(&w, 8); w_num(&w, EXACT_SEND); w_num(&w, id); w_num(&w, p->req_id);
                     w_cstr(&w, "POST"); w_cstr(&w, "https://api.example.test/items");
                     w_list(&w, 1); w_list(&w, 2); w_cstr(&w, "X-Client"); w_cstr(&w, "suite");
-                    w_u8(&w, EXACT_SOME); w_num(&w, 0);
+                    w_u8(&w, EXACT_SOME); w_num(&w, 0); w_u8(&w, EXACT_NONE);
                 }
                 emitted++;
             } else {

@@ -54,7 +54,7 @@ enum Step {
 
 /// The grant check needs an address. A `.local` name gets one of the local network, and any
 /// other that is not this machine's a public one.
-pub(crate) fn resolve_hostless_ips(host: &str) -> Result<Vec<IpAddr>, String> {
+fn resolve_hostless_ips(host: &str) -> Result<Vec<IpAddr>, String> {
     let literal = host.trim_start_matches('[').trim_end_matches(']');
     Ok(match literal.parse() {
         Ok(ip) => vec![ip],

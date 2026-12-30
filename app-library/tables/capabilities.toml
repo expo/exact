@@ -13,6 +13,8 @@
 
 [abi]
 version = 1
+session = 0
+session_doc = "Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3)."
 
 [[abi.limit]]
 name = "RECORDS"
@@ -103,7 +105,7 @@ doc = "call, code, message"
 name = "SEND"
 c_name = "EXACT_SEND"
 value = 3
-doc = "call, request, method, url, headers (list of [name, value]), place of the body or none"
+doc = "call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), place of the body or none, timeout in ms or none (0 means no limit)"
 
 [[abi.work]]
 name = "KEEP"
@@ -460,12 +462,12 @@ grant = "net.fetch <origin>"
 suite = true
 
 [[capability.limit]]
-name = "16 concurrent blocking requests on native hosts"
-reason = "Current Network pool bounds blocking transport threads; the network lane replaces this with unbounded non-blocking requests."
+name = "Concurrent requests"
+reason = "On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple and older Android (API 29–30), and the browser's connection pool on the web."
 
 [[capability.limit]]
-name = "16 MiB body per request or reply"
-reason = "Bodies currently travel inside one turn batch until step 5 streams replies in parts."
+name = "16 MiB per reply on the web"
+reason = "On native hosts replies have no limit of Exact's own (bounded only by memory); web replies stay capped at 16 MiB until step 5 streams replies in parts. Request bodies travel inside one 16 MiB turn batch until step 5."
 
 [[capability.limit]]
 name = "No redirects on the web"

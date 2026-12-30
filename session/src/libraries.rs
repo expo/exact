@@ -1,25 +1,23 @@
 //! Runs compiled app code (`app.rs`, `app.c`, `app.swift`) in hostless `exact test` and `exact`
-//! sessions through `exact_library_session::{Libraries, network::Network}` with a transport backed
-//! by the test's world (LLP 1279.000 D6). Optionally runs `app.ts` beside it, including direct
-//! functions (`exact:app` and `exact:table`).
+//! sessions through `exact_library_session::{Libraries, network::Network}` with an asynchronous
+//! [`AsyncHttpClient`] backed by the test's world (LLP 1279.000 D6). Optionally runs `app.ts`
+//! beside it, including direct functions (`exact:app` and `exact:table`).
 
 use crate::carried::{Hostless, Issued, ModuleNotice};
-use crate::scripts::{resolve_hostless_ips, Door, Script, Scripts};
+use crate::scripts::{Door, Script, Scripts};
 use crate::state::{Seen, State};
 use crate::test_faults::Faults;
-use exact_engine_api::{Call as EngineCall, Reply, Ticket, Work};
+use exact_engine_api::{Call as EngineCall, CapabilityInfo, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_library_build::{build_host_library, Host, Language};
-use exact_library_session::network::{MakeTokenTransport, Network};
-use exact_library_session::{
-    load_dynamic_entry, DynamicEntry, Libraries, Replies, Request, Services, Token,
-};
-use exact_service_http::{CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport};
-use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+use exact_library_session::abi;
+use exact_library_session::network::{MakeClient, Network};
+use exact_library_session::{load_dynamic_entry, DynamicEntry, Libraries};
+use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 /// Built host library shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
@@ -64,157 +62,99 @@ pub(crate) fn build_library(
     })
 }
 
-/// One-shot wait slot between a `Network` HTTP thread and the session's test world.
-/// `None` = waiting; `Some(Some(reply))` = reply delivered; `Some(None)` = cancelled.
-struct WaitSlot {
-    state: Mutex<Option<Option<Reply>>>,
-    changed: Condvar,
+struct PendingHop {
+    hop_id: u64,
+    req: HopRequest,
 }
 
-impl WaitSlot {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            state: Mutex::new(None),
-            changed: Condvar::new(),
-        })
-    }
-
-    fn deliver(&self, reply: Option<Reply>) {
-        let mut slot = self.state.lock().unwrap();
-        if slot.is_none() {
-            *slot = Some(reply);
-            self.changed.notify_all();
-        }
-    }
-
-    fn wait(&self) -> Option<Reply> {
-        let mut slot = self.state.lock().unwrap();
-        while slot.is_none() {
-            slot = self.changed.wait(slot).unwrap();
-        }
-        slot.take().flatten()
-    }
+/// Shared between every per-opening [`TestClient`] and the session thread (P12: per session).
+#[derive(Default)]
+struct ClientInbox {
+    /// Hops started by `Network` that the session thread has not yet handed to `Door::request`.
+    incoming: VecDeque<PendingHop>,
+    /// Live completion callbacks indexed by `hop_id`, removed on cancel or completion.
+    live: BTreeMap<u64, OnHopDone>,
 }
 
-/// Dropped by `HttpCalls` when `Network::stop` or `Closes` cancels the request.
-struct CancelGuard(Arc<WaitSlot>);
-
-impl Drop for CancelGuard {
-    fn drop(&mut self) {
-        self.0.deliver(None);
-    }
-}
-
-/// Dropped when the session drops a held fetch without delivering a reply.
-struct Deliverer(Option<Arc<WaitSlot>>);
-
-impl Deliverer {
-    fn send(mut self, reply: Reply) {
-        if let Some(slot) = self.0.take() {
-            slot.deliver(Some(reply));
-        }
-    }
-}
-
-impl Drop for Deliverer {
-    fn drop(&mut self) {
-        if let Some(slot) = self.0.take() {
-            slot.deliver(None);
-        }
-    }
-}
-
-struct PendingHttp {
-    token: Token,
-    request: HttpRequest,
-    deliver: Deliverer,
-}
-
-struct TestTransport {
-    call: Weak<HttpCalls<()>>,
-    token: Token,
-    requests_tx: Sender<PendingHttp>,
-    in_transit: Arc<Mutex<BTreeSet<Token>>>,
+/// Asynchronous test HTTP client: `start` parks the hop with its `done` callback and wakes the
+/// session; `cancel` drops it. No thread waits on any request.
+struct TestClient {
+    inbox: Arc<Mutex<ClientInbox>>,
+    owned: Mutex<BTreeSet<u64>>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
-impl Drop for TestTransport {
-    fn drop(&mut self) {
-        if self.in_transit.lock().unwrap().remove(&self.token) {
+impl AsyncHttpClient for TestClient {
+    fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
+        {
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.live.insert(id, done);
+            inbox.incoming.push_back(PendingHop { hop_id: id, req });
+        }
+        self.owned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id);
+        (self.wake)();
+    }
+
+    fn cancel(&self, id: u64) {
+        let removed = {
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.live.remove(&id)
+        };
+        self.owned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+        if removed.is_some() {
+            drop(removed);
             (self.wake)();
         }
     }
 }
 
-impl HttpTransport for TestTransport {
-    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        resolve_hostless_ips(host)
-    }
-
-    fn send_hop(
-        &self,
-        request: &HttpRequest,
-        _: IpAddr,
-        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
-    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
-        let slot = WaitSlot::new();
-        let cancel_slot = slot.clone();
-        let wait = slot.clone();
-        let req = request.clone();
-        let token = self.token;
-        let tx = self.requests_tx.clone();
-        let wake = self.wake.clone();
-        let _pending = HttpCalls::start(
-            &self.call,
-            move || CancelGuard(cancel_slot),
-            move |_| {
-                let _ = tx.send(PendingHttp {
-                    token,
-                    request: req,
-                    deliver: Deliverer(Some(wait.clone())),
-                });
-                wake();
-            },
-        )
-        .map_err(CarrierError::Transport)?;
-
-        match slot.wait() {
-            Some(Reply::Response {
-                status,
-                headers,
-                body,
-            }) => Ok(HttpResponse {
-                status,
-                headers,
-                body: Box::new(std::io::Cursor::new(body)),
-            }),
-            Some(Reply::Failed { message, .. }) => Err(CarrierError::Transport(message)),
-            Some(_) => unreachable!("an HTTP request gets a response or a failure"),
-            None => Err(CarrierError::Transport("the request was cancelled".into())),
+impl Drop for TestClient {
+    fn drop(&mut self) {
+        let ids = std::mem::take(&mut *self.owned.lock().unwrap_or_else(|e| e.into_inner()));
+        if ids.is_empty() {
+            return;
         }
+        let dropped: Vec<_> = {
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            ids.into_iter()
+                .filter_map(|id| inbox.live.remove(&id))
+                .collect()
+        };
+        drop(dropped);
     }
 }
 
-/// Wraps `Network` to track tokens currently between `Services::send` and parking/completion so
-/// `exact test` never settles a step while a library HTTP request is still in transit.
-struct TrackedNetwork {
-    inner: Network,
-    in_transit: Arc<Mutex<BTreeSet<Token>>>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+fn reply_to_hop(reply: Reply) -> Result<HopReply, String> {
+    match reply {
+        Reply::Response {
+            status,
+            headers,
+            body,
+        } => Ok(HopReply {
+            status,
+            headers,
+            body,
+        }),
+        Reply::Failed { message, .. } => Err(message),
+        _ => unreachable!("an HTTP request gets a response or a failure"),
+    }
 }
 
-impl Services for TrackedNetwork {
-    fn send(&mut self, token: Token, request: Request) {
-        self.in_transit.lock().unwrap().insert(token);
-        self.inner.send(token, request);
-    }
-
-    fn stop(&mut self, token: Token) {
-        let removed = self.in_transit.lock().unwrap().remove(&token);
-        self.inner.stop(token);
-        if removed {
-            (self.wake)();
-        }
+/// Synthetic capability for session-owned (`EXACT_SESSION`) requests, which belong to no call.
+/// Engine tickets start at 1, so ticket 0 never collides with an engine capability.
+fn session_capability() -> CapabilityInfo {
+    CapabilityInfo {
+        session: 0,
+        generation: 0,
+        owner: 0,
+        ticket: 0,
+        kind: Kind::OneShot,
     }
 }
 
@@ -225,19 +165,19 @@ struct LibraryCall {
 }
 
 struct HeldFetch {
-    ticket: Ticket,
-    token: Token,
-    deliver: Deliverer,
+    hop_id: u64,
+    /// `None` for session-owned work (`EXACT_SESSION`); `Some(ticket)` for a call's request.
+    ticket: Option<Ticket>,
+    /// Test-clock deadline in milliseconds when `HopTimeout::LimitMs` was requested.
+    deadline: Option<f64>,
 }
 
 /// Hostless session carrier for compiled app code (alone or beside `app.ts`).
 pub(crate) struct HostlessLibraries {
-    /// Held requests must drop before `libraries` so any blocked HTTP thread unblocks immediately.
     held_fetches: BTreeMap<u64, HeldFetch>,
+    inbox: Arc<Mutex<ClientInbox>>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
-    requests_rx: Receiver<PendingHttp>,
-    in_transit: Arc<Mutex<BTreeSet<Token>>>,
     next_request: u64,
     epoch: u64,
     account_epoch: u64,
@@ -255,44 +195,29 @@ impl HostlessLibraries {
         hear: ModuleNotice,
         tell: Sender<crate::Msg>,
     ) -> Result<Self, String> {
-        let (requests_tx, requests_rx) = channel();
-        let in_transit: Arc<Mutex<BTreeSet<Token>>> = Arc::default();
-        let wake_tell = tell.clone();
+        let inbox: Arc<Mutex<ClientInbox>> = Arc::default();
+        let wake_tell = tell;
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = wake_tell.send(crate::Msg::Carried);
         });
         let lib_wake = wake.clone();
         let mut libraries = Libraries::new(move || lib_wake());
+        libraries.notify_on_idle();
 
         let expected = built.sources.join("\n");
-        let transport: Arc<MakeTokenTransport> = {
-            let requests_tx = requests_tx.clone();
-            let in_transit = in_transit.clone();
+        let make_client: Arc<MakeClient> = {
+            let inbox = inbox.clone();
             let wake = wake.clone();
-            Arc::new(move |call, token| {
-                Ok(Arc::new(TestTransport {
-                    call,
-                    token,
-                    requests_tx: requests_tx.clone(),
-                    in_transit: in_transit.clone(),
+            Arc::new(move || {
+                Ok(Arc::new(TestClient {
+                    inbox: inbox.clone(),
+                    owned: Mutex::default(),
                     wake: wake.clone(),
                 }))
             })
         };
-        let tracked_transit = in_transit.clone();
-        let tracked_wake = wake.clone();
         libraries.install_loaded(built.entry, &built.grants, &expected, |grants| {
-            let (make_net, closes) = Network::with_token(grants, transport.clone())?;
-            let in_transit = tracked_transit.clone();
-            let wake = tracked_wake.clone();
-            Ok((
-                move |replies: Replies| TrackedNetwork {
-                    inner: make_net(replies),
-                    in_transit,
-                    wake,
-                },
-                closes,
-            ))
+            Network::new(grants, make_client.clone())
         })?;
         libraries.set_plan(plan);
 
@@ -307,10 +232,9 @@ impl HostlessLibraries {
 
         Ok(Self {
             held_fetches: BTreeMap::new(),
+            inbox,
             libraries,
             scripts,
-            requests_rx,
-            in_transit,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
             next_request: 1u64 << 32,
             epoch: 0,
@@ -353,38 +277,114 @@ impl HostlessLibraries {
         }
     }
 
+    fn take_done(&self, hop_id: u64) -> Option<OnHopDone> {
+        self.inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .remove(&hop_id)
+    }
+
+    fn pop_incoming(&self) -> Option<PendingHop> {
+        self.inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .incoming
+            .pop_front()
+    }
+
+    fn is_hop_live(&self, hop_id: u64) -> bool {
+        self.inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .contains_key(&hop_id)
+    }
+
     fn reset(&mut self, why: &str) {
-        // Drop held fetches first so any parked HTTP transport thread unblocks immediately.
         self.held_fetches.clear();
-        self.in_transit.lock().unwrap().clear();
+        let dropped = {
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.incoming.clear();
+            std::mem::take(&mut inbox.live)
+        };
+        drop(dropped);
         self.libraries.reset(why);
+    }
+
+    fn retain_fetches(&mut self, keep: impl Fn(Option<Ticket>) -> bool) {
+        let mut stale = Vec::new();
+        {
+            let inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            self.held_fetches.retain(|_, held| {
+                let alive = keep(held.ticket) && inbox.live.contains_key(&held.hop_id);
+                if !alive {
+                    stale.push(held.hop_id);
+                }
+                alive
+            });
+        }
+        if !stale.is_empty() {
+            let dropped: Vec<_> = {
+                let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                stale
+                    .into_iter()
+                    .filter_map(|hop_id| inbox.live.remove(&hop_id))
+                    .collect()
+            };
+            drop(dropped);
+        }
+    }
+
+    fn expire_timeouts(&mut self, now_ms: f64) -> bool {
+        let expired: Vec<u64> = self
+            .held_fetches
+            .iter()
+            .filter_map(|(&id, held)| held.deadline.is_some_and(|due| due <= now_ms).then_some(id))
+            .collect();
+        let mut moved = false;
+        for id in expired {
+            if let Some(held) = self.held_fetches.remove(&id) {
+                if let Some(done) = self.take_done(held.hop_id) {
+                    done(Err("The request timed out.".into()));
+                    moved = true;
+                }
+            }
+        }
+        moved
     }
 
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
-        while let Ok(pending) = self.requests_rx.try_recv() {
-            let Some(call) = self
-                .libraries
-                .cap_for_call(pending.token.call_id())
-                .cloned()
-            else {
-                self.in_transit.lock().unwrap().remove(&pending.token);
-                drop(pending.deliver);
-                continue;
-            };
-            let ticket = call.issued.capability.ticket;
-            if !door.live(ticket) {
-                self.in_transit.lock().unwrap().remove(&pending.token);
-                drop(pending.deliver);
+        while let Some(PendingHop { hop_id, req }) = self.pop_incoming() {
+            if !self.is_hop_live(hop_id) {
                 continue;
             }
+            let (ticket, capability, target) = if req.tag == abi::SESSION {
+                (None, session_capability(), String::new())
+            } else {
+                let Some(call) = self.libraries.cap_for_call(req.tag).cloned() else {
+                    drop(self.take_done(hop_id));
+                    continue;
+                };
+                let ticket = call.issued.capability.ticket;
+                if !door.live(ticket) {
+                    drop(self.take_done(hop_id));
+                    continue;
+                }
+                (Some(ticket), call.issued.capability, call.issued.target)
+            };
+            let deadline = match req.timeout {
+                HopTimeout::LimitMs(ms) => Some(door.now_ms() + ms as f64),
+                HopTimeout::Idle | HopTimeout::None => None,
+            };
             let work: Seen = Work {
-                capability: call.issued.capability.clone(),
-                target: call.issued.target.clone(),
-                method: pending.request.method.as_str().into(),
-                url: pending.request.url,
-                headers: pending.request.headers,
-                body: pending.request.body,
+                capability,
+                target,
+                method: req.method.as_str().into(),
+                url: req.url,
+                headers: req.headers,
+                body: req.body,
                 forced: false,
                 cacheable: false,
             };
@@ -393,16 +393,17 @@ impl HostlessLibraries {
             moved = true;
             match door.request(work, id, faults) {
                 Some(reply) => {
-                    pending.deliver.send(reply);
+                    if let Some(done) = self.take_done(hop_id) {
+                        done(reply_to_hop(reply));
+                    }
                 }
                 None => {
-                    self.in_transit.lock().unwrap().remove(&pending.token);
                     self.held_fetches.insert(
                         id,
                         HeldFetch {
+                            hop_id,
                             ticket,
-                            token: pending.token,
-                            deliver: pending.deliver,
+                            deadline,
                         },
                     );
                 }
@@ -429,21 +430,35 @@ impl HostlessLibraries {
     }
 
     fn parked_calls(&self) -> BTreeSet<Ticket> {
-        let in_transit = self.in_transit.lock().unwrap();
-        let mut parked = BTreeSet::new();
-        for held in self.held_fetches.values() {
-            let call_id = held.token.call_id();
-            let busy = in_transit.iter().any(|t| t.call_id() == call_id);
-            if !busy {
-                parked.insert(held.ticket);
-            }
-        }
-        parked
+        self.held_fetches
+            .values()
+            .filter_map(|held| held.ticket)
+            .collect()
     }
 
-    /// Whether any compiled call is actively running (not yet answered and not parked on a held
-    /// fetch). Keeps `before data` and step settlement deterministic without polling sleeps.
+    fn next_deadline(&self) -> Option<f64> {
+        self.held_fetches
+            .values()
+            .filter_map(|held| held.deadline)
+            .reduce(f64::min)
+    }
+
+    /// Whether any compiled turn, incoming hop, or unparked call is still actively running.
+    /// Keeps `before data`, `release fetch`, `spawn` continuations, and step settlement
+    /// deterministic without polling sleeps.
     pub fn busy(&self) -> bool {
+        if self.libraries.is_busy() {
+            return true;
+        }
+        if !self
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .incoming
+            .is_empty()
+        {
+            return true;
+        }
         let parked = self.parked_calls();
         self.libraries
             .has_unparked(|call| parked.contains(&call.issued.capability.ticket))
@@ -463,12 +478,13 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     let mut moved = false;
     loop {
         let restarted = std::mem::take(&mut state.restarted);
-        if restarted {
-            host.reset("the app reloaded");
-        }
         let nav_epoch = state.epoch();
         let acct_epoch = state.account_epoch();
-        if nav_epoch != host.epoch || acct_epoch != host.account_epoch {
+        if restarted {
+            host.epoch = nav_epoch;
+            host.account_epoch = acct_epoch;
+            host.reset("the app reloaded");
+        } else if nav_epoch != host.epoch || acct_epoch != host.account_epoch {
             host.epoch = nav_epoch;
             host.account_epoch = acct_epoch;
             host.reset("the account changed");
@@ -476,8 +492,8 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
 
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));
-        host.held_fetches
-            .retain(|_, held| !restarted && state.live(held.ticket));
+        host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
+        moved |= host.expire_timeouts(state.now_ms());
         moved |= host.drain_requests(state, faults);
         moved |= host.drain_answers(faults);
 
@@ -494,8 +510,9 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         match ready.request {
             Some(id) if host.held_fetches.contains_key(&id) => {
                 if let Some(held) = host.held_fetches.remove(&id) {
-                    host.in_transit.lock().unwrap().insert(held.token);
-                    held.deliver.send(ready.reply);
+                    if let Some(done) = host.take_done(held.hop_id) {
+                        done(reply_to_hop(ready.reply));
+                    }
                 }
             }
             Some(id) if host.scripts.is_some() => {
@@ -510,12 +527,12 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
 
     let mut calls = host.parked_calls();
     let mut requests: BTreeSet<u64> = host.held_fetches.keys().copied().collect();
-    let mut timer = None;
+    let mut timer = host.next_deadline();
     if let Some(scripts) = &mut host.scripts {
         let (s_calls, s_reqs, s_timer) = scripts.wait_state();
         calls.extend(s_calls);
         requests.extend(s_reqs);
-        timer = s_timer;
+        timer = timer.into_iter().chain(s_timer).reduce(f64::min);
         host.cancelled.extend(scripts.take_cancelled());
     }
     state.wait_for_scripts(calls, requests, timer);

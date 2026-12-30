@@ -136,6 +136,8 @@ pub fn render_rust_abi_constants() -> String {
         "// Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n\n",
     );
     writeln!(out, "pub const VERSION: u32 = {ABI_VERSION};\n").unwrap();
+    writeln!(out, "/// {ABI_SESSION_DOC}").unwrap();
+    writeln!(out, "pub const SESSION: u64 = {ABI_SESSION};\n").unwrap();
     out.push_str(
         "/// Batch and memory limits derived from `capabilities.toml`.\npub mod limit {\n",
     );
@@ -165,7 +167,12 @@ pub fn render_rust_abi_constants() -> String {
 /// Renders the delimited generated constants block for `app-library/abi/include/exact_library.h`.
 pub fn render_c_header_constants() -> String {
     let mut out = String::new();
-    writeln!(out, "#define EXACT_LIBRARY_VERSION {ABI_VERSION}\n").unwrap();
+    writeln!(out, "#define EXACT_LIBRARY_VERSION {ABI_VERSION}").unwrap();
+    writeln!(
+        out,
+        "#define EXACT_SESSION {ABI_SESSION} /* {ABI_SESSION_DOC} */\n"
+    )
+    .unwrap();
     for lim in ABI_LIMITS {
         writeln!(
             out,
@@ -193,6 +200,7 @@ pub fn render_c_header_constants() -> String {
 pub fn render_js_constants() -> String {
     let mut out = String::new();
     writeln!(out, "const VERSION = {ABI_VERSION};").unwrap();
+    writeln!(out, "const SESSION = {ABI_SESSION};").unwrap();
     for lim in ABI_LIMITS {
         let prefix = if lim.js_name == "LIMIT_BYTES" {
             "export const "
@@ -228,6 +236,7 @@ pub fn render_kotlin_abi() -> String {
          internal object Abi {\n",
     );
     writeln!(out, "    const val VERSION = {ABI_VERSION}").unwrap();
+    writeln!(out, "    const val SESSION = {ABI_SESSION}L").unwrap();
     for lim in ABI_LIMITS {
         writeln!(out, "    const val {} = {}", lim.kt_name, lim.value).unwrap();
     }

@@ -393,7 +393,7 @@ pub(super) fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets =
-            ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin, account));
+            ios.map(|(m, _)| widgets(app_dir, &m.clone().for_ios(), &plan, is_origin, account));
         let android = map.admitted_manifest().filter(|_| host == "android");
         let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
@@ -980,8 +980,9 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            if let Err(message) = check_rust_app_code(app_dir, None, None, request.flag("release"))
-            {
+            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+            let release = request.flags.get("release") == Some(&true);
+            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             }
         }

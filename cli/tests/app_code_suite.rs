@@ -285,6 +285,26 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("action", "c", "\"saved:\"", "\"wrong:\""),
         ("concurrent", "rust", "fast:{}", "blocked:{}"),
         ("concurrent", "rust", "E_REFUSED", "E_OTHER"),
+        (
+            "concurrent",
+            "rust",
+            "join_all((0..total)",
+            "join_all((0..16)",
+        ),
+        (
+            "concurrent",
+            "rust",
+            "{total}:{a}:{b}:{c}",
+            "{total}:{c}:{b}:{a}",
+        ),
+        ("concurrent", "rust", "bg.set(", "// bg.set("),
+        ("concurrent", "c", "p->slot = idx;", "p->slot = 0;"),
+        (
+            "concurrent",
+            "c",
+            "w_num(&w, EXACT_SESSION);",
+            "w_num(&w, id);",
+        ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (
             "http",
@@ -656,4 +676,231 @@ let exactApp = exactExport(SwiftTest.self, "hello")
             f.message
         );
     }
+}
+
+#[test]
+#[ignore = "compiles app.rs to verify spawn and test-clock timeouts in exact test; scheduled by app-library-suite"]
+fn hostless_spawn_and_request_timeouts_under_test_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.spawn.timeout","name":"SpawnTimeout"},"grants":["net.fetch https://api.example.test","net.fetch https://cdn.example.test"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  state n = 0
+  resource status = bgStatus(n) as shape string else empty()
+  mutation bg as shape string
+  mutation req as shape string
+  action bump:
+    n = n + 1
+  action runBg(mode: string):
+    send bg = runBg(mode)
+  action runReq(mode: string):
+    send req = runReq(mode)
+  derive reqErr = match failure(req) { case some(f) => f.message, case none => "" }
+  view:
+    column:
+      text status testId="status"
+      text match bg { case some(v) => v, case none => "none" } testId="bg"
+      text match req { case some(v) => v, case none => "none" } testId="req"
+      text reqErr testId="req-err"
+      if pending(req):
+        text "Pending" testId="req-pending"
+      if failed(req):
+        text "Req failed" testId="req-failed"
+      button "Bump" press=bump testId="bump"
+      button "Bg immediate" press=runBg("immediate") testId="bg-immediate"
+      button "Bg chain" press=runBg("chain") testId="bg-chain"
+      button "Bg timeout" press=runBg("timeout") testId="bg-timeout"
+      button "Bg missing" press=runBg("missing") testId="bg-missing"
+      button "Req limit" press=runReq("limit") testId="req-limit"
+      button "Req none" press=runReq("none") testId="req-none"
+      button "Req idle" press=runReq("idle") testId="req-idle"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{http, spawn, Error, State};
+use std::rc::Rc;
+use std::time::Duration;
+
+#[derive(Default)]
+struct SpawnTimeoutApp {
+    bg: Rc<State<String>>,
+}
+
+exact_app::export!(SpawnTimeoutApp: bgStatus, runBg, runReq);
+
+impl SpawnTimeoutApp {
+    async fn bg_status(&self, _n: f64) -> Result<String, Error> {
+        let value = self.bg.get();
+        Ok(if value.is_empty() {
+            "idle".into()
+        } else {
+            value
+        })
+    }
+
+    async fn run_bg(&self, mode: String) -> Result<String, Error> {
+        let bg = Rc::clone(&self.bg);
+        spawn(async move {
+            let outcome = match mode.as_str() {
+                "immediate" => http::post("https://api.example.test/audit")
+                    .json(&"now")
+                    .send()
+                    .await
+                    .map(|r| String::from_utf8_lossy(&r.body).into_owned()),
+                "chain" => match http::post("https://api.example.test/step1")
+                    .json(&"one")
+                    .send()
+                    .await
+                {
+                    Ok(first) => http::get("https://cdn.example.test/step2")
+                        .send()
+                        .await
+                        .map(|second| {
+                            format!(
+                                "{}+{}",
+                                String::from_utf8_lossy(&first.body),
+                                String::from_utf8_lossy(&second.body)
+                            )
+                        }),
+                    Err(err) => Err(err),
+                },
+                "timeout" => http::get("https://api.example.test/bg-slow")
+                    .timeout(Duration::from_millis(500))
+                    .send()
+                    .await
+                    .map(|r| String::from_utf8_lossy(&r.body).into_owned()),
+                _ => http::post("https://api.example.test/unanswered")
+                    .body("x")
+                    .send()
+                    .await
+                    .map(|r| String::from_utf8_lossy(&r.body).into_owned()),
+            };
+            match outcome {
+                Ok(text) => bg.set(text),
+                Err(err) => bg.set(format!("err:{}", err.message())),
+            }
+        });
+        Ok("launched".into())
+    }
+
+    async fn run_req(&self, mode: String) -> Result<String, Error> {
+        let builder = match mode.as_str() {
+            "limit" => http::get("https://api.example.test/slow/limit")
+                .timeout(Duration::from_millis(500)),
+            "none" => http::get("https://api.example.test/slow/none").no_timeout(),
+            _ => http::get("https://api.example.test/slow/idle"),
+        };
+        let reply = builder.send().await?;
+        Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "spawned immediate, chained, and failed work settles before the next step":
+  answer fetch "https://api.example.test/audit" method POST with 200 "audited"
+  tap "bg-immediate"
+  expect text "bg" == "launched"
+  expect request POST "https://api.example.test/audit" "now"
+  tap "bump"
+  expect text "status" == "audited"
+  expect no failures
+
+  answer fetch "https://api.example.test/step1" method POST with 200 "one"
+  answer fetch "https://cdn.example.test/step2" with 200 "two"
+  tap "bg-chain"
+  expect text "bg" == "launched"
+  tap "bump"
+  expect text "status" == "one+two"
+  expect no failures
+
+  pass fetch "https://api.example.test/audit"
+  fail fetch "https://api.example.test/audit" times 1
+  tap "bg-immediate"
+  expect text "bg" == "launched"
+  tap "bump"
+  expect text "status" == "err:fetch failed (driver fault): https://api.example.test/audit"
+
+test "request timeout ends when the test clock passes it and spares no_timeout and idle":
+  answer fetch "https://api.example.test/slow/limit" with 200 "ok-limit"
+  answer fetch "https://api.example.test/slow/none" with 200 "ok-none"
+  answer fetch "https://api.example.test/slow/idle" with 200 "ok-idle"
+  defer fetch "https://api.example.test/slow/"
+  tap "req-limit"
+  expect request GET "https://api.example.test/slow/limit"
+  clock +400
+  expect tree has "req-pending"
+  expect text "req" == "none"
+  clock +100
+  expect tree has "req-failed"
+  expect text "req-err" == "The request timed out."
+
+  tap "req-limit"
+  clock +300
+  expect tree has "req-pending"
+  release fetch "https://api.example.test/slow/"
+  expect text "req" == "ok-limit"
+  clock +500
+  expect text "req" == "ok-limit"
+
+  defer fetch "https://api.example.test/slow/none"
+  tap "req-none"
+  clock +60000
+  expect tree has "req-pending"
+  expect text "req" == "ok-limit"
+  release fetch "https://api.example.test/slow/none"
+  expect text "req" == "ok-none"
+
+  defer fetch "https://api.example.test/slow/idle"
+  tap "req-idle"
+  clock +60000
+  expect tree has "req-pending"
+  expect text "req" == "ok-none"
+  release fetch "https://api.example.test/slow/idle"
+  expect text "req" == "ok-idle"
+
+test "spawned request timeout ends under the test clock":
+  answer fetch "https://api.example.test/bg-slow" with 200 "late"
+  defer fetch "https://api.example.test/bg-slow"
+  tap "bg-timeout"
+  expect text "bg" == "launched"
+  expect request GET "https://api.example.test/bg-slow"
+  clock +400
+  tap "bump"
+  expect text "status" == "idle"
+  clock +100
+  tap "bump"
+  expect text "status" == "err:The request timed out."
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless spawn and timeouts");
+
+    // Unanswered request from session-owned work fails naming its method and URL.
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "unanswered spawned request":
+  tap "bg-missing"
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        out.findings.iter().any(|f| f.message.contains("POST")
+            && f.message.contains("https://api.example.test/unanswered")),
+        "unanswered spawned request must name method and URL: {:?}",
+        out.findings
+    );
 }

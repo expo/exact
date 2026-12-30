@@ -2,6 +2,9 @@
 
 pub const VERSION: u32 = 1;
 
+/// Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3).
+pub const SESSION: u64 = 0;
+
 /// Batch and memory limits derived from `capabilities.toml`.
 pub mod limit {
     /// The most records one batch of work holds. More ends the library, so split with EXACT_AGAIN.
@@ -37,7 +40,7 @@ pub mod work {
     pub const ANSWER: u8 = 1;
     /// call, code, message
     pub const FAIL: u8 = 2;
-    /// call, request, method, url, headers (list of [name, value]), place of the body or none
+    /// call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), place of the body or none, timeout in ms or none (0 means no limit)
     pub const SEND: u8 = 3;
     /// a handle from this turn's events
     pub const KEEP: u8 = 4;

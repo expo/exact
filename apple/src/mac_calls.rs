@@ -1,9 +1,6 @@
 //! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 use crate::url_session;
 use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
@@ -758,10 +755,7 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
 /// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
 /// serializes events off the worker and waits for resume before reporting any response.
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_http_sender_install(
     raw: *mut c_void,
@@ -771,31 +765,42 @@ pub unsafe extern "C" fn exact_http_sender_install(
     let Some(worker) = raw.cast::<Worker>().as_ref() else {
         return false;
     };
-    #[cfg(all(exact_app_library, exact_app_http))]
-    worker.libraries.send_with(url_session::Sender {
-        owner: std::sync::Weak::new(),
+    let sender = url_session::Sender {
+        owner: std::sync::Arc::downgrade(&worker.http),
         start,
         control,
         #[cfg(any(exact_app_upload, test))]
-        upload: None,
+        upload: worker.upload,
         #[cfg(any(exact_app_download, test))]
-        download: None,
+        download: worker.download.clone(),
+    };
+    worker.requests.send(Request::Configure(sender)).is_ok()
+}
+
+/// Installs the pooled `URLSession` transport for compiled app code (LLP 1279, step 2).
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
+/// for the process lifetime and follow the `LibraryHttpPool` ownership contract.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_http_install(
+    raw: *mut c_void,
+    open: crate::library_http::OpenPool,
+    start: crate::library_http::StartHop,
+    cancel: crate::library_http::CancelHop,
+    close: crate::library_http::ClosePool,
+) -> bool {
+    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+        return false;
+    };
+    worker.libraries.send_with(crate::library_http::Hooks {
+        open,
+        start,
+        cancel,
+        close,
     });
-    #[cfg(not(feature = "ibex-carrier"))]
-    return true;
-    #[cfg(feature = "ibex-carrier")]
-    {
-        let sender = url_session::Sender {
-            owner: std::sync::Arc::downgrade(&worker.http),
-            start,
-            control,
-            #[cfg(any(exact_app_upload, test))]
-            upload: worker.upload,
-            #[cfg(any(exact_app_download, test))]
-            download: worker.download.clone(),
-        };
-        worker.requests.send(Request::Configure(sender)).is_ok()
-    }
+    true
 }
 
 /// Let the sender that is installed next send app files.

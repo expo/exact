@@ -29,8 +29,12 @@ use std::path::Path;
 
 mod links;
 mod nodes;
+mod selection;
 pub use links::*;
 pub use nodes::*;
+use selection::classify_and_compile;
+pub use selection::classify_selection;
+pub(crate) use selection::compile_selection;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeReason {
@@ -231,49 +235,6 @@ pub fn alarm_countdown(app: &Path, plan: &Plan, module_host: bool) -> Result<boo
         return Err(ALARM_HOST_REQUIRED.into());
     }
     Ok(selected)
-}
-
-pub(crate) fn classify_and_compile(
-    req: &ClassifyRequest<'_>,
-) -> Result<ClassifiedCompiled, StampError> {
-    let contract_path = req.app_dir.join("app.contract");
-    if !contract_path.is_file() {
-        return Err(StampError::new(
-            "stamp.no-contract",
-            format!("no app.contract found at `{}`", contract_path.display()),
-        ));
-    }
-    let manifest = contract::Manifest::read(req.app_dir)
-        .map_err(|e| StampError::new("stamp.manifest-invalid", format!("invalid app.json: {e}")))?;
-    manifest
-        .admit_data_actor(false, true)
-        .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
-    let mut reasons = Vec::new();
-    if crate::icons::has_alternates(&manifest.json) {
-        crate::icons::catalog(req.app_dir, &manifest.json, false)
-            .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
-        if req.development_host.is_some()
-            && (req.host_target != Target::MacArm64 || !req.host_env.has_xcode)
-        {
-            push(
-                &mut reasons,
-                "icon_compiler_required",
-                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
-                Some("app.json"),
-                Some("/alternate_icons".into()),
-            );
-        }
-    }
-    let compiled = contract::CompileSession::new()
-        .compile_path_ported_for_target(&contract_path, "ios")
-        .map_err(|errors| {
-            let messages = contract::format_compile_errors(&errors);
-            StampError::new(
-                "stamp.compile-failed",
-                format!("Contract compile failed: {messages}"),
-            )
-        })?;
-    classify_compiled(req, manifest, compiled, reasons)
 }
 
 fn classify_compiled(

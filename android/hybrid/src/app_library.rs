@@ -1,22 +1,23 @@
 //! Compiled app code loaded by an Android session (LLP 1279).
 //! Uses the shared [`exact_library_session::Libraries`] carrier and routes requests through
-//! Android's [`crate::app_http`] client when the app has a `net.fetch` grant.
+//! Android's per-opening pooled HTTP client ([`crate::library_http`]) when the app holds a
+//! `net.fetch` grant.
 
 #[cfg(exact_rust_sources)]
 compile_error!("exact_app_library and exact_rust_sources cannot both be enabled");
 
-#[cfg(exact_app_http)]
-use crate::app_http::HttpClient;
 use crate::Session;
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(exact_local_calls))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
+#[cfg(exact_app_http)]
+use exact_library_session::network::MakeClient;
 use exact_library_session::Libraries;
 pub use exact_library_session::{abi, AppLibraries};
 use std::sync::Arc;
 #[cfg(exact_app_http)]
-use std::sync::{atomic::AtomicU64, OnceLock};
+use std::sync::OnceLock;
 
 enum State {
     /// Initial calls released while the window opened, before `install_app_libraries` ran.
@@ -30,9 +31,7 @@ enum State {
 pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(exact_app_http)]
-    http: Arc<OnceLock<HttpClient>>,
-    #[cfg(exact_app_http)]
-    http_next: Arc<AtomicU64>,
+    http: Arc<OnceLock<Arc<MakeClient>>>,
     epoch: u64,
     account: Option<String>,
     state: State,
@@ -44,8 +43,6 @@ impl Default for AppLibraryState {
             wake: None,
             #[cfg(exact_app_http)]
             http: Arc::new(OnceLock::new()),
-            #[cfg(exact_app_http)]
-            http_next: Arc::new(AtomicU64::new(1)),
             epoch: 0,
             account: None,
             state: State::Pending(Vec::new()),
@@ -55,13 +52,8 @@ impl Default for AppLibraryState {
 
 impl AppLibraryState {
     #[cfg(exact_app_http)]
-    pub(crate) fn set_http(&self, client: HttpClient) {
-        let _ = self.http.set(client);
-    }
-
-    #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
-    pub(crate) fn http_next(&self) -> Arc<AtomicU64> {
-        self.http_next.clone()
+    pub(crate) fn set_http(&self, make_client: Arc<MakeClient>) {
+        let _ = self.http.set(make_client);
     }
 
     #[cfg(all(
@@ -87,6 +79,12 @@ fn unavailable_reply() -> Reply {
 }
 
 impl Session {
+    /// Installs the per-opening pooled HTTP client factory for compiled app libraries.
+    #[cfg(exact_app_http)]
+    pub fn install_library_http(&mut self, make_client: Arc<MakeClient>) {
+        self.app_libraries.set_http(make_client);
+    }
+
     /// Opens the compiled libraries of `app` with `platform`, waking the owner through `wake`
     /// whenever an answer arrives, and dispatches any calls queued during window open.
     ///
@@ -109,20 +107,14 @@ impl Session {
         #[cfg(exact_app_http)]
         {
             let http = self.app_libraries.http.clone();
-            let next = self.app_libraries.http_next.clone();
-            let transport: Arc<exact_library_session::network::MakeTransport> =
-                Arc::new(move |call| {
-                    let client = http
-                        .get()
-                        .ok_or_else(|| "the Android HTTP client is not installed".to_owned())?;
-                    Ok(crate::app_http::library_transport(
-                        client.clone(),
-                        call,
-                        next.clone(),
-                    ))
-                });
+            let make_client: Arc<MakeClient> = Arc::new(move || {
+                let make = http
+                    .get()
+                    .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                make()
+            });
             libraries.install(app, platform, |grants| {
-                exact_library_session::network::Network::new(grants, transport.clone())
+                exact_library_session::network::Network::new(grants, make_client.clone())
             })?;
         }
         #[cfg(not(exact_app_http))]

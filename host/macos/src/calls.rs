@@ -323,7 +323,9 @@ void exact_mac_calls_close(void *);
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
         return;
     }
-    if archive.app_http {
+    let ibex_http = archive.app_http && (archive.ibex_carrier || !archive.app_code);
+    let library_http = archive.app_http && archive.app_code;
+    if ibex_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
         use exact_apple_tool::build as tool;
         swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
@@ -351,6 +353,11 @@ void exact_mac_calls_close(void *);
         }
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
+    }
+    if library_http {
+        header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);

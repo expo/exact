@@ -1,12 +1,12 @@
 use crate::{
     batch::{self, Events, Work},
-    Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
+    Activity, Asked, Failure, Library, Message, Reply, Request, Services, Table, Token, Waker,
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::mpsc::Receiver,
+    sync::{mpsc::Receiver, Arc},
 };
 
 /// The bytes that one library may keep.
@@ -40,6 +40,7 @@ pub(crate) struct Worker<S> {
     library: Library,
     services: S,
     waker: &'static Waker,
+    activity: Arc<Activity>,
     openings: u64,
     opening: Option<Opening>,
     failed: bool,
@@ -48,11 +49,17 @@ pub(crate) struct Worker<S> {
 }
 
 impl<S: Services> Worker<S> {
-    pub fn new(library: Library, services: S, waker: &'static Waker) -> Self {
+    pub fn new(
+        library: Library,
+        services: S,
+        waker: &'static Waker,
+        activity: Arc<Activity>,
+    ) -> Self {
         Self {
             library,
             services,
             waker,
+            activity,
             openings: 0,
             opening: None,
             failed: false,
@@ -61,18 +68,27 @@ impl<S: Services> Worker<S> {
     }
 
     pub fn run(mut self, inbox: &Receiver<Message>) {
+        let mut taken = 0usize;
         loop {
             let ready = |opening: &Opening| opening.again || !opening.events.is_empty();
             if !self.opening.as_ref().is_some_and(ready) {
+                if taken > 0 {
+                    self.activity.finish(taken);
+                    taken = 0;
+                }
                 let Ok(message) = inbox.recv() else { break };
+                taken += 1;
                 if !self.take(message) {
                     break;
                 }
             }
             // One message at least, so that a library with full batches still hears that it closes.
             while let Ok(message) = inbox.try_recv() {
+                taken += 1;
                 if !self.take(message) {
-                    return self.close("the session closed");
+                    self.close("the session closed");
+                    self.activity.clear();
+                    return;
                 }
                 if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
                     break;
@@ -83,6 +99,7 @@ impl<S: Services> Worker<S> {
             }
         }
         self.close("the session closed");
+        self.activity.clear();
     }
 
     fn take(&mut self, message: Message) -> bool {
@@ -237,6 +254,7 @@ impl<S: Services> Worker<S> {
                 call,
             });
         }
+        self.services.close_opening(opening.number);
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
         // freed after it, with `opening`.
         unsafe { (self.library.table.close)(opening.app) };
@@ -297,7 +315,7 @@ impl Opening {
                     answered.insert(*id);
                 }
                 Work::Send(id, request, _) => {
-                    if !waits(id, &answered) {
+                    if *id != exact_library_abi::SESSION && !waits(id, &answered) {
                         return Err("a request for a call that does not wait");
                     }
                     if *request <= last_request {
@@ -359,12 +377,14 @@ impl Opening {
 
     fn send(&mut self, id: u64, number: u64, request: Request, services: &mut impl Services) {
         self.last_request = number;
-        let call = self.calls.get_mut(&id).expect("a checked call");
-        if call.answer.is_none() {
-            let reason = "nobody waits for this call any more".to_owned();
-            return self.events.reply(number, Err(reason), 0);
+        if id != exact_library_abi::SESSION {
+            let call = self.calls.get_mut(&id).expect("a checked call");
+            if call.answer.is_none() {
+                let reason = "nobody waits for this call any more".to_owned();
+                return self.events.reply(number, Err(reason), 0);
+            }
+            call.wrote |= request.writes();
         }
-        call.wrote |= request.writes();
         self.requests.insert(number, id);
         let opening = self.number;
         services.send(
@@ -390,6 +410,7 @@ mod tests {
     impl Services for Nothing {
         fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
     }
 
     #[test]
@@ -398,7 +419,13 @@ mod tests {
         let library =
             unsafe { Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)) }
                 .unwrap();
-        let mut worker = Worker::new(library, Nothing, Waker::new(channel().0));
+        let activity = Activity::new(None);
+        let mut worker = Worker::new(
+            library,
+            Nothing,
+            Waker::new(channel().0, activity.clone()),
+            activity,
+        );
         let ask = |source: &str| {
             Message::Ask(Asked {
                 id: 1,

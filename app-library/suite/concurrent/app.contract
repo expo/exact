@@ -6,6 +6,7 @@ component App:
   state n = 0
   resource account = exactAccount() as shape Account
   resource fast = fastCall(n) as shape string else empty()
+  resource bgState = bgState(n) as shape string else empty()
   mutation entered as shape Outcome
   mutation left as shape Outcome
   action bump:
@@ -20,6 +21,7 @@ component App:
     column:
       text account.state testId="acct"
       text fast testId="fast"
+      text bgState testId="bg-state"
       button "Bump" press=bump testId="bump"
       button "Toggle" press=toggle testId="toggle"
       button "Sign in" press=signIn testId="sign-in"
@@ -29,16 +31,26 @@ component App:
 
 component SlowPanel:
   mutation slow as shape string
+  mutation fan as shape string
+  mutation bgStarted as shape string
   action start:
     send slow = slowCall("wait")
   action refuse:
     send slow = slowCall("bad")
+  action runFan:
+    send fan = fanOut(50)
+  action startBg:
+    send bgStarted = startBg()
   derive errCode = match failure(slow) { case some(f) => f.code, case none => "" }
   view:
     column:
       text match slow { case some(v) => v, case none => "none" } testId="slow"
+      text match fan { case some(v) => v, case none => "none" } testId="fan"
+      text match bgStarted { case some(v) => v, case none => "none" } testId="bg-started"
       text errCode testId="err-code"
       if failed(slow):
         text "Failed" testId="slow-failed"
       button "Start" press=start testId="start-slow"
       button "Refuse" press=refuse testId="refuse-slow"
+      button "Fan" press=runFan testId="fan-out"
+      button "Bg" press=startBg testId="start-bg"
