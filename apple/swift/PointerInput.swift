@@ -102,9 +102,10 @@ extension SessionView {
   }
 
   private func sample(_ touch: UITouch, _ event: UIEvent, began: Bool = false, keep: Bool = true) {
-    let local = PointerSamples.location(touch, in: view)
+    let listener = view
+    let local = PointerSamples.location(touch, in: listener)
     let client = PointerSamples.location(touch, in: host)
-    point.facts.sample(touch, event, local, client, began)
+    point.facts.sample(touch, event, local, client, began, in: listener)
     if keep { point.samples.append(local, touch) }
     point.position = "\(local.x),\(local.y),\(client.x),\(client.y)"
     let maximum = touch.maximumPossibleForce

@@ -29,15 +29,19 @@ import UIKit
   private var modifiers = 0
 
   mutating func sample(
-    _ touch: UITouch, _ event: UIEvent, _ local: CGPoint, _ client: CGPoint, _ began: Bool
+    _ touch: UITouch, _ event: UIEvent, _ local: CGPoint, _ client: CGPoint, _ began: Bool,
+    in view: UIView?
   ) {
     if began {
       origin = client
       previous = client
-      hit = local
       captured = false
     }
-    if touch.type == .indirectPointer { hit = local }
+    if began || touch.type == .indirectPointer {
+      // Scene hit testing adds the scroll offset to the point in the visible box.
+      let origin = view?.bounds.origin ?? .zero
+      hit = CGPoint(x: local.x - origin.x, y: local.y - origin.y)
+    }
     current = client
     size = diameter(touch)
     let held = event.modifierFlags

@@ -5,6 +5,12 @@ component App:
   state y = 0
   state result = ""
   state menu = ""
+  state hit = ""
+  state scrollY = 0
+  action scrolled(left: number, top: number):
+    scrollY = top
+  action identify(e: PointerEvent):
+    hit = `${e.target} at ${scrollY}`
   action down(e: PointerEvent):
     start = `${e.target} ${e.width} ${e.height}`
     x = e.movementX
@@ -17,7 +23,7 @@ component App:
   action finish(e: PointerEvent):
     result = `${e.target} ${moved} ${x + e.movementX} ${y + e.movementY}`
   action open(e: PointerEvent):
-    menu = `${e.target} ${e.width} ${e.height} ${e.movementX} ${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+    menu = `${e.target} ${e.width} ${e.height} ${e.movementX} ${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.characterRange?.start ?? -1}`
   view:
     column padding=30 gap=12:
       box id="card" height=180 touch-action="none" pointerdown=down pointermove=move pointerup=finish:
@@ -28,3 +34,10 @@ component App:
       text start testId="start"
       text result testId="end"
       text menu testId="menu"
+      scroll height=100 scrollTop=100 scroll=scrolled pointerdown=identify:
+        column:
+          box height=100 id="first"
+          box height=100 id="second":
+            text "Second"
+          box height=100 id="third"
+      text hit testId="hit"

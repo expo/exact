@@ -1025,7 +1025,7 @@ struct HistoryPop {
             self.pointer_events && !self.touch_facts,
             r#"
 @MainActor struct TouchFacts {
-  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool) {}
+  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool, in _: UIView?) {}
   @inline(__always) func flags(_ device: Int) -> Int { device }
   @inline(__always) func value(_ point: String, _: Bool) -> String { point }
 }
