@@ -382,7 +382,7 @@ pub fn eye(gaze: Vec2) -> Mesh2d {
 }
 ```
 
-A mask takes no pass and no texture. Each pixel of a clipped part finds the triangles of its masks at its own place, so the cost follows the size of the clipped part and the number of its masks, and little the triangles of a mask. The picture's soft edge clips softly. The edge of the mask's triangles is tested once a pixel, so it stays stepped on a multisampled view: leave a transparent border in the mask's picture.
+A mask takes no pass and no texture. Each pixel of a clipped part finds the triangles of its masks at its own place, so the cost follows the size of the clipped part, the number of its masks and how many of their triangles crowd one place: a fan costs most at its centre. The picture's soft edge clips softly. The edge of the mask's triangles is tested once a pixel, so it stays stepped on a multisampled view: leave a transparent border in the mask's picture.
 
 ### Text
 

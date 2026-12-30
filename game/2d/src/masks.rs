@@ -9,7 +9,7 @@
 //! A mask's run ends in a grid over its points: the triangles that meet each cell. A
 //! fragment tests those of one cell, however many triangles the mask has.
 
-use super::meshes::{same, units, word_of, write, MeshBlend, MeshPart, Part, PART, PICTURE, UNIT};
+use super::meshes::{same, units, write, MeshBlend, MeshPart, Part, PART, UNIT};
 use super::*;
 #[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{text, Replaced};
@@ -21,16 +21,28 @@ const MOST_CELLS: usize = 64;
 /// The most entries of a grid for each triangle. A grid past it has fewer cells.
 const ENTRIES: usize = 8;
 
+/// The kind and the layer byte of a part's record, which name its picture.
+const PICTURE: u32 = 0xFF0F;
+
+/// What the masks know of a drawn part.
+#[derive(Clone, Default)]
+pub(super) struct Link {
+    /// The units of its grid: none for a part that is not a mask.
+    pub(super) room: u32,
+    /// Its run, and what the run's second unit holds.
+    held: Option<(PayloadId, [u32; UNIT])>,
+}
+
 /// What the meshes call once a producer has masks.
 pub(super) trait Masks {
     fn register(&mut self, r: &mut Registrar<'_>);
     fn pipeline(&self, blend: MeshBlend) -> PipelineId;
-    /// The stages of a clipped part, from the vertex stage of a part.
+    /// Adds the stages of a clipped part, whose points `clip` places.
     #[cfg(not(exact_baked_shaders))]
-    fn shader(&self, vertex: &str) -> String;
+    fn shader(&self, meshes: String, clip: &str) -> String;
     fn check(&self, look: &Mesh2d, part: usize);
-    /// The units of each part's grid: none for a part that is not a mask.
-    fn grids(&self, look: &Mesh2d) -> Vec<u32>;
+    /// Gives each part a link, with the room of its grid.
+    fn room(&self, look: &Mesh2d, links: &mut Vec<Link>);
     /// Writes the grid of a part whose run has room for one, if it is another than that
     /// of `was`, whose arrays the run holds.
     fn write_grid(
@@ -42,11 +54,28 @@ pub(super) trait Masks {
     );
     /// Tells each mask's run where its grid and its picture are, and each clipped part's
     /// run the runs of its masks. Every part has its run and its record by now.
-    fn link(&self, out: &mut Records<'_>, owner: &Owner, look: &Mesh2d, parts: &mut [Part]);
+    fn link(
+        &self,
+        out: &mut Records<'_>,
+        owner: &Owner,
+        look: &Mesh2d,
+        parts: &[Part],
+        links: &mut [Link],
+    );
 }
 
 #[derive(Default)]
 pub(super) struct Clipping(Option<[PipelineId; 3]>);
+
+/// The corners of the rectangle around a part's points. The part's payload has it too.
+fn bounds(part: &MeshPart) -> (Vec2, Vec2) {
+    let mut around = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for at in part.points.iter() {
+        around.0 = Vec2::new(around.0.x.min(at.x), around.0.y.min(at.y));
+        around.1 = Vec2::new(around.1.x.max(at.x), around.1.y.max(at.y));
+    }
+    around
+}
 
 /// The columns and the rows of the finest grid a mask may have.
 fn cells(triangles: usize) -> usize {
@@ -63,7 +92,7 @@ fn grid_units(part: &MeshPart) -> u32 {
 /// the last one's end, then the triangles. A place is a word of the run, where the
 /// grid starts at `at`.
 fn grid(part: &MeshPart, at: usize) -> Vec<u32> {
-    let [low, high] = part.bounds();
+    let (low, high) = bounds(part);
     let triangles = part.indices.as_chunks::<3>().0;
     // The columns and the rows, first and last, that a triangle's rectangle meets. The
     // rectangle is widened by more than the shader's rounding of a point.
@@ -80,12 +109,12 @@ fn grid(part: &MeshPart, at: usize) -> Vec<u32> {
     let mut sides = [cells(triangles.len()); 2];
     loop {
         // The entries, and how many columns and rows the triangles span in all.
-        let mut spans = [0; 3];
+        let mut spans = [0u64; 3];
         for corners in triangles {
-            let [x, y] = meets(sides, corners).map(|[first, last]| last - first + 1);
+            let [x, y] = meets(sides, corners).map(|[first, last]| (last - first + 1) as u64);
             spans = [spans[0] + x * y, spans[1] + x, spans[2] + y];
         }
-        if spans[0] <= ENTRIES * triangles.len() {
+        if spans[0] <= (ENTRIES * triangles.len()) as u64 {
             break;
         }
         sides[usize::from(spans[2] > spans[1])] /= 2;
@@ -121,7 +150,14 @@ impl Masks for Clipping {
                 (CoreBlend::Multiply, "masked_multiply"),
             ]
             .map(|(blend, fragment)| {
-                r.pipeline(meshes::pipeline("masked_vertex", fragment, blend))
+                r.pipeline(
+                    Pipeline::new(Role::Color, "masked_vertex", &[])
+                        .procedural()
+                        .fragment(fragment)
+                        .blend(blend)
+                        .depth_write(false)
+                        .lazy(),
+                )
             }),
         );
     }
@@ -129,12 +165,8 @@ impl Masks for Clipping {
         self.0.expect("registered masks")[blend as usize - 1]
     }
     #[cfg(not(exact_baked_shaders))]
-    fn shader(&self, vertex: &str) -> String {
-        let vertex = vertex
-            .replaced("fn mesh_vertex", "fn masked_vertex")
-            .replaced("VertexOut", "MaskedOut")
-            .replaced("    return out;", "    out.plane = local;\n    return out;");
-        text(&[SHADER, &vertex])
+    fn shader(&self, meshes: String, clip: &str) -> String {
+        text(&[&meshes, &SHADER.replaced("MESH_CLIP", clip)])
     }
 
     fn check(&self, look: &Mesh2d, part: usize) {
@@ -155,13 +187,13 @@ impl Masks for Clipping {
             }
         }
     }
-    fn grids(&self, look: &Mesh2d) -> Vec<u32> {
-        let mut grids = vec![0; look.parts.len()];
+    fn room(&self, look: &Mesh2d, links: &mut Vec<Link>) {
+        links.resize(look.parts.len(), Link::default());
+        links.iter_mut().for_each(|link| link.room = 0);
         for &mask in look.parts.iter().flat_map(|part| &part.masks) {
             let mask = usize::from(mask);
-            grids[mask] = grid_units(&look.parts[mask]);
+            links[mask].room = grid_units(&look.parts[mask]);
         }
-        grids
     }
     fn write_grid(
         &self,
@@ -175,39 +207,51 @@ impl Masks for Clipping {
         });
         let at = part.units();
         if run.len() > at && !kept {
-            let words = grid(part, word_of(at) as usize);
+            let words = grid(part, at as usize * UNIT);
             write(out, run, at, words.into_iter());
         }
     }
-    fn link(&self, out: &mut Records<'_>, owner: &Owner, look: &Mesh2d, parts: &mut [Part]) {
-        for (at, part) in look.parts.iter().enumerate() {
-            let mut words = [0; UNIT];
-            let (arrays, rest) = words.split_at_mut(2);
+    fn link(
+        &self,
+        out: &mut Records<'_>,
+        owner: &Owner,
+        look: &Mesh2d,
+        parts: &[Part],
+        links: &mut [Link],
+    ) {
+        let word_of = |unit: u32| unit * UNIT as u32;
+        for (at, (part, link)) in look.parts.iter().zip(links).enumerate() {
             let run = parts[at].run;
-            let mask = run.len() > part.units();
-            if mask {
+            let uvs = part.uvs_at();
+            let mut words = [0; UNIT];
+            words[..2].copy_from_slice(&[uvs, uvs + units(part.uvs.len() * 2)].map(word_of));
+            if link.room > 0 {
                 let record = out.record(owner, PART + at as u32);
-                rest[0] = word_of(part.units());
-                rest[1] = record.expect("a part's record").words[1] & PICTURE;
+                words[2] = word_of(part.units());
+                words[3] = record.expect("a part's record").words[1] & PICTURE;
             } else if !part.masks.is_empty() {
-                rest[0] = part.masks.len() as u32 | u32::from(part.inverted) << 31;
-                for (word, &mask) in rest[1..].iter_mut().zip(&part.masks) {
+                words[2] = part.masks.len() as u32 | u32::from(part.inverted) << 31;
+                for (word, &mask) in words[3..].iter_mut().zip(&part.masks) {
                     *word = parts[usize::from(mask)].run.index();
                 }
             }
-            arrays.copy_from_slice(&part.arrays_at().map(word_of));
-            let links = (mask || !part.masks.is_empty()).then(|| Box::new(words));
-            if parts[at].links != links {
-                write(out, run, 1, words.into_iter());
-                parts[at].links = links;
+            // A new run holds the first two words, which are all of a part alone.
+            let mut held = [0; UNIT];
+            held[..2].copy_from_slice(&words[..2]);
+            if let Some((_, last)) = link.held.filter(|(of, _)| *of == run) {
+                held = last;
             }
+            if held != words {
+                write(out, run, 1, words.into_iter());
+            }
+            link.held = Some((run, words));
         }
     }
 }
 
 /// `mask_texel` is a sprite's fragment stage as far as a picture's texel: the layers'
 /// text patches it as it patches the sprite's, and it takes no derivative, which a
-/// loop may not. `MaskedOut` keeps its `meta_word` off location 3, by which the glyph
+/// loop may not. That text patches `masked_vertex` too, by its `kind`. `MaskedOut` keeps its `meta_word` off location 3, by which the glyph
 /// pictures' text finds `VertexOut`'s to add a field at location 4. A triangle's edges
 /// are kept by a hundred-thousandth of its area, so that no pixel falls between two
 /// triangles that share one.
@@ -233,6 +277,25 @@ fn mask_texel(in: VertexOut) -> vec4f {
 
 fn mask_index(run: u32, indices: u32, vertex: u32) -> u32 {
     return (mesh_word(run, indices + vertex / 2u) >> ((vertex & 1u) * 16u)) & 0xffffu;
+}
+
+@vertex
+fn masked_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> MaskedOut {
+    let record = exact_record(instance);
+    let p = payloads_2d[record.payload];
+    let pose = exact_pose(record.pose);
+    let kind = record.word1 & 0xfu;
+    let index = mask_index(record.payload, mesh_word(record.payload, 13u), vertex);
+    let local = mesh_pair(record.payload, 24u + index * 2u);
+    let uv = mesh_pair(record.payload, mesh_word(record.payload, 12u) + index * 2u);
+    var out: MaskedOut;
+    out.position = depth_2d(MESH_CLIP, record.word1);
+    out.uv_or_local = mix(p.b.xy, p.b.zw, uv);
+    out.colour = unpack4x8unorm(record.word0);
+    out.payload_index = record.payload;
+    out.plane = local;
+    out.meta_word = record.word1;
+    return out;
 }
 
 fn mask_cross(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }

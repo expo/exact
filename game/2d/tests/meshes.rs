@@ -938,6 +938,28 @@ fn a_part_shows_as_far_as_its_masks_pictures_say() {
         }
     }
 }
+/// Eight masks side by side, the most a part may have: each alone clips its own strip.
+#[test]
+fn each_of_eight_masks_clips() {
+    let strips = [0, 1, 2, 3, 4, 5, 6, 7].map(|n| n as f32 - 4.0);
+    let strips = strips.map(|x| [x, -2.0, x + 1.0, 2.0]);
+    let mut parts = strips.map(|rect| quad(COLUMNS, rect).tint([0; 4])).to_vec();
+    let sheet = quad(Region::Cell(0), [-4.0, -4.0, 4.0, 4.0]).tint(SHOWN);
+    parts.push(sheet.masks([0, 1, 2, 3, 4, 5, 6, 7]));
+    let shown = Look::Mesh(Mesh2d::new(parts));
+    let mut bench = Bench::new(Sprites::new(fading()).mesh_masks(), vec![([0.0; 2], shown)]);
+    let Some(pixels) = bench.draw("eight masks", unseeded) else {
+        return;
+    };
+    let mut painter = Painter::new();
+    painter.clipped([-4.0, -4.0, 4.0, 4.0], SHOWN, MeshBlend::Alpha, |x, y| {
+        strips
+            .iter()
+            .map(|&rect| fade(rect, x, y))
+            .fold(0.0, f32::max)
+    });
+    painter.check(&pixels).unwrap();
+}
 #[test]
 fn seeded_masks_against_another_rule_are_refused() {
     let Some(_) = gpu::open("seeded masks") else {
@@ -1067,7 +1089,12 @@ fn masks_come_and_go_without_keeping_payloads() {
     let red = |masks| part(EYE, masks).tint([255, 0, 0, 255]);
     let hidden = |rect, masks| part(rect, masks).tint([0; 4]);
     let mut bench = Bench::new(
-        Sprites::without_atlas().mesh_masks(),
+        Sprites::without_atlas()
+            .mesh_masks()
+            .meshes_with(MeshOptions {
+                points: 32,
+                triangles: 64,
+            }),
         vec![([0.0; 2], shown(&[red(&[1]), hidden(small, &[])]).unwrap())],
     );
     let steps = [
@@ -1078,6 +1105,11 @@ fn masks_come_and_go_without_keeping_payloads() {
         // The clipped part becomes the mask, and the mask what it clips.
         (vec![hidden(small, &[]), red(&[0])], small),
         (vec![hidden(small, &[]), red(&[0]), hidden(EYE, &[])], small),
+        (vec![hidden(small, &[]), red(&[2]), hidden(EYE, &[])], EYE),
+        // Past the budget the mesh is left out, and its payloads are given back.
+        (vec![red(&[1]), disc(64, [0.0; 2], 9.0)], [0.0; 4]),
+        (vec![hidden(small, &[]), red(&[2]), hidden(EYE, &[])], EYE),
+        (vec![red(&[1]), disc(64, [0.0; 2], 9.0)], [0.0; 4]),
         (vec![hidden(small, &[]), red(&[2]), hidden(EYE, &[])], EYE),
     ];
     for (n, (parts, rect)) in steps.into_iter().enumerate() {

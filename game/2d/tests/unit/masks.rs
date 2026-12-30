@@ -33,7 +33,7 @@ fn a_cell_lists_every_triangle_over_it_within_the_units_kept() {
         let room = grid_units(&part) as usize * UNIT;
         assert!(words.len() <= room, "{} words of {room}", words.len());
         let [columns, rows] = [words[0], words[1]].map(|n| n as usize);
-        let [low, high] = part.bounds();
+        let (low, high) = bounds(&part);
         for (n, corners) in part.indices.as_chunks::<3>().0.iter().enumerate() {
             let [a, b, c] = corners.map(|i| part.points[i as usize]);
             for [u, v] in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.3, 0.3], [0.5, 0.5]] {
