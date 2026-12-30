@@ -7,6 +7,7 @@ class SceneTextArea: UITextView {
     self.font = font
   }
   func textInputSetPlaceholder(_ value: String, colour: UIColor?) {}
+  func textDidChange() {}
   func textInputResetRecycled() {}
 }
 

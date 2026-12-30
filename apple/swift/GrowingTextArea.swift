@@ -62,10 +62,26 @@ class GrowingTextArea: SceneTextArea {
   #endif
 
   private var laidOutHeight: CGFloat?
+  private var viewport = (top: CGFloat.zero, bottom: CGFloat.zero)
+  private var revealCaret = false
+
+  override func textDidChange() {
+    super.textDidChange()
+    if isFirstResponder {
+      revealCaret = true
+      setNeedsLayout()
+    }
+  }
+
+  override func adjustedContentInsetDidChange() {
+    super.adjustedContentInsetDidChange()
+    setNeedsLayout()
+  }
 
   override func textInputResetRecycled() {
     super.textInputResetRecycled()
     laidOutHeight = nil
+    revealCaret = false
   }
 
   private var textHeight: CGFloat {
@@ -87,12 +103,43 @@ class GrowingTextArea: SceneTextArea {
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
+    let firstLayout = laidOutHeight == nil
     laidOutHeight = hints?.content_sizing == 1 ? textHeight : nil
+    let edited = revealCaret
+    revealCaret = false
+    guard let height = laidOutHeight else {
+      if !isScrollEnabled { isScrollEnabled = true }
+      return
+    }
     let pixel = 1 / max(1, traitCollection.displayScale)
-    let scroll =
-      needsDismissalPan(self) || (laidOutHeight.map { $0 - bounds.height > pixel } ?? true)
+    let room = bounds.height - adjustedContentInset.top - adjustedContentInset.bottom
+    let scroll = height - room > pixel || needsDismissalPan(self)
     if isScrollEnabled != scroll { isScrollEnabled = scroll }
-    if !scroll && contentOffset != .zero { contentOffset = .zero }
+
+    // Enabling scrolling can change UIKit's automatic insets.
+    let top = adjustedContentInset.top
+    let bottom = bounds.height - adjustedContentInset.bottom
+    let resized = viewport != (top, bottom)
+    viewport = (top, bottom)
+    if !scroll {
+      let origin = CGPoint(x: 0, y: -top)
+      if contentOffset != origin { contentOffset = origin }
+      return
+    }
+    // UIKit can try to reveal a new line before scrolling is enabled.
+    // Leave a reader's position alone between edits.
+    guard firstLayout || resized || edited else { return }
+    var y = contentOffset.y
+    if edited, let end = selectedTextRange?.end {
+      let caret = caretRect(for: end)
+      if caret.minY.isFinite && caret.maxY.isFinite {
+        var pad = textContainerInset
+        if caret.height + pad.top + pad.bottom > bottom - top { pad = .zero }
+        y = min(max(y, caret.maxY + pad.bottom - bottom), caret.minY - pad.top - top)
+      }
+    }
+    y = max(-top, min(y, height - bottom))
+    if contentOffset.y != y { contentOffset.y = y }
   }
 }
 
