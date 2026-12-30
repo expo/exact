@@ -282,6 +282,14 @@ void exact_mac_calls_close(void *);
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
 "#);
     }
+    if selected.embedded_session {
+        swift_sources!(swift; archive.app_modules => [r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+  host.pumpAppModules()
+  pumpEmbeddedCalls(host)
+}
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { pumpEmbeddedCalls(host) }\n");
+        return;
+    }
     if !calls {
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
