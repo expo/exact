@@ -257,7 +257,12 @@ fn multicol_exemptions_follow_the_winning_count_and_width() {
 /// than its role, each) do not crowd it out of lowering's cap.
 #[test]
 fn twenty_lower_warnings_before_it_do_not_crowd_it_out() {
-    let images = "      image \"symbol:sf/plus\" alt=\"Add\"\n".repeat(21);
+    use exact_kernel_style::generated::{symbol, SYMBOL_ROLES};
+    let names = SYMBOL_ROLES.iter().filter_map(|role| Some(symbol(role)?.0));
+    let names: std::collections::BTreeSet<_> = names.collect();
+    let images: String = (names.iter().take(21))
+        .map(|name| format!("      image \"symbol:sf/{name}\" alt=\"\"\n"))
+        .collect();
     let src = format!("component App\n  view\n    column\n{images}      view align-items=\"center\"\n        text \"a\"\n");
     let mut ids: Vec<String> = warned(&src).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids.pop().as_deref(), Some("lower-more-warnings"));
@@ -267,4 +272,44 @@ fn twenty_lower_warnings_before_it_do_not_crowd_it_out() {
         ids[1..].iter().all(|id| id == "lower-symbol-alias"),
         "{ids:?}"
     );
+}
+
+/// One style on many elements is one cause: each place is a warning, and the causes after it
+/// still fit.
+#[test]
+fn a_style_on_many_elements_does_not_crowd_out_other_warnings() {
+    let views = "      view class=Bar\n        text \"a\"\n".repeat(30);
+    let src = format!(
+        "style Bar\n  gap=8\n  align-items=\"center\"\ncomponent App\n  view\n    column\n{views}      view gap=8\n        text \"a\"\n      image \"symbol:sf/plus\" alt=\"\"\n"
+    );
+    let (_, warnings) = contract::compile_warned(&src);
+    let ids: Vec<_> = warnings.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, [&[ID; 31][..], &["lower-symbol-alias"]].concat());
+    let tail = ". This comes from `style Bar`, line 2";
+    let named = warnings.iter().filter(|w| w.message.ends_with(tail));
+    let lines: Vec<_> = named.map(|w| w.span.line).collect();
+    assert_eq!(lines, (0..30).map(|i| 7 + 2 * i).collect::<Vec<_>>());
+    let groups = warnings.chunk_by(|a, b| a.same(b)).count();
+    assert_eq!(groups, 3, "{ids:?}");
+}
+
+/// A row of the element's own, or rows of several styles, have no one style to name.
+#[test]
+fn only_a_style_that_brings_every_row_is_named() {
+    let styles = "style Bar\n  gap=8\nstyle Mid\n  align-items=\"center\"\n";
+    for (look, named) in [
+        ("class=Bar", true),
+        ("class=Bar align-items=\"center\"", false),
+        ("style=[Bar, Mid]", false),
+        ("gap=8", false),
+    ] {
+        let src = format!("{styles}{}", app(&format!("view {look}")));
+        let (_, warnings) = contract::compile_warned(&src);
+        let warning = warnings.iter().find(|w| w.id == ID).unwrap();
+        let says = warning
+            .message
+            .ends_with("This comes from `style Bar`, line 2");
+        assert_eq!(says, named, "{look}: {}", warning.message);
+        assert_eq!(warning.message.contains("This comes from"), named, "{look}");
+    }
 }
