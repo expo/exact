@@ -211,7 +211,6 @@ pub(crate) fn runtime(
                 selection.edge_margin && selection.no_edge_margin,
             ),
             ("margin", selection.edge_margin),
-            ("pinned", pinned),
             (
                 "enters",
                 selection.edge_margin || selection.keep || selection.goals,
@@ -220,6 +219,7 @@ pub(crate) fn runtime(
                 "leads",
                 selection.keep || selection.goals || selection.start && selection.edge_margin,
             ),
+            ("pinned", pinned),
             ("goals", selection.goals),
             ("start", selection.start),
             // A retained key must move inside the last index unless the list grows.
