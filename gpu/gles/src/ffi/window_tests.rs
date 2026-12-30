@@ -272,7 +272,15 @@ fn a_window_refuses_srgb_a_second_attachment_and_a_lost_device() {
             "{replies:?}"
         );
         device.detach_android_surface(SurfaceId(1)).unwrap();
-        device.lost = true;
+        device.cx.lost.set(true);
+        assert!(
+            device
+                .attach_android_surface(SurfaceId(2), windows[1])
+                .unwrap_err()
+                .contains("device lost")
+        );
+        device.poll();
+        assert!(device.lost);
         assert!(
             device
                 .attach_android_surface(SurfaceId(2), windows[1])
@@ -360,7 +368,12 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
         // SAFETY: recovery drops the previous EGL surface before reattachment.
         unsafe { device.attach_android_surface(surface, window).unwrap() };
         let hz = NonZeroU32::new(30).unwrap();
-        assert!(clock.rate(&mut device, SurfaceId(8), hz).is_err());
+        assert!(
+            clock
+                .rate(&mut device, SurfaceId(8), hz)
+                .unwrap_err()
+                .contains("; fix:")
+        );
         clock.rate(&mut device, surface, hz).unwrap();
         let deadline = exact_gpu_vulkan::monotonic_ns() + 3_000_000_000;
         let update = clock.wait(&wake, Some(deadline), 2_000_000_000).unwrap();
@@ -430,18 +443,41 @@ unsafe extern "C" fn context_lost() -> i32 {
 #[cfg(feature = "frame-pacing")]
 #[test]
 fn losing_the_context_during_cleanup_schedules_a_poll_without_a_submission() {
-    unsafe extern "C" fn fail(_: super::Ptr, _: super::Ptr, _: super::Ptr, _: super::Ptr) -> u32 {
-        0
+    unsafe extern "C" fn lose_on_switch(
+        d: super::Ptr,
+        draw: super::Ptr,
+        read: super::Ptr,
+        context: super::Ptr,
+    ) -> u32 {
+        let egl = Egl::open().unwrap();
+        // SAFETY: forward the window bind but fail the return from the other context.
+        unsafe {
+            if (egl.eglGetCurrentContext)() != context {
+                return 0;
+            }
+            (egl.eglMakeCurrent)(d, draw, read, context)
+        }
     }
-    let clock = crate::GlesFrameExecutor::default();
+    let mut clock = crate::GlesFrameExecutor::default();
     let mut device = GlesDevice::open().unwrap();
     let egl = &mut Rc::get_mut(&mut device.cx).unwrap().egl;
-    egl.eglMakeCurrent = fail;
+    egl.eglMakeCurrent = lose_on_switch;
     egl.eglGetError = context_lost;
+    let (mut reader, mut window) = (null_mut(), null_mut());
+    let id = SurfaceId(7);
+    // SAFETY: the reader owns the window until the device drops.
+    unsafe {
+        assert_eq!(AImageReader_new(16, 16, 1, 2, &mut reader), 0);
+        assert_eq!(AImageReader_getWindow(reader, &mut window), 0);
+        device.attach_android_surface(id, window).unwrap();
+    }
     let texture = super::Name::new(&device.cx, super::Kind::Texture);
     let _other = GlesDevice::open().unwrap();
     drop(texture);
     assert_eq!(clock.poll_by(&device), Some(0));
+    let visible = clock.visible(&mut device, false);
+    let rate = clock.rate(&mut device, id, 30.try_into().unwrap());
+    assert!(visible.is_err() && rate.is_err(), "{visible:?} {rate:?}");
     assert!(matches!(
         device.poll().as_slice(),
         [Reply {
@@ -450,6 +486,9 @@ fn losing_the_context_during_cleanup_schedules_a_poll_without_a_submission() {
         }]
     ));
     assert_eq!(clock.poll_by(&device), None);
+    drop(device);
+    // SAFETY: EGL has released the reader's window.
+    unsafe { AImageReader_delete(reader) };
 }
 
 #[cfg(feature = "frame-pacing")]
@@ -536,4 +575,42 @@ fn a_refused_recovery_retains_only_the_original_devices_replies() {
     );
     assert_eq!(replies[2].body, ReplyBody::DeviceLost { generation: 1 });
     assert!(clock.close_retained_generation().is_empty());
+}
+
+#[test]
+fn a_lost_context_while_mapping_a_readback_ends_the_generation() {
+    #[link(name = "GLESv3")]
+    unsafe extern "C" {
+        fn glEnable(cap: u32);
+        fn glGetError() -> u32;
+    }
+    unsafe extern "C" fn fail_map(_: u32, _: isize, _: isize, _: u32) -> super::Ptr {
+        // SAFETY: set GL_INVALID_ENUM on the current context to mark the failed map.
+        unsafe { glEnable(0) };
+        super::null()
+    }
+    unsafe extern "C" fn lost_on_map() -> u32 {
+        // SAFETY: read the current context's error and translate only the marker.
+        match unsafe { glGetError() } {
+            0x0500 => 0x0507,
+            other => other,
+        }
+    }
+    let mut device = GlesDevice::open().unwrap();
+    let calls = &mut Rc::get_mut(&mut device.cx).unwrap().calls;
+    calls.glMapBufferRange = fail_map;
+    calls.glGetError = lost_on_map;
+    device.submit(
+        SubmissionId(7),
+        &crate::copy_tests::copy_rows(Format::R8Unorm),
+    );
+    device.finish();
+    let replies = device.poll();
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_eq!(replies[0].body, ReplyBody::Committed);
+    assert_eq!(replies[1].submission, SubmissionId(7));
+    assert!(matches!(&replies[1].body, ReplyBody::Fault { reason, .. }
+        if reason.contains("GL_CONTEXT_LOST")));
+    assert_eq!(replies[2].body, ReplyBody::DeviceLost { generation: 1 });
+    assert!(device.poll().is_empty());
 }

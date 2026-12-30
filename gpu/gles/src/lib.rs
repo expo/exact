@@ -246,7 +246,14 @@ impl GlesDevice {
             for readback in done.readbacks {
                 match readback.read(&self.cx) {
                     Some(body) => self.reply(done.id, body),
-                    None => self.fault(done.id, "OpenGL ES readback does not map".into()),
+                    None => {
+                        let why = self.cx.error().unwrap_or("buffer unavailable");
+                        self.fault(done.id, format!("OpenGL ES readback does not map: {why}"));
+                        self.check_context();
+                        if self.lost {
+                            return;
+                        }
+                    }
                 }
             }
         }

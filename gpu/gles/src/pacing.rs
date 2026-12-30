@@ -3,7 +3,7 @@ use crate::GlesDevice;
 use exact_gpu_device::{
     Capabilities, Device, FrameExecutor, NoticeWake, Reply, SubmissionId, SurfaceId, Wait,
 };
-use exact_gpu_vulkan::{AndroidUpdateSource, VulkanFrameExecutor, monotonic_ns};
+use exact_gpu_vulkan::{AndroidUpdateSource, UpdateSource, VulkanFrameExecutor, monotonic_ns};
 use std::{
     num::NonZeroU32,
     time::{Duration, Instant},
@@ -13,8 +13,10 @@ const BOUND: Duration = Duration::from_secs(1);
 
 /// The Android display clock starts only when the mount requests updates.
 /// Only the clock is shared with Vulkan. No Vulkan device is opened.
-pub struct GlesFrameExecutor {
-    clock: VulkanFrameExecutor<AndroidUpdateSource>,
+pub type GlesFrameExecutor = Executor<AndroidUpdateSource>;
+
+pub struct Executor<S: UpdateSource> {
+    clock: VulkanFrameExecutor<S>,
     generation: u32,
     retired: Option<Vec<Reply>>,
 }
@@ -36,7 +38,7 @@ impl GlesDevice {
     }
 }
 
-impl FrameExecutor<GlesDevice> for GlesFrameExecutor {
+impl<S: UpdateSource> FrameExecutor<GlesDevice> for Executor<S> {
     type Binding = ();
 
     fn wait(
@@ -83,9 +85,10 @@ impl FrameExecutor<GlesDevice> for GlesFrameExecutor {
         surface: SurfaceId,
         hz: NonZeroU32,
     ) -> Result<(), String> {
-        if d.lost || d.window.as_ref().is_none_or(|w| w.id != surface) {
+        d.require_live()?;
+        if d.window.as_ref().is_none_or(|w| w.id != surface) {
             return Err(format!(
-                "OpenGL ES surface {} is unavailable. Attach a live window before requesting a rate.",
+                "OpenGL ES surface {} is unavailable; fix: attach a live window before requesting a rate",
                 surface.0
             ));
         }
@@ -103,7 +106,11 @@ impl FrameExecutor<GlesDevice> for GlesFrameExecutor {
     }
 
     fn close_retained_generation(&mut self) -> Vec<Reply> {
-        self.retired.take().unwrap_or_default()
+        let Some(replies) = self.retired.take() else {
+            return Vec::new();
+        };
+        let _ = self.clock.retire_display_updates(Instant::now() + BOUND);
+        replies
     }
 
     fn recover(&mut self, old: Option<GlesDevice>, generation: u32) -> Result<GlesDevice, String> {
@@ -142,8 +149,58 @@ impl FrameExecutor<GlesDevice> for GlesFrameExecutor {
             return Err(refused("generation mismatch"));
         }
         let mut device = GlesDevice::open_at(generation).map_err(|why| refused(&why))?;
-        device.replies = self.close_retained_generation();
+        device.replies = self.retired.take().unwrap_or_default();
         self.generation = generation;
         Ok(device)
     }
+}
+
+#[test]
+fn window_end_retries_a_clock_that_timed_out_during_recovery() {
+    use std::cell::Cell;
+    struct Source<'a>(&'a Cell<u32>);
+
+    impl UpdateSource for Source<'_> {
+        fn now(&self) -> u64 {
+            0
+        }
+        fn start(&mut self, _: exact_gpu_vulkan::UpdateSink) -> Result<(), String> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn resume(&mut self) {}
+        fn stop(&mut self) {}
+        fn end(&mut self, _: Instant) -> Result<bool, String> {
+            self.0.set(self.0.get() + 1);
+            Ok(self.0.get() > 1)
+        }
+        fn park(&mut self, _: Option<Duration>) {
+            unreachable!()
+        }
+    }
+
+    let attempts = Cell::new(0);
+    let mut executor = Executor {
+        clock: VulkanFrameExecutor::with_source(
+            Source(&attempts),
+            Capabilities::BASE_INSTANCE,
+            false,
+            None,
+        ),
+        generation: 0,
+        retired: None,
+    };
+    let mut device = executor.recover(None, 1).unwrap();
+    executor.updates(true).unwrap();
+    device.submit(SubmissionId(1), &Default::default());
+    let reason = executor.recover(Some(device), 2).err().unwrap();
+    assert!(reason.contains("retry source shutdown"), "{reason}");
+    assert_eq!(attempts.get(), 1);
+    let replies = executor.close_retained_generation();
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].body, exact_gpu_device::ReplyBody::Committed);
+    assert!(executor.close_retained_generation().is_empty());
 }

@@ -840,6 +840,13 @@ mod android {
     }
 
     impl GlesDevice {
+        pub(crate) fn require_live(&self) -> Result<(), String> {
+            if self.lost || self.cx.lost.get() {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
+            Ok(())
+        }
+
         /// Presents to one Android window until detached. The context keeps its textures across windows.
         ///
         /// # Safety
@@ -849,9 +856,7 @@ mod android {
             id: SurfaceId,
             window: *mut c_void,
         ) -> Result<(), String> {
-            if self.lost {
-                return Err("OpenGL ES device lost; fix: open another".into());
-            }
+            self.require_live()?;
             if self.window.is_some() {
                 return Err(
                     "OpenGL ES already has a window. Detach it before attaching another.".into(),
@@ -878,9 +883,7 @@ mod android {
 
         /// A hidden window stays attached but receives no buffers until shown again.
         pub fn set_android_visible(&mut self, shown: bool) -> Result<(), String> {
-            if self.lost {
-                return Err("OpenGL ES device lost; fix: open another".into());
-            }
+            self.require_live()?;
             let window = self.window.as_mut().ok_or_else(|| {
                 "OpenGL ES has no window. Attach one before changing visibility.".to_owned()
             })?;
