@@ -1021,14 +1021,14 @@ impl Display {
             #[cfg(feature = "commands")]
             Action::Link(t, request) => return self.follow(engine, t, request),
             #[cfg(feature = "commands")]
-            Action::Hover(t, entered)
+            Action::Hover(t, bounds, mouse)
                 if self
                     .companion
                     .nodes
                     .get(&t.node)
                     .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                return self.field(engine, t, FieldAction::Hover(entered));
+                return self.field(engine, t, FieldAction::Hover(bounds, mouse));
             }
             Action::Intersect(t, seen) => {
                 let (inside, ratio) = (seen.inside, seen.ratio);

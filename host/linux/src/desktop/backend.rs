@@ -431,7 +431,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.height_input(&e.binding, e.sequence, input)
             }
             Action::Gesture(t, _, kind) => self.gesture(t.node, t.generation, kind),
-            Action::Hover(t, entered) => self.hover(t.node, entered),
+            Action::Hover(t, bounds, mouse) => self.hover(t.node, bounds, mouse.as_deref()),
             Action::Intersect(t, seen) => {
                 (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
                 self.settle()

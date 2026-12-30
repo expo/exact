@@ -64,7 +64,7 @@ impl DialogWidgets {
         }
         let content = self.content.upcast_ref();
         if meta.has_hover {
-            watch_hover(content, target, tx.clone());
+            watch_hover(content, target, meta, tx.clone());
         }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(meta) {
@@ -166,21 +166,44 @@ pub(super) fn wheel_step(
 }
 
 /// Tell `target` when the pointer comes over the widget and leaves it.
-fn watch_hover(widget: &Widget, target: Target, tx: Sender<Action>) {
+fn watch_hover(
+    widget: &Widget,
+    target: Target,
+    meta: &exact_core_engine::TerminalNodeMeta,
+    tx: Sender<Action>,
+) {
     let controller = gtk4::EventControllerMotion::new();
-    let enter = tx.clone();
-    controller.connect_enter(move |controller, _, _| {
-        if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-            let _ = enter.send(Action::Hover(
-                target,
-                Some([r.x(), r.y(), r.width(), r.height()]),
-            ));
+    // Where the pointer last was, for an action that takes its record.
+    let last = layers::crosses(meta).then(Rc::<Cell<(f64, f64)>>::default);
+    let (enter, at) = (tx.clone(), last.clone());
+    controller.connect_enter(move |controller, x, y| {
+        if let Some((w, r)) = placed(controller) {
+            let mouse = at.as_ref().and_then(|at| {
+                at.set((x, y));
+                aim::crossing(&w, true, (x, y), [r.x(), r.y()])
+            });
+            let bounds = [r.x(), r.y(), r.width(), r.height()];
+            let _ = enter.send(Action::Hover(target, Some(bounds), mouse));
         }
     });
-    controller.connect_leave(move |_| {
-        let _ = tx.send(Action::Hover(target, None));
+    if let Some(at) = last.clone() {
+        controller.connect_motion(move |_, x, y| at.set((x, y)));
+    }
+    controller.connect_leave(move |controller| {
+        let mouse = last.as_ref().and_then(|at| {
+            let (w, r) = placed(controller)?;
+            aim::crossing(&w, false, at.get(), [r.x(), r.y()])
+        });
+        let _ = tx.send(Action::Hover(target, None, mouse));
     });
     widget.add_controller(controller);
+}
+
+/// The widget that a controller watches, and its box from the corner of the viewport.
+fn placed(controller: &gtk4::EventControllerMotion) -> Option<(Widget, gtk4::graphene::Rect)> {
+    let widget = controller.widget()?;
+    let bounds = aim::bounds(&widget)?;
+    Some((widget, bounds))
 }
 
 #[derive(Default)]
@@ -915,7 +938,7 @@ impl Native {
             forms::label_click(&widget);
         }
         if c.meta.has_hover {
-            watch_hover(&widget, target, motion);
+            watch_hover(&widget, target, &c.meta, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {

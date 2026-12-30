@@ -32,10 +32,10 @@ pub(crate) use kinds::native_kind;
 pub(crate) use secure::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use secure::{mask, SecureEdit};
+#[cfg(not(exact_core_no_std))]
+pub(crate) use values::field_kind;
 #[cfg(all(feature = "contact-input", not(exact_core_no_std)))]
 pub(crate) use values::markdown_selection;
-#[cfg(not(exact_core_no_std))]
-pub(crate) use values::{field_kind, mouse_hover};
 pub(crate) use windows::WindowCommit;
 
 /// Bound the key before decoding it, even in a session without a key receiver.
@@ -382,7 +382,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 FieldAction::Intersect { .. } | FieldAction::Resize => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
-                FieldAction::Hover(_) => None,
+                FieldAction::Hover(..) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
                     Some(Kind::Range)
                 }

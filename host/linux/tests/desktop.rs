@@ -727,7 +727,7 @@ fn seeded_appearance_requires_spacing_and_live_pointer_state() {
         .unwrap();
     assert!(host.companion().nodes[&hover].sticky);
     for (entered, label) in [(true, "Lake"), (false, "Water")] {
-        host.hover(hover, entered.then_some([0.; 4])).unwrap();
+        host.hover(hover, entered.then_some([0.; 4]), None).unwrap();
         host.frame().unwrap();
         assert!(host
             .snapshot()
@@ -1230,7 +1230,7 @@ fn linux_delivers_the_hovered_fragment_and_clears_its_box_on_leave() {
     host.frame().unwrap();
     let chip = host.find("chip").unwrap();
     for (bounds, expected) in [(Some([6., 20., 44., 18.]), "38"), (None, "0")] {
-        host.hover(chip, bounds).unwrap();
+        host.hover(chip, bounds, None).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("bottom").as_deref(), Some(expected));
     }

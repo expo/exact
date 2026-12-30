@@ -1147,7 +1147,7 @@ fn seeded_collection_hover_stays_with_its_account() {
         };
         for (t, entered) in [(stale, true), (field, true), (stale, false), (field, false)] {
             input
-                .send(Action::Hover(t, entered.then_some([0.; 4])))
+                .send(Action::Hover(t, entered.then_some([0.; 4]), None))
                 .unwrap();
         }
         input.send(Action::Size(520, 460)).unwrap();

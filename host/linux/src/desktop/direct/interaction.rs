@@ -830,7 +830,7 @@ impl Model {
                 }
             }
         }
-        inline::crossing(&self.input, &mut self.hovered, next);
+        inline::crossing(&self.input, &mut self.hovered, next, |_, _, _| None);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {

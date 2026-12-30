@@ -151,9 +151,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
                 owner,
                 Stroke {
                     name,
-                    held: native::aim::held(event),
+                    held: native::aim::held(event.modifier_state()),
                     repeat: !down.borrow_mut().insert(code),
-                    locks: native::aim::locks(event),
+                    locks: native::aim::locks(event.seat()),
                 },
             ))
         } else if down.borrow_mut().remove(&code) {

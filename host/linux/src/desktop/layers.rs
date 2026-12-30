@@ -96,6 +96,17 @@ pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool 
     }
 }
 
+/// Whether the `hover` action of an element takes a `PointerEvent`.
+pub(super) fn crosses(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.crosses;
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Whether an element answers a secondary click.
 pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "context-menus")]

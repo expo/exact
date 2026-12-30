@@ -1165,8 +1165,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
-                Action::Hover(t, None) if ends(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
