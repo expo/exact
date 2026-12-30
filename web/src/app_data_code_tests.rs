@@ -1158,11 +1158,12 @@ exact_app::export!(Orders: sumScreen);
 
 impl Orders {
     async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
-        Ok(orders
-            .iter()
-            .filter(|r| r.active() && r.price() >= min_price)
-            .map(|r| r.price() * r.quantity())
-            .sum::<f64>())
+        Ok(orders.rows(|rows| {
+            rows.iter()
+                .filter(|r| r.active() && r.price() >= min_price)
+                .map(|r| r.price() * r.quantity())
+                .sum::<f64>()
+        }))
     }
 }
 "#;

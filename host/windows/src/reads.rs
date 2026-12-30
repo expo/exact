@@ -113,10 +113,21 @@ pub(crate) fn provider<C: Sources>(
             false => None,
         };
         let scale = detail.scale.unwrap_or((1., 1.));
+        #[cfg(feature = "provider-images")]
+        let measure = artwork
+            .decoders
+            .as_ref()
+            .map(|_| (artwork.clone(), detail.clone()));
         let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
         // The first request for a picture already knows its box.
         return Ok(Some(Box::new(move |host| {
             host.artwork_with(artist, scale)?;
+            #[cfg(feature = "provider-images")]
+            if let Some((art, detail)) = measure {
+                host.measure_pictures(Box::new(move |scene, images, scale| {
+                    detail.measure(&art, scene, images, scale);
+                }));
+            }
             host.still_pictures_with(pictures);
             host.settle()
         })));

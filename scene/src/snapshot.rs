@@ -236,6 +236,13 @@ impl Snapshot {
     /// Apply a revision entirely or not at all: a change whose base is the held revision, or
     /// a whole snapshot newer than it.
     pub fn apply(&mut self, r: &Revision) -> Refusal {
+        self.apply_tracking_orders(r).map(drop)
+    }
+
+    /// Apply a revision and report which ID lists remain valid, as
+    /// (structural order, reading order).
+    /// The node IDs stay in order even when their contents or geometry change.
+    pub fn apply_tracking_orders(&mut self, r: &Revision) -> Refused<(bool, bool)> {
         self.apply_inner(
             r,
             #[cfg(test)]
@@ -248,10 +255,10 @@ impl Snapshot {
         if seed == ApplySeed::CloneReference {
             return self.apply_reference::<true, false>(r);
         }
-        self.apply_inner(r, seed)
+        self.apply_inner(r, seed).map(drop)
     }
 
-    fn apply_inner(&mut self, r: &Revision, #[cfg(test)] seed: ApplySeed) -> Refusal {
+    fn apply_inner(&mut self, r: &Revision, #[cfg(test)] seed: ApplySeed) -> Refused<(bool, bool)> {
         let (h, held, whole) = (&r.header, &self.header, r.header.whole != 0);
         if h.schema != SCHEMA {
             return Err(format!("schema {} is not {SCHEMA}; rebuild the host's readers", h.schema));
@@ -268,7 +275,7 @@ impl Snapshot {
         }
         #[cfg(exact_native)]
         if !r.positions.is_empty() {
-            return self.apply_positions(r);
+            return self.apply_positions(r).map(|()| (true, true));
         }
         if whole && !r.removals.is_empty() {
             return Err("a whole snapshot removes nothing; send removals in a change".into());
@@ -286,7 +293,7 @@ impl Snapshot {
             && r.size() == size_of::<Header>() + size_of_val(r.children.as_slice());
         if empty_delta {
             self.header = *h;
-            return Ok(());
+            return Ok((true, true));
         }
         if cfg!(exact_text_root) && !r.removals.is_empty() {
             return Err("a fixed text revision cannot remove rows".into());
@@ -340,10 +347,19 @@ impl Snapshot {
             }
         }
         result?;
-        if let Some(indices) = in_place {
-            self.update_nodes(&r.nodes, &indices);
-        }
-        Ok(())
+        let Some(indices) = in_place else { return Ok((false, false)) };
+        let changed = self.update_nodes(&r.nodes, &indices);
+        // In-place validation proved stable roots, generations and child lists.
+        // Reading order also skips inert and covered subtrees. Use the validated
+        // rows and removals, since the header's table mask is only a hint.
+        let covers = Header::table_bit(Table::Entry as u32);
+        #[cfg(exact_native)]
+        let covers = covers
+            | Header::table_bit(Table::Covered as u32)
+            | Header::table_bit(Table::Dialog as u32);
+        let same_order =
+            changed & flag::AUTHOREDINERT == 0 && (present_mask | removal_mask) & covers == 0;
+        Ok((true, same_order))
     }
 
     /// Check a decoded revision against what is held, then commit it: nothing held changes

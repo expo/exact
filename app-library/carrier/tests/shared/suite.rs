@@ -106,18 +106,7 @@ impl Session {
 
 fn value(answered: &Receiver<Answer>) -> Result<Value, Failure> {
     let answer = answered.recv_timeout(LONG).expect("an answer");
-    answer.map(|val| match val {
-        exact_library_carrier::AnswerValue::Bytes(bytes) => Value::from_bytes(&bytes).unwrap(),
-        exact_library_carrier::AnswerValue::Table(_) => panic!("expected Value answer, got Table"),
-    })
-}
-
-fn table_answer(answered: &Receiver<Answer>) -> Result<Table, Failure> {
-    let answer = answered.recv_timeout(LONG).expect("an answer");
-    answer.map(|val| match val {
-        exact_library_carrier::AnswerValue::Table(table) => table,
-        exact_library_carrier::AnswerValue::Bytes(_) => panic!("expected Table answer, got Value"),
-    })
+    answer.map(|bytes| Value::from_bytes(&bytes).unwrap())
 }
 
 fn waits(answered: &Receiver<Answer>) -> bool {
@@ -620,81 +609,5 @@ fn spawned_session_work_outlives_caller_cancellation_and_stops_on_close() {
         );
         assert_eq!(session.stopped(), bg_token, "{language}");
         session.carrier.close();
-    });
-}
-
-#[test]
-fn a_library_hands_over_a_table_and_passes_one_through() {
-    let over_16_mib = 17usize << 20;
-    let payload: Vec<u8> = (0..over_16_mib).map(|i| (i % 251) as u8).collect();
-    let shared_input = Table::new(&payload);
-    each(|language, library| {
-        let session = Session::new(library);
-
-        // 1. Hand over a small table and a > 16 MiB table without a copy.
-        for size in [4_096usize, over_16_mib] {
-            let received =
-                table_answer(&session.ask("makeTable", vec![Value::Number(size as f64)]))
-                    .unwrap_or_else(|e| panic!("{language} makeTable({size}) failed: {e:?}"));
-            assert_eq!(received.bytes().len(), size, "{language}");
-            assert_eq!(received.bytes()[0], 0, "{language}");
-            assert_eq!(
-                received.bytes()[size - 1],
-                ((size - 1) % 251) as u8,
-                "{language}"
-            );
-            assert_eq!(
-                received.bytes()[size / 2],
-                ((size / 2) % 251) as u8,
-                "{language}"
-            );
-        }
-
-        // 2. Pass an incoming > 16 MiB table back in the same turn with zero copy.
-        let input_ptr = shared_input.bytes().as_ptr() as usize;
-        let (_, echoed_now) = session.ask_with(
-            "echoTable",
-            vec![Value::Number(0.0)],
-            vec![shared_input.clone()],
-        );
-        let echoed_now = table_answer(&echoed_now)
-            .unwrap_or_else(|e| panic!("{language} echoTable(0) failed: {e:?}"));
-        assert_eq!(echoed_now.bytes().len(), over_16_mib, "{language}");
-        assert_eq!(
-            echoed_now.bytes().as_ptr() as usize,
-            input_ptr,
-            "{language} echoTable(0) copied instead of passing through"
-        );
-
-        // 3. Keep an incoming > 16 MiB table across an HTTP turn and return it with zero copy.
-        let (_, echoed_later) = session.ask_with(
-            "echoTable",
-            vec![Value::Number(1.0)],
-            vec![shared_input.clone()],
-        );
-        let (token, _) = session.sent();
-        session.replies.give(token, ok(200, "ok"));
-        let echoed_later = table_answer(&echoed_later)
-            .unwrap_or_else(|e| panic!("{language} echoTable(1) failed: {e:?}"));
-        assert_eq!(echoed_later.bytes().len(), over_16_mib, "{language}");
-        assert_eq!(
-            echoed_later.bytes().as_ptr() as usize,
-            input_ptr,
-            "{language} echoTable(1) copied instead of passing through"
-        );
-
-        // 4. A handed-over table stays valid after `close()` and can be dropped from another thread.
-        let kept_past_close =
-            table_answer(&session.ask("makeTable", vec![Value::Number(65_536.0)])).unwrap();
-        session.carrier.close();
-        let checked = std::thread::spawn(move || {
-            let b = kept_past_close.bytes();
-            let ok = b.len() == 65_536 && b[0] == 0 && b[65_535] == (65_535 % 251) as u8;
-            drop(kept_past_close);
-            ok
-        })
-        .join()
-        .unwrap();
-        assert!(checked, "{language}");
     });
 }

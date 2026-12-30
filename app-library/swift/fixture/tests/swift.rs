@@ -256,30 +256,30 @@ fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
 }
 
 #[test]
-fn native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap() {
+fn work_that_no_batch_can_hold_fails_alone() {
     let session = careless();
     let large = session.ask("large", vec![]);
-    assert_eq!(value(&large).unwrap().text().len(), 18usize << 20);
-
     let post = session.ask("large post", vec![]);
-    let (token, req) = session.sent();
-    assert_eq!(req.body.unwrap().bytes().len(), 18usize << 20);
-    session.replies.give(token, ok(201, ""));
-    assert_eq!(value(&post), Ok(Value::Number(201.0)));
+    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
+    assert_eq!(value(&post), Ok(Value::Number(1.0)));
 
-    let chunk = Table::new(&vec![7u8; 96usize << 20]);
-    let mut kept_calls = Vec::new();
-    for _ in 0..3 {
-        let (_, ans) = session.ask_with("keep large", vec![], vec![chunk.clone()]);
-        kept_calls.push(ans);
-    }
-    let tokens: Vec<_> = (0..3).map(|_| session.sent().0).collect();
-    for token in tokens {
-        session.replies.give(token, ok(200, ""));
-    }
-    for ans in kept_calls {
-        assert_eq!(value(&ans), Ok(Value::Number((96usize << 20) as f64)));
-    }
+    // Single items in the 5-byte window [EXACT_BYTES - 68, EXACT_BYTES - 64] must be refused
+    // rather than spinning forever in EXACT_AGAIN.
+    let boundary = session.ask("large boundary", vec![]);
+    let boundary_post = session.ask("large post boundary", vec![]);
+    let short = Duration::from_secs(2);
+    let boundary_ans = boundary
+        .recv_timeout(short)
+        .expect("boundary answer did not spin forever");
+    assert!(
+        matches!(boundary_ans, Err(Failure::App { ref code, .. }) if code == "E_TOO_LARGE"),
+        "expected E_TOO_LARGE, got {boundary_ans:?}"
+    );
+    let post_ans = boundary_post
+        .recv_timeout(short)
+        .expect("boundary post did not spin forever")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    assert_eq!(post_ans, Ok(Value::Number(1.0)));
     session.carrier.close();
 }
 

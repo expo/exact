@@ -356,15 +356,10 @@ static uint32_t read_u32_le(const uint8_t *p) {
     return v;
 }
 
-static void kotlin_drop_view(uint64_t handle) {
-    free((void *)(uintptr_t)handle);
-}
-
 static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *work) {
     kotlin_app_t *app = (kotlin_app_t *)open;
     if (app == NULL || events == NULL || work == NULL) return 2;
-    if (events->view_count > (size_t)INT32_MAX - 16u) return 2;
-    if (events->view_count > 0 && events->views == NULL) return 2;
+    if (events->view_count > EXACT_RECORDS) return 2;
 
     JNIEnv *env = ensure_thread_attached(app->vm);
     if (env == NULL || (*env)->ExceptionCheck(env)) return 1;
@@ -442,9 +437,9 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     uint32_t rec_len = read_u32_le(base + 4);
     uint32_t view_count = read_u32_le(base + 8);
-    if ((size_t)view_count > ((size_t)cap - 12u) / 8u) goto fail;
+    if (view_count > EXACT_RECORDS) goto fail;
 
-    size_t header_len = 12u + (size_t)view_count * 8u;
+    size_t header_len = 12u + (size_t)view_count * 4u;
     if ((size_t)cap < header_len || (size_t)cap - header_len < rec_len) goto fail;
 
     if (view_count > app->out_views_cap) {
@@ -457,31 +452,11 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     size_t offset = header_len + rec_len;
     for (uint32_t i = 0; i < view_count; i++) {
-        uint32_t vlen = read_u32_le(base + 12u + (size_t)i * 8u);
-        uint32_t vflags = read_u32_le(base + 16u + (size_t)i * 8u);
-        if ((size_t)cap - offset < vlen) {
-            for (uint32_t j = 0; j < i; j++) {
-                if (app->out_views[j].handle != 0) kotlin_drop_view(app->out_views[j].handle);
-            }
-            goto fail;
-        }
-        if (vflags & 1u) {
-            void *owned = NULL;
-            if (posix_memalign(&owned, 8, vlen ? (size_t)vlen : 1u) != 0 || owned == NULL) {
-                for (uint32_t j = 0; j < i; j++) {
-                    if (app->out_views[j].handle != 0) kotlin_drop_view(app->out_views[j].handle);
-                }
-                goto fail;
-            }
-            if (vlen > 0) memcpy(owned, base + offset, vlen);
-            app->out_views[i].handle = (uint64_t)(uintptr_t)owned;
-            app->out_views[i].bytes.data = (const uint8_t *)owned;
-            app->out_views[i].bytes.length = vlen;
-        } else {
-            app->out_views[i].handle = 0;
-            app->out_views[i].bytes.data = vlen > 0 ? (base + offset) : NULL;
-            app->out_views[i].bytes.length = vlen;
-        }
+        uint32_t vlen = read_u32_le(base + 12u + (size_t)i * 4u);
+        if ((size_t)cap - offset < vlen) goto fail;
+        app->out_views[i].handle = 0;
+        app->out_views[i].bytes.data = vlen > 0 ? (base + offset) : NULL;
+        app->out_views[i].bytes.length = vlen;
         offset += vlen;
     }
 
@@ -554,7 +529,6 @@ static exact_library g_library = {
     kotlin_turn,
     kotlin_release,
     kotlin_close,
-    kotlin_drop_view,
 };
 
 static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes *out) {
@@ -568,7 +542,7 @@ static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes 
     jbyteArray arr = mid ? (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid) : NULL;
     if (!clear_if_exception(env) && arr != NULL) {
         jsize len = (*env)->GetArrayLength(env, arr);
-        if (len > 0) {
+        if (len > 0 && (size_t)len <= EXACT_BYTES) {
             uint8_t *copy = (uint8_t *)malloc((size_t)len);
             if (copy != NULL) {
                 (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
