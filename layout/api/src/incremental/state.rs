@@ -265,4 +265,4 @@ fn txn_text(txn: &TxnState, out: &mut String) {
     );
 }
 
-mod compare;
+pub(super) mod compare;

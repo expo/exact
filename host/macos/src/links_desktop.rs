@@ -22,6 +22,9 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
+    swift_sources!(swift; selected.selection_groups && selected.native_hints => [
+        "  var selectionGroup: MacSelectionGroup?\n"
+    ]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
@@ -58,7 +61,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.list_menus || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -213,9 +216,12 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
         emit_cancel_responders(selected, swift);
     }
     swift_sources!(swift; selected.access_actions => [include_str!("../swift/AccessActions.swift")]
-        else "struct MacAccessActions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+        else "struct MacAccessActions { @MainActor func applied(_ host: SessionView, _ revision: Revision? = nil) { refreshListActions(host, revision) } }\n");
+    swift_sources!(swift; !selected.list_menus => [
+        "@inline(__always) func refreshListActions(_: SessionView, _: Revision?) {}\n"
+    ]);
     let swipes = selected.swipe_actions && selected.scroll;
-    swift_sources!(swift; selected.access_actions || swipes || selected.archive_plan.gestures => [
+    swift_sources!(swift; selected.access_actions || selected.list_menus || swipes || selected.archive_plan.gestures => [
         include_str!("../swift/ElementActions.swift")
     ]);
 }
@@ -604,6 +610,7 @@ extension SceneLinkTextView {
         } else {
             "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
+        optional(selected.selection_groups, include_str!("../swift/SelectionGroup.swift")),
         &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
@@ -743,6 +750,12 @@ struct MacFades {
     swift_sources!(swift; selected.archive_plan.box_transforms => [
         include_str!("../../../apple/transform/BoxList.swift"),
         include_str!("../swift/BoxList.swift")
+    ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions => [
+        exact_apple_tool::build::appkit::LIST_TRANSITION
+    ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions && selected.box_shadow => [
+        include_str!("../swift/ListShadows.swift")
     ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"

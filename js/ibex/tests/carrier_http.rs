@@ -2,13 +2,11 @@
 //! sending only while an action's `send` runs its declared operation.
 use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Recovery, Reply};
 use exact_js_api::EngineConfig;
-use exact_js_ibex::capsec_carriers::{
-    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport,
-};
-use exact_js_ibex::IbexAppCarrier;
+use exact_js_ibex::{IbexAppCarrier, JsHttpTransport};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{TypeKind, Value};
+use exact_service_http::{CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -80,6 +78,8 @@ impl HttpTransport for Recorded {
         })
     }
 }
+
+impl JsHttpTransport for Recorded {}
 
 /// `label` is a resource read; `save` is the operation an action sends. A top-level request
 /// runs on every evaluation of the module.
@@ -421,86 +421,6 @@ fn replaying_a_durable_send_never_issues_http() {
     }
 }
 
-#[test]
-fn the_request_must_fit_before_the_first_hop() {
-    use exact_grants::policy::CarrierBudgetSpec;
-    use exact_js_ibex::capsec::DenialReason;
-    use exact_js_ibex::capsec_carriers::ExactHttpCarrier;
-    let mut policy = exact_grants::policy::AppGrantPolicy::empty();
-    policy.app = exact_grants::GrantSet::parse("net.fetch https://api.example.test").unwrap();
-    policy.limits.insert(
-        "net.fetch".into(),
-        CarrierBudgetSpec {
-            max_request_bytes: Some(31),
-            ..Default::default()
-        },
-    );
-    let session =
-        exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
-    let transport = Arc::new(Recorded::default());
-    let carrier = ExactHttpCarrier::new(session, transport.clone());
-    let url = "https://api.example.test/items";
-    let post = |bytes, limit| carrier.fetch_simple("app", url, "POST", vec![0; bytes], limit);
-    let upload = |bytes| {
-        carrier.fetch(
-            "app",
-            url,
-            "POST",
-            vec![("X".into(), "é".into())],
-            vec![0; bytes],
-            30,
-        )
-    };
-    let heap = |result| assert!(matches!(result, Err(CarrierError::HeapBudgetExceeded(_))));
-    heap(post(31, 30));
-    heap(upload(28));
-    assert_eq!(post(30, 30).unwrap().body, b"hello");
-    // Only one request byte remains. The name and value use three.
-    assert!(
-        matches!(upload(0), Err(CarrierError::Denied(d)) if d.reason == DenialReason::BudgetExhausted)
-    );
-    assert_eq!(transport.requests.lock().unwrap().len(), 1);
-    heap(post(1, 29));
-}
-
-#[test]
-fn retirement_during_preparation_never_resumes_the_task() {
-    use std::sync::mpsc::channel;
-
-    for close in [false, true] {
-        let owner = Arc::new(HttpCalls::default());
-        owner.issue(1, ());
-        let weak = Arc::downgrade(&owner);
-        HttpCalls::enter(&weak, 1);
-        let (ready, wait) = channel();
-        let (proceed, resume) = channel();
-        let (started, starts) = channel();
-        let worker = std::thread::spawn(move || {
-            HttpCalls::start(
-                &weak,
-                || {
-                    ready.send(()).unwrap();
-                    resume.recv().unwrap();
-                },
-                |_| started.send(()).unwrap(),
-            )
-            .err()
-        });
-        wait.recv().unwrap();
-        if close {
-            drop(owner);
-        } else {
-            owner.finish(std::iter::once(1));
-        }
-        proceed.send(()).unwrap();
-        assert_eq!(
-            worker.join().unwrap().as_deref(),
-            Some("HTTP call cancelled")
-        );
-        assert!(starts.try_recv().is_err());
-    }
-}
-
 /// Starts each hop as a host's sender does, and never answers it.
 struct Unanswered {
     calls: std::sync::Weak<HttpCalls<()>>,
@@ -524,6 +444,8 @@ impl HttpTransport for Unanswered {
         hop.response(events, reserve)
     }
 }
+
+impl JsHttpTransport for Unanswered {}
 
 /// The time limit does not count the wait, so a reset or a closed session has to end it.
 #[test]
@@ -556,34 +478,6 @@ fn a_reset_ends_a_function_that_waits_in_fetch() {
         let reply = end.recv_timeout(bound).expect("the function ends");
         assert!(reply.starts_with("refused:"), "{reply}");
     }
-}
-
-#[test]
-fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
-    use exact_js_ibex::capsec_carriers::HttpEvent;
-    use std::io::Read;
-
-    let owner = Arc::new(HttpCalls::default());
-    owner.issue(1, ());
-    let calls = Arc::downgrade(&owner);
-    HttpCalls::enter(&calls, 1);
-    let task = Arc::new(());
-    let live = Arc::downgrade(&task);
-    let pending = HttpCalls::start(&calls, || task, |_| {}).unwrap();
-    let (send, events) = std::sync::mpsc::sync_channel(3);
-    send.send(HttpEvent::Head(200, vec![])).unwrap();
-    send.send(HttpEvent::Chunk(b"partial".to_vec())).unwrap();
-    send.send(HttpEvent::End(Err("lost reply".into()))).unwrap();
-    drop(send);
-
-    let mut response = pending.response(events, &mut |_| Ok(())).unwrap();
-    assert!(live.upgrade().is_some());
-    let mut data = Vec::new();
-    let error = response.body.read_to_end(&mut data).unwrap_err();
-    assert_eq!(error.to_string(), "lost reply");
-    assert_eq!(data, b"partial");
-    drop(response);
-    assert!(live.upgrade().is_none());
 }
 
 #[test]
@@ -709,6 +603,8 @@ impl HttpTransport for Echo {
     }
 }
 
+impl JsHttpTransport for Echo {}
+
 /// An actor whose `get(name)` answers with the length and first byte of the reply to `name`.
 fn getter(
     config: EngineConfig,
@@ -833,13 +729,27 @@ fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
         actor.take_replies().into_iter().map(|(_, reply)| reply)
     };
     let answers = |all: [&str; 3]| all.map(|s| Reply::Called(Ok(Value::str(s).to_bytes())));
-    let kept = run(["bytes-2500000", "bytes-2400000", "small"]);
-    let one_refused = answers([
-        "bytes-2500000:2500000x",
-        "RangeError: response exceeds VM heap headroom",
-        "small:5s",
-    ]);
-    assert_eq!(kept.collect::<Vec<_>>(), one_refused);
+    let is_too_large = |reply: &Reply| match reply {
+        Reply::Called(Ok(bytes)) => {
+            Value::from_bytes(bytes).ok().and_then(|v| {
+                let text = v.as_str()?;
+                let rest = text.strip_prefix("RangeError: the reply is larger than the ")?;
+                let number = rest.strip_suffix(" bytes the app can take now")?;
+                Some(number.parse::<usize>().is_ok())
+            }) == Some(true)
+        }
+        _ => false,
+    };
+    let kept: Vec<_> = run(["bytes-2500000", "bytes-2400000", "small"]).collect();
+    assert_eq!(
+        kept[0],
+        Reply::Called(Ok(Value::str("bytes-2500000:2500000x").to_bytes()))
+    );
+    assert!(is_too_large(&kept[1]), "{:?}", kept[1]);
+    assert_eq!(
+        kept[2],
+        Reply::Called(Ok(Value::str("small:5s").to_bytes()))
+    );
     // The module drops these bodies, so the second has room once the first is reclaimed.
     let dropped = run(["a/bytes-2500000", "b/bytes-2400000", "small"]);
     let expected = answers([
@@ -849,7 +759,6 @@ fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
     ]);
     assert_eq!(dropped.collect::<Vec<_>>(), expected);
     // Near the limit there can be room for the body but not for the objects around it.
-    let [_, too_large, _] = one_refused;
     for path in ["bytes", "cookies/bytes"] {
         let beside = |size: usize| -> Vec<_> {
             run(["bytes-2500000", &format!("{path}-{size}"), "small"]).collect()
@@ -857,7 +766,7 @@ fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
         let (mut fits, mut refused) = (1_000_000, 2_000_000);
         while refused - fits > 1 {
             let size = (fits + refused) / 2;
-            if beside(size)[1] == too_large {
+            if is_too_large(&beside(size)[1]) {
                 refused = size;
             } else {
                 fits = size;

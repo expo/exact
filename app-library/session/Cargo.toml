@@ -11,7 +11,7 @@ doctest = false
 bench = false
 
 [features]
-http = ["dep:exact-grants", "dep:exact-js-ibex"]
+http = ["dep:exact-grants", "dep:exact-service-authority", "dep:exact-service-http"]
 
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }
@@ -19,7 +19,8 @@ exact-library-carrier = { path = "../carrier" }
 exact-plan = { path = "../../plan" }
 exact-slab = { path = "../slab", features = ["plan"] }
 exact-grants = { path = "../../grants", optional = true }
-exact-js-ibex = { path = "../../js/ibex", default-features = false, optional = true }
+exact-service-authority = { path = "../../services/authority", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
 
 [dev-dependencies]
 exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
