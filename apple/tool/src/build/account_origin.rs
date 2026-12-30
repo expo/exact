@@ -266,6 +266,31 @@ fn hooks(record: &str, windows: bool, header: &mut String, ios: bool) -> String 
     )
 }
 
+pub(super) fn link_wall_clock(
+    archive: crate::selection::OriginArchive,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if !archive.wall_clock {
+        return;
+    }
+    *header += "bool exact_account_view_refresh_wall_clock(void *);\n";
+    *swift += r#"
+extension AccountOriginStartup {
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    guard let view = mounted, let session = view.session else { return }
+    NSTimeZone.resetSystemTimeZone()
+    tzset()
+    guard exact_account_view_refresh_wall_clock(session) else {
+      view.refuse(view.sessionError())
+      return
+    }
+    view.take()
+  }
+}
+"#;
+}
+
 /// The account product's scene, its view entries and its Swift host, in place of the origin
 /// start's: the origin registry, which the door's own link selection replaces, is dropped,
 /// and the registry's opener and the identifiers entry are the account view's.

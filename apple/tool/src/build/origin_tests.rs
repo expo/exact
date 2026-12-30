@@ -1378,6 +1378,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
+        let (mut header, mut swift) = Default::default();
+        account_origin::link_wall_clock(selected.archive, &mut header, &mut swift);
+        let clock = selects.contains(&"-clock");
+        assert_eq!(
+            header.contains("exact_account_view_refresh_wall_clock"),
+            clock
+        );
+        assert_eq!(swift.contains("sceneDidBecomeActive"), clock);
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
         let target = catalogue::target(true);

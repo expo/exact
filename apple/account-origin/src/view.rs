@@ -307,6 +307,23 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
     v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
 });
 
+#[cfg(exact_wall_clock)]
+entry!(exact_account_view_refresh_wall_clock(v) -> bool {
+    let refreshed = v.verdict(
+        "refresh the open account's clock and regional settings",
+        |engine| engine.measured(|core| match core.refresh_wall_clock() {
+            Ok(()) => Verdict::Accepted,
+            Err(_) => Verdict::CommitRefused,
+        }),
+        &[Verdict::Accepted],
+    );
+    v.prune();
+    if refreshed {
+        v.post_released();
+    }
+    refreshed
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {

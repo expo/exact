@@ -31,6 +31,7 @@ fn the_clock_and_bundle_reach_every_mount() {
             Ok((1700000000000., 540.))
         })
     };
+    let monday = launch.product.prepare;
     launch.product.delivery.version = "2.7.1".into();
     launch.product.delivery.build_number = "427".into();
     let mut host = world.launch_with(Startup::Active, launch);
@@ -43,19 +44,54 @@ fn the_clock_and_bundle_reach_every_mount() {
             host.engine().resource("binary"),
             Some(&Value::record(vec![Value::str("2.7.1"), Value::str("427")]))
         );
-        assert_eq!(
-            host.engine().resource("wall"),
-            Some(&Value::record(vec![
+        let clock = |locale: &str, day| {
+            Value::record(vec![
                 Value::str("Asia/Tokyo"),
-                Value::str("en-US"),
-                Value::Number(1.),
-                Value::Number(1700000000000.)
-            ]))
-        );
-        if account.is_some() {
+                Value::str(locale),
+                Value::Number(day),
+                Value::Number(1700000000000.),
+            ])
+        };
+        assert_eq!(host.engine().resource("wall"), Some(&clock("en-US", 1.)));
+        if let Some(id) = account {
+            host.type_draft("2027-01-03");
+            host.engine().set_wall_clock(|facts| {
+                facts.locale = "en-US".into();
+                facts.format_locale = "en-US".into();
+                Ok((1700000000000., 540.))
+            });
+            activate(&mut host);
+            assert_eq!(host.engine().resource("wall"), Some(&clock("en-US", 7.)));
+            let locale = if id == "acct-a" {
+                host.engine().set_wall_clock(|facts| {
+                    facts.locale = "de-DE".into();
+                    facts.format_locale = "de-DE".into();
+                    Ok((1700000000000., 540.))
+                });
+                "de-DE"
+            } else {
+                monday(host.engine());
+                "en-US"
+            };
+            activate(&mut host);
+            assert_eq!(host.engine().resource("wall"), Some(&clock(locale, 1.)));
+            assert_eq!(host.draft(), "2027-01-03");
             host.press("sign-out");
         }
     }
+}
+
+fn activate(host: &mut Host) {
+    use exact_apple_account_origin::{
+        exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin,
+    };
+    // The view borrows this mount until freed, before the host pumps again.
+    unsafe {
+        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        assert!(exact_account_view_refresh_wall_clock(view));
+        exact_account_view_free(view);
+    }
+    host.settle();
 }
 
 #[test]
