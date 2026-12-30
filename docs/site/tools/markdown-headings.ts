@@ -3,14 +3,9 @@ import type { MarkdownHeading } from '../markdown-sections.ts';
 import { plain } from './descriptions.ts';
 import { slugger } from './headings.ts';
 
-/** The site folds a `details` block. Its Markdown shows the summary in bold above the contents. */
-const unfold = (html: string) => html
-  .replace(/^<details>\s*<summary>([\s\S]*?)<\/summary>\s*/i, (_, title: string) => `**${title.replace(/<[^>]+>/g, '').trim()}**\n\n`)
-  .replace(/<\/details>/i, '');
-
 export function pageMarkdown(tokens: Token[], rewrite: (raw: string) => string, sectionTitle?: string) {
   const content = sectionTitle === undefined ? tokens : tokens.slice(1);
-  const body = content.map(token => token.type === 'code' ? token.raw : rewrite(token.type === 'html' ? unfold(token.raw) : token.raw)).join('');
+  const body = content.map(token => token.type === 'code' ? token.raw : rewrite(token.raw)).join('');
   return sectionTitle === undefined ? body.trim() : `# ${sectionTitle}\n\n${body.replace(/^(?:[ \t]*\n)+/, '').trimEnd()}`;
 }
 

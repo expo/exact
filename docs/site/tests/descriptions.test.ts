@@ -420,11 +420,3 @@ test('recipeLead, recipeIndex, and recipeProblems enforce recipe leads, headings
     ]);
   }
 });
-
-test("a collapsible keeps its title and contents in the page's Markdown, without the tags", () => {
-  const code = '```html\n<details>\n```';
-  for (const [open, close] of [['<details>\n<summary>More</summary>\n\n', '\n\n</details>'], ['<details><summary>More</summary>\n', '\n</details>']]) {
-    const tokens = marked.lexer(`# Page\n\n${open}Inside.${close}\n\nAfter.\n\n${code}\n`);
-    expect(pageMarkdown(tokens, raw => raw).replace(/\n{2,}/g, '\n\n')).toBe(`# Page\n\n**More**\n\nInside.\n\nAfter.\n\n${code}`);
-  }
-});
