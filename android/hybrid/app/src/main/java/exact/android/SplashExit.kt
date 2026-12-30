@@ -1,5 +1,11 @@
 package exact.android
 
+import android.annotation.TargetApi
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.window.SplashScreenView
+
 /** One activity's splash, driven only by the UI thread. */
 internal class SplashExit(
     private val post: (Runnable, Long) -> Boolean,
@@ -20,6 +26,9 @@ internal class SplashExit(
             finish()
         }
     }
+
+    /** Whether the window's next frame has the page. */
+    val hasPage get() = firstFrame == null
 
     fun afterApply(scene: SceneState): Runnable? {
         val frame = firstFrame ?: return null
@@ -48,4 +57,19 @@ internal class SplashExit(
         cancel(dismiss)
         remove()
     }
+}
+
+/**
+ * Hides the splash that Android adds to a window that `hasPage` already. Android can take its own splash window away a
+ * frame before this one is drawn, and the page would show, then be covered again.
+ */
+@TargetApi(31)
+internal fun hideLateSplash(window: Window, hasPage: () -> Boolean) {
+    (window.decorView as ViewGroup).setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: View, child: View) {
+            if (child is SplashScreenView && hasPage()) child.visibility = View.INVISIBLE
+        }
+
+        override fun onChildViewRemoved(parent: View, child: View) = Unit
+    })
 }

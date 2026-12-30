@@ -94,8 +94,11 @@ final class MacTabStrip: MacSegments {
           ? button.axLabel == snapshot.text(labels[0]) : radio && button.symbol?.isTemplate == true
       else { return nil }
       if let previous = tabs.last?.frame {
-        guard abs(previous.maxX - button.frame.minX) <= 1, previous.minY == button.frame.minY,
-          previous.height == button.frame.height
+        let next = button.frame
+        let leftward = next.minX < previous.minX
+        guard abs(leftward ? next.maxX - previous.minX : previous.maxX - next.minX) <= 1,
+          tabs.count == 1 || leftward == (previous.minX < tabs[0].frame.minX),
+          previous.minY == next.minY, previous.height == next.height
         else { return nil }
       }
       if authored.state & mask != 0 {
@@ -129,8 +132,13 @@ final class MacTabStrip: MacSegments {
     cell?.setAccessibilityIdentifier(group.axIdentifier)
     setAccessibilityLabel(group.axLabel)
     setAccessibilityIdentifier(group.axIdentifier)
+    // The direction of a row can differ from that of the system.
+    let leftward = tabs.last!.frame.minX < tabs.first!.frame.minX
+    let direction: NSUserInterfaceLayoutDirection = leftward ? .rightToLeft : .leftToRight
+    if userInterfaceLayoutDirection != direction { userInterfaceLayoutDirection = direction }
     let row = tabs.first!.frame.union(tabs.last!.frame)
-    let width = min(row.width, max(0, group.bounds.maxX - row.minX))
+    let left = leftward ? max(row.minX, group.bounds.minX) : row.minX
+    let width = max(0, min(row.maxX, group.bounds.maxX) - left)
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
       let symbol = button.symbol
@@ -149,7 +157,7 @@ final class MacTabStrip: MacSegments {
     setMacInert(group.isInert)
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
-    var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
+    var box = NSRect(x: left, y: floor(row.midY - height / 2), width: width, height: height)
     #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
         // AppKit can leave the selection highlight at its old width during a role change.
