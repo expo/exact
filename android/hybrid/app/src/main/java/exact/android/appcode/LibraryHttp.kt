@@ -57,7 +57,10 @@ internal object LibraryHttpNative {
 }
 
 internal fun installLibraryHttp(handle: Long, context: Context) {
-    LibraryHttpNative.install(handle, LibraryHttpFactory(context.applicationContext))
+    val app = context.applicationContext
+    LibraryHttpNative.install(handle, object : LibraryHttpFactory(app) {
+        override fun open(poolCtx: Long) = SettledPool(super.open(poolCtx), app::flushSettings)
+    })
 }
 
 internal typealias LibraryHttpComplete =
@@ -79,6 +82,14 @@ internal interface LibraryHttpPool {
     fun cancel(id: Long)
 
     fun close()
+}
+
+/** Starts each write to a server after [first]. */
+internal class SettledPool(private val pool: LibraryHttpPool, private val first: () -> Unit) : LibraryHttpPool by pool {
+    override fun start(id: Long, head: ByteBuffer, body: ByteBuffer, timeoutKind: Int, timeoutMs: Long, writes: Boolean) {
+        if (writes) first()
+        pool.start(id, head, body, timeoutKind, timeoutMs, writes)
+    }
 }
 
 internal open class LibraryHttpFactory(

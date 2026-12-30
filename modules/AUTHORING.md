@@ -251,6 +251,11 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
+- For an Android app that already supplies camera frames, use the
+  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
+  worker. It fills the same buffer from unmirrored images. The head turns
+  relative to the camera. The eyes stay at identity and tongue weight stays
+  zero. The installed `face-tracking` provider still requires iOS.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -3961,7 +3966,8 @@ then removes one library’s permission request.
 ```
 
 A library query can name a package, a provider or an intent with one literal action.
-Inside `<application>`, copy a literal `<meta-data>` name and value or a
+Inside `<application>`, copy a `<meta-data>` with a literal value or an
+[XML file](#name-an-xml-file-in-the-manifest), or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode`, `android:theme`,
@@ -4251,6 +4257,43 @@ to match:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Name an XML file in the manifest
+
+Android reads some settings from an XML file that a `<meta-data>` names, such as
+those of an
+[accessibility service](https://developer.android.com/guide/topics/ui/accessibility/service#service-config).
+Put the file under `res/xml/` in an Android library of the module and name it in
+both copies of the `<service>`:
+
+```xml
+<service android:name="exact.local.assist.AssistService"
+         android:exported="true"
+         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+  <intent-filter>
+    <action android:name="android.accessibilityservice.AccessibilityService"/>
+  </intent-filter>
+  <meta-data android:name="android.accessibilityservice"
+             android:resource="@xml/assist"/>
+</service>
+```
+
+A `<meta-data>` of the application can name a file too. Android Auto shows the
+[message notifications](https://developer.android.com/training/cars/communication/notification-messaging)
+of an app whose descriptor says `<automotiveApp><uses name="notification"/></automotiveApp>`.
+Write the element inside `<application>` in the library's manifest and in the
+app’s `android/AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="com.google.android.gms.car.application"
+           android:resource="@xml/automotive_app_desc"/>
+```
+
+The app approves the exact `@xml/<name>` in its manifest for a locked
+dependency or an AAR that ships beside the module’s Kotlin files or is
+built by its Gradle project. Only application and service metadata can use
+`android:resource`. An app with [car screens](#show-screens-on-android-auto)
+uses the descriptor the build writes for it.
 
 ### Show screens on Android Auto
 
