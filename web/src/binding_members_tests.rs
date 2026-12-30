@@ -187,10 +187,15 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
 #[test]
 fn covered_text_guards_keep_refusals_without_building_frames() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"type Badge = { active: bool }
+component App:
   state visible = true
   state limit = 1
   state note: string? = none
+  state data = Badge(active=true)
+  derive badge = data
+  derive selected = badge.active && visible
+  derive threshold = range(limit).length > 0
   view:
     column:
       if visible:
@@ -200,6 +205,10 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
           text "Note"
         none:
           text "Empty"
+      if selected:
+        text "Selected"
+      if threshold:
+        text "Threshold"
       if range(limit).length > 0:
         text "Details"
 "#,
@@ -211,8 +220,8 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
     assert!(!code.contains("items") && !code.contains("s0"), "{code}");
-    assert_eq!(code.matches("$range(").count(), 1, "{code}");
-    assert_eq!(membership.codes.len(), 1, "{code}");
+    assert_eq!(code.matches("$range(").count(), 2, "{code}");
+    assert_eq!(membership.codes.len(), 2, "{code}");
 }
 
 #[test]

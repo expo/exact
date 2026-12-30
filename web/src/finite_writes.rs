@@ -222,39 +222,27 @@ pub(crate) fn store_check(plan: &Plan, ty: TypesId, site: Site) -> Option<&'stat
     store_checked(plan, ty, site).then(|| function(plan, ty))
 }
 
-/// Return the check function name for a derive without wrapping the body string.
-pub(crate) fn derive_check_fn(plan: &Plan, id: u32, cached: bool) -> Option<&'static str> {
+// A cached value has the same type as its inline expression. Check numbers at
+// the read, and containers only when arithmetic can reach a nested value.
+pub(crate) fn needs_derive_check(plan: &Plan, id: u32) -> bool {
     let row = &plan.derives[id as usize];
-    let name = plan.str(row.name);
-    let guarded = !crate::expr::capture_thunk(plan, row) && crate::resource::guarded(plan, None);
-    // The runner checks a component value read on demand when an action receives or stores it.
-    let parts = guarded
-        && !row.unsettled
-        && !name.starts_with('@')
-        && arrives(plan, row.ty, Site::Derive(id));
-    // A string or boolean cannot fail the scalar number check.
-    let cached = cached
-        && !matches!(
-            plan.type_(row.ty).kind,
-            exact_plan::TypeKind::String | exact_plan::TypeKind::Bool
-        );
-    let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
-    if !checked {
-        return None;
-    }
-    if parts {
-        Some(function(plan, row.ty))
-    } else {
-        plan.facts.expr_finite.set(true);
-        Some("finite")
-    }
+    !crate::expr::capture_thunk(plan, row)
+        && crate::resource::guarded(plan, None)
+        && (crate::active::numeric(plan, row.ty)
+            || !row.unsettled
+                && !plan.str(row.name).starts_with('@')
+                && arrives(plan, row.ty, Site::Derive(id)))
+}
+
+pub(crate) fn derive_check_fn(plan: &Plan, id: u32) -> Option<&'static str> {
+    needs_derive_check(plan, id).then(|| function(plan, plan.derives[id as usize].ty))
 }
 
 /// Check the result and count the evaluation whether the derive is inlined or cached.
-pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: bool) -> bool {
+pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String) -> bool {
     let row = &plan.derives[id as usize];
     let name = plan.str(row.name);
-    let check = derive_check_fn(plan, id, cached);
+    let check = derive_check_fn(plan, id);
     if let Some(check) = check {
         *body = format!("{check}({body},{})", crate::resource::quote(name));
     }
