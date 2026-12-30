@@ -8,6 +8,9 @@ import java.io.IOException
 
 internal const val FOLDER = 512
 
+private class FolderOverflow : IOException()
+internal fun Throwable.isFolderOverflow() = this is FolderOverflow
+
 /** Count matches before opening any stream. Document IDs are opaque, even on local storage. */
 internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<PickSource> {
     val root = Docs.getTreeDocumentId(tree)
@@ -26,7 +29,7 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
             val title = it.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
             val type = it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
             while (it.moveToNext()) {
-                val id = it.getString(key)
+                val id = it.getString(key) ?: throw IOException("Missing document ID")
                 val child = leaf(it.getString(title))
                 val mime = it.getString(type).orEmpty().ifEmpty { "application/octet-stream" }
                 if (mime == Document.MIME_TYPE_DIR) {
@@ -36,7 +39,8 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
                     files.add(PickSource(Docs.buildDocumentUriUsingTree(tree, id), "$path/$child", mime))
                 }
             }
-            if (it.extras.getBoolean(Docs.EXTRA_LOADING) || it.extras.containsKey(Docs.EXTRA_ERROR)) {
+            val extras = it.extras
+            if (extras != null && (extras.getBoolean(Docs.EXTRA_LOADING) || extras.containsKey(Docs.EXTRA_ERROR))) {
                 throw IOException("Incomplete folder listing")
             }
         }

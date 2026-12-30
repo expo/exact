@@ -259,6 +259,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .iter()
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
+                && !file.ends_with("pickers/FileFolders.kt")
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
@@ -268,6 +269,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .cloned()
         .collect::<Vec<_>>();
     surfaces.extend([
+        host.join("pickers/FileFoldersStub.kt"),
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
         host.join("world/SurfaceKeyboard.kt"),
@@ -291,6 +293,25 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&surface_classes),
         "kotlinc the activity with the host of an app's own surfaces",
     );
+
+    // D8 keeps unused methods. An ordinary picker must compile without tree references.
+    let package = surface_classes.join("exact/android");
+    assert!(!package.join("FolderOverflow.class").exists());
+    for class in ["FilePicker", "FilePickerKt"] {
+        let bytes = fs::read(package.join(format!("{class}.class"))).unwrap();
+        for name in [
+            "OPEN_DOCUMENT_TREE",
+            "Choose folder",
+            "too-many-files",
+            "10,000",
+            "FileFoldersStubKt",
+        ] {
+            assert!(
+                !bytes.windows(name.len()).any(|w| w == name.as_bytes()),
+                "{class} keeps {name}"
+            );
+        }
+    }
 
     // Run the compiled controller and canvas with framework, image and JNI stand-ins.
     let gesture_classes = stage.0.join("gesture-classes");

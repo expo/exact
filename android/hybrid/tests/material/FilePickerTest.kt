@@ -42,6 +42,8 @@ class Files : ContentProvider() {
     val reads = mutableListOf<String>()
 
     val tree = Docs.buildTreeDocumentUri(FILES, "root")
+    var loading = false
+    var noExtras = false
     val children = mutableMapOf<String, List<String>>()
 
     fun photo(key: String, name: String) {
@@ -65,15 +67,19 @@ class Files : ContentProvider() {
     override fun onCreate() = true
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
         if (uri.lastPathSegment == "children") {
-            return MatrixCursor(columns!!).apply {
+            return object : MatrixCursor(columns!!) {
+                override fun getExtras(): android.os.Bundle? = if (noExtras) null else android.os.Bundle().apply {
+                    putBoolean(Docs.EXTRA_LOADING, loading)
+                }
+            }.apply {
                 for (key in children.getValue(Docs.getDocumentId(uri))) {
                     val mime = when {
                         key in children -> Docs.Document.MIME_TYPE_DIR
                         key == "note" -> "text/plain"
                         else -> "image/png"
                     }
-                    newRow().add(Docs.Document.COLUMN_DOCUMENT_ID, key)
-                        .add(OpenableColumns.DISPLAY_NAME, names[key] ?: key)
+                    newRow().add(Docs.Document.COLUMN_DOCUMENT_ID, key.ifEmpty { null })
+                        .add(OpenableColumns.DISPLAY_NAME, names.getOrDefault(key, key))
                         .add(Docs.Document.COLUMN_MIME_TYPE, mime)
                 }
             }
@@ -121,15 +127,16 @@ class FilePickerTest {
 
     /** What a scene with the input does to the state. */
     private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION, folder: Boolean = false) {
-        val node = SceneNode(INPUT).apply {
+        val node = scene.nodes.getOrPut(INPUT) { SceneNode(INPUT) }.apply {
             kind = KIND_BUTTON
             flags = FLAG_PRESSABLE
+            inert = false
             this.generation = generation
             text = accept
             label = "Import"
         }
-        scene.nodes[INPUT] = node
-        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (folder) 512 else if (multiple) 32 else 0)
+        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        flags.putInt((if (folder) 512 else 0) or (if (multiple) 32 else 0))
         scene.readFileInput(node, flags.flip() as ByteBuffer)
         scene.reconcileFileInputs()
     }
@@ -207,7 +214,54 @@ class FilePickerTest {
         album()
         choose(provider.tree)
         assertEquals(listOf(listOf(FILE_CANCEL) to "", listOf(PICKED_INPUT, PICKED_CHANGE) to "\u0000"), sent)
-        assertEquals(0, left())
+        assertTrue(copies.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun aProviderCanOmitExtrasButCannotDeliverAPartialListing() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        provider.loading = true
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+        provider.noExtras = true
+        album()
+        choose(provider.tree)
+        assertEquals("Album/a.png", delivered().single()[1])
+        assertEquals("Import, a.png", scene.nodes.getValue(INPUT).label)
+        mount("")
+        assertEquals("Import, Choose file", scene.nodes.getValue(INPUT).label)
+    }
+
+    @Test fun aFolderNameCannotAddAnEmptyOrParentPathComponent() {
+        val keys = listOf("a", "b", "c", "d")
+        provider.children["root"] = keys
+        for ((key, name) in keys.zip(listOf(".", "..", "", null))) {
+            provider.names[key] = name
+            provider.children[key] = listOf("$key.png")
+            provider.photo("$key.png", "$key.png")
+        }
+        album()
+        choose(provider.tree)
+        assertEquals(keys.map { "Album/file/$it.png" }, delivered().map { it[1] })
+    }
+
+    @Test fun anEntryWithoutAnIdFailsTheWholeSelection() {
+        provider.children["root"] = listOf("a", "")
+        provider.photo("a", "a.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun multipleStillChoosesOneTree() {
+        mount("", multiple = true, folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree, provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
     }
 
     @Test fun theFolderLimitIsCheckedBeforeOpeningFiles() {

@@ -171,6 +171,8 @@ component Album:
       text status
 ```
 
+If a cloud provider is still loading the folder, the picker sends `copy-failed` to `error` without importing a partial list. Wait for the folder to finish loading in the provider’s app and choose it again.
+
 The app gets copies and keeps no permission to reopen the folder. To edit a document in place, save one or keep access to a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 
 A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.

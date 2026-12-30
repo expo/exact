@@ -23,6 +23,7 @@ internal const val PICK_FILES = 0x3ff0
 
 /** In the flags of the scene's `FormControl` row. */
 private const val MULTIPLE = 32
+private const val FILE_FOLDERS = FOLDER != 0
 
 /** In the `native_events` of `scene/tables/scene.json`. */
 internal const val PICKED_INPUT = 19
@@ -51,7 +52,7 @@ internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {
     val old = fileInputs[node.id]?.takeIf { it.generation == node.generation && it.folder == folder }
     fileInputs[node.id] = FileInput(
         node.generation, node.text, flags and MULTIPLE != 0,
-        old?.caption ?: if (folder) "Choose folder" else "Choose file", folder,
+        old?.caption ?: if (FILE_FOLDERS && folder) "Choose folder" else "Choose file", folder,
     )
     nameFileInput(node)
 }
@@ -120,14 +121,13 @@ private fun copyName(index: Int, name: String): String {
     return "$index-${short.replace(Regex("[%\\\\]"), "_")}".encodeToByteArray().decodeToString()
 }
 
-private class PickedFiles(val directory: File, val caption: String, val value: String) {
+private class PickedFiles(val directory: File?, val caption: String, val value: String) {
     fun discard() {
-        thread(name = "ExactFiles") { directory.deleteRecursively() }
+        if (directory != null) thread(name = "ExactFiles") { directory.deleteRecursively() }
     }
 }
 
 internal class PickSource(val uri: Uri, val path: String, val mime: String)
-internal class FolderOverflow : IOException()
 
 internal fun ContentResolver.displayName(uri: Uri): String? =
     query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
@@ -137,7 +137,7 @@ internal fun ContentResolver.displayName(uri: Uri): String? =
 private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<PickSource> {
     // Another app can answer the intent. A file URI could name the app's own files.
     if (files.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw IOException("Missing provider")
-    if (asked.folder) return folderFiles(files.single(), asked.accept)
+    if (FILE_FOLDERS && asked.folder) return folderFiles(files.single(), asked.accept)
     return files.map { uri ->
         val name = leaf(displayName(uri))
         val mime = getType(uri).orEmpty().ifEmpty { "application/octet-stream" }
@@ -148,6 +148,7 @@ private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<
 
 /** Copies every file, or throws and leaves none. [root] is the folder `app:/tmp/picked`. */
 private fun ContentResolver.copyFiles(files: List<PickSource>, root: File): PickedFiles {
+    if (FILE_FOLDERS && files.isEmpty()) return PickedFiles(null, "0 files", "\u0000")
     val process = "${Process.myPid()}-"
     // What a process left that Android ended before its window closed.
     root.listFiles()?.forEach { if (!it.name.startsWith(process)) it.deleteRecursively() }
@@ -161,8 +162,7 @@ private fun ContentResolver.copyFiles(files: List<PickSource>, root: File): Pick
             listOf("app:/tmp/picked/${directory.name}/${copy.name}", file.path, file.mime, size.toString())
         }
         val caption = files.singleOrNull()?.path?.substringAfterLast('/') ?: "${files.size} files"
-        val value = if (files.isEmpty()) "\u0000" else fields.joinToString("\u0000")
-        return PickedFiles(directory, caption, value)
+        return PickedFiles(directory, caption, fields.joinToString("\u0000"))
     } catch (failure: Throwable) {
         directory.deleteRecursively()
         throw failure
@@ -198,7 +198,9 @@ internal class FilePicker(
         val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple, input.folder)
         request = next
         try {
-            val intent = if (next.folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else next.accept.intent(next.multiple)
+            val intent = if (FILE_FOLDERS && next.folder) {
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            } else next.accept.intent(next.multiple)
             activity.startActivityForResult(intent, PICK_FILES)
         } catch (_: ActivityNotFoundException) {
             request = null
@@ -219,7 +221,7 @@ internal class FilePicker(
             request = null
             return send(asked, listOf(FILE_CANCEL), "") {}
         }
-        if (files.size > 1 && !asked.multiple) {
+        if (files.size > 1 && (asked.folder || !asked.multiple)) {
             request = null
             return fail(asked)
         }
@@ -244,10 +246,10 @@ internal class FilePicker(
             return
         }
         request = null
-        val files = copied.getOrElse { return fail(asked, it is FolderOverflow) }
+        val files = copied.getOrElse { return fail(asked, FILE_FOLDERS && it.isFolderOverflow()) }
         send(asked, listOf(PICKED_INPUT, PICKED_CHANGE), files.value) { taken ->
             if (!taken || activity.isDestroyed) return@send files.discard()
-            delivered.add(files)
+            if (files.directory != null) delivered.add(files)
             rename(asked, files.caption)
         }
     }
@@ -263,10 +265,10 @@ internal class FilePicker(
     }
 
     private fun fail(asked: FileRequest, overflow: Boolean = false) {
-        val reason = if (overflow) "too-many-files" else ""
+        val reason = if (FILE_FOLDERS && overflow) "too-many-files" else ""
         send(asked, listOf(FILE_ERROR), reason) { taken ->
             if (!taken && scene.canChoose(asked.node, asked.generation)) {
-                val message = if (overflow) "Choose a folder with at most 10,000 matching files."
+                val message = if (FILE_FOLDERS && overflow) "Choose a folder with at most 10,000 matching files."
                     else "The file could not be opened."
                 Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
             }
