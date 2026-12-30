@@ -814,7 +814,7 @@ Which packages and native modules the app links, and how each is configured.
 | `android` | `{ permissions, contributions }` | What the app approves for the local modules it selects. `permissions` is an array of the Android permissions that their `AndroidManifest.xml` fragments and libraries can request, without usage text. The top-level `permissions` is for the standard packages. `contributions` lists the [native libraries](../../modules/AUTHORING.md#approve-native-code-in-an-android-library) to take from each Android archive. |
 | `apple` | object | Apple build switches: `permissions` (usage text by permission name), `haptics` ([a haptic cue to an AHAP file](../../docs/site/pages/ios-haptics.md) under `haptics/`), `twoFingerWorlds` and `launchLink`. |
 | `surfaces` | object | [Canvases that your own Rust and shaders draw](docs/recipes/gpu-module.md) on the web, macOS, Android, Linux, Windows and [standalone iOS builds](../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app): each Contract canvas surface name to its crate and type, such as `{ "meter": "meter_view::Meter" }`. Android takes either `worlds` or `surfaces`. A name can be in `surfaces` or in `worlds`, not in both. |
-| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. Android supports a single `"world"` surface key. |
+| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. On iOS and macOS, a `canvas` without `surface` shows the first name in alphabetical order. Android supports a single `"world"` surface key. |
 | `multiTouchWorlds` | list of surface names | The surfaces of `worlds` whose game receives [every finger](../../game/guide/TWO-FINGER.md#every-finger-on-ios-android-and-the-web), up to sixteen, on iOS and Android. On the web, `page.mjs` opts in instead. The other hosts refuse this key. |
 
 ## Module capabilities
@@ -1382,7 +1382,7 @@ The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the poli
 
 Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows only `'self'` (plus `data:` for `img-src`) and the listed origins, so include every remote origin the app uses. Exact adds the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run). A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
 
-For server-driven screens, use only metadata and discovery links in `host.web.head`. Remove scripts, inline styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
+For server-driven screens, `host.web.head` takes metadata, discovery links and scripts from `assets/` files. Remove inline and remote scripts, JSON-LD, import maps, styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 
 ### Routes that load separately
 

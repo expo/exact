@@ -921,3 +921,44 @@ component App:
     run_window(&home, "TrayBooks", []);
     run_window(&home, "TrayBooks", ["--pair"]);
 }
+
+#[test]
+#[ignore = "checks hit testing in an AppKit window"]
+fn a_reading_label_leaves_the_click_to_its_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in exact_module_schema::local::install::files("reading-text").unwrap() {
+        let file = app.join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use { reading-text, ReadingRun } from "local/reading-text"
+component App:
+  derive runs = [ReadingRun(id="station", base="東京", reading=some("とうきょう"), spans=[])]
+  state visits = 0
+  action visit:
+    visits = visits + 1
+  view:
+    column:
+      button press=visit aria-label="東京" appearance="none" width=150 height=60:
+        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40
+      reading-text runs=runs revealed=["station"] width=150 height=40
+      text `Visits: ${visits}` testId="visits"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-reading"),
+        "Reading",
+        include_str!("ReadingWindow.swift"),
+        false,
+    );
+}

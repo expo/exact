@@ -78,7 +78,9 @@ macro_rules! selection_flags {
             pub reader_scrolls: Vec<usize>,
             pub launch: Vec<String>,
             pub tooltip_delays: [Option<u16>; 2],
+            pub(crate) default_world: String,
             pub(crate) world_selector: String,
+            pub(crate) embedded_session: bool,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
             pub no_std: bool,
@@ -133,6 +135,7 @@ macro_rules! selection_flags {
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
                 use EventKind::*;
+                let default_world = default_world($plan, $config);
                 let $base = Self {
                     archive_plan: CoreArchivePlan {
                         $($($core: $core_test,)?)*
@@ -150,7 +153,8 @@ macro_rules! selection_flags {
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
-                    world_selector: exact_apple_tool::build::world_surface_selector($plan, crate::links::updates::DEFAULT_WORLD),
+                    world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
+                    default_world: default_world.to_owned(),
                     ..Self::default()
                 };
                 Self {
@@ -393,6 +397,7 @@ selection_flags! {
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
+        url_results: true [input] derived(base.url_queries || base.url_replies),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
@@ -620,9 +625,12 @@ selection_flags! {
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
+            || base.url_queries || base.url_replies
             || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
+        url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
+        url_replies: true from url_replies(plan),
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
@@ -873,6 +881,12 @@ pub fn macos_target_triple() -> &'static str {
 
 /// The conditions of the shared Swift sources that hold for a selection.
 pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    swift_conditions(selected)
+        .flat_map(|name| ["-D".to_owned(), name.to_owned()])
+        .collect()
+}
+
+pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = &'static str> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
@@ -884,9 +898,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]
     .into_iter()
-    .filter(|(holds, _)| *holds)
-    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
-    .collect()
+    .filter_map(|(holds, name)| holds.then_some(name))
 }
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
@@ -899,6 +911,15 @@ pub fn swift_target_triple(minimum_os: &str) -> String {
 
 /// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
 pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> SelectedPlan {
+    select_host(plan, config, release, Session::App)
+}
+
+pub(crate) fn select_host(
+    plan: &Plan,
+    config: &MacosAppConfig,
+    release: bool,
+    session: Session,
+) -> SelectedPlan {
     use exact_apple_tool::build::native_views::local;
     select_with_modules(
         plan,
@@ -906,7 +927,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         release,
         local::has_views(plan),
         local::has_calls(plan),
-        false,
+        session,
         false,
     )
 }
@@ -918,6 +939,10 @@ pub(crate) fn embeds_routes(plan: &Plan) -> bool {
                 && b.id == PropId::NativeViewModuleName as u16
                 && selection::literal_string(plan, b.expr) == Some("route-panel")
         })
+}
+
+pub(crate) fn url_replies(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 2)
 }
 
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
@@ -1117,6 +1142,17 @@ fn paragraph_menus(plan: &Plan) -> bool {
     })
 }
 
+/// The world of a `canvas` that names none. An app lists this name for its updates, so a plan
+/// whose canvases all name a world keeps one name whatever `app.json` declares.
+fn default_world<'a>(plan: &Plan, config: &'a MacosAppConfig) -> &'a str {
+    let unnamed =
+        |n: exact_plan::NodesRow| n.node_type == NodeType::Canvas as u8 && n.surface.is_none();
+    let world = config.default_world.as_deref();
+    world
+        .filter(|_| plan.nodes.iter().any(unnamed))
+        .unwrap_or("world")
+}
+
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
@@ -1152,13 +1188,19 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
         })
 }
 
+pub(crate) enum Session {
+    App,
+    Account,
+    Embedded,
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
     release: bool,
     local_views: bool,
     app_modules: bool,
-    account: bool,
+    session: Session,
     widget_values: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
@@ -1171,7 +1213,12 @@ pub(crate) fn select_with_modules(
     }
     // The account view posts a press. Core resolves the window target itself.
     // AppKit's href handler would send a native event this view cannot take.
-    if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {
+    if matches!(session, Session::Account)
+        && s.hrefs
+        && s.multi_window
+        && !s.external_links
+        && only_blank_links(plan)
+    {
         s.hrefs = false;
     }
     let images = s.archive_plan.images;
@@ -1186,6 +1233,12 @@ pub(crate) fn select_with_modules(
         || s.toggle_events
         || context_popover
         || s.archive_plan.interest;
+    if matches!(session, Session::Embedded) {
+        s.embedded_session = true;
+        s.scene_admission = true;
+        s.archive_plan.ibex_carrier = false;
+        s.dialog_commands = s.dialogs;
+    }
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     s.alert_icon = s.dialogs && images && exact_core_plan::alert_icon(plan);

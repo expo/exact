@@ -16,7 +16,7 @@ use input::Visits;
 pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
-use project::{project, Pictures};
+use project::{project, stops, Pictures};
 
 #[cfg(feature = "providers")]
 impl Control {
@@ -147,6 +147,8 @@ pub(super) struct Modal {
     pub title: String,
     pub rect: Rect,
     pub alert: bool,
+    /// Where the focus can go when the dialog opens, the best first. Only its first frame says.
+    pub stops: Option<Vec<Target>>,
     /// What the dialog itself hears.
     pub meta: Box<exact_core_engine::TerminalNodeMeta>,
 }
@@ -221,6 +223,7 @@ pub(super) struct Frame {
     pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
     pub layers: layers::Stack,
+    pub lifted: Vec<motion::Lifted>,
     pub dialog: Option<Modal>,
     pub back: Option<u64>,
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
@@ -334,10 +337,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    // The app opened with this choice.
+    let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
+    let mut opened = 0;
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
     let mut session = |host: &mut B,
                        serial: &mut u64,
@@ -454,6 +460,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             host.follow_window(seen.facts())?;
+            if hours != seen.system.hours {
+                hours = seen.system.hours;
+                host.follow_hours(hours)?;
+            }
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,
@@ -707,7 +717,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 };
                 let observed = watch.hears(surface.engine);
                 let mut fills = Vec::new();
-                let (staged, controls, dialog) = project::<MOTION>(
+                let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
                     &surface,
                     ground,
@@ -741,6 +751,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if let Some(modal) = dialog.as_mut().filter(|_| opened != active) {
+                    modal.stops = Some(stops(&surface, modal.target));
+                    opened = active;
+                }
                 #[cfg(feature = "uniform")]
                 let sheets = {
                     let dialog = dialog.as_ref().map(|modal| modal.target.node);
@@ -835,6 +849,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         surface.title()
                     },
                     live: live.changes(&controls),
+                    lifted: match MOTION {
+                        true => motion::Lifted::read(&surface, active),
+                        false => Vec::new(),
+                    },
                     layers: layers::Stack::read(&surface, active),
                     background,
                     #[cfg(feature = "uniform")]
@@ -1165,8 +1183,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
-                Action::Hover(t, None) if ends(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}

@@ -36,7 +36,7 @@ use exact_apple_tool::{
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        uniform_archive,
+        uniform_archive, EmbeddedSwift,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
@@ -237,12 +237,46 @@ use swift_inputs::{frameworks, host_sources, swift_imports};
 mod swift_job;
 use swift_job::{development_flags, swift_driver, swift_job_flags, write_host_headers};
 
+/// Select the AppKit presenters for a host that links a native session.
+/// Use this target's scene headers. UIKit can omit tables that AppKit reads.
+pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwift, String> {
+    EmbeddedSwift::check_inputs(app, plan)?;
+    let config = MacosAppConfig::load(app)?;
+    config.validate_workspace(plan)?;
+    reject_if!(config.worker_engine || config.store || !config.store_sources.is_empty() =>
+        "Set host.macos.workerEngine to false and remove host.macos.store when the app owns its session.");
+    let selected =
+        crate::select::select_host(plan, &config, true, crate::select::Session::Embedded);
+    reject_if!(selected.tier2 => "An embedded session needs the native text scene.");
+    exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
+        .admit_appkit(plan)?
+        .require_supported()?;
+    let mut sources = host_sources(&selected, out, false);
+    sources.extend(crate::launch::sources(app, &config.launch)?);
+    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
+    let delegate = sources
+        .iter_mut()
+        .find(|path| path.ends_with("App.swift"))
+        .ok_or("missing AppKit delegate")?;
+    *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
+    write_host_headers(out, &selected, emit_links(&selected), false)?;
+    Ok(EmbeddedSwift {
+        sources,
+        defines: crate::select::swift_conditions(&selected)
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
 #[cfg(all(test, unix))]
 #[path = "account_tests.rs"]
 mod account_tests;
 #[cfg(test)]
 #[path = "dev_host_tests.rs"]
 mod dev_host_tests;
+#[cfg(all(test, unix))]
+#[path = "embedded_tests.rs"]
+mod embedded_tests;
 #[cfg(all(test, unix))]
 #[path = "build_store_tests.rs"]
 mod store_tests;
@@ -1020,6 +1054,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "swift/Clock.c",
         "swift/FittingWidth.swift",
         "swift/LinkOffer.swift",
+        "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",

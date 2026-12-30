@@ -30,7 +30,7 @@
   iPhone (D2).
 - **Native code is not held to its grants.** Exact says so and does not try to prevent it (D3).
 - **An author compiles their own code and no part of Exact,** and disk use has a limit (D5).
-- **Eleven languages are planned beside TypeScript.** Each has a way onto every native host (D6).
+- **Nine languages are planned beside TypeScript,** and Go and C# when someone asks for them. Each has a way onto every native host (D6).
 
 ## Problem
 
@@ -304,6 +304,7 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
 | Kotlin | Not built here. Its compiler covers iOS, macOS, Linux and Windows, and Android runs it on the platform's runtime | [Browser](https://kotlinlang.org/docs/wasm-faq.html) | An install |
 
+- **Go and C# wait until someone wants to write an app in them.** Each needs a package, the suite on every host and upkeep, and brings a large runtime.
 - **Swift and Kotlin are for every host,** and not only for their own.
 - **On Android, Kotlin runs on the platform's runtime,** and Exact calls it through JNI once for each turn. Kotlin's
   [own compiler for Android is deprecated](https://kotlinlang.org/docs/native-target-support.html).
@@ -329,8 +330,8 @@ This list covers both documents. Each step lands by itself, and its new pieces f
 4. **Move `apps/caltrain`,** with its watch app (LLP 1126.002), its widget, and its answers fixed at build time. Its drawing stays as it is. Delete each old path after its replacement passes the tests that the old one had.
 5. **The rest of the table:** secrets, files, timers, sockets, replies in parts, packages and streams. Build the chat acceptance
    app in Rust and measure it on a phone.
-6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Go, C#, Kotlin
-   and Alien.
+6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Kotlin
+   and Alien. Go and C# follow when someone asks for them.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8).
 
 On acceptance, change these in the step that makes each untrue: LLP 1126.002 (the watch's provider), LLP 1172.005 E20, LLP 1172.008.003 D3 (imports on the web), LLP 1172.010 E2 (an edit to app code), LLP 1172.014 E7 (compiled app code in an update), LLP 1172.026 §3.2 and §8 (direct calls
