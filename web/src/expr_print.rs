@@ -35,6 +35,17 @@ pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
 }
 
 impl Entry {
+    pub(super) fn pure_known(&self) -> bool {
+        self.binding.is_none()
+            && self.subject.is_none()
+            && !self.failure
+            && self
+                .value
+                .as_ref()
+                .and_then(literal)
+                .is_some_and(|lit| lit == self.js)
+    }
+
     pub(super) fn simple_read(&self) -> bool {
         !self.js.starts_with('[')
             && self

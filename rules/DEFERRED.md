@@ -453,7 +453,8 @@ than the beta still needs that reason answered.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
-  The owner released the app-owned reading editor under the same waiver.
+  The owner released the app-owned reading editor, including its
+  self-sizing iOS form field with a Next key, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks

@@ -78,6 +78,12 @@ impl Scope {
             } else {
                 format!("routeLocal({index},k).value")
             }
+        } else if plan.instance_value(id) {
+            if let Some(capture) = &self.derive_callees {
+                capture.borrow_mut().mark_route_slot(index)
+            } else {
+                format!("s{index}")
+            }
         } else {
             format!("s{index}")
         }

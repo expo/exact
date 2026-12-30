@@ -149,6 +149,12 @@ These are the system interface's own rules, from its guide to writing an app (`d
       uses. A plain alert reserves the height of its title at the width
       inside the card, including every wrapped line. Glyphs have grey
       edges, because subpixel edges are wrong over a clear ground.
+    - A scroll can move plain text without changing the scene. Keep the
+      bounds of offscreen ink relative to its label for that revision,
+      font context and font map. At the same line width and box height,
+      skip shaping only while those bounds, including the antialiasing
+      margin, still miss the clip. A glyph can extend beyond its box
+      (`seeded_new_text_can_reach_into_the_clip`).
     - Opening refuses by name what a frame would leave out: lists,
       sideways scrolling, fields, popovers, a `transform` that skews,
       `transform-origin`, a turn about another axis, motion of a dialog or of
@@ -394,7 +400,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
 - **D11. A pointer and a finger.**
   - Aim clicks and taps at the presented frame (D2). Search controls from front to back at the point of contact. Skip controls whose computed `pointer-events` is `none` without changing keyboard order. A child can restore pointer input with `auto`. A disabled control still blocks the one below it. Nothing behind an open dialog takes input.
   - The pointer's button going down moves the focus to the control under it, or from everything when there is none; a disabled control leaves the focus where it is. The control is pressed when the button comes up still on it. Moving focus by pointer or touch requests a frame only if it changes the visible focus ring or caret. Other pending frame requests stand.
-  - A held click on a button or pressable box belongs to its generation and authored `id`. If either changes or the control disappears in any applied revision, cancel activation through release. Keep pointer capture, focus and the normal rules for grouping arrow keys. An unchanged target survives a handled key or a different shortcut. [Check a return to the same ID](../host/linux/tests/pointer.rs) and [a late reply](../host/linux/tests/answers.rs).
+  - A held click or tap on a button or pressable box belongs to its generation and authored `id`. If either changes or the control disappears in any applied revision, cancel activation through release. Keep pointer capture, focus and the normal rules for grouping arrow keys. An unchanged target survives a handled key or a different shortcut. [Check a return to the same ID](../host/linux/tests/pointer.rs) and [a late reply](../host/linux/tests/answers.rs).
   - Ignore nonfinite hit coordinates. With `drag-source`, a desktop presenter
     can call `Host::take_drag_source` with the original point after recognizing
     a drag. Require a current frame, a held press, the same topmost hit there
@@ -402,7 +408,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     [Check](../host/linux/tests/pointer.rs) that a lift cannot also click,
     a changed ID cancels a held press and the offer survives a later edit.
   - Queue the release point, held modifiers and click count on a completed primary click. Resolve action bindings before constructing a trailing `MouseEvent` (LLP 1190 C10). Use the current keyboard state unless the window supplies the modifiers with the release. A slider keeps its own release. A tap reports its lift with count one. Shortcuts and keyboard activation use plain `Press`.
-  - A finger is a tap while it stays within the slop of where it came down, 8 pixels, which is Android's. A tap focuses and presses at its lift, and a drift that leaves the control inside the slop is still that control's tap. Past the slop the finger pans: the chosen scroller follows the finger from there, and the lift presses nothing.
+  - A finger is a tap while it stays within the slop of where it came down, 8 pixels, which is Android's. A tap focuses and presses at its lift, and a drift that leaves the control inside the slop is still that control's tap. At lift the same control must still cover the original point of contact. If it moved away, leave focus alone and cancel the tap. Past the slop the finger pans: the chosen scroller follows the finger from there, and the lift presses nothing.
   - For a wheel turn or the start of a pan, take the topmost scrollport at the pointer or where the finger came down. If it cannot move that way, try its ancestors from nearest to farthest. An overlapping sibling behind it never takes the movement (`wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings`).
   - When one scrollport is under the pointer, a host can sample consecutive wheel turns at that point in one direction. Apply each delta to the preceding offset with the port’s bounds and report the final position once per sample (LLP 1172.002 E7). A stationary turn or an edge ends the sample. For overlapping ports take one turn at a time so a new frame can retarget the wheel. Check the handoff with `seeded_nested_wheel_retargets_each_turn_at_the_inner_limit`.
   - With a keypad a press on a field puts the system's keyboard up (D8); with a keyboard to type on, it only takes the focus.

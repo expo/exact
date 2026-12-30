@@ -16,6 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub const WIDGET_EXTENSION: &str = "PlugIns/ExactWidgets.appex";
+pub const WIDGET_ENTITLEMENTS: &str = "widgets-entitlements.plist";
+
 pub struct StampRequest<'a> {
     pub app_dir: &'a Path,
     pub host_pack_dir: &'a Path,
@@ -234,6 +237,17 @@ pub fn assemble(
         }),
         keeps_secrets: false,
     })?;
+    let countdown = compiled
+        .classification
+        .grants
+        .iter()
+        .any(|g| g == exact_module_schema::local::ALARMS);
+    if countdown && req.sdk == SdkTarget::Device && tools.prepare_signer.is_some() {
+        return Err(StampError::new(
+            "stamp.extension-signing",
+            "The alarm widget needs a separate provisioning profile. Build with --unsigned and sign the extension with widgets-entitlements.plist before signing the app.",
+        ));
+    }
     let signer = tools
         .prepare_signer
         .map(|prepare| prepare(&compiled.entitlements))
@@ -309,6 +323,31 @@ pub fn assemble(
         })?;
         let bytes = read_no_follow(&bundle_path.join(&plist_opts.executable_name))?;
         read_no_follow(&bundle_path.join("ExactModules.json"))?;
+        if countdown {
+            use exact_toolchain_api::macho::{self, MachoPolicy};
+            let widget = join_confined(&bundle_path, WIDGET_EXTENSION)?;
+            let code = read_no_follow(&widget.join("ExactWidgets"))?;
+            // The simulator signs the extension at link time. A device build leaves it unsigned.
+            if req.sdk == SdkTarget::Device {
+                let policy = MachoPolicy::IosTemplate { simulator: false };
+                macho::verify_slice(macho::CPU_TYPE_ARM64, &code, "ExactWidgets", policy)
+                    .map_err(|e| StampError::new("stamp.module-link", e.to_string()))?;
+            }
+            if code.is_empty()
+                || read_no_follow(&widget.join("Info.plist"))?.is_empty()
+                || !plist_opts.flags.contains("ExactAlarmCountdown")
+                || !plist_opts.live_activities
+                || !plist_opts
+                    .usage_descriptions
+                    .get("NSAlarmKitUsageDescription")
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                return Err(StampError::new(
+                    "stamp.module-link",
+                    "Rebuild the alarm countdown with its WidgetKit extension and NSAlarmKitUsageDescription.",
+                ));
+            }
+        }
         let template = &mut verified.template;
         template.id = format!("modules-{}", req.sdk.as_str());
         template.engine = "core".into();
@@ -450,10 +489,16 @@ pub fn assemble(
         );
     }
     let signing_inputs = if req.sdk == SdkTarget::Device {
+        let mut extensions = BTreeMap::new();
+        if countdown {
+            let widget = compiled.entitlements.alarm_extension(&compiled.manifest);
+            publish(WIDGET_ENTITLEMENTS, widget.plist(false).as_bytes())?;
+            extensions.insert(PathBuf::from(WIDGET_EXTENSION), widget);
+        }
         Some(SigningInputs {
             entitlements: compiled.entitlements,
             nested_code: nested_code(&bundle_path)?,
-            extensions: BTreeMap::new(),
+            extensions,
         })
     } else {
         None

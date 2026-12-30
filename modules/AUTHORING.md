@@ -1789,6 +1789,30 @@ Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
 
+For a form, set `returnKey="next"` and leave out the height. The editor
+grows and shrinks with the text, including the space above each line for
+readings. The form scrolls as a whole. Replace the `view` above with
+these declarations and the new `view`.
+
+```contract
+  state meaning = ""
+  action advance(value: ReadingDocument):
+    doc = value
+    focus("meaning")
+  view:
+    scroll height="100%":
+      column gap=12 padding=16:
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
+```
+
+During conversion, Return commits the candidate and leaves focus in the
+editor. With the caret in the editor, the next Return sends the
+committed document to `submitted`. With text selected, Return deletes
+the selection without submitting. Pasting drops line breaks.
+With the default `returnKey="newline"`, Return inserts a line break
+and the editor scrolls within its height.
+
 To correct an existing reading, save its range and the document revision
 when the prompt opens. Send those values with the new reading. For example,
 after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).

@@ -558,23 +558,26 @@ export async function coldWindow(page, link) {
 }
 
 export async function roundedBack(page) {
-  return page.evaluate(async () => {
+  await page.setContent(`<iframe style="zoom:1.25" src="${page.url()}"></iframe>`);
+  const frame = page.frames()[1];
+  await frame.addStyleTag({content:'body {min-width:1200px} [data-testid="shared-scroll"] > * {min-width:2400px}'});
+  return frame.evaluate(async () => {
     const {node, click, settle} = scrollProbe;
-    const style = document.createElement('style');
-    style.textContent = '[data-testid="shared-scroll"] > * {min-width:2400px}';
-    document.head.append(style);
-    document.documentElement.style.zoom = '1.25';
     node('shared-scroll').scrollTo(221, 323);
+    scrollTo(221, 323);
+    const [x, y] = [scrollX, scrollY].map(Math.round);
     click('push');
     await settle();
-    document.documentElement.style.zoom = '';
+    frameElement.style.zoom = '';
     await navigation.back().finished;
     await settle();
-    const pane = node('shared-scroll'), placed = [pane.scrollLeft, pane.scrollTop];
+    const pane = node('shared-scroll');
+    const placed = [pane.scrollLeft, pane.scrollTop, x > 0 && y > 0 && scrollX === x && scrollY === y];
     pane.scrollTo(72, 96);
+    scrollTo(72, 96);
     pane.dispatchEvent(new Event('load'));
     await settle();
-    return [...placed, pane.scrollLeft, pane.scrollTop];
+    return [...placed, pane.scrollLeft, pane.scrollTop, scrollX, scrollY];
   });
 }
 
