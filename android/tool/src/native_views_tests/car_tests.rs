@@ -156,6 +156,13 @@ fn a_car_service_answers_only_car_hosts() {
     };
     let sources = |names: &[&str]| -> Vec<_> { names.iter().map(|n| fixtures.join(n)).collect() };
 
+    let messaging = dir.join("messaging");
+    compile(
+        &[car_messaging_needs_no_module(dir)],
+        &[&tools::android_jar(36, true), &stdlib],
+        &messaging,
+    )
+    .unwrap();
     let doubles = dir.join("doubles");
     let files = [
         "Android.kt",
@@ -340,6 +347,9 @@ fn a_car_service_answers_only_car_hosts() {
         }
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        if screens {
+            json["host"]["android"]["carMessagingService"] = true.into();
+        }
         json["host"]["android"]["mediaBrowserService"] =
             serde_json::json!({"name":"com.example.charge.Radio"});
         fs::write(&file, json.to_string()).unwrap();
@@ -355,6 +365,7 @@ fn a_car_service_answers_only_car_hosts() {
         let tree = linked_manifest(&out, "com.example.charge");
         let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
         let (table, xml) = car_resources(&out);
+        assert_eq!(xml.contains("\"notification\""), screens);
         let read = || Ok((table.clone(), xml.clone()));
         let check =
             |tree: &str| crate::native_views::car::verify(tree, true, false, Some(&manifest), read);
@@ -423,6 +434,7 @@ class Radio : CatalogService() {
     )
     .is_err());
     let (plain, without) = stage("plain");
+    assert!(!plain.join("CarMessagingService.kt").exists());
     let rows = [
         r#"<uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
     "#,
@@ -451,7 +463,7 @@ class Radio : CatalogService() {
 
     // The staged library comes first, with the `onBind` that the base class overrides.
     let library = staged_jar(&staged);
-    let classpath = [library.as_path(), &doubles, &stdlib];
+    let classpath = [library.as_path(), &doubles, &stdlib, &messaging];
     let build = |service: &str, out: &str| {
         let file = dir.join(format!("{out}.kt"));
         fs::write(&file, service).unwrap();
@@ -493,7 +505,7 @@ class Radio : CatalogService() {
     let mut run = jdk.command("java");
     let main = dir.join("main");
     run.arg("-cp")
-        .arg(std::env::join_paths([&main, &library, &doubles, &stdlib]).unwrap());
+        .arg(std::env::join_paths([&main, &library, &doubles, &stdlib, &messaging]).unwrap());
     let output = run.arg("MainKt").output().unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -781,4 +793,91 @@ fn car_resources(staged: &Path) -> (String, String) {
     let table = dump(&["resources"]);
     let xml = dump(&["xmltree", "--file", FILE]);
     (table, xml)
+}
+
+#[test]
+fn car_messaging_requires_the_generated_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = radio(root);
+    fs::create_dir(root.join("android")).unwrap();
+    for folder in ["modules/stations/android", "android"] {
+        let path = root.join(folder).join("AndroidManifest.xml");
+        for attributes in [
+            r#"android:exported="true""#,
+            r#"android:exported="false""#,
+            r#"android:exported="true" android:permission="sdk.BIND""#,
+        ] {
+            let xml = format!(
+                r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="exact.local.stations.Other" {attributes}><intent-filter><action android:name="androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING"/></intent-filter></service></application></manifest>"#
+            );
+            fs::write(&path, xml).unwrap();
+            let error = crate::check_manifests(&plan, root, 29).unwrap_err();
+            assert!(
+                error.contains("host.android.carMessagingService"),
+                "{folder}: {error}"
+            );
+        }
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(root.join("android/AndroidManifest.xml"), r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="dev.exact.car.CarMessagingService" android:exported="false"/></application></manifest>"#).unwrap();
+    let error = crate::check_manifests(&plan, root, 29).unwrap_err();
+    assert!(
+        error.contains("host.android.carMessagingService"),
+        "{error}"
+    );
+}
+
+fn car_messaging_needs_no_module(dir: &Path) -> PathBuf {
+    let root = dir.join("chat");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("app.json");
+    fs::write(&file, r#"{"app":{"id":"com.example.charge","name":"Chat"},"host":{"android":{"carMessagingService":true}}}"#).unwrap();
+    let source = root.join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"Chat\"\n").unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let out = dir.join("messages");
+    crate::stage_android_native_views(&plan, &root, &out).unwrap();
+    assert!(out.join("AndroidManifest.xml").is_file());
+    let tree = linked_manifest(&out, "com.example.charge");
+    let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
+    let (table, xml) = car_resources(&out);
+    let verify = |tree: &str, xml: &str| {
+        crate::native_views::car::verify(tree, true, false, Some(&manifest), || {
+            Ok((table.clone(), xml.to_owned()))
+        })
+    };
+    let class = "dev.exact.car.CarMessagingService";
+    let action = "androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING";
+    assert_eq!(tree.matches("E: service ").count(), 1);
+    assert!(out.join("CarMessagingService.kt").is_file());
+    assert!(fs::read_to_string(out.join("activities.pro"))
+        .unwrap()
+        .contains(class));
+    assert!(xml.contains("\"notification\""));
+    let host = verify(&tree, &xml).unwrap().unwrap();
+    assert!(crate::hybrid_verify::component_tree(&host).0.is_none());
+    assert!(!host.contains(action));
+    let start = tree.find("          E: service ").unwrap();
+    let service = tree[start..]
+        .split_inclusive('\n')
+        .take(6)
+        .collect::<String>();
+    assert!(verify(&tree.replace(&service, &service.repeat(2)), &xml).is_err());
+    let extra = service
+        .replace(class, "other.Service")
+        .replace(action, "other.action");
+    let with_extra = tree.replace(&service, &format!("{service}{extra}"));
+    let host = verify(&with_extra, &xml).unwrap().unwrap();
+    assert!(crate::hybrid_verify::component_tree(&host).0.is_some());
+    for (from, to) in [
+        (class, "other.Service"),
+        (action, "other.action"),
+        ("exported(0x01010010)=true", "exported(0x01010010)=false"),
+    ] {
+        assert!(verify(&tree.replace(from, to), &xml).is_err(), "{from}");
+    }
+    assert!(verify(&tree, &xml.replace("notification", "media")).is_err());
+    out.join("CarMessagingService.kt")
 }
