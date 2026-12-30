@@ -1316,12 +1316,9 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
- "exact-plan",
- "exact-slab",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
- "serde",
  "serde_json",
  "syn 2.0.119",
  "toml",
@@ -1499,9 +1496,6 @@ version = "0.1.0"
 [[package]]
 name = "exact-slab"
 version = "0.1.0"
-dependencies = [
- "exact-plan",
-]
 
 [[package]]
 name = "exact-sort"
