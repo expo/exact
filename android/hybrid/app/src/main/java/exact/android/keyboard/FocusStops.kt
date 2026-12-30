@@ -18,7 +18,7 @@ private const val FLAG_PASSED_BY = 1 shl 16
  * A canvas whose elements Tab and the arrow keys reach one by one. The canvas has Android's focus for the
  * element that has it, and offers a view without a look for each, which Android's focus search finds.
  */
-abstract class StopCanvas(context: Context) : PointerCanvas(context) {
+abstract class StopCanvas(context: Context) : GroupCanvas(context) {
     internal val stops = FocusStops(this)
 
     override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
@@ -65,7 +65,7 @@ internal abstract class StopLayout(context: Context) : ControlLayout(context) {
 }
 
 /** The slider, button or element with keys that has the focus of one canvas (LLP 1172.015 §2.2). */
-internal class FocusStops(private val view: StopCanvas) {
+internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     private val canvas get() = view as ExactCanvasView
     private val scene get() = canvas.scene
     private val views = HashMap<Int, Stop>()
@@ -91,9 +91,22 @@ internal class FocusStops(private val view: StopCanvas) {
     private fun isSlider(node: SceneNode) = SLIDERS && scene.sliderOf(node) != null
 
     /** The Material controls have a view of their own for each button. */
-    private fun isButton(node: SceneNode) = !NATIVE_CONTROLS && node.isPressable && !node.isDisabled &&
+    private fun isButton(node: SceneNode) = !NATIVE_CONTROLS && buttonTarget(node)
+
+    private fun buttonTarget(node: SceneNode) = node.isPressable && !node.isDisabled &&
         node.kind != KIND_RANGE && !node.isPointerNone && !node.isFieldReadonly &&
         scene.nodes[node.parentId]?.kind != KIND_TEXT && !canvas.primitives.isInvisibleLeaf(node, scene)
+
+    fun available(node: SceneNode) = node.width > 0f && node.height > 0f && buttonTarget(node) &&
+        isCanvasTargetLive(scene, node.id, node.generation, canvas.renderRootOverride)
+
+    fun focusButton(id: Int): Boolean {
+        val node = scene.nodes[id]?.takeIf(::available) ?: return false
+        if (!NATIVE_CONTROLS || KEY_SURFACES && node.takesKeys) {
+            return take(id, shown || view.hasFocus() && !view.isFocused && !view.isInTouchMode)
+        }
+        return view.findViewWithTag<View>(id)?.requestFocus() == true
+    }
 
     private fun isStop(node: SceneNode) = node.width > 0f && node.height > 0f &&
         (KEY_SURFACES && node.takesKeys || isSlider(node) || isButton(node)) &&
@@ -144,7 +157,7 @@ internal class FocusStops(private val view: StopCanvas) {
         return stop
     }
 
-    private fun take(id: Int): Boolean {
+    private fun take(id: Int, keyboard: Boolean = true): Boolean {
         val node = scene.nodes[id]?.takeIf(::isStop) ?: return false
         leave()
         if (SLIDERS && isSlider(node)) scene.keySlider(canvas, node)
@@ -155,7 +168,8 @@ internal class FocusStops(private val view: StopCanvas) {
             if (KEY_SURFACES || SURFACE_KEYBOARD) canvas.commandKeys(0, blur = true)
             if (isButton(node)) button = node
         }
-        shown = true
+        if (FOCUS_GROUPS && !(KEY_SURFACES && node.takesKeys)) canvas.rememberGroup(id)
+        shown = keyboard
         canvas.revealField(FieldFocus(id, node.generation))
         view.invalidate()
         return true
@@ -164,6 +178,7 @@ internal class FocusStops(private val view: StopCanvas) {
     /** Another element takes the focus, or a touch begins. */
     fun leave() {
         if (shown) view.invalidate()
+        if (FOCUS_GROUPS) canvas.rememberGroup(0)
         shown = false
         if (SLIDERS) scene.keySlider(canvas, null)
         button = null

@@ -216,6 +216,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_option_groups)',
   'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_focus_groups)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',

@@ -18,7 +18,7 @@ def host = tasks.register('hostSources', Sync) {
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
         exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
         // The tests take the markdown text with inline atoms.
-        exclude '**/atoms/MarkdownLabels.kt'
+        exclude '**/atoms/MarkdownLabels.kt', '**/appcode/*Dev.kt'
         exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
         if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }

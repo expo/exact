@@ -21,6 +21,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.annotation.GraphicsMode
 
 private const val KEYS = FLAG_FOCUSABLE or (1 shl 14)
@@ -38,7 +40,7 @@ private const val LAST = 10
 
 /** A page with every kind of element that a keyboard reaches, one below the other. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29, 36, 37], manifest = Config.NONE, qualifiers = "mdpi")
+@Config(shadows = [GroupOrder::class], sdk = [29, 36, 37], manifest = Config.NONE, qualifiers = "mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FocusStopsTest {
     private val controller = Robolectric.buildActivity(Activity::class.java).setup()
@@ -195,5 +197,144 @@ class FocusStopsTest {
         page.addFocusables(views, View.FOCUS_FORWARD, View.FOCUSABLES_TOUCH_MODE)
         assertEquals(listOf(FIRST, LAST), views.map { (it as ExactFieldHost.ExactEditText).binding?.id })
         assertFalse(canvas in views)
+    }
+
+    private fun toolbar() {
+        node(11).apply {
+            role = 85
+            children = intArrayOf(3, 4, 5, 6)
+            y = 40f
+            height = 160f
+        }
+        scene.nodes.getValue(1).children = intArrayOf(FIRST, 11, LAST)
+        for (id in 3..6) node(id, KIND_PRESSABLE, FLAG_PRESSABLE).apply {
+            parentId = 11
+            role = ROLE_BUTTON
+            bgColor = Color.CYAN
+            y -= 40f
+        }
+        update()
+        fields.bindings.getValue(FIRST).view.requestFocusFromTouch()
+    }
+
+    @Test fun removalTriesTheNextButtonThenThePreviousOne() {
+        toolbar()
+        repeat(3) { move(View.FOCUS_FORWARD) }
+        assertEquals(5, focused())
+        for ((gone, next) in listOf(5 to 6, 6 to 4)) {
+            scene.nodes.remove(gone)
+            val bar = scene.nodes.getValue(11)
+            bar.children = bar.children.filter { it != gone }.toIntArray()
+            update()
+            assertEquals(next, focused())
+        }
+    }
+
+    @Test fun aHiddenButtonUsesThePreviousOrderEvenIfTheOthersMove() {
+        toolbar()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
+        scene.nodes.getValue(11).children = intArrayOf(5, 4, 3, 6)
+        update()
+        assertEquals(5, focused())
+    }
+
+    @Test fun anExplicitMoveKeepsTheKeyboardRingButATouchDoesNot() {
+        toolbar()
+        for (id in 3..6) scene.nodes.getValue(id).flags = FLAG_PRESSABLE or KEYS
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        fields.moveFocus(canvas, 5, false)
+        assertEquals(listOf(5), rings())
+        val down = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        canvas.dispatchTouchEvent(down)
+        down.recycle()
+        fields.moveFocus(canvas, 4, false)
+        assertEquals(4, focused())
+        assertEquals(emptyList<Int>(), rings())
+    }
+
+    @Test fun aTouchEndsKeyboardRecovery() {
+        toolbar()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        val down = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        canvas.dispatchTouchEvent(down)
+        down.recycle()
+        scene.nodes.getValue(3).flags = FLAG_DISABLED
+        update()
+        assertFalse(focused() in listOf(4, 5, 6))
+        assertEquals(emptyList<Int>(), rings())
+    }
+
+    @Test fun recoverySkipsHiddenAndReusedButtonsAndYieldsToAnExplicitFocus() {
+        toolbar()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(4).flags = FLAG_DISABLED
+        scene.nodes.getValue(5).flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
+        scene.nodes.getValue(6).generation++
+        update()
+        assertEquals(3, focused())
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE
+        scene.nodes.getValue(5).flags = FLAG_PRESSABLE
+        update()
+        scene.nodes.getValue(3).flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
+        fields.moveFocus(canvas, 6, false)
+        update()
+        assertEquals(6, focused())
+    }
+
+    @Test fun aRemovedGridRowKeepsTheColumn() {
+        toolbar()
+        scene.nodes.getValue(11).apply {
+            role = 35
+            children = intArrayOf(12, 13)
+        }
+        for (row in 12..13) {
+            val first = 3 + (row - 12) * 2
+            node(row).apply {
+                role = 61
+                parentId = 11
+                children = intArrayOf(first, first + 1)
+                y = (row - 12) * 40f
+            }
+            for (i in 0..1) scene.nodes.getValue(first + i).apply {
+                role = 36
+                parentId = row
+                width = 200f
+                x = i * width
+                y = 0f
+            }
+        }
+        update()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(11).children = intArrayOf(13)
+        for (id in listOf(12, 3, 4)) scene.nodes.remove(id)
+        update()
+        assertEquals(6, focused())
+    }
+}
+
+/** The engine's replies for the two layouts above. Check what the host sends it. */
+@Implements(value = FocusNative::class, isInAndroidSdk = false)
+class GroupOrder {
+    companion object {
+        @JvmStatic @Implementation fun order(cells: ByteArray, focused: Int): IntArray {
+            val data = ByteBuffer.wrap(cells)
+            if (data.getInt(0) == 12) {
+                assertEquals(1, focused)
+                assertEquals(13, data.getInt(48))
+                assertEquals(200f, data.getFloat(56), 0f)
+                return intArrayOf(0, 3, 2)
+            }
+            return when (cells.size / 16 to focused) {
+                4 to 2 -> intArrayOf(3, 1, 0)
+                3 to 2 -> intArrayOf(1, 0)
+                4 to 1 -> intArrayOf(2, 3, 0)
+                else -> error("Unexpected focus at $focused in ${cells.size / 16} controls")
+            }
+        }
     }
 }

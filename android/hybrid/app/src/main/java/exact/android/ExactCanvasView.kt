@@ -290,6 +290,7 @@ class ExactCanvasView(
         if (INTEREST) followHint()
         if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
+        if (FOCUS_GROUPS) recoverGroup()
         if (KEY_SURFACES) syncKeys()
         invalidate()
         ax.onSceneUpdated()
