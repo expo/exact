@@ -1,6 +1,6 @@
 //! The toasts of an app that has no installer.
 use super::{Click, Context, Notifier};
-use std::{collections::VecDeque, fs, path::Path, sync::Mutex};
+use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
     core::{Error, HRESULT, HSTRING},
     Data::Xml::Dom::XmlDocument,
@@ -73,7 +73,6 @@ fn register(key: &str, name: &str, icon: Option<&Path>) -> Result<(), String> {
 
 /// Whether this user's Windows knows the sender. Without it, no toast of the app can exist.
 fn known(key: &str) -> bool {
-    let null = std::ptr::null_mut();
     // SAFETY: The strings are terminated and live through the call, which returns no value.
     let code = unsafe {
         RegGetValueW(
@@ -81,9 +80,9 @@ fn known(key: &str) -> bool {
             wide(key).as_ptr(),
             wide("DisplayName").as_ptr(),
             RRF_RT_REG_SZ,
-            null.cast(),
-            null,
-            null.cast(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
         )
     };
     code != ERROR_FILE_NOT_FOUND
@@ -208,7 +207,7 @@ mod tests {
                 wide(key).as_ptr(),
                 wide(field).as_ptr(),
                 RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
+                null_mut(),
                 value.as_mut_ptr().cast(),
                 &mut bytes,
             )
