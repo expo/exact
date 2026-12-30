@@ -881,6 +881,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
+    /// The number of a test driver's request to keep the window still.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    hold: Option<usize>,
     window: Targets,
     version: u64,
 }
@@ -900,6 +903,9 @@ struct Viewport {
     #[cfg(feature = "hints")]
     hints: hints::Hints,
     targets: Targets,
+    /// How often the window was told to install, move or remove an editor.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    installs: u64,
     text: TextLayer,
     wheel_since: u64,
     /// The first version whose controls are where they are now.
@@ -1141,6 +1147,8 @@ impl<C: Sources> Display<C> {
                 #[cfg(feature = "hints")]
                 hints: Default::default(),
                 targets,
+                #[cfg(all(windows, feature = "authored-tests"))]
+                installs: 0,
                 text: TextLayer::default(),
                 wheel_since: 1,
                 #[cfg(feature = "shell")]
