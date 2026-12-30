@@ -422,36 +422,61 @@ and two successive surface IDs. It prints the record a HUD would read,
 `{"beacons":{"beacons":1}}` after the player lights the beacon. The recorder
 validates the commands without opening a window.
 
-To present the picture in a desktop window, run
+### Put a Contract HUD over the picture
+
+Run the [desktop app](../../../apps/greybox-hud/main.rs) from the repository root.
+
+```sh
+cargo run --locked --manifest-path apps/greybox-hud/Cargo.toml
+```
+
+Hold W for about a second and a half, release it and press E or click the
+field to light the beacon. Click Pause and Resume or press P. Add
+`-- --smoke` to press the button, minimise while holding D and check that
+movement stops after the surface returns.
+
+The app builds [hud.contract](../../../apps/greybox-hud/hud.contract)
+into the executable. Its own Cargo workspace links the game and the shared
+desktop painter. The game has no dependency on the app runtime. To use the same
+[window and device](examples/platform_window/desktop.rs) with a terminal
+readout and P alone, run
 
 ```sh
 cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --example platform_window
 ```
 
-[The window example](examples/platform_window.rs) selects D3D12 on Windows
-and runs on Metal on macOS. It uses wgpu 31 and a BGRA8 unorm swap chain.
 The caller creates the window, device and queue, then gives
-`WgpuDevice::from_device` clones of the instance, adapter, device and queue.
-This uses baseline capabilities and installs Exact's device loss and error
-callbacks. After a picture commits, sample `presented_view()` on the same
-queue before the next submission. The caller draws it into the swap chain
-and calls `present`. This path takes wgpu handles. It cannot import a raw
-D3D12 device or run a Contract HUD. The Windows app preview still refuses
-a world canvas.
+`WgpuDevice::from_device` clones of the wgpu 31 instance, adapter, device and
+queue. This installs Exact's device loss and error callbacks. The app uses
+D3D12 on Windows and Metal on macOS. It takes wgpu handles and cannot import
+a raw D3D12 device. It runs independently of the Windows app preview.
 
-Walk with WASD, press E near a beacon and watch the record in the terminal.
-P pauses and resumes. Append `-- --smoke` to exercise pause, minimise and
-restore automatically. The check holds D across the change, waits for
-a picture with movement stopped and exits.
+When `world.record` returns a new sequence, pass its JSON to the HUD.
+The [adapter](../../../apps/greybox-hud/main.rs) uses the same name as
+`exactSurface("world")` in Contract.
 
-Run platform callbacks and handle Pause and Resume in the outer loop.
+```rust
+let verdict = host.surface_engine().set_surface_record("world", Some(json));
+assert_eq!(verdict, Verdict::Accepted);
+host.settle().unwrap();
+```
+
+Configure the BGRA8 unorm swap chain with `COPY_DST` as well as
+`RENDER_ATTACHMENT`. Blit `presented_view()` on the game's queue, copy the
+opaque 256 × 56 pixel panel into the top left, then submit and present.
+Only a changed panel needs a new upload. Give the HUD the pointer down in
+the same pixel coordinates. If `host.pointer_pressed()` is true, send the
+release to the HUD and drain `host.surface_engine().take_surface_messages()`.
+Otherwise send the contact to the game, even if it moves over the button.
+
+Run platform callbacks in `about_to_wait` before `host.turn()`, even while paused.
 A command queued for the next game tick cannot resume a stopped clock.
 The example uses `Interrupt` and `Restore` for the pause menu. If the OS
 also interrupts the game, send those events only when the first reason to
 pause appears or the last one clears.
 
-Keep the same world while replacing a surface. Send `Hide` to stop time and
-release held controls, retire the old target, attach the new one, update
-the view and send `Show`. Reserve `Detach` for closing the mount. The
-recorder replies immediately. On a real device, wait for outstanding work
-on the old target to finish before releasing it.
+Keep the world and HUD while replacing a surface. Cancel the pending press.
+Send `Hide` to stop time and release held controls, retire the old target,
+attach the new one, update the view and send `Show`. Reserve `Detach` for
+closing the mount. The recorder replies immediately. On a real device, wait
+for outstanding work on the old target to finish before releasing it.
