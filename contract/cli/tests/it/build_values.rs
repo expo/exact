@@ -73,7 +73,14 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
         (
             "font-size",
             &["3355443", "\"3355443px\""],
-            &["3355444", "100000000", "\"3355444px\"", "\"300000rem\""],
+            &[
+                "3355444",
+                "100000000",
+                "\"3355444px\"",
+                "\"300000rem\"",
+                "\"calc(3355443px + 1px)\"",
+                "\"min(4000000px, 5000000px)\"",
+            ],
             size,
         ),
         (
@@ -118,6 +125,16 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
                 assert!(message.contains(says), "{message}\n{src}");
             }
         }
+    }
+}
+
+#[test]
+fn a_z_index_that_is_no_integer_is_refused_at_its_value() {
+    for value in ["1.5", "\"top\""] {
+        let (id, at, _) = refused(&format!(
+            "component App\n  view\n    text \"a\" z-index={value}\n"
+        ));
+        assert_eq!((id.as_str(), at), ("lower-attr-value", (3, 22)), "{value}");
     }
 }
 

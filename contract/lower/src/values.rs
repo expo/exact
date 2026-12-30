@@ -895,11 +895,12 @@ fn style_value(
                     }
                     if let Err(e) = cache.check(*row, &v) {
                         let ranged = matches!(e, StyleValueError::OutOfRange { .. });
-                        let span = if ranged || a.name == "border-width" {
-                            value.span()
-                        } else {
-                            span
-                        };
+                        let span =
+                            if ranged || matches!(a.name.as_str(), "border-width" | "z-index") {
+                                value.span()
+                            } else {
+                                span
+                            };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
