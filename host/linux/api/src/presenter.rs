@@ -45,6 +45,8 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
