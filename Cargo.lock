@@ -1695,12 +1695,14 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-js-value",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
  "jni",
+ "serde_json",
 ]
 
 [[package]]
