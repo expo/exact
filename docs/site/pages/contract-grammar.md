@@ -195,11 +195,11 @@ component App:
 
 ```text
 fn      = "fn" NAME "(" [ params ] ")" "->" type-expr [ where ]
-          ( "=" ( expr NL | NL INDENT fn-body DEDENT )
+          ( "=" ( expr NL | match-block | NL INDENT fn-body DEDENT )
           | ":" NL INDENT fn-body DEDENT ) ;
 params  = param { "," param } [ "," ] ;
 param   = NAME ":" type-expr [ where ] ;
-fn-body = { "let" NAME "=" expr NL } ( expr NL | if-expr | match-block ) ;
+fn-body = { "let" NAME "=" ( expr NL | match-block ) } ( expr NL | if-expr | match-block ) ;
 if-expr = "if" expr block(fn-body)
           { "elif" expr block(fn-body) }
           "else" block(fn-body) ;
@@ -1115,7 +1115,7 @@ args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
 match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
-match-block = "match" expr block( [ "case" ] pattern ( ":" | "=>" ) expr NL ) ;
+match-block = "match" expr block( [ "case" ] pattern ( ":" | "=>" ) ( expr NL | match-block | NL INDENT fn-body DEDENT ) ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
            | STRING { "|" STRING } | "_" ;
@@ -1162,7 +1162,7 @@ component App:
       button("Grow", press=grow)
 ```
 
-Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` body (including an indented `fn … =` body) or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works where it ends the line: as the value of a `fn`, a `let`, a `derive`, a `state` or an assignment, and as the value of another case. A case can also have its value indented on the lines below it.
 
 ### Options
 
@@ -1294,7 +1294,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 | Member | Place |
 | --- | --- |
-| `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
+| `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`, `exactTime`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
@@ -1490,7 +1490,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`, and standalone iOS and macOS apps draw a still one. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
-| `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
+| `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 In a standalone iOS or macOS app, the size of an inline video and its `object-fit` tell the player how much detail an HLS picture needs. For short clips on Android, iOS and macOS, ask to start with the sharpest rendition that fits:
@@ -2145,7 +2145,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or a document of the app. iOS and macOS with `sandbox=""` |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or a document of the app. iOS and macOS with `sandbox=""` or `sandbox="allow-scripts"` |
 | `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
@@ -2232,19 +2232,22 @@ No external page loads in the frame, so there is no server redirect to report. U
 
 Android reads the decision before it shows the message, so it refuses a conditional veto, and a message without a veto follows its links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
-On Windows and Linux, a document that runs scripts can do the same, such as a chapter that turns its own pages. It stays, and its action gets each link that the person presses. Its `message` handler is optional.
+On iOS, macOS, Windows and Linux, a chapter can run its own scripts and let the app open a link. Here **Turn** changes the page inside the frame. **Notes** opens the browser and leaves the chapter in place.
 
 ```contract
 component App
   action follow(e: FrameNavigation)
-    openURL(e.destination)
+    if e.destination == "https://example.com/"
+      openURL(e.destination)
   view
     iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
 ```
 
-A script cannot open the browser by itself. If it presses a link, sends a form or sets `location` while the person does nothing, the document stays and the app hears nothing. As with [`window.open`](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation) in a browser, a script can use the person’s press: a link that it presses while it answers a click, or shortly after, is reported too. On Windows, the same can hold for a new window or a change of `location`. Check `e.destination` before you open it if you did not write the document.
+A script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
 
-Android reports the links of a document with `sandbox="allow-scripts"` and follows them. iOS and macOS refuse `navigate=` on it. `exact check android` refuses `preventDefault()` in the action of such a document, and every platform refuses it for a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
+
+Android reports the links of a document with `sandbox="allow-scripts"` and follows them. `exact check android` refuses `preventDefault()` in the action of such a document, and every platform refuses it for a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2336,7 +2339,7 @@ The page posts a string to `parent` and listens for `message`, as a [document of
 - Without a `partition`, the page also needs `sandbox="allow-scripts"`.
 - The first build of an app that uses `partition` or `messageOrigins` downloads AndroidX WebKit, and needs [Gradle](https://gradle.org/install/) on `PATH`.
 
-On iOS and macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks or taps an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
+On iOS and macOS, use `sandbox=""` for a message that needs no scripts. When someone clicks or taps an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 
 ```contract
 component App
@@ -2491,7 +2494,7 @@ component App
 
 Measure from the edge of the frame and include the safe area. For an 80-point player over a 34-point safe area, use 80 when the player is open and 34 when it closes. Changing the padding keeps the document loaded. Use `scroll-padding-top`, `scroll-padding-left` or `scroll-padding-right` for another edge, or `scroll-padding` for all four.
 
-On iPhone and iPad, use `sandbox=""`. The reader uses the larger of the safe area and the padding at each edge. With `viewport-fit=cover`, the document handles the safe area and the reader uses the padding alone. **iOS 26 and later** also keep fixed and sticky elements, anchor jumps and scripted scrolling such as `scrollIntoView()` clear of the bar. Earlier versions give you the extra room to scroll by hand.
+On iPhone and iPad, the reader uses the larger of the safe area and the padding at each edge. With `viewport-fit=cover`, the document handles the safe area and the reader uses the padding alone. **iOS 26 and later** also keep fixed and sticky elements, anchor jumps and scripted scrolling such as `scrollIntoView()` clear of the bar. Earlier versions give you the extra room to scroll by hand.
 
 On macOS, both `sandbox=""` and `sandbox="allow-scripts"` work. macOS 26 and later use the larger of the safe area and the padding. Earlier versions add the padding inside the document and leave safe-area adjustment to WebKit. Other hosts do not support scroll padding on an `iframe`.
 
@@ -2853,7 +2856,7 @@ one press opens one picker:
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` because the document runs no scripts. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. | Web, in an app that mounts a game |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |

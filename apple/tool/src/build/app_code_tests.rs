@@ -1,23 +1,25 @@
 use super::*;
 use exact_library_build::FILE;
 
-const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
-use std::rc::Rc;
+const APP: &str = r#"use exact_app::Error;
 
+#[derive(Default)]
 struct Notes;
 
 exact_app::export!(Notes: notes, addNote);
 
-impl App for Notes {
-    fn open(_: bool) -> Self {
-        Notes
+impl Notes {
+    async fn notes(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 
-    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async { Ok(Value::Unit) })
+    async fn add_note(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 }
 "#;
+
+const APP_CONTRACT: &str = "component App:\n  resource a = notes() as shape string\n  resource b = addNote() as shape string\n  view:\n    text a\n";
 
 const APP_C: &str = r#"#include "exact_app.h"
 
@@ -52,15 +54,13 @@ let exactApp = exactExport(Notes.self, "notes", "addNote")
 
 fn app(text: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(app.path().join(FILE), text).unwrap();
     app
 }
 
 fn notes_plan() -> exact_plan::Plan {
-    contract::compile(
-        "component App:\n  resource a = notes() as shape string\n  resource b = addNote() as shape string\n  view:\n    text a\n",
-    )
-    .unwrap()
+    contract::compile(APP_CONTRACT).unwrap()
 }
 
 /// Shared C host harness: links the release `entry.o` + isolated `AppCode.o`, checks `count`,
@@ -78,6 +78,7 @@ fn verify_macos_release_and_dev(
     rust_iconv: bool,
 ) {
     let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(dir.path().join(file), body).unwrap();
     let work = tempfile::tempdir().unwrap();
     let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
@@ -87,6 +88,7 @@ fn verify_macos_release_and_dev(
         work: work.path().to_owned(),
         target,
         minimum,
+        plan: None,
     };
     let [entry, object] = build.objects(true).unwrap();
     let host = work.path().join("host.c");
@@ -204,7 +206,7 @@ fn releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly(
 
 #[test]
 fn an_error_in_app_rs_is_the_compilers_own() {
-    let app = app(&APP.replace("Value::Unit", "missing"));
+    let app = app(&APP.replace("String::new()", "missing"));
     let work = tempfile::tempdir().unwrap();
     let build = Build {
         app: app.path(),
@@ -212,6 +214,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         work: work.path().to_owned(),
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
+        plan: None,
     };
     let lock = exact_library_build::lock_work(&build.work).unwrap();
     let error = build.compile(false, &lock).err().unwrap();
@@ -219,7 +222,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"
     );
-    assert!(error.contains("app.rs:14:"), "{error}");
+    assert!(error.contains("app.rs:10:"), "{error}");
 }
 
 #[test]
@@ -394,6 +397,7 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         work: work.path().join("sim"),
         target: "aarch64-apple-ios-sim",
         minimum: "16.0",
+        plan: None,
     };
     let first = work.path().join("First.app");
     let second = work.path().join("Second.app");
@@ -421,6 +425,7 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         work: work.path().join("device"),
         target: "aarch64-apple-ios",
         minimum: "16.0",
+        plan: None,
     };
     for release in [false, true] {
         let [entry, object] = device_build.objects(release).unwrap();
@@ -440,8 +445,8 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
 #[test]
 fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
     let app = app(&APP.replace(
-        "use std::rc::Rc;",
-        "use std::rc::Rc;\n#[path = \"shared part.rs\"]\nmod shared;",
+        "use exact_app::Error;",
+        "use exact_app::Error;\n#[path = \"shared part.rs\"]\nmod shared;",
     ));
     let app = app.path().canonicalize().unwrap();
     fs::write(app.join("shared part.rs"), "").unwrap();
@@ -452,6 +457,7 @@ fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
         work: work.path().to_owned(),
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
+        plan: None,
     };
     let bundle = work.path().join("A.app");
     let files = build.bundle(&bundle).unwrap();
@@ -522,6 +528,7 @@ fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
             work: work.path().join("sim"),
             target: "aarch64-apple-ios-sim",
             minimum,
+            plan: None,
         };
         let bundle = work.path().join("Sim.app");
         let files = sim_build.bundle(&bundle).unwrap();
@@ -552,6 +559,7 @@ fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
             work: work.path().join("device"),
             target: "aarch64-apple-ios",
             minimum,
+            plan: None,
         };
         let [entry, object] = device_build.objects(true).unwrap();
         assert!(entry.is_file(), "{file}: missing entry");
