@@ -1656,9 +1656,10 @@ component App:
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
 
+Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
-た in one run and べる in the next. A change to `runs` replaces the text
-and clears a selection in it.
+た in one run and べる in the next. A valid change to `runs` replaces the
+text and clears the selection. A rejected change leaves both intact.
 
 For a vocabulary row, set `singleLine=true`. The label drops whole annotated
 bases at the ellipsis and shows them again when the row widens. It has no
