@@ -1299,8 +1299,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
-  `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
