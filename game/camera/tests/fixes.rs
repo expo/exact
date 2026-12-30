@@ -1,14 +1,11 @@
 //! Edge, limit, rest-formula, interrupted-blend, and counted-work checks for `exact-game-camera`.
 //! Every claimed behaviour has a seeded failure refused by the same check (LLP 1177.010 W1, W10).
 
-#[macro_use]
-mod common;
-
-use common::script::{mode_of, Aim, Focus, Mode, Trauma, Wall};
+use crate::common::script::{mode_of, Aim, Focus, Mode, Trauma, Wall};
 #[cfg(debug_assertions)]
-use common::script::{Stage, StageArgs};
-use common::Shared as Cell;
-use common::*;
+use crate::common::script::{Stage, StageArgs};
+use crate::common::Shared as Cell;
+use crate::common::*;
 use exact_game_camera::*;
 use exact_game_core::math::{ceil, log2, Lerp, Pose, Quat, Vec2, Vec3};
 use exact_game_core::*;

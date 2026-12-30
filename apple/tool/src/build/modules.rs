@@ -70,7 +70,7 @@ pub use origin_product::{
 };
 mod app_bytecode;
 pub mod app_code;
-pub use app_bytecode::{admit_kept, resolve as resolve_app_bytecode};
+pub use app_bytecode::{admit_account_actor, admit_kept, resolve as resolve_app_bytecode};
 
 pub mod actor;
 
@@ -81,7 +81,7 @@ mod http_links;
 pub use http_links::{
     app_direct, app_download, app_http, app_socket, app_upload, http_reader_link,
     APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER,
-    APP_SOCKET_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    APP_SOCKET_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB, LIBRARY_HTTP_HEADER, LIBRARY_HTTP_STUB,
 };
 
 pub(crate) mod activities;

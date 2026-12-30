@@ -2,11 +2,13 @@
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
 mod providers;
+mod vision;
 use providers::{
     clipboard_sources, google_client, granted, passkey_sources, permitted, retain_reached,
 };
 pub(crate) mod activities;
 pub(crate) mod car;
+pub(crate) mod wear;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
@@ -354,11 +356,13 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -377,6 +381,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | photos::PACKAGE_ID
         | sign_in::PACKAGE_ID
         | language_model::ID
+        | vision::ID
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
@@ -404,12 +409,18 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
+    if let Some(wear) = wear {
+        wear.check(&mut libraries, has_module);
+    }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
     }
     if language_model::provider(plan).is_some() {
         language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
+    }
+    if vision::provider(plan).is_some() {
+        libraries.check_package_removals(vision::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
@@ -461,6 +472,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     crate::world_table::surfaces::admit(&config, plan)?;
     // A shader canvas runs on every Android version that an app without one does.
     let draws = world.is_some() || !crate::world_table::surfaces::declared(&config)?.is_empty();
+    let target = contract::Manifest::android_target(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();
@@ -490,23 +502,33 @@ pub(crate) fn stage_or_check_with_cleartext(
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let plain_http =
-        network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
-    let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let plain_http = if allow_cleartext {
+        None
+    } else {
+        let http = network::with_video(
+            crate::app_code::plain_http(app, &config)?,
+            exact_core_plan::native_tables::video_start(plan),
+        );
+        network::config(network::sends(module)?, &http)
+    };
+    let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
     let activities = activities::used(plan, &config);
-    let needs_activity = offline
+    let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
+        || offline
         || !icons.is_empty()
         || activities
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
         || folds
-        || plain_http
+        || plain_http.is_some()
         || picture
         || rtl
         || car.is_some()
+        || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -540,6 +562,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
+    let mut shared_take = false;
+    let mut analyze_video = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -548,8 +572,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -568,6 +593,7 @@ pub(crate) fn stage_or_check_with_cleartext(
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
             }
             let staged = media::stage(id, &schema, &asked, dir)?;
+            shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
             held.push_str(&staged.held);
@@ -718,14 +744,20 @@ pub(crate) fn stage_or_check_with_cleartext(
             if pushes {
                 held.push_str("    private val push = exact.modules.exact_notifications.PushProvider(reminders)\n");
             }
-            for permission in permission {
-                for operation in [local::SCHEDULE, local::SUBSCRIBE] {
-                    if schema.operations.iter().any(|op| op.name == operation) {
-                        prompts.push_str(&prompt(id, operation, &permission));
+            for op in &schema.operations {
+                if op.requires_user_activation {
+                    presentations.push_str(&presented(
+                        id,
+                        &op.name,
+                        &kotlin_literals(&permission)?,
+                    ));
+                } else if matches!(op.name.as_str(), local::SCHEDULE | local::SUBSCRIBE) {
+                    for name in &permission {
+                        prompts.push_str(&prompt(id, &op.name, name));
                     }
                 }
-                permissions.insert(permission);
             }
+            permissions.extend(permission);
             let receiver = match targets[..] {
                 [_, _] => "(if (operation.contains(\"Push\", true)) push::invokeExact else reminders::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
@@ -741,6 +773,14 @@ pub(crate) fn stage_or_check_with_cleartext(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == vision::ID {
+            let (mut schema, _) = granted(plan, id, &root)?;
+            retain_reached(&mut schema);
+            for (name, source) in vision::sources(&root)? {
+                write(dir, name, &source)?;
+                sources += 1;
+            }
+            (schema, vision::PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             for (name, source) in clipboard_sources(&schema) {
@@ -906,6 +946,7 @@ pub(crate) fn stage_or_check_with_cleartext(
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
+                analyze_video |= src.contains("attachVideoAnalyzer");
                 write(&provider, name, &src)?;
                 sources += 1;
             }
@@ -959,9 +1000,25 @@ pub(crate) fn stage_or_check_with_cleartext(
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
     }
+    reject_if!(analyze_video && !shared_take =>
+        "attachVideoAnalyzer requires both Viewfinder and startVideoRecording from @exact/media");
+    if shared_take {
+        media::stage_take(dir, analyze_video)?;
+        sources += 1;
+    }
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
+    if !shared && vision::provider(plan).is_some() {
+        libraries.link_package(
+            vision::ID,
+            &vision::PROJECT,
+            vision::MANIFEST,
+            Some(vision::NATIVE),
+            dir,
+            min_sdk,
+        )?;
+    }
     if !shared {
         if pushes {
             push::link(&mut libraries, credentials, dir, min_sdk)?;
@@ -1012,6 +1069,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
+    }
+    if let Some(wear) = wear {
+        wear.stage(dir, &mut libraries, has_module)?;
     }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
@@ -1085,7 +1145,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
         }
     }
-    let mut base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    let mut base = crate::hybrid_verify::hybrid_manifest(min_sdk, target);
     if offline {
         network::omit_permissions(&mut base, &contributions)?;
     }
@@ -1161,8 +1221,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, &web, document, pushes)?;
-    if plain_http {
-        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    if let Some(config) = &plain_http {
+        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest, config)?;
     }
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;

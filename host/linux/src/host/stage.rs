@@ -358,6 +358,12 @@ impl<
                     }
                 }
             }
+            #[cfg(feature = "videos")]
+            ("fastSeek", Some(id)) => {
+                if let Some(&Value::Number(second)) = arguments.get(1) {
+                    self.seeks.push((id.into(), second));
+                }
+            }
             ("preventDefault", _) => self.prevented = true,
             #[cfg(feature = "commands")]
             ("removeAllRanges", _) => {
@@ -459,6 +465,15 @@ impl<
             }
             _ => {}
         }
+    }
+
+    /// The moves that actions asked of videos since the last call, in order.
+    #[cfg(feature = "videos")]
+    pub fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        let seeks = std::mem::take(&mut self.seeks).into_iter();
+        let finite = seeks.filter(|(_, second)| second.is_finite());
+        let named = finite.filter_map(|(id, at)| Some((editor_node(&self.companion, &id)?, at)));
+        named.collect()
     }
 
     /// A seek names a unique element in the committed action's input frame.
@@ -999,17 +1014,13 @@ impl<
         self.stage_native_layers::<false>(pixels, native, None, effect)
     }
 
-    /// How the `scale` of a node draws its box away from its layout.
+    /// How a node draws its box away from its layout.
     #[cfg(feature = "poses")]
     pub fn pose(&self, node: u32) -> Option<crate::paint::Pose> {
         let node = self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
-        let scale = self.engine.painted_motion(node.node, size)?.1.scale?;
-        (scale != [1.; 2]).then(|| crate::paint::Pose {
-            shift: [0.; 2],
-            degrees: 0.,
-            scale: scale.map(f64::from),
-        })
+        let (_, paint) = self.engine.painted_motion(node.node, size)?;
+        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(

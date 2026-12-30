@@ -292,7 +292,9 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let readsDisplay: UInt32 = {display}").unwrap();
             }
             if selected.native_chain
-                && (selected.route_sheets || selected.dialog_sheets)
+                && (selected.route_sheets
+                    || selected.dialog_sheets
+                    || selected.archive_plan.mac_sidebar_content)
                 && selected.captured.is_some()
             {
                 header.push_str("typedef struct { ExactWindowRect pane, presenter, session, display; ExactSafeAreaInsets pane_safe, presenter_safe, session_safe, content, screen; uint32_t has_screen; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactSheetGeometry;\n");
@@ -318,6 +320,15 @@ let macKeyFlags = SceneFlag.fieldKey
         } else {
             swift.push_str(include_str!("../swift/ViewInsets.swift"));
         }
+        if selected.window_corners {
+            if selected.worker_engine {
+                bindings! { header, swift, "exact_worker_";
+                    true, "int32_t", "window_corners",
+                        "void *, float, float, float, float, float, float, float, float" => "let exact_session_window_corners";
+                }
+            }
+            swift.push_str(include_str!("../swift/WindowCorners.swift"));
+        }
         swift.push_str(include_str!("../swift/Viewport.swift"));
     } else {
         swift.push_str(
@@ -336,12 +347,14 @@ let macKeyFlags = SceneFlag.fieldKey
 
   mutating func resize(_ view: SessionView, _ session: UnsafeMutableRawPointer) -> Int32 {
     let size = view.bounds.size
-    guard size.width > 0, size.height > 0, size != lastSize else { return 0 }
-    guard exact_session_resize(session, Float(size.width), Float(size.height), Float(NSFont.systemFontSize)) else { return -1 }
+    guard size.width > 0, size.height > 0, size != lastSize || previewFontChanged(view) else { return 0 }
+    guard exact_session_resize(session, Float(size.width), Float(size.height), previewFont(view) ?? Float(NSFont.systemFontSize)) else { return -1 }
     lastSize = size
     return 1
   }
 }
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+@inline(__always) private func previewFontChanged(_: some NSView) -> Bool { false }
 "#,
         );
     }

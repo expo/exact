@@ -591,6 +591,7 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
 
+- From iOS 26 the tab bar floats, and by default each page ends above it. For lists that show through under the bar, write `viewport-fit="cover"` on the root. Then also set `navigationScroll` on each `modal` page to the `id` of its `scroll`, or the sheet can open with its first lines under its header.
 - On iOS, a tab's icon can be [a photo at an `https://` address](../../@main/contract/reference/docs/recipes/tabs.md) in a [standalone app](platforms/ios.md#build-a-standalone-simulator-app), in `exact dev ios` and in a Simulator app that `exact build ios` stamps. For the last two, the app must not link the [module SDK](platforms/ios.md#build-the-app), as an app with its own native module does.
 - A photo leaves the bar as you wrote it in a stamped device app, and in an app with a canvas, a collection or a declared game world.
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
@@ -598,7 +599,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later. On the web, Linux and Windows, which draw the row as you wrote it, that tab looks and works like the others. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
-- `appearance="none"` on the `tablist` keeps your own drawing on iOS.
+- `appearance="none"` on the `tablist` keeps your own drawing on iOS. There or on a `tab`, it also removes the line that Android draws under the selected tab, as a border of your own does.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
 - To adapt a player in a standalone UIKit app without Canvas, give the accessory row `id="player"` and declare `type Bars = { tabAccessoryEnvironment: string? }`. Inside the component, read `resource bars = exactGeometry("player") as shape Bars`. Keep Play in the row and hide secondary text when `(bars.tabAccessoryEnvironment ?? "regular") == "inline"`. UIKit reports `"regular"` when the accessory has its own row. Before iOS 26 or outside an active accessory, the value is `none`. To test both placements, override the accessory trait on the mounted UIKit strip. In the iOS 27 simulator probe, programmatic scrolling kept the strip regular at both text sizes. Explicit trait overrides changed the reading to inline and back while Play kept focus.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
@@ -628,24 +629,24 @@ column toolbarPlacement="sidebar":
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
 - The web, Android, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
-On iPadOS 18 and later only, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+On macOS and iPadOS 18 or later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
 ```text
 column toolbarPlacement="sidebar":
   header:
     text "Profile"
-  section aria-label="Decks":
+  section id="decks" aria-label="Decks":
     for d in decks key=d.id:
       link d.name href=path("deck", d.id)
   footer:
     text "Last sync today"
   row role="toolbar" toolbarPlacement="bottom":
-    button "Account" press=account
+    button "Account" aria-keyshortcuts="Mod+J" press=account
 ```
 
 - The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
 - The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
-- All three show only while the sidebar of a wide iPad window is open. An iPhone never shows them. Repeat an important control, such as Account, in a page.
+- Hiding the sidebar removes its controls from the focus order. On Mac, Command-J still opens Account. On iPad the shortcut works only while the sidebar is visible. Repeat Account on the page for people using the top bar or an iPhone.
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 

@@ -125,6 +125,7 @@ impl ResidentKind {
 }
 
 pub(super) struct Recipe {
+    pub(super) preview: bool,
     pub(super) kind: ResidentKind,
     /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
     /// client answers requests and calls, and nothing outlives the launch.
@@ -139,6 +140,7 @@ impl Recipe {
         Self {
             kind,
             live: false,
+            preview: false,
             quick: true,
         }
     }
@@ -147,6 +149,7 @@ impl Recipe {
     pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
         live: true,
+        preview: false,
         quick: true,
     };
 
@@ -189,6 +192,9 @@ impl Recipe {
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
         let mut recipe = self.cache_recipe();
+        if self.preview {
+            recipe.push_str(";preview");
+        }
         if self.live {
             for runtime in super::swift_link::module_runtime(TRIPLE) {
                 recipe.push_str(&digest(&read(&runtime)?));
@@ -250,6 +256,8 @@ impl Recipe {
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
             (shared || app.hover_look, "exact_hover_look"),
+            (shared || app.hover_pointer, "exact_hover_pointer"),
+            (shared || app.focus_look, "exact_focus_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
             (shared || app.image_fade, "exact_image_fade"),
             (shared || app.inset_clip, "exact_inset_clip"),
@@ -748,11 +756,12 @@ pub(super) fn stamp_with<'a>(
     );
     plan_step.inputs.extend(input);
     let live = interactive && !kind.draws();
-    let recipe = if live {
+    let mut recipe = if live {
         Recipe::LIVE
     } else {
         Recipe::new(kind)
     };
+    recipe.preview = preview;
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
@@ -882,6 +891,12 @@ pub(super) fn stamp_with<'a>(
     }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
+    if let Some(launch) = map.preview_launch() {
+        fs::write(
+            bundle.join("preview.json"),
+            serde_json::to_vec(&launch.display)?,
+        )?;
+    }
     fs::write(bundle.join("hello.plan"), &bytes)?;
     exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
         .map_err(Failure::check)?;

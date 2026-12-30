@@ -764,7 +764,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(
@@ -782,7 +782,10 @@ fn paste_refusals(
         }
         if canvas || is_origin {
             unlinked.push(id);
-        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+        } else if (!exact_core_plan::hears_paste(plan, &node)
+            && exact_core_plan::lists::selection(plan, &node).is_none())
+            || alerts.contains(&id)
+        {
             other.push(id);
         }
     }
@@ -798,8 +801,8 @@ fn paste_refusals(
         ),
         (
             other,
-            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on iOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
         ),
     ]
     .into_iter()

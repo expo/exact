@@ -19,6 +19,12 @@ pub fn imports_secrets(dir: &Path) -> bool {
             .is_ok_and(|staged| staged.work.keeps)
 }
 
+/// Whether a module in the bundle needs a streaming response reader.
+pub fn imports_reader(dir: &Path) -> bool {
+    snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
+        .is_ok_and(|staged| staged.work.reader)
+}
+
 /// Whether `app.ts` imports direct functions (`exact:app`) or shared tables (`exact:table`).
 pub fn imports_direct(dir: &Path) -> bool {
     dir.join("app.ts").is_file()
@@ -87,6 +93,20 @@ pub fn compile_hostless(
     kept: Option<&Reservations>,
     actor: &[String],
 ) -> Result<Vec<u8>, String> {
+    compile_hostless_with_direct(dir, declarations, sources, env, kept, actor, None)
+}
+
+/// As [`compile_hostless`], exposing `app.rs` direct functions and tables via `exact:app` and
+/// `exact:table`.
+pub fn compile_hostless_with_direct(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    env: &PublicEnv,
+    kept: Option<&Reservations>,
+    actor: &[String],
+    direct: Option<&direct::DirectSurface>,
+) -> Result<Vec<u8>, String> {
     let publication = publication(sources, actor)?;
     app_bytecode_with_env(
         dir,
@@ -96,19 +116,21 @@ pub fn compile_hostless(
         env,
         publication,
         kept.filter(|_| actor.is_empty()),
-        None,
+        direct,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
 }
 
-/// As [`compile`]. The window has nothing that answers a module call from the interpreter.
+/// As [`compile`]. The worker that answers a module call has no HTTP client, and `sends` tells
+/// whether the bytecode needs one.
 pub fn compile_windows(
     dir: &Path,
     declarations: &str,
     sources: &[String],
     release: bool,
     env: &PublicEnv,
+    sends: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, String> {
     let (bytes, manifest) = app_bytecode_with_env(
         dir,
@@ -121,8 +143,8 @@ pub fn compile_windows(
         None,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
-    if manifest.exports.iter().any(|name| name == local::PUMP) {
-        return Err("Windows cannot call a native module from app.ts yet. Call it from an action in app.contract.".into());
+    if manifest.exports.iter().any(|name| name == local::PUMP) && sends(&bytes) {
+        return Err("On Windows, app.ts cannot both call a native module and import `exact:http`. Call the module from an action in app.contract, or use a Contract HTTP source.".into());
     }
     Ok(bytes)
 }

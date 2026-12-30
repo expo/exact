@@ -3,7 +3,7 @@
 use crate::Converted;
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
-use exact_game_asset::model_picture::{Encoding, Mips, CLASSES};
+use exact_game_asset::model_picture::{pool, Encoding, Mips, POOLS};
 use exact_game_asset::morph::{motion, MorphModel};
 use exact_game_asset::{Catalogue, Kind, Refused, Sampling, START};
 use exact_game_core::data::{fnv1a, Hasher};
@@ -69,10 +69,9 @@ pub fn picture_entry(
     })
 }
 
-/// Which of the six arrays holds a model picture: a class of side, colour first.
+/// Which [array](pool) holds a model picture.
 pub fn layer_pool(entry: &Entry) -> usize {
-    let class = CLASSES.iter().position(|side| *side == entry.size[0]);
-    class.unwrap_or(0) + 3 * usize::from(entry.border == 0)
+    pool(entry.size[0], entry.border == 1)
 }
 
 /// A catalogue of converted models in the `start` group, for `ModelAssets::new`.
@@ -86,7 +85,7 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
     let (mut entries, mut rects) = (Vec::new(), Vec::new());
     let (mut layer, mut pools) = (LAYER, [0; 2]);
     // The layer of each picture of a pool, by its digest, and the next free one.
-    let mut layers: [(BTreeMap<u64, u32>, u32); 6] = Default::default();
+    let mut layers: [(BTreeMap<u64, u32>, u32); POOLS] = Default::default();
     if let Some(bytes) = base {
         let c = Catalogue::read(bytes)?;
         (layer, pools) = (c.layer, c.pools);
@@ -97,7 +96,8 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
             if entry.kind == Kind::ModelPicture {
                 let (held, next) = &mut layers[layer_pool(&entry)];
                 held.insert(entry.digest, entry.layer);
-                *next = (*next).max(entry.layer + 1);
+                let after = entry.layer.checked_add(1).ok_or(Refused::Overflow)?;
+                *next = (*next).max(after);
             }
             entries.push(entry);
         }
@@ -120,10 +120,15 @@ pub fn catalogue(base: Option<&[u8]>, models: &[Converted]) -> Result<Vec<u8>, R
             return Err(Refused::UnsupportedEncoding);
         }
         let (held, next) = &mut layers[pool];
-        entry.layer = *held.entry(entry.digest).or_insert_with(|| {
-            *next += 1;
-            *next - 1
-        });
+        entry.layer = match held.get(&entry.digest) {
+            Some(layer) => *layer,
+            None => {
+                let layer = *next;
+                *next = layer.checked_add(1).ok_or(Refused::Overflow)?;
+                held.insert(entry.digest, layer);
+                layer
+            }
+        };
         entries.push(entry);
     }
     entries.sort_unstable_by_key(|e| e.handle);

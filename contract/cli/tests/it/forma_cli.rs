@@ -1,15 +1,14 @@
 //! `contract forma check | eval | ir` (LLP 1121 D2): an app's design on its
 //! own, found where the compiler finds it.
 
+use crate::folder::Folder;
 use std::path::Path;
 use std::process::{Command, Output};
 
 const DESIGN: &str = "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  surface.card = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #15202b)\n  brand = #c8102e\n";
 
-fn app(tag: &str, design: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("contract-forma-cli-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app(design: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" background-color=\"surface.card\"\n",
@@ -45,7 +44,7 @@ fn import_css(dir: &Path, stylesheet: &str) -> Output {
 
 #[test]
 fn a_manifest_names_its_design_file() {
-    let dir = app("named-design", DESIGN);
+    let dir = app(DESIGN);
     std::fs::rename(dir.join("app.forma"), dir.join("look.design")).unwrap();
     std::fs::write(
         dir.join("app.json"),
@@ -55,7 +54,6 @@ fn a_manifest_names_its_design_file() {
     contract::compile_path(&dir.join("app.contract")).unwrap();
     let (ok, _, error) = contract(&["forma", "check", dir.to_str().unwrap()]);
     assert!(ok, "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -77,10 +75,7 @@ fn usage_lists_every_binding_language() {
 
 #[test]
 fn family_stack_check_and_css_import_report_the_refused_value() {
-    let dir = app(
-        "family-stack",
-        "forma t\n\ntheme\n  family.text = \"Comic Sans MS\", cursive\n",
-    );
+    let dir = app("forma t\n\ntheme\n  family.text = \"Comic Sans MS\", cursive\n");
     let at = dir.to_str().unwrap();
     let (ok, _, error) = contract(&["forma", "check", at]);
     assert!(!ok && error.contains("app.forma:4:17:"), "{error}");
@@ -105,12 +100,11 @@ fn family_stack_check_and_css_import_report_the_refused_value() {
         report.contains("--hand") && report.contains("cursive") && report.contains("--empty"),
         "{report}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_refused_dark_scope_does_not_create_a_design() {
-    let dir = app("css-scope", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.forma");
     std::fs::remove_file(&file).unwrap();
     let output = import_css(&dir, ":root { --ink: #111111; } .dark { --ink: #eeeeee; }");
@@ -136,12 +130,11 @@ fn a_refused_dark_scope_does_not_create_a_design() {
         written.contains("ink = light-dark(#111111, #eeeeee)"),
         "{written}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn check_eval_and_ir_read_the_apps_design() {
-    let dir = app("ok", DESIGN);
+    let dir = app(DESIGN);
     let at = dir.to_str().unwrap();
     let (ok, out, _) = contract(&["forma", "check", at]);
     assert!(
@@ -170,12 +163,11 @@ fn check_eval_and_ir_read_the_apps_design() {
         ok && out.contains("\"format\": 1") && out.contains("\"tuples\": 2"),
         "{out}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn fmt_writes_the_layout_and_check_writes_nothing() {
-    let dir = app("fmt", "forma t\ntheme\n    ink=#000000\n");
+    let dir = app("forma t\ntheme\n    ink=#000000\n");
     let at = dir.to_str().unwrap();
     let file = dir.join("app.forma");
     let (ok, _, err) = contract(&["forma", "fmt", "--check", at]);
@@ -192,23 +184,21 @@ fn fmt_writes_the_layout_and_check_writes_nothing() {
     );
     let (ok, _, _) = contract(&["forma", "fmt", at, "--check"]);
     assert!(ok);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_refusal_names_its_line_and_a_mode_is_axis_equals_value() {
-    let dir = app("bad", "forma t\n\ntheme\n  a = #zzz\n");
+    let dir = app("forma t\n\ntheme\n  a = #zzz\n");
     let (ok, _, err) = contract(&["forma", "check", dir.to_str().unwrap()]);
     assert!(!ok && err.contains("app.forma:4:7: forma-kind:"), "{err}");
     // What the compiler refuses of a design beyond the crate's check.
-    let words = app("words", "forma t\n\ntheme\n  top = #000000\n");
+    let words = app("forma t\n\ntheme\n  top = #000000\n");
     let (ok, _, err) = contract(&["forma", "check", words.to_str().unwrap()]);
     assert!(
         !ok && err.contains("app.forma:4:3: lower-theme-name:"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(&words);
-    let good = app("mode", DESIGN);
+    let good = app(DESIGN);
     let at = good.to_str().unwrap();
     for modes in [
         "dark-style:dim",
@@ -218,10 +208,8 @@ fn a_refusal_names_its_line_and_a_mode_is_axis_equals_value() {
         let (ok, _, err) = contract(&["forma", "eval", at, "--mode", modes]);
         assert!(!ok && err.contains("contract forma eval"), "{modes}: {err}");
     }
-    let (ok, _, err) = contract(&["forma", "check", std::env::temp_dir().to_str().unwrap()]);
+    let (ok, _, err) = contract(&["forma", "check", Folder::new().to_str().unwrap()]);
     assert!(!ok && err.contains("has no design"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&good);
 }
 
 /// An importer's whole transaction, every offer accepted, compiles: the
@@ -255,7 +243,7 @@ fn a_shadcn_import_with_every_offer_accepted_compiles() {
         let mut ops = import.ops.clone();
         ops.extend(import.offers.iter().flat_map(|o| o.ops.clone()));
         let design = exact_forma::apply_all(before, &ops, &vocab).unwrap().text;
-        let dir = app(&file.replace('.', "-"), &design);
+        let dir = app(&design);
         std::fs::write(
             dir.join("app.contract"),
             "component App\n  view\n    text \"a\" color=\"shadcn.primary\" background-color=\"shadcn.background\"\n",
@@ -291,7 +279,7 @@ fn a_design_role_a_shadcn_import_makes_vary_is_named_and_refused() {
     let design = exact_forma::apply_all(before, &import.ops, &vocab)
         .unwrap()
         .text;
-    let dir = app("bound-role", &design);
+    let dir = app(&design);
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"shadcn.primary\"\n",
@@ -318,7 +306,7 @@ fn an_astryx_import_with_every_offer_accepted_compiles() {
     ops.extend(import.offers.iter().flat_map(|o| o.ops.clone()));
     let design = exact_forma::apply_all(empty, &ops, &vocab).unwrap().text;
     assert!(design.contains("AccentColor = astryx.accent"), "{design}");
-    let dir = app("astryx", &design);
+    let dir = app(&design);
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"astryx.accent\"\n",
@@ -336,7 +324,7 @@ fn an_astryx_import_with_every_offer_accepted_compiles() {
 fn an_icon_alias_reads_without_params() {
     let design =
         format!("{DESIGN}\nicons\n  icon.house = icon(sf \"house\")\n  icon.home = icon.house\n");
-    let dir = app("alias", &design);
+    let dir = app(&design);
     let at = dir.to_str().unwrap();
     for verb in [
         &["forma", "check", at][..],
@@ -346,5 +334,4 @@ fn an_icon_alias_reads_without_params() {
         let (ok, _, err) = contract(verb);
         assert!(ok, "{verb:?}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

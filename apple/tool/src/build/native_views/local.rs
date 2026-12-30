@@ -151,10 +151,23 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
+pub fn pastes_private_items(plan: &Plan) -> bool {
+    exact_core_plan::paste_items_required(plan)
+        && exact_core_plan::lists::uses_paste(plan)
+        && calls(plan).any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::clipboard::PACKAGE_ID
+                && plan.str(m.declared) == local::clipboard::WRITE_ITEMS
+        })
+}
+
 pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
-    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
-        .into_iter()
-        .any(|call| local::sanitizes_clipboard(plan, call))
+    [
+        local::clipboard::WRITE_HTML,
+        local::clipboard::WRITE_PNG,
+        local::clipboard::READ_IMAGE,
+    ]
+    .into_iter()
+    .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -1360,6 +1373,8 @@ impl Packages {
             }
             if mac && !mac_release {
                 sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
+            } else if self.installed_abi && ctx.sdk_name == "iphonesimulator" {
+                sdk_flags.extend(strings(&["-D", "EXACT_SIMULATOR_DEVELOPMENT"]));
             }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));

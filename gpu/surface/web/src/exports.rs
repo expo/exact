@@ -1,7 +1,7 @@
 //! The calls of `worker.mjs`. It passes each the live session of `session_new`, and no call runs
 //! inside another.
 use crate::session::Session;
-use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 use std::time::Duration;
 
 macro_rules! exports {
@@ -26,18 +26,26 @@ exports! {
     fn hide(s, hidden: u32) { s.hide(hidden != 0); }
     fn focus(s, focused: u32) { s.hear(Input::Focus(focused != 0)); }
     fn message(s) { s.hear_text(|text| Input::Message(text)); }
-    fn key(s, down: u32) { s.hear_text(|code| Input::Key(Key::new(code, down != 0))); }
-    fn pointer(s, step: u32, contact: u32, button: u32, modifiers: u32, x: f32, y: f32) {
+    /// The text is the `code` of a key and, for a press, a line with its `key`.
+    fn key(s, down: u32, flags: u32) {
+        s.hear_text(|text| {
+            let (code, key) = text.split_once('\n').unwrap_or((text, ""));
+            Input::Key(Key { key, modifiers: modifiers(flags), ..Key::new(code, down != 0) })
+        });
+    }
+    /// The bits of `flags` above those of the modifiers are the pointer's place in `KINDS`.
+    fn pointer(s, step: u32, contact: u32, button: u32, flags: u32, x: f32, y: f32) {
         let input = Input::Pointer(Pointer {
             phase: phase(step),
             at: [x, y],
             contact: contact as u8,
             button: button as u8,
-            modifiers: Modifiers {
-                shift: modifiers & 1 != 0,
-                control: modifiers & 2 != 0,
-                alt: modifiers & 4 != 0,
-                meta: modifiers & 8 != 0,
+            modifiers: modifiers(flags),
+            kind: match flags >> 4 {
+                1 => PointerKind::Mouse,
+                2 => PointerKind::Touch,
+                3 => PointerKind::Pen,
+                _ => PointerKind::Unknown,
             },
         });
         match phase(step) {
@@ -45,14 +53,14 @@ exports! {
             _ => s.hear(input),
         }
     }
-    fn wheel(s, precise: u32, x: f32, y: f32, right: f32, down: f32) {
+    fn wheel(s, precise: u32, flags: u32, x: f32, y: f32, right: f32, down: f32) {
         s.step(Input::Wheel(Wheel {
             at: [x, y],
             delta: [right, down],
             precise: precise != 0,
             phase: None,
             momentum: false,
-            modifiers: Modifiers::default(),
+            modifiers: modifiers(flags),
         }));
     }
     fn pinch(s, step: u32, x: f32, y: f32, scale: f32) {
@@ -84,6 +92,15 @@ exports! {
     fn take(s) -> u32 { s.take() as u32 }
     fn text(s) -> *const u8 { s.text.as_ptr() }
     fn text_len(s) -> usize { s.text.len() }
+}
+
+fn modifiers(flags: u32) -> Modifiers {
+    Modifiers {
+        shift: flags & 1 != 0,
+        control: flags & 2 != 0,
+        alt: flags & 4 != 0,
+        meta: flags & 8 != 0,
+    }
 }
 
 fn phase(step: u32) -> Phase {

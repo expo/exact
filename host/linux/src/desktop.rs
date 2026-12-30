@@ -92,6 +92,7 @@ pub use vector::draw_static;
 mod entry;
 #[cfg(any(feature = "wall-clock", feature = "origin"))]
 pub(crate) mod wall;
+mod widgets;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -128,41 +129,8 @@ use std::{
     sync::mpsc::{self, Sender},
     thread,
 };
+use widgets::{drawing_area, recycle, refill, Widgets};
 use worker::{Action, Background, Control, Frame, Receipt, Target};
-
-fn drawing_area(widget: &Widget) -> DrawingArea {
-    #[cfg(feature = "canvas-trial")]
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay.child().and_downcast().unwrap();
-    }
-    if let Some(button) = widget.downcast_ref::<Button>() {
-        button
-            .child()
-            .and_downcast::<DrawingArea>()
-            .unwrap_or_else(|| {
-                let child = DrawingArea::new();
-                child.set_accessible_role(gtk4::AccessibleRole::Presentation);
-                button.set_child(Some(&child));
-                child
-            })
-    } else {
-        widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-type Widgets = HashMap<Target, Native>;
-
-fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
-    let n = map.len().min(count);
-    let next = spare.filter(|s| (n..=n * 2).contains(&s.capacity()));
-    std::mem::replace(map, next.unwrap_or_else(|| Widgets::with_capacity(n)))
-}
-
-fn recycle(mut old: Widgets, live: usize) -> Option<Widgets> {
-    let retired = !old.is_empty();
-    old.clear();
-    (retired && old.capacity() <= live * 2).then_some(old)
-}
 
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -537,7 +505,9 @@ impl WindowState {
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
-                    && c.port.as_ref().is_some_and(|p| p.rows.is_some())
+                    && c.port
+                        .as_ref()
+                        .is_some_and(|p| p.rows.is_some() && !p.across)
                     && !ordering
                     && !c.modal
                     && c.keys.is_none()
@@ -550,6 +520,9 @@ impl WindowState {
                 child.apply(c.child_data()?.1)?;
             }
             if popup {
+                if let Some(motion) = &self.motion {
+                    motion.place(&c, &native.widget);
+                }
                 self.widgets.insert(target, native);
                 continue;
             }
@@ -794,6 +767,14 @@ impl WindowState {
                 native.ask(ask);
             }
         }
+        #[cfg(feature = "videos")]
+        for (node, second) in frame.seeks {
+            let mut shown = self.widgets.iter();
+            let shown = shown.find(|(target, _)| target.node == node);
+            if let Some(view) = shown.and_then(|(_, n)| n.widget.downcast_ref::<video::View>()) {
+                view.seek(second);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
@@ -849,6 +830,8 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
+#[cfg(feature = "videos")]
+mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]

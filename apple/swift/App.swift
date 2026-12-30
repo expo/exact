@@ -347,7 +347,7 @@ class ScreenController: WindowScreen {
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
       #endif
-      view.addSubview(session)
+      mountPreview(view, session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
@@ -424,7 +424,7 @@ class ScreenController: WindowScreen {
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      _ = session.resize(slot(idx, of: area))
+      _ = session.resize(previewFrame(session, slot(idx, of: area)))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {
@@ -628,6 +628,10 @@ private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMuta
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
 func applyWindowAccent(_: some UIView) {}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
+@MainActor @inline(__always) private func mountPreview(_ parent: UIView, _ view: some UIView) {
+  parent.addSubview(view)
+}
+@inline(__always) private func previewFrame(_: some UIView, _ area: CGRect) -> CGRect { area }
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}

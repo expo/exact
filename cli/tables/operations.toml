@@ -2472,6 +2472,7 @@ output = '''
     "errors": { "type": "integer", "minimum": 0 },
     "holes": { "type": "array" },
     "grammar": {},
+    "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "highlights": { "type": "string", "description": "Tree-sitter highlights.scm." }
   }
 }
@@ -2616,12 +2617,13 @@ output = '''
     "permits_native_code_ota": { "type": "boolean" },
     "state": { "enum": ["blocked", "prepared", "exported"] },
     "store": { "type": "object" },
-    "signing": { "enum": ["local-test"] },
+    "signing": { "enum": ["local-test", "keystore"] },
     "format": { "enum": ["apk", "aab", "ipa"] },
     "blockers": { "type": "array", "items": { "type": "string" } },
     "distributable": { "type": ["boolean", "null"] },
     "stampable": { "type": ["boolean", "null"] },
     "module_link": { "type": "boolean" },
+    "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
     "host": { "type": ["object", "null"] },
@@ -2891,8 +2893,8 @@ description = """
 `new NAME` adds modules/NAME and edits app.json.
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
-Apple camera, contacts, fit-actions, live-text, reminders, scanner, speech, window-resize
-iOS reading-editor, scenes
+Apple camera, contacts, fit-actions, live-text, reading-editor, reminders, scanner, speech, window-resize
+iOS scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture, screenshots

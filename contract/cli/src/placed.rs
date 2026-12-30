@@ -35,7 +35,8 @@ pub(crate) fn name_kinds(file: &mut File) -> Result<(), Vec<CompileError>> {
 }
 
 /// Why an iOS app that links another session cannot read its placed widgets.
-pub const PLACED_ON_IOS: &str = "a standalone iOS app without a collection or canvas drawers";
+pub const PLACED_ON_IOS: &str =
+    "a standalone iOS app without a collection, canvas drawers or a widgetBundle";
 
 /// The kinds that the app reads. Each has a `configuration`, and the resource its parameters.
 /// `needs` names the app that this one would have to be, if it cannot read any.

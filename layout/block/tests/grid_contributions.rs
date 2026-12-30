@@ -1,6 +1,5 @@
 //! Grid contributions and overflow through the registered block and grid solvers.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 fn length(n: f32) -> GridTrackSize {

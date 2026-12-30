@@ -66,10 +66,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: (
+            &["ios", "macos", "web", "linux", "android"],
+            "an iOS, macOS, Linux, Android or web",
+        ),
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. Remove the file input",
     },
     AppleOnly {
         hosts: APPLE,
@@ -382,8 +385,8 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
-    let message = if clicks && !matches!(target, "ios" | "macos") {
-        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    let message = if clicks && !matches!(target, "ios" | "macos" | "web") {
+        format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
@@ -397,10 +400,10 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
             local::NOTIFICATION_SHOW
         };
         format!("Use {name} with scheduleLocal in the same app.")
-    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux" | "web")
         && local::routed_reminders(plan)
     {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
+        format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -435,9 +438,6 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
-    }
-    if operation == local::clipboard::READ_IMAGE && matches!(target, "android" | "windows") {
-        return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));

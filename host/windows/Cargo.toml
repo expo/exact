@@ -249,6 +249,8 @@ player = [
     "windows/Foundation",
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
+clipboard-rgba = ["modules", "clipboard-write", "dep:png", "windows/Win32_Graphics_Gdi"]
+clipboard-read-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "exact-linux-api/pasted", "dep:exact-pkg-clipboard", "dep:serde_json", "image/bmp", "image/png"]
 clipboard-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "windows/Win32_Graphics_Gdi"]
 clipboard-paste = ["clipboard-write"]
 text-drag = [
@@ -341,6 +343,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 png = { version = "0.18", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }

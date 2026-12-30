@@ -46,13 +46,17 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 `exact check ios` refuses a version below `"16.0"`, and warns about one below `"17.0"`, which only a standalone app can use. With `--profile app-drop` it refuses both, as the build does. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
 
-Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
+Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. Every selected AAR must support the app's minimum.
+
+Set `host.android.targetSdkVersion` to `37` to opt into [Android 17 behavior](https://developer.android.com/about/versions/17/behavior-changes-17) without raising the minimum. The default is `36`. Keep `36` if the app uses `@exact/local-network`. The package cannot yet request local network access.
 
 A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. Check the device with `adb shell getprop ro.product.cpu.abilist`. List both ABIs to share one APK. An embedded game then has an app library and a game library for each ABI and one copy of the shaders and assets. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
 
 ARMv7 requires a source checkout on macOS or Linux. Use it for Contract apps, Rust data apps and [embedded game worlds](../../game/GUIDE.md#android-below-api-33). The pinned TypeScript engine, Rust module providers and prebuilt native modules require `arm64-v8a`.
 
 To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
+
+To receive [Wear OS data changes](https://developer.android.com/training/wearables/data/events) while the phone app is closed, set `host.android.wearableListenerService` to `{ "name": "com.example.charge.Watch", "path": "/sync" }`. Add `com.google.android.gms:play-services-wearable:19.0.0` to a linked module’s Android SDK. In that module, extend `dev.exact.wear.WearDataService` and override `onDataChanged`. Exact declares the service and checks that Google Play services sent each call. The path matches exactly. Leave the service out of both manifests.
 
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
 
@@ -96,7 +100,9 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 
 Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too. `exact check windows` refuses a canvas and a box with `scale` in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
+On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
+
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too. `exact check windows` refuses a canvas and a box with `translate`, `rotate`, `scale` or `transform` in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
 
 In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
 
@@ -254,9 +260,9 @@ component NextTrain:
       time datetime=leaves format="countdown" font-size=22
 ```
 
-The component can use `column`, `row`, `view`, `text`, `time`, `image`, `progress` and `link`, `if` and `for`, colors for light and dark, one solid border on all sides, rounded corners, and the system's font families. A `text` has one style, so put words of another style beside it in a `row`. A `time` with a `format` that ticks keeps counting while the app is closed. An `image` shows a file of `assets/`, other than SVG, or a `symbol:`, and needs a `width` and a `height`. A `progress` needs a `value`. A `link` opens a route of the app, such as `link href="/trains"`. A small or Lock Screen widget takes one link, and a tap anywhere opens it. The background of the outer element fills the widget to its edge. `exact check ios` names the line of anything the widget cannot draw.
+The component can use `column`, `row`, `view`, `text`, `time`, `image`, `progress` and `link`, `if` and `for`, colors for light and dark, one solid border on all sides, rounded corners, and the system's font families. A `text` has one style, so put words of another style beside it in a `row`. A `time` with a `format` that ticks keeps counting while the app is closed. An `image` shows a file of `assets/`, other than SVG, or a `symbol:`, and needs a `width` and a `height`. A `progress` needs a `value`. A `link` opens a route of the app, such as `link href="/trains"` or `link href=path("train", id)`. Write the address on the `link` itself: the widget's values can hold the ID, but not the address. If the route has a `when` guard, the app checks it when the link opens. A small or Lock Screen widget takes one link, and a tap anywhere opens it. The background of the outer element fills the widget to its edge. `exact check ios` names the line of anything the widget cannot draw.
 
-`refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, also while the app is closed. To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
+`refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, [also while the app is closed](#keep-a-widget-right-while-the-app-is-closed). To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
 
 The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. On iOS, an app with a local collection or canvas drawers can save values this way. Keep collection reads in the app and pass the result as props. An account collection cannot publish widget values.
 
@@ -283,7 +289,7 @@ export function nextTrains(now: number) {
 }
 ```
 
-The build checks a grant-free function at time zero. A standalone timeline with no entity choices needs no App Group. Omit `host.macos.widgetBundle`, host packs, account collections and `delivery.json` when using Contract widgets on the Mac.
+The build checks a grant-free function at time zero. A standalone timeline with no entity choices needs no App Group. Omit `host.macos.widgetBundle`, which replaces them, and host packs, account collections and `delivery.json` when using Contract widgets on the Mac.
 
 For a signed-in refresh while the app is closed, set `"requiresSecrets": true` on each widget that calls `app.ts`. They share the same module. Declare only `secret.keep` names without a presence policy and `net.fetch` grants for explicit public HTTPS origins. Read the token with `exact:secrets` and send the request with `exact:http`. The extension cannot write secrets. The build checks the exports without running the request.
 
@@ -304,6 +310,45 @@ The system limits the pixels of the pictures in one update. Android counts every
 A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
 
 A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two. The check and each of these builds refuse an app that reads `placedWidgets`.
+
+#### Keep a widget right while the app is closed
+
+On iOS and Android the system draws an entry of `widgets` from the list that the app saved last, and runs no code of the app for it. So let `refresh` give what will be true later too, with one entry for each time at which the widget changes. This app saves the trains of the next 24 hours, with the types and the `NextTrain` component of the [iPhone example](#iphone-widgets).
+
+```text app.contract
+type Clock = { epochAtZero: number }
+
+component App:
+  state elapsed = 0
+  resource clock = exactTime() as shape Clock
+  derive hour = floor((clock.epochAtZero + elapsed) / 3600000) * 3600000
+  resource nextTrains = upcoming(hour) when clock.epochAtZero > 0 as shape NextTrainEntry[]
+  action tick:
+    elapsed = performanceNow()
+  task ticker mount:
+    every(60000, tick)
+  view:
+    text "Palo Alto"
+```
+
+```ts app.ts
+const quarter = 900000
+
+export function upcoming(hour: number) {
+  return Array.from({ length: 96 }, (_, i) => ({
+    date: hour + i * quarter,
+    props: { station: "Palo Alto", leaves: hour + (i + 1) * quarter }
+  }))
+}
+```
+
+The list starts again at each full hour while the app runs. After its last entry the widget keeps showing that entry, so end the list with one that stays true, such as "Open the app for new times". Android changes the widget with an [inexact alarm](https://developer.android.com/develop/background-work/services/alarms#inexact) that does not wake the device, so a change can come some minutes late.
+
+A widget that needs new data while the app is closed, such as a score, depends on the platform:
+
+- **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
+- **Android:** not possible yet. `@exact/background` is for iOS only. A module can run its own `JobService`, but it has no function that saves the values of a widget, and it cannot declare a widget of its own. The files in which Exact keeps the values can change in any version, so do not write them.
+- **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
 
 #### Choices in Edit Widget
 
@@ -423,7 +468,7 @@ Android keeps the choice too. While the list lacks a chosen row, the widget show
 
 #### Which widgets a person placed
 
-In an Android app, or a standalone iOS 17 or later app without a collection or canvas drawers, read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
+In an Android app, or a standalone iOS 17 or later app without a collection, canvas drawers or its own [`widgetBundle`](#your-own-widgetkit-extension), read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
 
 ```text
 type Placement = { family: string, unit: string }
@@ -491,11 +536,11 @@ For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To sha
 
 Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. Neither the product nor its dependencies can use a Swift package binary target. The extension cannot import the app's Exact modules.
 
-The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
+The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `live_activities` and `controls` when you supply the bundle. An app can have both the bundle and `widgets`: the bundle replaces `widgets` on iOS, and the Mac and Android still show them.
 
 Exact compiles asset catalogs and copies plain resources to the extension root, preserving the contents of `.lproj` and `.bundle` folders. Keep resource names unique. Exact generates `Info.plist` and entitlements from `app.json` and skips the project's copies. Keep the widget source folder free of symbolic links, Swift packages, string catalogs, Metal, C, Objective-C and storyboards.
 
-On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
+On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. It replaces `widgets` on the Mac only. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
 
 Run `exact build macos` without a host pack. For a group starting with `group.`, use `--release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
 
@@ -856,7 +901,7 @@ Check [which standard package calls run on each host](../../modules/PACKAGES.md#
 
 Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers in `data/` too. For iOS and macOS, build an app with `surfaces` or `worlds` [from an Exact checkout](../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
-- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press. Copy HTML with `writeHtml` or a picture with `writeImage`. iOS and macOS also support `writeUrl`, `clipboardKinds` and [`readImage`](../../modules/PACKAGES.md#paste-a-picture).
+- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) or [`readImage`](../../modules/PACKAGES.md#paste-a-picture) on a press. Copy HTML with `writeHtml` or a picture with `writeImage`. iOS and macOS also support `writeUrl`, `writeItems`, `hasProbableWebURL` and `clipboardKinds`.
 - Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia) and [Android](../../modules/PACKAGES.md#record-video-on-android).
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
 - Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
@@ -910,8 +955,8 @@ The table lists declared capabilities, including ones a host refuses.
 | `auth.callback` | `@exact/auth-session` | `openAuthSession`. On the web, also add `"auth.callback <callback URL>"` to the same array. |
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
-| `clipboard.read` | `@exact/clipboard` | `readText` |
-| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
+| `clipboard.read` | `@exact/clipboard` | `readText`, `readImage` and `hasProbableWebURL` |
+| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`) |
 | `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
@@ -934,7 +979,7 @@ For a [Mac process recording](../../modules/AUTHORING.md), grant `device.system-
 
 For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios), require `media.microphone` and `device.calls` in the same provider. List both bare names in `grants` and explain microphone use in `apple.permissions.NSMicrophoneUsageDescription`. Rebuild to add `audio` and `voip` for calls while the app is running.
 
-For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
+For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. The same line serves a module on Android. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
 
 To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Mac or Linux app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
 
@@ -952,6 +997,8 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available on the web, and in development builds for iOS and macOS. Their release builds refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
+In an app with a collection, only a single-window [iOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) can use `dataActor`. Test that app with `exact test --target ios`, because `exact test` without a target refuses it. In that account app, no function in `app.ts` can use `fetch`, `WebSocket` or `local/storage`. Read the data with a declared HTTP source and pass the result to the actor.
+
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
 ```ts
@@ -963,7 +1010,7 @@ On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` an
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
-A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with an account, a document store or native modules. The linked section lists them.
+A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with an account, a document store or native modules, and on Windows `app.ts` cannot both import `exact:http` and call a native module. The linked section lists these limits.
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)` from `exact:http`.
 
@@ -990,7 +1037,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://api.example.com` | An `http` or `https` origin: scheme, host and optional port, no path | `fetch` to that origin. |
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
-| `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). |
+| `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). For [compiled code](../../docs/site/pages/rust.md#send-a-request) such as `app.rs`, write it under `grants` in `app.json`. On Android, it then opens plain HTTP for the whole app. |
 | `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. In `app.ts`, allows the [`WebSocket` of a session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls). Use `ws:` only for loopback in a development build, and not on Android. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
@@ -1018,9 +1065,16 @@ No host supports the built-in MIDI commands. For the notes of a keyboard on stan
 
 In a standalone iOS app without an account collection, [`exact:secrets`](../../docs/site/pages/typescript.md#keep-a-secret) can require authentication for each use. Add one policy after the name, as in `secret.keep vault.key biometry-current-set`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
 
-On a press, call [`authenticate` from `@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) with `secret` set to the name. In the mutation’s `then` action, check that the status is `"authenticated"` before sending the operation. Success unlocks one `read`, `write` or `remove` on that name in the same session within 10 seconds. Without an unlock the operation fails with `PresenceRequired` and shows no prompt.
+On a press, call [`authenticate` from `@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) with `secret` set to the name. In the mutation’s `then` action, check that the status is `"authenticated"` before sending the operation. Unless you ask for a hold, success unlocks one `read`, `write` or `remove` on that name in the same session within 10 seconds. Without an unlock the operation fails with `PresenceRequired` and shows no prompt.
 
 By default the Keychain item is available on this device after the first unlock. To change when it is available, append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each combination of policy and accessibility setting has separate storage. Switching back can restore access to an earlier value.
+
+To let one prompt serve repeated reads, end the line with `hold=`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Then call `authenticate(reason="Show your codes", secret="totp.entries", hold="foreground")`.
+
+- Write a positive whole number of seconds or minutes without leading zeroes, such as `hold=90s` or `hold=5m`, up to 5 minutes.
+- `hold=` is the last word and needs one of the two `apple.accessible` settings before it.
+- The timer starts at the prompt. Reads do not extend it. The hold also ends when the scene enters the background, the device locks or the session ends.
+- Each `write` or `remove` still needs its own prompt, without `hold`.
 
 For names the import can use, `exact check` and `exact build` on iOS refuse `optional`, `apple.orWatch` and `apple.orCompanion`. An iOS app with an account collection, a macOS app or an Android app cannot use any presence policy on these names. Android also refuses `android.strongBox`. To keep a secret without a prompt, write just the name, as in `secret.keep totp.entries`.
 
@@ -1093,7 +1147,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 |---|---|---|
 | `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. The process environment takes precedence over `.env.local`, then `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
-| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
+| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
 | `rust` | `true`, `false`, a mode or an object | `module.package` names the app's Rust crate for [Rust data sources](../../docs/site/pages/rust-data.md), Linux drawings and macOS `store.rs`. Rebuild and relaunch after editing app Rust code, and [save fixed answers again](../../docs/site/pages/rust-data.md#save-the-answers). The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |
 | `server` | `{ database }` | Server configuration for tests and verification. `database: false` declares a server that keeps no database. |
@@ -1190,6 +1244,18 @@ An [App Group](https://developer.apple.com/documentation/bundleresources/entitle
 ```
 
 Write the group’s full identifier. In your Apple developer account, [register the group](https://developer.apple.com/help/account/identifiers/register-an-app-group/), assign it to the App ID of each app and regenerate the provisioning profiles. The app’s share and widget extensions join the group too, so assign it to their App IDs. The Watch app does not join. A signed build stops if a profile lacks a group that its bundle requests.
+
+Before you request profiles, run `exact check ios --sdk device --json` or `exact build ios --sdk device --unsigned --plan --json`. Both list the App Groups Exact requests under `result.app_groups`, keyed by bundle identifier. For example, an app with `"appGroups": ["group.example.editor"]`, its own WidgetKit bundle and a [compiled keyboard](#compiled-ios-extensions) can report this map.
+
+```json
+{
+  "org.example.editor": ["group.example.editor"],
+  "org.example.editor.widgets": ["group.example.editor"],
+  "org.example.editor.keyboard": []
+}
+```
+
+The empty list means Exact requests no groups for the keyboard. Check the entitlements you use to sign that product separately. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 
@@ -1341,7 +1407,9 @@ Set the main window's dimensions directly on `host.macos.window`. Each entry in 
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 
-Unnamed windows do not save their frames. The main window saves its frame only if you set `host.macos.workspace`.
+Exact saves the main window's frame only with `host.macos.workspace`. It saves no frame for an unnamed window.
+
+Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window) and without Exact's sign-in. This applies to the main window and any unnamed windows. A local `collection` has only the main window.
 
 ### macOS window appearance
 
@@ -1368,7 +1436,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
-| `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of sandboxed web previews. `"data:"` stands for `data:text/html` documents that a bound `src` holds. |
+| `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of [sandboxed web previews](../../web/INTERACTIONS.md#preview-another-app). `"data:"` stands for `data:text/html` documents that a bound `src` holds, and `"'self'"` for paths from the site root, such as `/embed/card`. |
 | `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. A text field keeps the keys that type or edit. List an `aria-keyshortcuts` chord in `in_editors` to take one of them, and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |

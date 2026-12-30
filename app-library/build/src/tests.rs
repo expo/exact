@@ -413,7 +413,7 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
 }
 
 #[test]
-fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
+fn detect_refuses_multiple_compiled_files() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(detect(dir.path()).unwrap(), None);
 
@@ -424,38 +424,6 @@ fn detect_refuses_multiple_compiled_files_and_unsupported_hosts() {
     let both = detect(dir.path()).unwrap_err();
     assert!(both.contains("app.rs") && both.contains("app.c"), "{both}");
     assert!(sources(dir.path()).unwrap_err().contains("only one"));
-
-    fs::remove_file(dir.path().join("app.rs")).unwrap();
-    fs::remove_file(dir.path().join("app.c")).unwrap();
-
-    fs::write(
-        dir.path().join("app.swift"),
-        "let exactApp = exactExport(Notes.self, \"notes\")\n",
-    )
-    .unwrap();
-    assert!(detect_for(dir.path(), Host::Macos).is_ok());
-    assert!(detect_for(dir.path(), Host::Ios).is_ok());
-    assert!(detect_for(dir.path(), Host::Android)
-        .unwrap_err()
-        .contains("app.swift"));
-    assert!(detect_for(dir.path(), Host::Web)
-        .unwrap_err()
-        .contains("app.swift"));
-
-    fs::remove_file(dir.path().join("app.swift")).unwrap();
-    fs::write(
-        dir.path().join("app.kt"),
-        "val exactApp = exactExport(::Notes, \"notes\")\n",
-    )
-    .unwrap();
-    assert!(detect_for(dir.path(), Host::Android).is_ok());
-    assert!(detect_for(dir.path(), Host::Web).is_ok());
-    assert!(detect_for(dir.path(), Host::Macos)
-        .unwrap_err()
-        .contains("app.kt"));
-    assert!(detect_for(dir.path(), Host::Ios)
-        .unwrap_err()
-        .contains("app.kt"));
 }
 
 #[test]
@@ -469,7 +437,11 @@ fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
         ("net.websocket local-network", false, false),
     ] {
         assert_eq!(sends(&app(grant)), sends_any, "{grant}");
-        assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
+        assert_eq!(
+            plain_http(&app(grant)).map(|at| at != exact_grants::PlainHttp::NONE),
+            Ok(plain),
+            "{grant}"
+        );
     }
     for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
         assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));

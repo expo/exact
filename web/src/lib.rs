@@ -597,9 +597,6 @@ fn prepare_inner(
     if !app_module.fetch_origins.is_empty() {
         collected.head_sources.connect(&app_module.fetch_origins);
     }
-    if plan.has_pictures() || modules::pastes_pictures(&plan) {
-        collected.head_sources.pictures();
-    }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
@@ -670,6 +667,9 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
+    if plan.has_pictures() || modules::pastes_pictures(&plan) || modules::shows_picked(&plan) {
+        collected.head_sources.pictures();
+    }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
     if manifest["web_routes"]["report_visible_visits"] == true {
         world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
@@ -1278,6 +1278,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(control::style_notes(&plan, map, app));
         warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {

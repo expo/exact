@@ -1212,6 +1212,27 @@ component App:
 }
 
 #[test]
+fn only_a_plan_that_calls_an_action_links_the_call() {
+    use exact_plan::code_links::ACTION_CALLS;
+    for (statements, linked) in [(1, false), (16, true)] {
+        let lets: String = (0..statements)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action add:\n{lets}    count = count + 1\n  action go:\n    add()\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let archive = crate::archive_code(&plan);
+        assert_eq!(archive.links(ACTION_CALLS), linked);
+        assert!(archive.with_any_expression().links(ACTION_CALLS));
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(ACTION_CALLS), linked);
+        }
+    }
+}
+
+#[test]
 fn only_authored_swipe_groups_move_cell_insets() {
     use exact_plan::code_links::SWIPE_GROUPS;
     let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
@@ -1272,6 +1293,11 @@ component App:
         let refusal = emit_android(&plan).expect_err("the field would stay behind");
         assert!(refusal.contains("cannot move this `input`"), "{refusal}");
     }
+    let resting = source.replace(
+        "class=Moving",
+        r#"transform="skewX(10deg)" transition="transform 0s""#,
+    );
+    emit_android(&contract::compile(&resting).unwrap()).unwrap();
     let look = source.replace(
         " class=Moving:",
         ":\n      :hover:\n        animation=\"sway 1s\"",

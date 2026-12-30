@@ -145,6 +145,12 @@ mod root_margin;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
+#[cfg(any(
+    all(exact_native, exact_field_decorations),
+    feature = "field-decorations"
+))]
+#[path = "native/decorations.rs"]
+mod decorations;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
@@ -256,15 +262,19 @@ pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
+#[cfg(all(feature = "gtk-video", not(exact_core_no_std)))]
+pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
-    TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
+    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
+#[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
+pub use terminal_motion::{compose_pose, resting_pose};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_motion::{MotionStyle, TimelineStyle};
 

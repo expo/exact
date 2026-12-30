@@ -1,6 +1,7 @@
 //! LLP 1115.004 D9.6: in an app with a Windows host, a button chord that
 //! never presses it on Windows is a warning.
 
+use crate::folder::Folder;
 use exact_core_plan::BindingKey;
 use exact_kernel_style::PropId;
 
@@ -26,13 +27,8 @@ component Command
       text \"Command\"
 ";
 
-fn app(name: &str, manifest: Option<&str>) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "contract-windows-shortcuts-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app(manifest: Option<&str>) -> Folder {
+    let dir = Folder::new();
     std::fs::write(dir.join("app.contract"), SOURCE).unwrap();
     if let Some(manifest) = manifest {
         std::fs::write(dir.join("app.json"), manifest).unwrap();
@@ -47,19 +43,16 @@ fn app(name: &str, manifest: Option<&str>) -> std::path::PathBuf {
 /// hears none of it, and a warning refuses nothing.
 #[test]
 fn a_chord_windows_never_delivers_warns_in_an_app_with_a_windows_host() {
-    let without = app(
-        "none",
-        Some(r#"{"app":{"id":"com.exact.none","name":"None"},"host":{"macos":{}}}"#),
-    );
+    let without = app(Some(
+        r#"{"app":{"id":"com.exact.none","name":"None"},"host":{"macos":{}}}"#,
+    ));
     assert!(contract::shortcut_findings(&without.join("app.contract"))
         .unwrap()
         .is_empty());
-    std::fs::remove_dir_all(without).unwrap();
 
-    let dir = app(
-        "host",
-        Some(r#"{"app":{"id":"com.exact.host","name":"Host"},"host":{"windows":{}}}"#),
-    );
+    let dir = app(Some(
+        r#"{"app":{"id":"com.exact.host","name":"Host"},"host":{"windows":{}}}"#,
+    ));
     let path = dir.join("app.contract");
     let found = contract::shortcut_findings(&path).unwrap();
     let said: Vec<_> = found
@@ -131,10 +124,9 @@ fn a_chord_windows_never_delivers_warns_in_an_app_with_a_windows_host() {
         8,
         "a build prints them: {warned:#?}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 
     // A Windows crate is a Windows host too.
-    let dir = app("crate", None);
+    let dir = app(None);
     std::fs::create_dir_all(dir.join("windows")).unwrap();
     std::fs::write(dir.join("windows/Cargo.toml"), "").unwrap();
     assert_eq!(
@@ -143,13 +135,12 @@ fn a_chord_windows_never_delivers_warns_in_an_app_with_a_windows_host() {
             .len(),
         8
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn the_target_sets_the_command_key_in_button_and_link_plans() {
     use exact_core_plan::native_tables::literal_string;
-    let dir = app("plans", None);
+    let dir = app(None);
     let path = dir.join("app.contract");
     std::fs::write(
         &path,
@@ -209,7 +200,6 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
             "{host}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -255,7 +245,7 @@ fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
 
 #[test]
 fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
-    let dir = app("gamepad", None);
+    let dir = app(None);
     let path = dir.join("app.contract");
     let write = |keys: &str| {
         let source = format!(
@@ -323,15 +313,13 @@ fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
         let message = refusal(None);
         assert!(message.contains(part), "{keys}: {message}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn windows_reservations_and_game_bindings_see_the_command_key() {
-    let dir = app(
-        "keys",
-        Some(r#"{"app":{"id":"com.exact.keys","name":"Keys"},"host":{"windows":{}}}"#),
-    );
+    let dir = app(Some(
+        r#"{"app":{"id":"com.exact.keys","name":"Keys"},"host":{"windows":{}}}"#,
+    ));
     let path = dir.join("app.contract");
     std::fs::write(&path, "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"Meta+K Mod+k Mod+Escape\"\n").unwrap();
     std::fs::create_dir(dir.join(".shells")).unwrap();
@@ -355,15 +343,13 @@ fn windows_reservations_and_game_bindings_see_the_command_key() {
             "{findings:?}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn shortcut_policy_reports_the_entry_to_correct() {
-    let dir = app(
-        "policy",
-        Some(r#"{"web_shortcuts":{"repeat":["Mod+K","Cmd+K"],"in_editors":["Control+Mod+K"]}}"#),
-    );
+    let dir = app(Some(
+        r#"{"web_shortcuts":{"repeat":["Mod+K","Cmd+K"],"in_editors":["Control+Mod+K"]}}"#,
+    ));
     let problems = contract::Manifest::read_diagnostics(&dir).unwrap_err();
     for at in ["/web_shortcuts/repeat/1", "/web_shortcuts/in_editors/0"] {
         assert!(
@@ -373,5 +359,4 @@ fn shortcut_policy_reports_the_entry_to_correct() {
             "{problems:?}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -342,6 +342,10 @@ impl Parser<'_> {
                 Ok(())
             }
             TokenKind::Eof => Ok(()),
+            // The indented cases of a `match` expression end its line too.
+            _ if self.pos > 0 && matches!(self.tokens[self.pos - 1].kind, TokenKind::Dedent) => {
+                Ok(())
+            }
             other => {
                 // `if filter = "all"`: a comparison was meant. `x = a if c else b`:
                 // Python's conditional. `save: action(string)`: a typed action prop.

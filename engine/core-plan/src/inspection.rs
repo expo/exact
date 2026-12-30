@@ -117,8 +117,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Candidate indices can outlive a page. Only a full match in the current
     // page permits reuse, including the property and any deferred refusal.
     let (facts, shared) = p.bindings.fact_slots();
-    // A host that shows the resting style reads no look but a pressed one, so another look's rows
-    // need no support. A resting row can hold the same facts, so check each row alone.
+    // The host draws hover and focus over the resting layout. A resting row can hold
+    // the same facts and still need its own readers, so check each row alone.
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
     let plays = ignores_looks && host.plays_press();
@@ -236,6 +236,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             && styles.and_then(|u| u.typography).is_none()
             && style_selection::typography_style(&b);
         missing_stacking |= !missing_stacking
+            && !look
             && SELECT & links.property_mask & PAINT_ORDER == 0
             && style_selection::stacking_style(&b);
         #[cfg(exact_native)]
@@ -756,7 +757,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = reports && name == Some("Video");
+        #[cfg(feature = "gtk-video")]
+        let plays = reports || links.native.is_some_and(|tables| tables.gtk_video);
+        #[cfg(not(feature = "gtk-video"))]
+        let plays = reports;
+        let player = plays && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
@@ -989,10 +994,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<
-                SELECT,
-                { cfg!(any(not(exact_core_product), exact_vector_clips)) },
-            >(p, &n, &b, rule.is_some(), host)
+            if let Some(reason) =
+                selected::style_refusal::<
+                    SELECT,
+                    { cfg!(any(not(exact_core_product), exact_vector_clips)) },
+                >(p, &n, &b, rule.is_some(), host, links.windows_forms())
             {
                 mark(location, reason, true);
             }
@@ -1064,7 +1070,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
                 && !match host {
-                    // The window moves a box around any one point.
+                    _ if links.windows_forms() => styles.is_some_and(|unit| {
+                        crate::result_literals(p, b.expr).is_some_and(|values| {
+                            values.iter().all(|v| (unit.parse)(p, &b, v).is_some())
+                        })
+                    }),
                     AdmissionHost::Gtk => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)

@@ -13,6 +13,9 @@ use super::{
     worker::Frame,
     Action, Control,
 };
+use crate::paint::Palette;
+use exact_core_plan::paint::ScopeColor;
+use exact_scene::ColourRole;
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
 use gtk4::{
@@ -20,7 +23,7 @@ use gtk4::{
     Widget, Window,
 };
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, LazyCell, OnceCell, RefCell},
     rc::Rc,
     sync::{mpsc::Sender, Arc},
 };
@@ -75,16 +78,52 @@ pub(super) struct Packet {
     /// Whether the app clips those elements.
     clips: bool,
 }
+
+/// The nearest `accent-color`. `auto` gives none, and the design's own accent then counts.
+fn accent(surface: &Surface, node: u32) -> Option<[u32; 2]> {
+    let view = &surface.view;
+    let mut path = std::iter::successors(Some(node), |&id| view.snapshot.parent(id));
+    let nearest = path.find_map(|id| {
+        let accent = view.companion.colour_scope(id)?.accent;
+        (accent != ScopeColor::Inherit).then_some(accent)
+    });
+    match nearest? {
+        ScopeColor::Pair(pair) => Some(pair),
+        _ => None,
+    }
+}
+
+/// The arguments of a canvas, with the colours that a box in its place shows, and whether it has
+/// such colours.
+fn args(surface: &Surface, palette: Palette, (node, generation): Key) -> Option<(Vec<u8>, bool)> {
+    let view = &surface.view;
+    let place = LazyCell::new(|| palette.at(view.snapshot, view.companion, Some(node)));
+    let coloured = Cell::new(false);
+    let read = |key| {
+        coloured.set(true);
+        let colour = match key {
+            0 => return place.dark.into(),
+            u32::MAX => accent(surface, node).map(|pair| place.pick(pair)),
+            role => ColourRole::of(role).and_then(|role| place.role(role)),
+        };
+        colour.map_or(u64::MAX, u64::from)
+    };
+    let args = (surface.engine).placed_surface_args(node, generation, read)?;
+    Some((args, coloured.get()))
+}
+
 impl Packet {
     pub fn read(
-        engine: &exact_core_engine::CoreEngine,
+        surface: &Surface,
+        palette: Palette,
         node: exact_scene::Node,
         [holds, clips]: [bool; 2],
     ) -> Option<Box<Self>> {
         let (node, generation) = (node.node, node.generation);
+        let engine = surface.engine;
         Some(Box::new(Self {
             name: engine.surface_name(node, generation)?.into(),
-            args: engine.surface_args(node, generation)?,
+            args: args(surface, palette, (node, generation))?.0,
             pans: engine.surface_pans(node, generation).unwrap_or(0),
             holds,
             clips,
@@ -134,23 +173,36 @@ impl Told {
 
     /// What the window has yet to pass on. `postMessage` waits while the page of the same turn
     /// has yet to go out, which can show the canvas that it names.
-    pub fn turn(&mut self, host: &mut impl Backend) -> Option<Frame> {
-        let messages = if host.stale() {
-            Vec::new()
-        } else {
-            host.take_surface_messages()
-        };
+    ///
+    /// `flying` says that the display still has an earlier page. The app can be ahead of the colour
+    /// scheme and accent of that page, so arguments with a colour wait for the next one, and so do
+    /// the messages after them.
+    pub fn turn(
+        &mut self,
+        host: &mut impl Backend,
+        palette: Palette,
+        flying: bool,
+    ) -> Option<Frame> {
         let surface = host.surface();
         let mut drawn = self.retire(&surface);
-        for (key, args) in &mut self.0 {
-            if let Some(new) = surface.engine.surface_args(key.0, key.1) {
-                if new != *args {
-                    args.clone_from(&new);
+        let mut waits = false;
+        for (key, told) in &mut self.0 {
+            match args(&surface, palette, *key) {
+                Some((new, coloured)) if new != *told => {
+                    if flying && coloured {
+                        waits = true;
+                        continue;
+                    }
+                    told.clone_from(&new);
                     drawn.push(Pass::Args(*key, new));
                 }
+                _ => {}
             }
         }
-        drawn.extend(messages.into_iter().map(|m| Pass::Text(m.target, m.text)));
+        if !waits && !host.stale() {
+            let messages = host.take_surface_messages().into_iter();
+            drawn.extend(messages.map(|m| Pass::Text(m.target, m.text)));
+        }
         frame(drawn)
     }
 }
@@ -226,6 +278,7 @@ struct Live {
     description: RefCell<Option<String>>,
     pans: Cell<u32>,
     held: RefCell<input::Held>,
+    composer: input::Composer,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -353,6 +406,7 @@ impl App {
             description: RefCell::default(),
             pans: Cell::default(),
             held: RefCell::default(),
+            composer: Default::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));

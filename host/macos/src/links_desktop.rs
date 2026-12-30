@@ -258,8 +258,14 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
-        else include_str!("../swift/PlainSheet.swift"));
+    if selected.native_chain {
+        swift.push_str(include_str!("../swift/SheetChain.swift"));
+        swift_sources!(swift; selected.tab_sidebar && selected.archive_plan.mac_sidebar_content => [
+            include_str!("../swift/SidebarGeometry.swift")
+        ] else "private typealias RouteSource = SheetSource\n");
+    } else {
+        swift.push_str(include_str!("../swift/PlainSheet.swift"));
+    }
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift_sources!(swift; selected.field => [r#"extension AppRoutePane {
   override func mouseDown(with event: NSEvent) {
@@ -317,7 +323,7 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
         @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, completion: completion)
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
 }"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
@@ -518,9 +524,18 @@ struct TextLanguage: Hashable {}
             include_str!("../swift/InlineSymbols.swift")
         ),
     ));
+    let reader = selected.text_selection && selected.native_hints;
+    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
+        optional(reader, concat!(
+            include_str!("../../../apple/fonts/ReaderLayout.swift"),
+            include_str!("../swift/ReaderMetrics.swift")
+        ))
+    ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
-        optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
+        optional(reader, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
@@ -584,7 +599,7 @@ extension SceneLinkTextView {
   @inline(__always) func textChanged(_ view: SceneTextView) {}
 }
 "#);
-    swift_sources!(swift; selected.text_selection && selected.native_hints => [
+    swift_sources!(swift; reader => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         if selected.selectable_articles {
             concat!(

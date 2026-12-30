@@ -92,13 +92,17 @@ pub(crate) fn collection_product(
         ));
     }
     let collection = &compiled.plan;
+    let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
+        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+            || exact_core_link::plan_uses_open_window(plan)
+            || !plan.route_windows.is_empty() =>
+            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let plan = collection.plan();
     let selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
@@ -112,11 +116,15 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    let actor = !manifest.data_actor().is_empty();
+    reject_if!(actor && selected.multi_window =>
+        "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
+    reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
+        "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
     reject_if!(dir.join("delivery.json").exists()
-        || dir.join("app.ts").exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
-        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     for binding in plan
         .bindings
@@ -137,7 +145,6 @@ pub(crate) fn collection_product(
     reject_if!(selected.native_events
         || selected.non_scroll_commands(plan)
         || selected.custom_fonts
-        || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
         || selection::navigation_chrome(plan)
         || selected.webview
@@ -145,7 +152,7 @@ pub(crate) fn collection_product(
         || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -161,11 +168,19 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Opening a list at its end needs the scene consumer of placement requests, which only a
-/// standalone product with a captured session links (LLP 1172.002.001). Following later
-/// appends needs no consumer.
+/// Only standalone products with captured sessions can apply a strip's anchor
+/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
 pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked || !exact_core_plan::lists::starts_at_end(plan) {
+    if linked {
+        return Ok(());
+    }
+    if exact_core_plan::lists::uses_strip(plan) {
+        return Err(keyed(
+            "list.window-axis",
+            "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
+        ));
+    }
+    if !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(keyed(
@@ -1029,6 +1044,7 @@ pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_d
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
         "file_handlers"
         | "host.macos.workspace"
+        | "host.macos.workspace.saveButton"
         | "host.macos.workspace.rows"
         | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;

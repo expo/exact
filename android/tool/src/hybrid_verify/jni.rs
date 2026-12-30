@@ -139,7 +139,7 @@ fn bridge_classes(
     // `verify_hybrid` compares a plan that uses activities with app.json, which declares them.
     let live_updates = exact_core_plan::uses_activities(plan) && dex.contains(LIVE_UPDATES);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
-    let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_core_plan::native_tables::android_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
@@ -182,6 +182,13 @@ fn bridge_classes(
             &["play", "fill"],
         ),
         ("KeyframesStubKt", false, &[]),
+        (
+            "ListNative",
+            exact_core_link::plan_uses_box_lists(plan)
+                && exact_core_plan::presentation::uses_list_transition(plan),
+            &["observe"],
+        ),
+        ("ListTransitionsStubKt", false, &[]),
         (
             "ExitNative",
             exact_core_link::plan_uses_exits(plan),
@@ -255,6 +262,7 @@ fn bridge_classes(
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),
+        ("VideoStartStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

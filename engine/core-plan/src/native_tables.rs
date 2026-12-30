@@ -696,6 +696,7 @@ native_readers! {
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
+        "gtk-video" => [gtk_video],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -771,20 +772,19 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
-    /// A command observer that also schedules one sequence's sounds, on a portable or GTK
-    /// host.
+    /// A portable command observer that also schedules one sequence's sounds.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const SEQUENCE_OBSERVER: Self = Self {
-        sequence_observer: true,
-        ..Self::COMMAND_OBSERVER
-    };
+    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
 
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
     /// A resident UIKit session whose page schedules one sequence's sounds.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self::SEQUENCE_OBSERVER.with_vertical_text();
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::UIKIT_OBSERVER
+    };
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -801,6 +801,10 @@ impl NativeTables {
         }
         match key {
             "handlers.event.paste" => self.unpainted,
+            #[cfg(feature = "gtk-video")]
+            "command.fastSeek" if self.gtk_video => true,
+            #[cfg(feature = "gtk-video")]
+            _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -952,6 +956,13 @@ impl NativeTables {
     #[cfg(feature = "frame-moves")]
     pub const fn with_frame_moves(mut self) -> Self {
         self.frame_moves = true;
+        self
+    }
+
+    /// A GTK presenter that plays bundled videos and reports what their players do.
+    #[cfg(feature = "gtk-video")]
+    pub const fn with_gtk_video(mut self) -> Self {
+        self.gtk_video = true;
         self
     }
 

@@ -62,6 +62,15 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     Ok(data.join("Exact").join(space).join(&app.id))
 }
 
+#[cfg(any(feature = "canvas-capture", feature = "query-files"))]
+fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
+    let data = folder(app)?;
+    // App ids contain a dot, so these siblings cannot be another app's data.
+    let cache = data.with_file_name("cache").join(&app.id);
+    let tmp = data.with_file_name("tmp").join(&app.id);
+    Ok([data, cache, tmp])
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
@@ -160,7 +169,13 @@ impl Calls for Standard {
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
-        if let Some(modules) = self.modules.as_mut().filter(|m| m.answers(source)) {
+        if let Some(modules) = self.modules.as_mut().filter(|m| {
+            #[cfg(feature = "script")]
+            if m.runs_script() {
+                return true;
+            }
+            m.answers(source)
+        }) {
             modules
                 .foreground
                 .set(modules::foreground(std::process::id()));
@@ -197,12 +212,8 @@ impl Sources for Standard {
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
         let app = self.app.as_ref()?;
-        let data = folder(app).ok()?;
-        // App ids contain a dot, so these siblings cannot be another app's data.
-        let cache = data.with_file_name("cache").join(&app.id);
-        let tmp = data.with_file_name("tmp").join(&app.id);
         Some((
-            [data, cache, tmp],
+            file_roots(app).ok()?,
             app.grants
                 .iter()
                 .map(String::as_str)
@@ -227,6 +238,10 @@ impl Sources for Standard {
         }
         #[cfg(feature = "script")]
         if self.script.is_some() {
+            return true;
+        }
+        #[cfg(all(feature = "modules", feature = "script"))]
+        if self.modules.as_ref().is_some_and(|m| m.runs_script()) {
             return true;
         }
         false
@@ -368,11 +383,22 @@ pub fn check_linked(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "script")]
+    let script = app.script && exact_core_plan::has_app_sources(&plan);
+    // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
+    #[cfg(all(feature = "modules", feature = "script"))]
+    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
+    #[cfg(all(not(feature = "modules"), feature = "script"))]
+    let joined = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan) || cfg!(feature = "clipboard-image") {
+        artwork: match exact_windows::Artwork::needed(&plan)
+            || cfg!(any(
+                feature = "clipboard-image",
+                feature = "clipboard-read-image"
+            )) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
@@ -392,7 +418,7 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match app.script && exact_core_plan::has_app_sources(&plan) {
+        script: match script && !joined {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
@@ -408,6 +434,11 @@ pub fn check_linked(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "script"))]
+    if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
+        exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;
+        modules.run_script(&plan, app.module.clone())?;
+    }
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
         _ => Program::admit_with(plan.clone(), &app.start, &page)?,

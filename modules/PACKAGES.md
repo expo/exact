@@ -28,8 +28,8 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. The same iOS, macOS and Linux
-  apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
+  apps, can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -49,7 +49,7 @@ a host that cannot link these providers.
 - Standalone iOS, macOS, Android and Linux apps without collections can find
   devices on the network with [`@exact/local-network`](#exactlocal-network).
 - Standalone iOS apps without collections or Canvas drawers in `data/`
-  can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
+  can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, Linux apps and installed
   web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -57,7 +57,9 @@ a host that cannot link these providers.
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision).
+  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
+  Android apps without collections can find faces with `detectFaces`. On iOS,
+  macOS and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -70,7 +72,7 @@ a host that cannot link these providers.
   with [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`, and read `pushEvents`.
+  `subscribePush` and `unsubscribePush`, and read `pushSubscription` and `pushEvents`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -87,7 +89,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
+with `writeImage` or [paste one](#paste-a-picture) with `readImage`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 
@@ -111,7 +114,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Read barcodes and text and find faces in a picture | Refused |
+| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -129,7 +132,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationshow`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `notificationStatus`, `requestNotificationPermission`, `notificationSettings`, `scheduleLocal`, `cancelLocal`, `notificationshow`, `notificationclick`, `pushSubscription`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -181,7 +184,8 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| Linux | `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -499,16 +503,20 @@ scope a standard package grant to an origin.
 
 ### `@exact/vision`
 
-On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
-For a file, grant read access to its folder, for example
-`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
-`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
+four calls. The web supports `cropImage`. Android supports `detectFaces` and bundles the offline
+ML Kit detector only when you call it.
+Grant read access to the file or its folder, for example
+`"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
+On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
+On iOS you can pass the string from `takePhoto` while the viewfinder
 still shows the shot. Each viewfinder keeps its own shot. These session
-pictures need no file grant. Changing the folders that Vision may read
+pictures need no file grant. Changing the paths that Vision may read
 requires a new binary.
 
 | Operation | Options | Result |
 |---|---|---|
+| `cropImage` | `image: string`, `crop: VisionBox` | Temporary PNG path (`string`) |
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
@@ -529,7 +537,7 @@ component App:
     button "Scan" press=scan()
 ```
 
-Each call returns `width` and `height` after turning the picture upright and
+Each detector returns `width` and `height` after turning the picture upright and
 reducing its longer side to at most 4096 pixels. Each item in `barcodes`,
 `faces` or `lines` has a `boundingBox` with `x`, `y`, `width` and `height`
 in those pixels, measured from the top left. Barcodes and lines also have
@@ -541,8 +549,10 @@ formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
 Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
 
 A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
-one that cannot be decoded gives `InvalidStateError`. A path outside the
-granted folders gives `NotAllowedError`.
+one that cannot be decoded gives `InvalidStateError`. Android also gives
+`InvalidStateError` for pictures over 128 megapixels. A path outside the
+read grants gives `NotAllowedError`. Omit `maxDetectedFaces` or pass a positive
+count. Zero and negative counts give `invalidArgument`.
 
 #### Accept only a photo of a whole face
 
@@ -556,6 +566,7 @@ of it, or that the person looks at the camera. Check these fields:
 | `pose` | Angles in degrees. `yaw` is positive when the person turns to their left, `pitch` when they look up, and `roll` when they lean their head to their left. |
 | `landmarks` | Outlines of the features found, each with a `type` (`eye`, `mouth` or `nose`) and its points in `locations`. Vision also guesses the features it cannot see, so two eyes and a mouth do not prove a whole face. |
 | `faceCaptureQuality` | From 0 to 1, or `none`. Use it to compare photos of the same person. |
+| `android` | On Android, `leftEyeOpenProbability` and `rightEyeOpenProbability` are each a number from 0 to 1 or `none`. On Apple hosts the whole record is `none`. |
 
 The names follow the
 [Shape Detection API](https://wicg.github.io/shape-detection-api/#face-detection-api).
@@ -564,12 +575,13 @@ those on a device or a Mac.
 
 This app for iOS and macOS refuses a photo without a face, with half a face at
 the edge, or with the head turned, raised or leaning by more than 25 degrees.
-It shows an accepted photo cropped to the face. Add `@exact/photos` and
-`@exact/vision` to `packages`. It needs no grant.
+It previews a square around the face and uploads that square when the visitor
+agrees. Add `@exact/photos` and `@exact/vision` to `packages`. The picker and
+the crop need no file grant. The upload needs the grants in `app.ts` below.
 
 ```contract
 use pickMedia, PhotoAsset from "@exact/photos"
-use detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
+use cropImage, detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
 
 fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
 fn level(angle: number) -> bool = angle >= -25 && angle <= 25
@@ -611,21 +623,75 @@ component App:
                 elif !frontal(face):
                   text "Look straight at the camera."
                 else:
-                  Portrait(src=photo, box=face.boundingBox, width=page.width)
+                  Portrait(src=photo, box=face.boundingBox, width=page.width, height=page.height)
               none:
                 text "No face found."
           none:
             text "The photo must show a whole face."
 
-component Portrait(src: string, box: VisionBox, width: number):
-  derive side = 1.5 * max(box.width, box.height)
+component Portrait(src: string, box: VisionBox, width: number, height: number):
+  derive side = min(min(width, height), 1.5 * max(box.width, box.height))
+  derive left = max(0, min(width - side, box.x + (box.width - side) / 2))
+  derive top = max(0, min(height - side, box.y + (box.height - side) / 2))
   derive scale = 240 / side
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=VisionBox(x=left, y=top, width=side, height=side))
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
   view:
-    box position="relative" width=240 height=240 overflow="hidden" border-radius=120:
-      image src alt="Visitor" position="absolute" width=(width * scale) left=((side / 2 - box.x - box.width / 2) * scale) top=((side / 2 - box.y - box.height / 2) * scale)
+    column:
+      box position="relative" width=240 height=240 overflow="hidden":
+        image src alt="Visitor" position="absolute" width=(width * scale) left=(0 - left * scale) top=(0 - top * scale)
+      if pending(cropped) || pending(status):
+        text "Sending…"
+      else:
+        button "Send portrait" press=prepare
+        if failed(cropped) || failed(status):
+          text "Could not send the portrait."
+        elif (status ?? 0) > 0:
+          text `HTTP ${status ?? 0}`
 ```
 
-The crop changes only what the screen shows. The file keeps the whole photo.
+Use the same rectangle for the preview and `cropImage`. The call includes
+every pixel the rectangle touches. It rejects an empty rectangle or one
+outside the upright picture with `invalidArgument`. The original stays
+unchanged. Pass the temporary path to `exactBodyFrom` while the session
+is open. Only the path passes through app code.
+
+In `app.ts`, replace the upload origin in both places with your own.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = "net.fetch https://uploads.example.com\nfs.read app:/tmp/picked"
+export function sendPhoto(path: string): number {
+  return fetch("https://uploads.example.com/visitor", {
+    method: "PUT", headers: {"Content-Type": "image/png"}, exactBodyFrom: path
+  }).status
+}
+```
+
+On the web, supply the rectangle yourself. Use the same `cropImage` call
+with the picked photo ID or a saved file under `app:/data` or `app:/cache`.
+Enable `"modules": ["app-sources"]` in `app.json` and make `sendPhoto`
+asynchronous. For a same-origin upload use `net.fetch self` and return
+`(await fetch("/visitor", {method: "PUT", exactBodyFrom: path})).status`.
+The browser keeps the PNG in memory until sign-out or the page closes.
+
+On Android, grant `fs.read app:/tmp` to check a photo from `pickMedia`
+or the path from `takeStillPhoto` before discarding it.
+For a saved photo under `app:/data`, grant `fs.read app:/data` and use
+[the visitor example](packages/vision/tests/visitor/app.contract).
+To catch a blink, ask for another photo when either available eye probability
+is below 0.3. ML Kit returns points for the eyes and nose and up to three for
+the mouth. It reports no capture quality. The detector works on a copy with
+at most 2048 pixels per side and looks for faces about a tenth of its width
+or larger. Use the dimensions in the answer for the box and points.
+Check thresholds on the devices you use. The two detectors can disagree
+by several degrees.
 
 ### `@exact/barcode-scanner`
 
@@ -832,8 +898,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. iOS, macOS, Linux and the web support
-[`readImage`](#paste-a-picture).
+All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -859,6 +924,12 @@ only its nonblank `text`. The session keeps its `type` and `data` private.
 Start the type with `x-exact/`, followed by one or more ASCII letters,
 digits or characters from `-._+`, as in `x-exact/card`. All fields together
 can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
+
+On iPad and macOS, give a bound list a `paste=` action that takes a
+`ClipboardEvent`. Command-V delivers the original items in order through
+`e.items` while the session's copy is still on the pasteboard. For text
+from another app, `e.items` is empty and `e.text` holds the public text.
+The paste action needs no clipboard read grant.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
@@ -925,7 +996,7 @@ To copy a picture by its address, use
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On iOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+On iOS, macOS, Android, Linux and the web, [call it from `app.ts`](#call-a-package-from-typescript)
 with a `Uint8Array`. Keep the bytes in TypeScript and call this helper from
 the function that creates the image.
 
@@ -940,17 +1011,19 @@ async function copyPicture(png: Uint8Array): Promise<void> {
 ```
 
 The other app gets the pixels without the comments, dates and place that a PNG
-can hold. On iOS the app must still be active when it writes the sanitized PNG
-to the pasteboard. On Android the other app reads the picture from a file in
+can hold. On iOS, macOS and Linux the app must still be active when the
+sanitized PNG is ready. On Android the other app reads the picture from a file in
 your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
-`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
-then keeps what it had.
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. On Linux, a
+picture of more than 64 million pixels fails that way too. After a refusal
+the clipboard keeps what it had. If a later copy starts on Linux before the
+picture is ready, the later one stays and `writePng` fails.
 
 #### Paste a picture
 
-On iOS, macOS, Linux and the web, `readImage` reads a copied picture in a
-button press. It needs the `clipboard.read` grant.
+Call `readImage` from a button press to paste a picture. In `app.json`, list
+`@exact/clipboard` in `packages` and `clipboard.read` in `grants`.
 
 ```contract
 use readImage, ClipboardImage from "@exact/clipboard"
@@ -975,16 +1048,33 @@ component App:
 The first picture on the clipboard becomes a PNG without the place, dates and
 other data of the file. `ClipboardImage` gives its `path`, its `type`
 (`image/png`), and its `width` and `height` in pixels after rotation. All four
-fields are absent when there is no picture. On Linux and the web, a copied file
-is not a picture unless the app that copied it also offers its pixels.
+fields are absent when there is no picture. On Windows, Linux and the web,
+a copied file counts only if the app that copied it also offers its pixels.
+
+On Windows, keep the app in front while it pastes. Exact tries PNG, JPEG,
+WebP and Windows bitmaps in that order. If one format is damaged, it tries
+the next format of the same copy. If the other app takes more than five
+seconds to supply a format, the call fails with `UNAVAILABLE`. Another press
+while that app is still preparing the picture also gives `UNAVAILABLE`.
+Switching away before the picture is ready gives `PermissionDenied`.
+
+On Android, press Paste while the window has focus. The other app must
+offer an `image/*` clip with a `content://` address. Exact reads the picture
+through that app's provider. A denied read gives `PermissionDenied`.
+A read that takes longer than 1.5 seconds gives `UNAVAILABLE`, even if the
+window loses focus while waiting. If the window lacks focus when the picture
+arrives before the deadline, Exact discards it and gives `PermissionDenied`.
+A file named `photo.png` that contains text gives `INVALID_IMAGE`.
 
 Give `path` to `image`. It lasts until the window or page closes, so do not
 save it. On the web it is a `blob:` address, and on the other hosts it is below
 `app:/tmp/picked/`.
 
-A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
-[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
-pasted pictures and 512 MiB of them.
+Both the input and the resulting PNG must fit in 64 MiB and 64 million
+pixels. A window on Windows or Linux keeps at most 512 pasted pictures
+and 512 MiB of them. The limits for displaying a picture are lower. On
+Windows, `image` shows up to 32 MiB, 8192 pixels per side and 16 megapixels.
+See also the [Linux display limits](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved).
 
 On the web, `readImage` reads at once, as Safari requires. It does not wait for
 a copy that has not finished, even one that the same action started. A refused
@@ -992,7 +1082,7 @@ paste reports one of these values in the failure's `code`.
 
 | Code | Reason |
 |---|---|
-| `PermissionDenied` | The person or the browser refused the read. Linux does not ask |
+| `PermissionDenied` | The person, provider or browser refused the read. Linux does not ask |
 | `UNAVAILABLE` | The clipboard does not give the picture. A web page without HTTPS has no clipboard to read |
 | `INVALID_IMAGE` | The host cannot decode the picture |
 | `PAYLOAD_TOO_LARGE` | The picture is over a limit |
@@ -1021,7 +1111,7 @@ component App:
 |---|---|
 | iOS, macOS, Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
-| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
+| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, one below `app:/data/`, or a path from `readImage` in this window |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
 Windows puts a bitmap on the clipboard and composites transparent pixels
@@ -1043,6 +1133,53 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
 
+A Windows Rust module can copy a capture from memory. List `local/snip`
+under `packages` and `clipboard.write` under `grants` in `app.json`.
+In `modules/snip/module.contract`, ask for the grant.
+
+```text
+module:
+  requires clipboard.write
+  async copySelection() -> bool
+```
+
+In `modules/snip/windows/lib.rs`, replace the two sample pixels with
+the selection. Pass rows from top to bottom without padding. Each pixel
+has four bytes in red, green, blue, alpha order. Leave the color channels
+unmultiplied by alpha.
+
+```rust
+use super::api::{write_rgba, Context, CopySelectionArgs, Operations};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn copy_selection(&mut self, context: &Context, _: CopySelectionArgs) -> Result<bool, String> {
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 128];
+        write_rgba(context, 2, 1, &pixels)?;
+        Ok(true)
+    }
+}
+```
+
+Call `copySelection` from a button and keep the window active until
+the call returns. The host puts a PNG with transparency and a bitmap
+on white on the clipboard. It writes no file. The width and height must
+give 1 to 64 million pixels. A buffer of any length other than
+`width × height × 4` bytes fails with an `RGBA length` error.
+
+```contract
+use copySelection from "local/snip"
+
+component App:
+  mutation copied as shape bool
+  action copy:
+    send copied = copySelection()
+  view:
+    button "Copy selection" press=copy
+```
+
 To wait for the copy, send `writeImage` to a `unit` mutation. Its `then`
 action runs only after the host writes the picture. For example, a Windows
 overlay with `host.windows.window.keepRunning` set to `true` can stay open
@@ -1061,8 +1198,8 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On iOS, macOS,
-Android and the web, you can also `await` it in `app.ts`. A file error
+On Windows, call `writeImage` from a Contract action. On the other hosts,
+you can also `await` it in `app.ts`. A file error
 leaves the clipboard unchanged and reports one of these codes.
 
 | Code | Reason |
@@ -1244,8 +1381,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
-  `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
@@ -2682,6 +2819,54 @@ fails, and the first recording goes on.
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
 on iOS and macOS.
 
+**Analyze frames during a recording on Android**
+
+A Kotlin module can attach one analyzer before the countdown ends.
+Copy the [counter module](packages/media/tests/counter) into
+`modules/counter`, add `"local/counter"` to the packages in `app.json`,
+and import its calls alongside the media calls above.
+
+```contract
+use countFrames, endCount from "local/counter"
+```
+
+Add these declarations to `App`. Wire an Arm button to `arm` and a Detach
+button to `detach`. Press Arm before Record. Detach returns the number of
+images delivered so far and leaves the recording running.
+
+```contract
+  mutation count as shape number
+  action arm:
+    countFrames()
+  action detach:
+    send count = endCount()
+```
+
+The module uses the session's `ExactModuleContext` to subscribe.
+
+```kotlin
+import exact.modules.exact_media.attachVideoAnalyzer
+
+val frames = java.util.concurrent.atomic.AtomicInteger()
+val subscription = attachVideoAnalyzer(context) { frames.incrementAndGet() }
+```
+
+The callback borrows an Android `Image` in `YUV_420_888` format on a worker
+thread. Read its planes before returning. The camera closes the image and
+skips analysis frames while the callback is busy. Use the finished MP4 for
+the recorded frame rate. Call `subscription.close()` to detach. A callback
+already running can finish. A new attachment takes effect on the next take.
+
+The Android build requires both `Viewfinder` and `startVideoRecording` when
+a package uses `attachVideoAnalyzer`. Keep the viewfinder active or the take
+fails with `CameraUnavailable`. A second attachment fails with `AnalyzerBusy`.
+If the callback throws, Android detaches it and keeps recording.
+
+Android tries smaller analysis images and then a smaller recording if the
+camera refuses the three outputs together. If `failure(started)?.code` is
+`some("UnsupportedVideoAnalysis")`, no recording started. Detach and try
+Record again.
+
 #### Offer a recording control on iOS
 
 For a standalone, single-window development build from source, copy the
@@ -2815,15 +3000,57 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (iOS, macOS, Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
+| `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
+| `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
+| `pushSubscription` | none (iOS, Android and web) | `PushSubscription?` | `notifications.push` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
 | `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 | `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 
-`scheduleLocal` has no result, so it cannot say that the person refused notifications.
+Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
+decision, `"granted"` when the app may notify and `"denied"` when it may not.
+Hide the control when `available` is false, for example in a browser without
+the Notifications API. Linux lets the desktop decide what appears and has
+no equivalent permission call.
+
+The [status example](packages/notifications/tests/status/app.contract) checks
+again on return from Settings. Only a press asks for permission. It posts
+nothing. On Android, explain `android.permission.POST_NOTIFICATIONS` in
+`permissions` for the request.
+
+```contract
+use notificationStatus, NotificationStatus, requestNotificationPermission from "@exact/notifications"
+type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource permission = notificationStatus() as shape NotificationStatus
+  mutation answer as shape NotificationStatus refreshes permission
+  action ask:
+    send answer = requestNotificationPermission()
+  action checkAgain:
+    refresh permission
+  task returned when page.hasFocus key=page.hasFocus:
+    change(checkAgain)
+  view:
+    column:
+      if permission.available:
+        text permission.state
+        if permission.state == "prompt":
+          button "Allow" press=ask
+```
+
+In `exact test`, answer the read and the request separately. If you set
+`answer call "notificationStatus" with {"available":true,"state":"prompt"}`,
+refreshing the resource still returns `"prompt"` after a successful request.
+To test the screen after approval, answer `notificationStatus` with
+`{"available":true,"state":"granted"}` in a separate test.
+
+Permission alone cannot guarantee a banner. Provisional permission on iOS
+counts as granted, and Android can silence an individual channel.
 To tell the person that a reminder will not appear, read `notificationSettings()` on
 iOS, macOS and Android, and again when they return from Settings. Each call reads the
 current choices without asking for permission, scheduling a reminder or changing the
@@ -2868,10 +3095,22 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-A reminder without a time belongs to the current session. On Android and in
-apps installed on Linux, one with a destination stays on screen after the
-session ends. Use an id for one reminder at a time: a later call with the id
-replaces it.
+Omit both `at` and `daily` to post immediately. Pass the app's data as
+arguments of a declared route. This call opens `/imports/42` for id `"42"`,
+even if the tap starts the app. The destination component receives `id`.
+
+```contract
+  action remind(id: string):
+    scheduleLocal(id=id, title="Cards ready", tapUrl=path("batch", id))
+```
+
+On iOS, macOS, Android, installed Linux apps and the web, a reminder with
+a path belongs to the app and survives the session. Keep secrets out of
+paths. Use a distinct id for each outstanding reminder. On the web the
+browser needs service worker notifications over HTTPS. A tap focuses a
+window at the destination or opens it under the publication root. Serve
+the app at that path too. These reminders have no page `notificationshow`
+event and the web has no `cancelLocal`.
 
 #### Remind at a set time
 
@@ -3055,9 +3294,10 @@ reminders without a destination and all reminders from uninstalled builds.
 To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
 from the same package and call `cancelLocal(id="review")`. It uses the same
 grant and removes a reminder that waits or shows. On Android it also removes a
-reminder that an earlier run of the app posted, and on iOS and macOS one [with
-a time](#remind-at-a-set-time). A reminder without a time belongs there to the
-window that posted it. On Linux it withdraws only the current session's post.
+reminder that an earlier run of the app posted. On iOS and macOS it removes
+a reminder from an earlier run if the reminder had a time or a path. Other
+reminders belong to the window that posted them. On Linux it withdraws only
+the current session's post.
 An unknown or already withdrawn id has no effect. The app can reuse the id to
 post again.
 
@@ -3082,11 +3322,11 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
 
 #### Hear a reminder tap
 
-On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3094,9 +3334,9 @@ A reminder with `tapUrl` opens that destination instead, and a tap on a push
 does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
-The prebuilt iOS hosts cannot run the action. `exact check` refuses
-`notificationclick` on the web, Android, Linux and Windows. On Android and
-Linux, use `tapUrl` to open a page instead.
+On the web the page must still be open. The prebuilt iOS hosts cannot run
+the action. `exact check` refuses `notificationclick` on Android, Linux and
+Windows. On Android and Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
@@ -3186,8 +3426,8 @@ component App:
 | Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
-`exact check` refuses both calls on Android, where a launcher counts the app's
-notifications itself, and on Windows. An app that also ships there
+`exact check` refuses both calls on Android, where a launcher shows a
+[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges), and on Windows. An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
@@ -3211,6 +3451,27 @@ set is the one that shows, so after a push correct it with `setAppBadge` when
 the app opens. `scheduleLocal` leaves the number as it is.
 
 #### Register for push
+
+With the same grant and configuration as `subscribePush()`, read
+`pushSubscription()` at launch and refresh it when the app regains focus,
+as in the permission example. A read never asks for permission. A missing
+subscription yields `null`. If a read fails, retry before removing a token
+from your server.
+
+```contract
+use pushSubscription, PushSubscription from "@exact/notifications"
+component App:
+  resource current = pushSubscription() as shape PushSubscription?
+  view:
+    text current?.provider ?? "No native provider"
+```
+
+On iOS the app asks APNs for a fresh token only if the system reports an
+existing registration. On Android, reading a Firebase token can create one,
+so the app records a successful `subscribePush()` and clears that record on
+unsubscribe. Installations that predate this record need to subscribe once.
+On the web the read checks the existing worker's subscription. It creates
+neither a worker nor a subscription.
 
 Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
 and use a matching provisioning profile. On Android, add Firebase, and on the
@@ -3316,6 +3577,59 @@ Keep your CloudKit settings and other grants. Rebuild the app so its
 `Info.plist` includes the mode. This setting alone runs no Contract action.
 iOS decides how often to wake the app and may never wake it. Read again
 when the app opens.
+
+#### Exchange a native token for an Expo push token
+
+For [Expo Push Service](https://github.com/expo/expo/blob/main/packages/expo-notifications/src/getExpoPushTokenAsync.ts),
+configure the project's push credentials. In `app.ts`, pass the subscription's
+`provider`, `token` and `apnsEnvironment ?? ""`, a stable installation UUID,
+the built app's bundle ID or Android package name and the EAS project UUID.
+Use the returned token with your server. Repeat the exchange after a native
+token change and retry transient failures when connected. Web Push uses a
+different subscription.
+
+```ts
+import { fetch } from "exact:http"
+
+export const grants = "net.fetch https://exp.host\ncrypto.random"
+
+export function installation(): string {
+  return crypto.randomUUID()
+}
+
+export function exchange(provider: string, token: string, environment: string,
+                         deviceId: string, appId: string, projectId: string): string {
+  if ((provider !== "apns" && provider !== "fcm") || !token || !deviceId) {
+    throw new Error("A native subscription and an installation ID are required")
+  }
+  const reply = fetch("https://exp.host/--/api/v2/push/getExpoPushToken", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: provider, deviceToken: token, deviceId: deviceId.toLowerCase(),
+      development: provider === "apns" && environment === "sandbox", appId, projectId
+    })
+  })
+  if (reply.status < 200 || reply.status >= 300) throw new Error("Registration failed")
+  const value = JSON.parse(new TextDecoder().decode(new Uint8Array(reply.body))).data?.expoPushToken
+  if (typeof value !== "string" || !value) throw new Error("Missing push token")
+  return value
+}
+```
+
+Create the UUID once per installation. In the root component, run `create`
+before the first exchange and wait for `deviceId` to be set. Keep it across
+token changes.
+
+```contract
+  state deviceId = "" persist
+  mutation created as shape string then remember
+  action remember:
+    deviceId = created ?? ""
+  action create:
+    if deviceId == "":
+      send created = installation()
+```
 
 #### Answer a push from its buttons
 
@@ -3425,7 +3739,7 @@ its package name, which is `host.android.applicationId` or `app.id`. Save the
 `google-services.json` that Firebase gives you beside `app.json`, and explain
 `android.permission.POST_NOTIFICATIONS` under `permissions`. The build needs
 Gradle on `PATH` and downloads Firebase once. It links Firebase only if the
-app calls `subscribePush` or `unsubscribePush` or reads `pushEvents`.
+app calls `subscribePush` or `unsubscribePush`, reads `pushSubscription` or listens to `pushEvents`.
 
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can
@@ -3521,7 +3835,7 @@ to your sender's public VAPID key, an uncompressed 65-byte P-256 point
 encoded as base64url without padding. Keep the private key on the server.
 
 Serve the app over HTTPS. If you set a Content Security Policy, allow
-`worker-src 'self'`. Only a build that uses push registration ships
+`worker-src 'self'`. Push registration and reminders with a path use
 `exact-pkg/notifications/push-worker.js`. The worker's scope is that
 directory, leaving the page's own worker in place.
 

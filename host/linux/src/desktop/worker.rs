@@ -82,6 +82,8 @@ pub(super) struct Control {
     pub document: Option<Box<reader::Packet>>,
     #[cfg(feature = "surfaces")]
     pub drawn: Option<Box<surface::Packet>>,
+    #[cfg(feature = "videos")]
+    pub video: Option<Box<video::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
@@ -224,6 +226,8 @@ pub(super) struct Frame {
     pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    #[cfg(feature = "videos")]
+    pub seeks: Vec<(u32, f64)>,
     /// Such a frame carries nothing else.
     #[cfg(feature = "surfaces")]
     pub drawn: Vec<surface::Pass>,
@@ -401,6 +405,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "videos")]
+        let mut seeks = Vec::new();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
         let mut hold = None;
@@ -616,6 +622,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
+            }
+            #[cfg(feature = "videos")]
+            {
+                seeks.extend(host.take_seeks());
+                changed |= !seeks.is_empty();
             }
             let surface = host.surface();
             let scope = (
@@ -869,6 +880,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     #[cfg(feature = "reader")]
                     asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "videos")]
+                    seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
                     parts,
@@ -920,7 +933,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 pending = Some((staged, sizes, outcomes, palette, next));
             }
             #[cfg(feature = "surfaces")]
-            if let Some(frame) = drawn.turn(host) {
+            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
@@ -1006,6 +1019,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "surfaces")]
                 Action::Drawn(_) => {
+                    host.input(action)?;
+                    continue;
+                }
+                #[cfg(feature = "videos")]
+                Action::Played(_) => {
                     host.input(action)?;
                     continue;
                 }

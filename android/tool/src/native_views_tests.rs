@@ -32,6 +32,84 @@ fn compile_app(
 }
 
 #[test]
+fn target_sdk_stages_a_plain_manifest_and_guards_discovery() {
+    let config = serde_json::json!({
+        "app":{"id":"com.exact.test","name":"Test"},
+        "host":{"android":{"targetSdkVersion":37}}
+    });
+    let (dir, plan, _) = compile_app(
+        &config.to_string(),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    let app = dir.path().join("app");
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains(r#"android:targetSdkVersion="37""#), "{xml}");
+
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.clone()),
+        unstripped_android: Some("android.so".into()),
+        ..Default::default()
+    };
+    let expected = crate::hybrid_verify::resolve_expectations(&opts).unwrap();
+    let apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            (
+                "classes.dex",
+                &minimal_dex("Lexact/android/ExactActivity;"),
+                0,
+            ),
+            (
+                "assets/app.plan",
+                crate::hybrid_verify_tests::minimal_plan_bytes(),
+                0,
+            ),
+            ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
+        ],
+        true,
+    );
+    let mut tools = MockTools::plain(&expected.package, false);
+    let error = verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap_err();
+    assert!(error.contains("targetSdk must be 37"), "{error}");
+    tools.badge = tools
+        .badge
+        .replace("targetSdkVersion:'36'", "targetSdkVersion:'37'");
+    verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
+
+    let mut invalid = config;
+    for packages in [
+        serde_json::json!(["@exact/local-network"]),
+        serde_json::json!({"@exact/local-network":{}}),
+    ] {
+        invalid["packages"] = packages;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        let why = contract::Manifest::read(&app).unwrap_err();
+        assert!(
+            why.contains("host.android.targetSdkVersion")
+                && why.contains("@exact/local-network")
+                && why.contains("36"),
+            "{why}"
+        );
+    }
+    invalid["packages"] = serde_json::json!([]);
+    for value in [
+        serde_json::json!(35),
+        serde_json::json!(38),
+        serde_json::json!("37"),
+        serde_json::json!(37.0),
+    ] {
+        invalid["host"]["android"]["targetSdkVersion"] = value;
+        std::fs::write(app.join("app.json"), invalid.to_string()).unwrap();
+        assert!(contract::Manifest::read(&app)
+            .unwrap_err()
+            .contains("targetSdkVersion"));
+    }
+}
+
+#[test]
 fn source_link_stages_the_custom_tab_only_when_reached() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("staged");
@@ -812,6 +890,21 @@ fn clipboard_pictures_through_generated_calls() {
     for (app, main, doubles) in [
         ("picture", "exact.android.WritePngTestKt", &png[..]),
         (
+            "paste-picture",
+            "exact.android.ReadImageTestKt",
+            &[
+                "android-paste",
+                "android-image/Graphics.kt",
+                "android-png/Activity.kt",
+                "android-png/Assets.kt",
+                "android-png/Content.kt",
+                "android-png/Cursor.kt",
+                "android-png/Files.kt",
+                "android-png/Uri.kt",
+                png[1],
+            ],
+        ),
+        (
             "image",
             "exact.android.WriteImageTestKt",
             &["android-image", png[0], png[1]],
@@ -1333,4 +1426,67 @@ fn bluetooth_location_explanation_follows_the_minimum_sdk() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "requires Gradle and the Android SDK"]
+fn only_a_face_reader_links_the_detector() {
+    if ran_with_kotlin("native_views_tests::only_a_face_reader_links_the_detector") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, reads) in [
+        ("modules/packages/vision/tests/visitor", true),
+        ("apps/hello", false),
+    ] {
+        let out = dir.path().join(if reads { "visitor" } else { "hello" });
+        crate::native_views::stage_or_check(
+            &android_plan(&root.join(app)),
+            &root.join(app),
+            Some(&out),
+            None,
+            true,
+        )
+        .unwrap();
+        if reads {
+            let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+            assert!(manifest.contains("face.internal.FaceRegistrar"));
+            assert!(!manifest.contains("android.permission.INTERNET"));
+            let source = std::fs::read_to_string(out.join("Faces.kt")).unwrap();
+            assert!(source.contains(r#"listOf<String>("app:/data")"#));
+        }
+        assert_eq!(out.join("Faces.kt").is_file(), reads);
+        assert_eq!(out.join("jni/libface_detector_v2_jni.so").is_file(), reads);
+    }
+}
+
+#[test]
+fn face_reader_pins_only_the_folders_it_can_read() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/vision/tests/visitor");
+    let plan = android_plan(&fixture);
+    let app = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("app.json")).unwrap();
+    let record = |grant: &str| {
+        std::fs::write(
+            app.path().join("app.json"),
+            manifest.replace("fs.read app:/data", grant),
+        )
+        .unwrap();
+        crate::native_views::push::record(app.path(), &plan)
+            .unwrap()
+            .unwrap()
+    };
+    let installed = record("fs.read app:/data");
+    assert_ne!(installed, record("fs.read app:/tmp"));
+    for (grant, prefix) in [
+        ("app:/", "app:"),
+        ("app:/data/visitor.jpg", "app:/data/visitor.jpg"),
+    ] {
+        assert_ne!(installed, record(&format!("fs.read {grant}")));
+        let grants = exact_module_schema::local::vision::folders(app.path()).unwrap();
+        assert_eq!(grants, [prefix.to_owned()].into());
+    }
+    assert_eq!(record("fs.write app:/tmp"), record("fs.write app:/data"));
 }

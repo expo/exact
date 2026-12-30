@@ -52,6 +52,42 @@ fn seeded_the_identity_follows_the_app_and_its_providers() {
 }
 
 #[test]
+fn seeded_app_ts_calls_a_module_that_carries_bytes() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    const CALL: &str = r#"import { shrink } from "local/meter";
+export async function size(): Promise<number> {
+  return (await shrink({ image: new Uint8Array(3) })).length;
+}
+"#;
+    let build = |script: &str| {
+        let files = [
+            (
+                "app.contract",
+                "component App:\n  mutation size as shape number\n  action go:\n    send size = size()\n  view:\n    button \"Go\" press=go\n",
+            ),
+            (MODULE, "module:\n  async shrink(image: bytes) -> bytes\n"),
+            ("modules/meter/rust/lib.rs", "// The build compiles it."),
+            ("app.ts", script),
+        ];
+        compiled(r#""id":"org.exact.one"}"#, &files)
+    };
+    assert!(build(CALL).unwrap().is_some());
+    let sends = CALL
+        .replacen("\n", "\nimport { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n", 1)
+        .replace(".length", ".length + fetch(\"https://a.test\").length");
+    let error = build(&sends).unwrap_err();
+    assert!(
+        error.contains("cannot both call a native module"),
+        "{error}"
+    );
+    // The bytecode leaves this import out.
+    let unused = CALL.replacen("\n", "\nimport { fetch } from \"exact:http\";\n", 1);
+    assert!(build(&unused).unwrap().is_some());
+}
+
+#[test]
 fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
     let id = r#""id":"org.exact.one"}"#;
     let hidden = [("app.contract", &*page("Read", false)), (MODULE, READ)];
@@ -139,6 +175,52 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
     }
 }
 
+fn guide_block(start: &str) -> &'static str {
+    include_str!("../../../../../modules/PACKAGES.md")
+        .split("\n```")
+        .filter_map(|part| part.split_once('\n'))
+        .map(|(_, code)| code)
+        .find(|code| code.starts_with(start))
+        .unwrap()
+}
+
+#[test]
+fn a_picture_paste_links_only_the_reader_and_needs_a_read_grant() {
+    let source = contract::root::checkout();
+    let fixture = source.join("modules/packages/clipboard/tests/paste-picture");
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        guide_block("use readImage,"),
+    )
+    .unwrap();
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    let read = &schema.operations[0];
+    assert_eq!(read.name, "readImage");
+    assert!(read.requires_user_activation && read.requires_foreground);
+    let (_, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "picture",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("clipboard-read-image"));
+    assert!(!manifest.contains("clipboard-image"));
+
+    let write = fixture.with_file_name("image").join("app.json");
+    fs::copy(write, app.path().join("app.json")).unwrap();
+    let error = super::super::compile(app.path(), false).err().unwrap();
+    assert!(error.contains("clipboard.read"), "{error}");
+}
+
 #[test]
 fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -151,6 +233,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
         serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
     assert_eq!(schema.operations.len(), 1);
     assert_eq!(schema.operations[0].name, "writeImage");
+    assert!(stage.clipboard_write_image && !stage.clipboard_read_image);
 }
 
 #[test]
@@ -677,4 +760,91 @@ directory = "vendor"
         },
     )
     .unwrap();
+}
+
+#[test]
+fn reader_links_only_the_services_it_grants() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for grants in [
+        "",
+        "secret.keep token",
+        "fs.read app:/data",
+        "secret.keep token\nfs.write app:/tmp",
+    ] {
+        fs::write(
+            app.join("data/src/lib.rs"),
+            format!("fn grants(&self) -> &str {{\n    {grants:?}\n}}\n"),
+        )
+        .unwrap();
+        let package = super::super::compile(&app, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let (files, manifest) = super::program(
+            (&stage, false, false),
+            &dir.path().join("sdk"),
+            package.runner,
+            "reader",
+            &[],
+            None,
+        )
+        .unwrap();
+        let main = std::str::from_utf8(&files.files["src/main.rs"]).unwrap();
+        for (service, granted) in [
+            ("secrets", grants.contains("secret.keep")),
+            ("files", grants.contains("fs.")),
+        ] {
+            assert_eq!(
+                manifest.contains(&format!("query-{service}")),
+                granted,
+                "{manifest}"
+            );
+            assert_eq!(
+                main.contains(&format!("query_{service}(")),
+                granted,
+                "{main}"
+            );
+        }
+        if !grants.is_empty() {
+            assert!(main.contains(&format!("{grants:?}")), "{main}");
+        }
+    }
+}
+
+#[test]
+fn pixels_need_the_modules_clipboard_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let module = root.join("modules/snip");
+    fs::create_dir_all(module.join("windows")).unwrap();
+    fs::write(
+        module.join("windows/lib.rs"),
+        guide_block("use super::api::{write_rgba"),
+    )
+    .unwrap();
+    fs::write(root.join("app.contract"), guide_block("use copySelection ")).unwrap();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/snip"],"grants":["clipboard.write"]}"#).unwrap();
+    let declaration = guide_block("module:\n  requires clipboard.write\n  async copySelection");
+    for granted in [false, true] {
+        let source = if granted {
+            declaration.to_owned()
+        } else {
+            declaration.replace("  requires clipboard.write\n", "")
+        };
+        fs::write(module.join("module.contract"), source).unwrap();
+        let package = super::super::compile(root, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
+        assert_eq!(api.contains("::write_rgba;"), granted);
+        let (_, manifest) = super::program(
+            (&stage, false, false),
+            contract::root::sdk_root(),
+            package.runner,
+            "pixels",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(manifest.contains("clipboard-rgba"), granted);
+        assert!(!manifest.contains("clipboard-image"));
+    }
 }

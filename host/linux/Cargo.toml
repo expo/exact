@@ -78,6 +78,7 @@ exact-uniform-linux = { path = "../../uniform/linux", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
 gstreamer = { version = "0.24", optional = true }
 gstreamer-app = { version = "0.24", optional = true }
+gstreamer-video = { version = "0.24", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
 exact-engine-origin = { path = "../../engine/origin", optional = true }
 sha2 = {version = "0.10", optional=true}
@@ -127,6 +128,7 @@ exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-js-ts-build = { path = "../../js/ts-build" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
 exact-data-actor-api = { path = "../../data/actor-api" }
@@ -252,7 +254,7 @@ query-secrets = ["query-needs", "exact-secrets/linux-service"]
 query-files = ["queries", "exact-engine-carrier/files"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
-commands = ["context-menus", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
+commands = ["context-menus", "exact-core-engine/field-decorations", "exact-core-link/field-decorations", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-source = ["exact-core-engine/typed-drag"]
@@ -264,6 +266,8 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
 surfaces = ["desktop", "exact-linux-api/surfaces"]
+# The videos of the app's own files, which GStreamer decodes (LLP 1042).
+videos = ["desktop", "exact-core-engine/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop"]
@@ -271,7 +275,7 @@ canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
-script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
+script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]

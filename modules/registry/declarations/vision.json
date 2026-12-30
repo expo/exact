@@ -10,6 +10,34 @@
   "name": "@exact/vision",
   "operations": [
     {
+      "answers": "string",
+      "grants": [],
+      "name": "cropImage",
+      "options": {
+        "crop": {
+          "optional": false,
+          "type": "VisionBox",
+          "wire": {
+            "kind": "named",
+            "name": "VisionBox"
+          }
+        },
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "string",
+        "max_bytes": null
+      },
+      "slice": "crop"
+    },
+    {
       "answers": "DetectedBarcodes",
       "grants": [],
       "name": "detectBarcodes",
@@ -100,6 +128,32 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "AndroidDetectedFace": {
+      "leftEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "rightEyeOpenProbability": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      }
+    },
     "DetectedBarcode": {
       "boundingBox": {
         "optional": false,
@@ -159,6 +213,17 @@
       }
     },
     "DetectedFace": {
+      "android": {
+        "optional": false,
+        "type": "option<AndroidDetectedFace>",
+        "wire": {
+          "inner": {
+            "kind": "named",
+            "name": "AndroidDetectedFace"
+          },
+          "kind": "option"
+        }
+      },
       "boundingBox": {
         "optional": false,
         "type": "VisionBox",
@@ -405,10 +470,37 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_vision_barcodes"
+      "linkUnit": "exact_pkg_vision_barcodes",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS.",
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
+    },
+    "crop": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Crop.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Crop.swift"
+        ],
+        "web": [
+          "web/vision.mjs"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_crop",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS."
+      }
     },
     "faces": {
       "adapterSources": {
+        "android": [
+          "android/Faces.kt"
+        ],
         "ios": [
           "swift/Picture.swift",
           "swift/Faces.swift"
@@ -419,7 +511,10 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_vision_faces"
+      "linkUnit": "exact_pkg_vision_faces",
+      "targetRefusals": {
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
     },
     "text": {
       "adapterSources": {
@@ -433,16 +528,18 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_vision_text"
+      "linkUnit": "exact_pkg_vision_text",
+      "targetRefusals": {
+        "android": "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS.",
+        "web": "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android."
+      }
     }
   },
   "streams": {},
   "targetRefusals": {
-    "android": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "linux": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "tvos": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "web": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
-    "windows": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture."
+    "linux": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web.",
+    "tvos": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web.",
+    "windows": "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web."
   },
   "version": "0.1.0",
   "views": {}

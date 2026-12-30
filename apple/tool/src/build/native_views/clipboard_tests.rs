@@ -160,7 +160,7 @@ component App:
 }
 
 #[test]
-fn clipboard_picture_pastes_only_on_apple() {
+fn clipboard_picture_pastes_on_apple() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     let package = local::clipboard::PACKAGE_ID;
@@ -213,19 +213,12 @@ component App:
         );
     }
     for target in ["linux", "android", "windows", "web"] {
-        let error = contract::compile_path_ported_for_target(&entry, target)
-            .and_then(|compiled| {
-                let contract::PortCompiled::Ordinary(plan, map) = compiled else {
-                    panic!()
-                };
-                contract::check_plan_target(&plan, target, Some(&map), &entry)
-            })
-            .unwrap_err();
-        let reason = format!("{error:?}");
-        assert!(
-            reason.contains("readImage") && reason.contains(target) && reason.contains("omit"),
-            "{reason}"
-        );
+        let contract::PortCompiled::Ordinary(plan, map) =
+            contract::compile_path_ported_for_target(&entry, target).unwrap()
+        else {
+            panic!()
+        };
+        contract::check_plan_target(&plan, target, Some(&map), &entry).unwrap();
     }
 }
 
@@ -433,36 +426,50 @@ import ExactModules
 fn clipboard_png_from_typescript_links_the_sanitizer_without_the_command_writer() {
     let app = root().join("modules/packages/clipboard/tests/picture");
     let source = app.join("app.contract");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
-    else {
-        panic!("expected an ordinary app")
-    };
-    let packages = resolve(&plan, &app, Target::Ios).unwrap();
-    let [provider] = &packages.providers[..] else {
-        panic!("expected one clipboard provider")
-    };
-    let files: BTreeSet<_> = provider
-        .sources
-        .iter()
-        .map(|p| p.file_name().unwrap().to_str().unwrap())
-        .collect();
-    assert_eq!(
-        files,
-        BTreeSet::from(["Module.swift", "Sanitizer.swift", "WritePng.swift"])
-    );
-    assert!(provider.bindings.contains("writePng"));
-    assert!(!provider
-        .bindings
-        .contains("transcode(bytes, toProvider: true)"));
-    assert!(!provider.bindings.contains("writeHtml"));
-    let mut product = crate::build::core_product::Selected::default();
-    let manifest = serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
-    product
-        .select_app_providers(&plan, &manifest, true)
-        .unwrap();
-    assert!(product.config.clipboard_html);
-    assert!(!product.config.clipboard_writer);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
+    let ungranted = tempfile::tempdir().unwrap();
+    let mut denied = manifest.clone();
+    denied["grants"] = serde_json::json!([]);
+    fs::write(ungranted.path().join("app.json"), denied.to_string()).unwrap();
+    for target in [Target::Macos, Target::Ios] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&source, target.as_str()).unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let packages = resolve(&plan, &app, target).unwrap();
+        let [provider] = &packages.providers[..] else {
+            panic!("expected one clipboard provider")
+        };
+        let files: BTreeSet<_> = provider
+            .sources
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            files,
+            BTreeSet::from([
+                "Module.swift",
+                "Sanitizer.swift",
+                "Write.swift",
+                "WritePng.swift"
+            ])
+        );
+        assert!(provider.bindings.contains("writePng"));
+        assert!(!provider
+            .bindings
+            .contains("transcode(bytes, toProvider: true)"));
+        assert!(!provider.bindings.contains("writeHtml"));
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &manifest, true)
+            .unwrap();
+        assert!(product.config.clipboard_html);
+        assert!(!product.config.clipboard_writer);
+        let error = resolve(&plan, ungranted.path(), target).err().unwrap();
+        assert!(error.contains("clipboard.write"), "{error}");
+    }
 }
 
 fn check_call_context(out: &Path, mut swift: std::process::Command) {

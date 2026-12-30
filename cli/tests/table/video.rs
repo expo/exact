@@ -84,9 +84,17 @@ fn native_video_checks_every_unsupported_binding() {
         options.retain(|option| {
             let part = option.starts_with("startTime") || option.starts_with("endTime");
             let poster = option.starts_with("poster");
-            !part && !poster && !option.starts_with("disablepicture")
+            let home = host == "android" && option.starts_with("canStartPicture");
+            !home && !part && !poster && !option.starts_with("disablepicture")
         });
         refused(host, &options);
+        if host == "android" {
+            let out = check(
+                host,
+                &["canStartPictureInPictureAutomaticallyFromInline=true"],
+            );
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        }
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
@@ -178,20 +186,80 @@ fn a_video_plays_a_part_of_its_file_on_apple_and_android() {
     }
 }
 
+/// Checks an app for Linux whose view holds `player`.
+fn linux(player: &str) -> Envelope {
+    let app = format!(
+        r#"component App:
+  state second = 0
+  state clips: Picked[] = []
+  action loaded(files: Picked[]):
+    clips = files
+  action tick(t: number):
+    second = t
+  view:
+    column:
+      {player} width=320 height=180
+"#
+    );
+    let manifest = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+    let files: super::Files = &[
+        ("app.contract", app.as_bytes()),
+        ("app.json", manifest),
+        ("assets/clip.mp4", b"clip"),
+    ];
+    run("exact check linux --strict", files).0
+}
+
 #[test]
 fn desktop_video_refusals_name_the_part_and_its_remedy() {
-    for host in ["linux", "windows"] {
-        let out = check(host, &["startTime=1", "endTime=2"]);
-        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
-        for (name, line) in [("startTime", 5), ("endTime", 6)] {
-            let found = out.findings.iter().any(|f| {
-                f.message.contains(name)
-                    && f.message.contains("Remove")
-                    && f.range.as_ref().is_some_and(|r| r.line == line)
-            });
-            assert!(found, "{host}: {name}: {:?}", out.findings);
-        }
+    let refused = |out: Envelope, name: &str, line: usize| {
+        let found = out.findings.iter().any(|f| {
+            f.message.contains(name)
+                && (f.message.contains("Remove") || f.message.contains("Give it"))
+                && f.range.as_ref().is_some_and(|r| r.line == line)
+        });
+        assert!(found, "{name}: {:?}", out.findings);
+    };
+    for (name, line) in [("startTime", 5), ("endTime", 6)] {
+        refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
     }
+    refused(check("linux", &["startTime=1"]), "assets/clip.mp4", 5);
+    let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;
+    let out = linux(part);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    refused(
+        linux(&format!("{part} controls=true").replace(" startTime=1 endTime=2", "")),
+        "controls",
+        10,
+    );
+    refused(linux(&format!("{part} playbackRate=2")), "playbackRate", 10);
+}
+
+#[test]
+fn a_linux_window_plays_only_the_files_that_the_app_holds() {
+    // The person chooses this file while the app runs.
+    let picked = r#"input type="file" change=loaded aria-label="Import"
+      for clip in clips key=clip.path:
+        video clip.path"#;
+    for (out, reason, line) in [
+        (
+            linux(r#"video "assets/none.mp4""#),
+            "no file `assets/none.mp4`",
+            10,
+        ),
+        (linux(picked), "app's own files", 12),
+    ] {
+        assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+        let found = out.findings.iter().find(|f| f.message.contains(reason));
+        assert_eq!(found.unwrap().range.as_ref().unwrap().line, line);
+    }
+}
+
+#[test]
+fn a_linux_app_that_reads_the_clock_plays_a_video() {
+    let clock = r#"time datetime=1700000300000 format="countdown""#;
+    let out = linux(&format!("{clock}\n      video \"assets/clip.mp4\""));
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
 #[test]
@@ -386,10 +454,10 @@ fn standalone_apple_apps_admit_an_audio_range() {
 }
 
 #[test]
-fn best_start_is_an_apple_video_preference() {
+fn best_start_is_a_native_video_preference() {
     for host in ["ios", "macos", "android", "web", "linux", "windows"] {
         let out = check(host, &[r#"-exact-video-start="best""#]);
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "android") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         } else {
             assert_eq!(out.exit_code, 1);

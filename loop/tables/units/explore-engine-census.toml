@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-explore-engine --test census"
+check = "cargo test --locked -p exact-explore-engine --test all census::"
 measured_ms = 311
 budget_ms = 700
 readings_ms = [292, 299, 311, 272, 298]

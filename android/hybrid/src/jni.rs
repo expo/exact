@@ -65,10 +65,12 @@ macro_rules! launch_jni {
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod app_library_http;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -961,11 +963,16 @@ pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
     _: JClass,
     data: JByteArray,
     focused: JInt,
+    key: JInt,
+    options: JInt,
 ) -> JIntArray {
     let Some(bytes) = read_byte_array(env, data) else {
         return ptr::null_mut();
     };
-    raw::new_int_array(env, &crate::focus::focus_order(&bytes, focused))
+    raw::new_int_array(
+        env,
+        &crate::focus::focus_order(&bytes, focused, key, options),
+    )
 }
 
 #[cfg(all(exact_native, exact_key_routes))]

@@ -1,6 +1,6 @@
 # Answer data requests in Rust
 
-A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.ts`](typescript.md).
+A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.rs`](rust.md) or [`app.ts`](typescript.md).
 
 There are two forms, and an app uses one of them:
 
@@ -16,7 +16,7 @@ There are two forms, and an app uses one of them:
 | Windows | No | Yes, from a clone on Windows |
 | `exact test` | Yes | Yes |
 
-On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module can use live queries and no fixed answers.
+On iOS, macOS, Android, Linux, Windows and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). `app.ts` has [limits on Linux and Windows](typescript.md#wait-for-a-promise). On Linux, an app with such a module can use live queries and no fixed answers.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -139,7 +139,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 ## Live queries
 
-Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS, iOS and Windows apps.
+Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS, iOS and Windows apps. On the web, a Rust crate answers them beside `app.ts` in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust).
 
 On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
@@ -254,7 +254,7 @@ exact build windows
 
 Press **Next page** to change “Field notes” to “A quieter harbor”. For automatic rebuilds, run `exact dev windows`. It watches the data crate, its local dependencies and the workspace files they use. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
 
-Use this path for resource queries in an app without a collection or signed updates. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+Use this path for resource queries in an app without a collection or signed updates. Except on the web, leave out `app.ts`, `app.ibc` and `host.macos.store`, and do not call the Rust data source from a mutation. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries.
 
 On iOS, macOS, Android and Windows, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
 
@@ -429,9 +429,10 @@ impl DataSource for Reader {
 - **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
 - **Android** seals each value with a key in Android Keystore. A standalone app keeps the values across launches. Clearing the app’s data removes them.
-- **`exact open`, Windows and Apple Watch** refuse the grant or the query by name.
+- **Windows** keeps up to 2,560 UTF-8 bytes per value in Credential Manager. Development builds and installed apps have separate entries for the same `app.id`.
+- **`exact open` and Apple Watch** refuse the grant or the query by name.
 
-To try this in the reader without a sign-in service, replace `&new_token()?` with `"sample"`. To see which launch saves the value, add `return Ok(Value::Bool(false).into());` just after `store.set`. Use this view and run `exact build android`:
+To try this in the reader without a sign-in service, replace `&new_token()?` with `"sample"`. To see which launch saves the value, add `return Ok(Value::Bool(false).into());` just after `store.set`. Use this view and run `exact build android` or `exact build windows`:
 
 ```contract
 component App:
@@ -475,6 +476,16 @@ impl DataSource for Notes {
 }
 ```
 
+To read the note only while signed in, return `"secret.keep reader.token\nfs.read app:/data/note.txt"` from `grants`. In `answer`, change `_: &mut Store` to `store: &mut Store` and put this guard before the `match`.
+
+```rust
+if store.get("reader.token").is_none() {
+    return Ok(Value::str("").into());
+}
+```
+
+The same store is available in `parse`. On sign-out, unmount the note resource to cancel any pending read. Call `store.forget("reader.token")?` in a successful query to remove the token for future reads.
+
 `parse` can return another `Answer::Later`, for example to write after it reads. `storage::file` gives the bytes of a file, and `storage::response` gives the result of any other operation as JSON.
 
 | Operation | Arguments beside `path` | Result |
@@ -489,9 +500,9 @@ impl DataSource for Notes {
 - **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On Android, iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
-- **Android, iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot use them there.
+- **Android, iOS, macOS and Windows** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot use them there.
 - **`exact test`** gives each test empty folders.
-- **`exact open`, Windows and Apple Watch** refuse the grant or the request by name.
+- **`exact open` and Apple Watch** refuse the grant or the request by name.
 
 ## What a query can do
 

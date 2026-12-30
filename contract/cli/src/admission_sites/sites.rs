@@ -337,12 +337,12 @@ impl SourceMap {
         if let Some((span, name, font)) = sites
             .decoration_font
             .as_ref()
-            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android"))
+            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android" | "linux"))
         {
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
@@ -397,7 +397,12 @@ impl SourceMap {
             .as_ref()
             .or(sites.transform.as_ref())
         {
-            errors.extend(transform_list_error(target, name.as_deref(), *span));
+            errors.extend(transform_list_error(
+                target,
+                name.as_deref(),
+                sites.animated_transform.is_some(),
+                *span,
+            ));
         }
         errors.extend(
             sites

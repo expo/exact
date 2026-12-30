@@ -357,7 +357,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web, Android, iOS and macOS a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS, macOS and Linux a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -378,23 +378,26 @@ The app resolves the token at the canvas. `light-dark()`, the nearest `color-sch
 with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
 is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
 surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
-blue instead. Give both an explicit token to match them.
+blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
+and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
+the surface takes the nearest `accent-color`.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning. A token that follows a mode or a run-time dial is refused.
 
-`exact check` refuses `color(…)` for Linux and Windows. Keep the colours in the crate
-there, and pass a boolean that picks one.
+`exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
+that picks one.
 
 ## Hear fingers, the mouse and keys
 
 | `Input` | What it says |
 |---|---|
-| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
+| `Pointer(p)` | A finger, a pen or the mouse: `p.kind`, `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -429,8 +432,41 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
-gives nothing. Read `k.code` there.
+Tap the canvas on iOS or click it on macOS to give it the hardware keyboard.
+Without Shift, Control+C and Command+C both give `k.key == "c"`. The corresponding
+`control` or `meta` flag stays set and `k.text()` returns `None`. Named keys such as Home and
+F1 also give no text. When Option selects a character such as `ø`, `k.modifiers.alt` is false
+so `k.text()` returns that character. On iOS, UIKit removes Shift from the comparison text.
+Exact uses uppercase letters and the US shifted symbols to distinguish Shift from Option.
+Moving the keyboard to another view releases held keys. A late key-up passes on.
+
+An accent key arrives as `Dead`, and the next character has the accent, such as `é`. A character
+that AltGr chose, or Option on a Mac, has `alt` unset, so it is not taken for a shortcut.
+
+For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
+both have `p.contact == 0`. Android does not identify the device yet, so handle `Unknown`.
+Control and the wheel can zoom even if a plain scroll arrives in the same frame.
+
+```rust
+use exact_gpu_surface::{Input, Phase, PointerKind};
+
+fn action(input: Input<'_>) -> &'static str {
+    match input {
+        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+            PointerKind::Touch => "scroll",
+            PointerKind::Pen | PointerKind::Mouse => "select",
+            PointerKind::Unknown => "drag",
+        },
+        Input::Wheel(w) if w.modifiers.control => "zoom",
+        Input::Wheel(_) => "scroll",
+        _ => "ignore",
+    }
+}
+```
+
+Shift turns a wheel with steps sideways, so that turn is in `w.delta[0]`. In a browser a wheel with
+Control arrives as `Pinch`, because a trackpad's pinch looks the same there. Handle both to zoom
+everywhere.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
@@ -659,7 +695,7 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| ``dot=color(…)` passes a colour to a surface, which windows does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |

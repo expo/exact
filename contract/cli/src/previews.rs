@@ -44,7 +44,7 @@ impl DataSource for InertPreviewData {
 /// Validated preview environment options.
 #[derive(Debug, Clone)]
 struct PreviewOptions {
-    setup: Option<String>,
+    setup: Option<Box<(String, Span)>>,
     width: f32,
     height: f32,
     scheme: String,
@@ -252,7 +252,7 @@ fn parse_preview_options<T>(
         match attr.name.as_str() {
             "setup" => match &attr.value {
                 Expr::Str(s, _) if opts.setup.is_none() && valid_setup(s) => {
-                    opts.setup = Some(s.clone())
+                    opts.setup = Some(Box::new((s.clone(), attr.span)))
                 }
                 _ => diags.push(diagnostic(
                     "preview-invalid-option",
@@ -504,6 +504,23 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
     }
 }
 
+/// The launcher keeps only explicit overrides. An omitted option follows the window,
+/// even if the verifier supplies a deterministic default for it.
+#[derive(Clone)]
+pub struct PreviewLaunch {
+    /// A Swift fixture relative to its module, and where the example names it.
+    pub(crate) setup: Option<Box<(String, Span)>>,
+    /// Validated overrides for the preview window.
+    pub display: serde_json::Value,
+}
+
+impl PreviewLaunch {
+    /// The Swift fixture, relative to its module.
+    pub fn setup(&self) -> Option<&str> {
+        self.setup.as_deref().map(|(name, _)| name.as_str())
+    }
+}
+
 /// Select before platform pruning and sizing so only the sample sizes its children.
 pub(crate) fn select(
     file: &File,
@@ -511,7 +528,7 @@ pub(crate) fn select(
     strings: Option<Arc<Strings>>,
     target: Option<&str>,
     prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
-) -> Result<(File, Option<String>), Vec<CompileError>> {
+) -> Result<(File, Box<PreviewLaunch>), Vec<CompileError>> {
     use crate::sources::name_error;
     let mut matches = file.previews().iter().filter(|p| p.name == name);
     let Some(p) = matches.next() else {
@@ -548,19 +565,27 @@ pub(crate) fn select(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    if options.setup.is_some() && target != Some("macos") {
+    if options.setup.is_some() && !matches!(target, Some("macos" | "ios")) {
         return Err(vec![name_error(
             "preview-invalid-option",
-            "Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.".into(),
+            "Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.".into(),
             p.span,
         )]);
     }
     let mut base = file.clone();
     prepare(&mut base)?;
     let types = preview_types(&base, strings);
+    let mut display = options.to_json();
+    display
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != "now" && p.options.iter().any(|option| option.name == *key));
     Ok((
         build_preview_file((&base, file), types.as_ref(), p),
-        options.setup,
+        Box::new(PreviewLaunch {
+            setup: options.setup,
+            display,
+        }),
     ))
 }
 

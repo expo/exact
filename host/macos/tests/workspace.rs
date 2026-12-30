@@ -614,10 +614,12 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     run_swift(dir.path(), &[source.to_str().unwrap()]);
 }
 
-#[test]
-fn seeded_workspace_requires_mounted_control_kinds() {
-    let plan = contract::compile(r#"
+fn workspace_plan() -> exact_plan::Plan {
+    contract::compile(r#"
 component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeNote()
   state primary = 216
   state secondary = 280
   state body = ""
@@ -633,7 +635,31 @@ component App:
       box(testId="detail"):
         input(testId="title", bind=title, aria-label="title")
         textarea(testId="body", bind=body, aria-label="body")
-"#).unwrap();
+        text "Edited" testId="dirty"
+        button "Save" testId="save" press=save
+"#).unwrap()
+}
+
+#[test]
+fn seeded_embedded_workspace_refuses_save_without_a_call_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let mut options = workspace();
+    options["unsavedIndicator"] = "dirty".into();
+    options["saveButton"] = "save".into();
+    let json = json!({"host":{"macos":{"workerEngine":false,"workspace":options}}});
+    std::fs::write(app.path().join("app.json"), json.to_string()).unwrap();
+    let out = app.path().join("host");
+    let why = exact_macos::build::embedded_swift(app.path(), &workspace_plan(), &out).unwrap_err();
+    assert!(
+        why.contains("workspace.saveButton") && why.contains("standalone"),
+        "{why}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn seeded_workspace_requires_mounted_control_kinds() {
+    let plan = workspace_plan();
     config(workspace())
         .unwrap()
         .validate_workspace(&plan)
@@ -941,7 +967,7 @@ fn only_a_sidebar_list_links_its_selection_and_keys() {
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
         for name in [
             "class MacSidebarLists",
-            "var acceptsFirstResponder: Bool { selects }",
+            "var acceptsFirstResponder: Bool { selects || hearsPaste }",
         ] {
             assert_eq!(swift.contains(name), linked, "{style}: {name}");
         }
