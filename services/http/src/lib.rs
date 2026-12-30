@@ -1,36 +1,31 @@
-//! Commit-level CapSec carrier enforcers (`Ibex design record 0013.000` §3.5):
-//! - [`ExactHttpCarrier`]: manual redirect loop with Gate-3 re-admission on every hop,
-//!   connect-time resolved-IP SSRF / cloud-metadata check, cross-origin credential header
-//!   stripping, and pre-buffer `maxResponseBytes` + `max_heap_bytes` reservation.
-//! - [`ExactFsCarrier`]: dual spelt + symlink-realized admission at commit time without
-//!   leaking denied filesystem existence.
-//! - [`ExactEnvCarrier`]: Gate-3 live `env.get(name)` admission against `app ∧ package ∧ session`.
-//! - [`ExactNativeModuleCarrier`]: Gate-3 `native.module` op admission + revocation check.
+#![forbid(unsafe_code)]
+//! Commit-level HTTP carrier rules shared by TypeScript and compiled app code (LLP 1279.000 D4):
+//! manual redirect loop with grant re-admission on every hop, connect-time resolved-IP SSRF and
+//! cloud-metadata checks, cross-origin credential header stripping, request and response byte
+//! limits, request cancellation tables, and app-file uploads and downloads.
 
-#[cfg(feature = "vm")]
-use crate::capsec::cap_denied_js;
-use crate::capsec::{
+mod address;
+pub mod download;
+pub mod upload;
+
+use address::{check_resolved_ip, choose_address, crosses_local_network};
+use download::{Download, StagedFile, Written};
+use exact_grants::{origin_of, HttpMethod, Operation, Origin};
+use exact_service_authority::{
     sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
-    LOCAL_NETWORK_GRANT,
 };
-use crate::download::{self, Download, StagedFile, Written};
-use crate::upload::{self, FilePart, RequestBody, Upload};
-use exact_grants::policy::APP_PRINCIPAL;
-use exact_grants::{
-    is_cloud_metadata, is_local_network, origin_of, Grant, HttpMethod, Operation, Origin,
-};
-#[cfg(feature = "vm")]
-use ibex_value::Value as JsValue;
-#[cfg(feature = "vm")]
-use ibex_vm::Vm;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
+use upload::{FilePart, RequestBody, Upload};
 use url::Url;
 
 const MAX_REDIRECT_HOPS: usize = 10;
+
+/// Grant suggestion emitted when a granted host resolves to a local-network address.
+pub const LOCAL_NETWORK_GRANT: &str = "net.fetch local-network";
 
 /// Only the transport can set the authority, framing and connection fields.
 const TRANSPORT_HEADERS: [&str; 10] = [
@@ -45,6 +40,16 @@ const TRANSPORT_HEADERS: [&str; 10] = [
     "transfer-encoding",
     "upgrade",
 ];
+
+/// Format the byte-limit refusal when a request body or its headers exceed `max_bytes`.
+pub fn request_too_large(max_bytes: usize) -> String {
+    format!("the body is larger than the {max_bytes} bytes the app can take now")
+}
+
+/// Format the byte-limit refusal when a reply exceeds `max_bytes`.
+pub fn reply_too_large(max_bytes: usize) -> String {
+    format!("the reply is larger than the {max_bytes} bytes the app can take now")
+}
 
 fn header_bytes(headers: &[(String, String)]) -> usize {
     headers.iter().fold(0usize, |n, (k, v)| {
@@ -74,27 +79,13 @@ fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierErro
     Ok(())
 }
 
-/// Error returned by CapSec carriers (either structured capability denial or transport/bounds error).
+/// Error returned by HTTP carriers (either structured capability denial or transport/bounds error).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CarrierError {
     Denied(DenialRecord),
     InvalidInput(String),
     HeapBudgetExceeded(String),
     Transport(String),
-}
-
-impl CarrierError {
-    /// Convert into a frozen guest JS exception (`CAP_DENIED` on capability denial, never
-    /// leaking denied filesystem existence).
-    #[cfg(feature = "vm")]
-    pub fn into_js_error(self, vm: &mut Vm) -> JsValue {
-        match self {
-            Self::Denied(denial) => cap_denied_js(vm, &denial),
-            Self::InvalidInput(msg) => vm.make_type_error(&msg),
-            Self::HeapBudgetExceeded(msg) => vm.make_range_error(&msg),
-            Self::Transport(msg) => vm.make_type_error(&msg),
-        }
-    }
 }
 
 /// Outbound HTTP request passed to [`HttpTransport`].
@@ -119,31 +110,16 @@ pub struct HttpResponse<B = Vec<u8>> {
     pub body: B,
 }
 
-const NO_APP_FILES: &str = "this host cannot send an app file. Send bytes in `body` here";
-
 /// Host HTTP transport abstraction with explicit connect-time DNS resolution hook so
 /// [`ExactHttpCarrier`] enforces resolved-IP SSRF checks before any bytes are sent.
 pub trait HttpTransport: Send + Sync {
     /// Resolve `host` to the IP addresses the transport will connect to.
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String>;
 
-    /// [`upload::read`] if this transport can send app files, or else what the app can do instead.
-    #[cfg(feature = "vm")]
-    fn file_bodies(&self) -> Result<upload::Read, &'static str> {
-        Err(NO_APP_FILES)
-    }
-
     /// Open the regular file an `app:/` path names inside the app's own folders. The carrier has
     /// checked the `fs.read` grant.
     fn open_file(&self, _path: &str) -> Result<upload::AppFile, String> {
-        Err(NO_APP_FILES.into())
-    }
-
-    /// [`download::read`] if this transport can write a reply to an app file, or else what the
-    /// app can do instead.
-    #[cfg(feature = "vm")]
-    fn file_replies(&self) -> Result<download::Read, &'static str> {
-        Err(download::NO_REPLY_FILES)
+        Err(upload::NO_APP_FILES.into())
     }
 
     /// Start the file that will replace the one an `app:/` path names. The carrier has checked the
@@ -152,7 +128,7 @@ pub trait HttpTransport: Send + Sync {
         Err(download::NO_REPLY_FILES.into())
     }
 
-    /// Perform ONE non-redirecting HTTP hop (redirects MUST NOT be followed internally).
+    /// Perform one non-redirecting HTTP hop (redirects must not be followed internally).
     /// Reserve the UTF-8 size of status and header fields before copying them.
     /// A second reservation only charges any increase in the reported total.
     fn send_hop(
@@ -312,11 +288,43 @@ impl<C: 'static> PendingHop<C> {
     }
 }
 
-/// Commit-level HTTP carrier enforcing Gate 3 on every hop, connect-time resolved-IP SSRF
-/// blocking, cross-origin credential stripping, and pre-buffer size reservation.
+/// Writes the body of a reply that was admitted under the lease.
+pub(crate) type Save<'a> =
+    Box<dyn FnOnce(&BudgetLease, Box<dyn Read>) -> Result<Written, CarrierError> + 'a>;
+
+enum Destination {
+    Collect(Option<Download>),
+    Reader,
+}
+
+/// An admitted final HTTP response whose body is read incrementally under its budget lease.
+pub struct AdmittedResponse<'a> {
+    session: &'a CapSecSession,
+    reply: HttpResponse<Box<dyn Read>>,
+    lease: BudgetLease,
+}
+
+impl AdmittedResponse<'_> {
+    /// Take the response status and headers, leaving an empty body.
+    pub fn head(&mut self) -> HttpResponse {
+        HttpResponse {
+            status: self.reply.status,
+            headers: std::mem::take(&mut self.reply.headers),
+            body: Vec::new(),
+        }
+    }
+
+    /// Read the next body bytes into `bytes`, debiting them against the response budget.
+    pub fn read(&mut self, bytes: &mut [u8]) -> Result<usize, CarrierError> {
+        read_admitted(self.session, &self.lease, &mut *self.reply.body, bytes)
+    }
+}
+
+/// Commit-level HTTP carrier enforcing grant admission on every hop, connect-time resolved-IP
+/// SSRF blocking, cross-origin credential stripping, and pre-buffer size reservation.
 pub struct ExactHttpCarrier {
     session: CapSecSession,
-    pub(crate) transport: Arc<dyn HttpTransport>,
+    transport: Arc<dyn HttpTransport>,
     armed: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -343,7 +351,7 @@ impl ExactHttpCarrier {
         method_str: &str,
         headers: Vec<(String, String)>,
         body: impl Into<RequestBody>,
-        vm_heap_headroom: usize,
+        max_bytes: usize,
     ) -> Result<HttpResponse, CarrierError> {
         self.fetch_to(
             principal,
@@ -351,7 +359,7 @@ impl ExactHttpCarrier {
             method_str,
             headers,
             body.into(),
-            vm_heap_headroom,
+            max_bytes,
             None,
         )
         .map(|(reply, _)| reply)
@@ -366,27 +374,28 @@ impl ExactHttpCarrier {
         method_str: &str,
         headers: Vec<(String, String)>,
         body: RequestBody,
-        vm_heap_headroom: usize,
+        max_bytes: usize,
         to: Option<Download>,
     ) -> Result<(HttpResponse, Option<Written>), CarrierError> {
-        let mut response = self.response(
+        let (mut response, reserved, save) = self.response(
             principal,
             url,
             method_str,
             headers,
             body,
-            vm_heap_headroom,
+            max_bytes,
             Destination::Collect(to),
         )?;
         let mut head = response.head();
-        let written = match response.save {
+        let written = match save {
             Some(save) => Some(save(&response.lease, response.reply.body)?),
             None => {
                 head.body = read_response(
                     &self.session,
                     &response.lease,
                     response.reply.body,
-                    response.headroom,
+                    max_bytes,
+                    reserved,
                 )?;
                 None
             }
@@ -394,18 +403,54 @@ impl ExactHttpCarrier {
         Ok((head, written))
     }
 
-    /// Hold the final hop's grant until the consumer has finished with its body.
+    /// Send the request and return the admitted final response so the caller can pull its body
+    /// incrementally while holding its budget lease.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn response(
+    pub fn fetch_stream(
         &self,
         principal: &str,
         url: &str,
         method_str: &str,
         headers: Vec<(String, String)>,
         body: RequestBody,
-        vm_heap_headroom: usize,
-        destination: Destination,
+        max_bytes: usize,
     ) -> Result<AdmittedResponse<'_>, CarrierError> {
+        let (response, _, _) = self.response(
+            principal,
+            url,
+            method_str,
+            headers,
+            body,
+            max_bytes,
+            Destination::Reader,
+        )?;
+        Ok(response)
+    }
+
+    /// Convenience helper for requests with no custom headers or file bodies.
+    pub fn fetch_simple(
+        &self,
+        principal: &str,
+        url: &str,
+        method: &str,
+        body: Vec<u8>,
+        max_bytes: usize,
+    ) -> Result<HttpResponse, CarrierError> {
+        self.fetch(principal, url, method, Vec::new(), body, max_bytes)
+    }
+
+    /// Hold the final hop's grant until the consumer has finished with its body.
+    #[allow(clippy::too_many_arguments)]
+    fn response(
+        &self,
+        principal: &str,
+        url: &str,
+        method_str: &str,
+        headers: Vec<(String, String)>,
+        body: RequestBody,
+        max_bytes: usize,
+        destination: Destination,
+    ) -> Result<(AdmittedResponse<'_>, usize, Option<Save<'_>>), CarrierError> {
         if self
             .armed
             .as_ref()
@@ -460,10 +505,10 @@ impl ExactHttpCarrier {
             let size = current_body
                 .len()
                 .saturating_add(header_bytes(&current_headers));
-            if size > vm_heap_headroom {
-                return Err(CarrierError::HeapBudgetExceeded(
-                    "request exceeds VM heap headroom".into(),
-                ));
+            if size > max_bytes {
+                return Err(CarrierError::HeapBudgetExceeded(request_too_large(
+                    max_bytes,
+                )));
             }
             let file_bytes = current_file.as_ref().map_or(0, |file| file.len);
             let req_bytes = (size as u64).saturating_add(file_bytes);
@@ -483,7 +528,7 @@ impl ExactHttpCarrier {
                 .authorize_at_epoch(principal, &op, debit, Some(epoch))
                 .map_err(CarrierError::Denied)?;
 
-            // Connect-time resolved-IP validation: blocks cloud metadata ALWAYS and blocks DNS
+            // Connect-time resolved-IP validation: blocks cloud metadata always and blocks DNS
             // rebinding to private/link-local/loopback IPs unless admitted for that class.
             let ips = self.transport.resolve_ips(&current_origin.host);
             self.session
@@ -496,9 +541,13 @@ impl ExactHttpCarrier {
                 ));
             }
             for &ip in &ips {
-                if let Err(suggested_minimal_grant) =
-                    self.check_resolved_ip(principal, &current_origin, current_method, ip)
-                {
+                if let Err(suggested_minimal_grant) = check_resolved_ip(
+                    &self.session,
+                    principal,
+                    &current_origin,
+                    current_method,
+                    ip,
+                ) {
                     let denial = DenialRecord {
                         turn_id: self.session.turn_id(),
                         principal: principal.to_string(),
@@ -531,10 +580,8 @@ impl ExactHttpCarrier {
                 .map_err(CarrierError::Denied)?;
             let mut reserved = 0;
             let mut reserve = |bytes: usize| {
-                if bytes > vm_heap_headroom {
-                    return Err(CarrierError::HeapBudgetExceeded(
-                        "response exceeds VM heap headroom".into(),
-                    ));
+                if bytes > max_bytes {
+                    return Err(CarrierError::HeapBudgetExceeded(reply_too_large(max_bytes)));
                 }
                 self.session
                     .debit_response_bytes(&lease, bytes.saturating_sub(reserved) as u64)
@@ -549,7 +596,6 @@ impl ExactHttpCarrier {
             let resp = resp?;
             // Enforce the minimum even for in-memory transports with no delegate.
             reserve(header_bytes(&resp.headers).saturating_add(3))?;
-            let headroom = vm_heap_headroom - reserved;
             let location =
                 find_header(&resp.headers, "location").filter(|_| is_redirect_status(resp.status));
             if let Some(location) = location {
@@ -557,7 +603,7 @@ impl ExactHttpCarrier {
                     return Err(CarrierError::Transport("too many HTTP redirects".into()));
                 }
                 // Charge intermediate bodies under their own leases.
-                read_response(&self.session, &lease, resp.body, headroom)?;
+                read_response(&self.session, &lease, resp.body, max_bytes, reserved)?;
                 let next_url = resolve_redirect_url(&req.url, location)?;
                 current_headers = req.headers;
                 current_body = req.body;
@@ -586,14 +632,15 @@ impl ExactHttpCarrier {
                 continue;
             }
             let save = save.take_if(|_| (200..300).contains(&resp.status));
-            return Ok(AdmittedResponse {
-                #[cfg(feature = "vm")]
-                session: &self.session,
-                reply: resp,
-                lease,
-                headroom,
+            return Ok((
+                AdmittedResponse {
+                    session: &self.session,
+                    reply: resp,
+                    lease,
+                },
+                reserved,
                 save,
-            });
+            ));
         }
         Err(CarrierError::Transport("too many HTTP redirects".into()))
     }
@@ -643,7 +690,10 @@ impl ExactHttpCarrier {
             .map_err(CarrierError::Denied)?;
         let failed =
             |path: &str, why| CarrierError::Transport(format!("exactBodyTo: {path}: {why}"));
-        let mut file = (self.transport.stage_file(&path)).map_err(|why| failed(&path, why))?;
+        let mut file = self
+            .transport
+            .stage_file(&path)
+            .map_err(|why| failed(&path, why))?;
         Ok(Box::new(move |lease, mut body| {
             let mut chunk = [0; 8192];
             let mut bytes = 0;
@@ -654,7 +704,9 @@ impl ExactHttpCarrier {
                     bytes_out: count as u64,
                     ..BudgetDebit::default()
                 };
-                (self.session.debit(&grant, debit)).map_err(CarrierError::Denied)?;
+                self.session
+                    .debit(&grant, debit)
+                    .map_err(CarrierError::Denied)?;
                 if count == 0 {
                     break;
                 }
@@ -665,287 +717,6 @@ impl ExactHttpCarrier {
             file.publish().map_err(|why| failed(&path, why))?;
             Ok(Written { path, bytes })
         }))
-    }
-
-    /// Convenience helper used by Gate 2 `exact:http.fetch`.
-    pub fn fetch_simple(
-        &self,
-        principal: &str,
-        url: &str,
-        method: &str,
-        body: Vec<u8>,
-        vm_heap_headroom: usize,
-    ) -> Result<HttpResponse, CarrierError> {
-        self.fetch(principal, url, method, Vec::new(), body, vm_heap_headroom)
-    }
-
-    /// A package or session may refuse an address the app already allows.
-    fn check_resolved_ip(
-        &self,
-        principal: &str,
-        req_origin: &Origin,
-        method: HttpMethod,
-        ip: IpAddr,
-    ) -> Result<(), Option<String>> {
-        // The global check excludes metadata addresses, including embedded IPv4.
-        // Only the remaining addresses need formatting for the grant checks.
-        if is_globally_routable_ip(ip) {
-            return Ok(());
-        }
-        // Cloud instance metadata endpoints (including CGNAT metadata 100.100.100.200)
-        // are NEVER permitted under any grant.
-        if is_disallowed_metadata_ip(ip) {
-            return Err(None);
-        }
-        let ip_host = host_of(ip);
-        // Non-global resolved IP (unspecified, loopback, private, link-local, CGNAT,
-        // multicast, broadcast, documentation/reserved, or IPv4-compatible IPv6): require
-        // explicit matching grant across app, package, and session grants.
-        let ip_origin = Origin::new(&req_origin.scheme, &ip_host, req_origin.port);
-        let session_grant = self.session.session_grant_snapshot();
-        let app_grants = &self.session.policy().policy().app;
-        let pkg_grants = self.session.policy().grants_for_principal(principal);
-        let admits_ip = |grants: &exact_grants::GrantSet| {
-            grants.iter().any(|g| match g {
-                Grant::Fetch(o) => o == &ip_origin,
-                Grant::FetchLocalNetwork { loopback } => {
-                    matches!(ip_origin.scheme.as_str(), "http" | "https")
-                        && is_local_network(&ip_host, *loopback)
-                }
-                Grant::FetchMethods { target, methods } if methods.contains(&method) => {
-                    match target {
-                        exact_grants::FetchTarget::Origin(o) => o == &ip_origin,
-                        exact_grants::FetchTarget::LocalNetwork { loopback } => {
-                            matches!(ip_origin.scheme.as_str(), "http" | "https")
-                                && is_local_network(&ip_host, *loopback)
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            })
-        };
-        if !admits_ip(app_grants) {
-            return Err(
-                (principal == APP_PRINCIPAL && needs_local_network(req_origin, ip))
-                    .then(|| LOCAL_NETWORK_GRANT.into()),
-            );
-        }
-        if !admits_ip(pkg_grants) || !admits_ip(&session_grant) {
-            return Err(None);
-        }
-        Ok(())
-    }
-}
-
-/// The first address that the request may go to. In plain HTTP the name and the address belong to
-/// the same place, this device or the local network (LLP 1133.036 D5). So no name can lead such a
-/// request from one to the other, or from outside to either.
-fn choose_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, CarrierError> {
-    let place = |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
-    let named = place(&origin.host);
-    let allowed =
-        |ip: &&IpAddr| origin.scheme != "http" || named.is_some() && named == place(&host_of(**ip));
-    // The address of a link needs the interface, which `IpAddr` does not carry.
-    let link = |ip: &&IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
-    let ip = ips.iter().filter(allowed).min_by_key(link);
-    ip.copied().ok_or_else(|| {
-        CarrierError::Transport(format!(
-            "Use HTTPS for {} at {}. Plain HTTP needs a local name and a local address",
-            origin.host, ips[0]
-        ))
-    })
-}
-
-/// Whether [`LOCAL_NETWORK_GRANT`] would let a request for `origin` go to `ip`. [`choose_address`]
-/// refuses a public name in plain HTTP with the grant too.
-fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
-    is_local_network(&host_of(ip), false)
-        && (origin.scheme != "http" || is_local_network(&origin.host, false))
-}
-
-/// Whether a redirect leaves a device that answers in plain HTTP for anything outside the local
-/// network, or leads there from outside.
-fn crosses_local_network(from: &Origin, to: &Origin) -> bool {
-    let local = |origin: &Origin| is_local_network(&origin.host, false);
-    let plain = |origin: &Origin| origin.scheme == "http" && local(origin);
-    local(from) != local(to) && (plain(from) || plain(to))
-}
-
-/// An address as a URL writes its host.
-fn host_of(ip: IpAddr) -> String {
-    match ip {
-        IpAddr::V4(v4) => v4.to_string(),
-        IpAddr::V6(v6) => format!("[{v6}]"),
-    }
-}
-
-fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
-    const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
-    let ip_host = match ip {
-        IpAddr::V4(v4) => {
-            if v4 == CGNAT_METADATA {
-                return true;
-            }
-            v4.to_string()
-        }
-        IpAddr::V6(v6) => {
-            if v6.to_ipv4_mapped() == Some(CGNAT_METADATA)
-                || ipv4_compatible_v6(v6) == Some(CGNAT_METADATA)
-            {
-                return true;
-            }
-            if let Some(v4) = ipv4_compatible_v6(v6) {
-                if is_cloud_metadata(&v4.to_string()) {
-                    return true;
-                }
-            }
-            format!("[{v6}]")
-        }
-    };
-    is_cloud_metadata(&ip_host)
-}
-
-/// Deprecated RFC 4291 IPv4-compatible IPv6 (`::a.b.c.d`, excluding `::` and `::1`).
-fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
-    let segs = v6.segments();
-    if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
-        Some(Ipv4Addr::new(
-            (segs[6] >> 8) as u8,
-            segs[6] as u8,
-            (segs[7] >> 8) as u8,
-            segs[7] as u8,
-        ))
-    } else {
-        None
-    }
-}
-
-/// True only for globally routable unicast IPv4/IPv6 addresses per RFC 6890.
-fn is_globally_routable_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_globally_routable_v4(v4),
-        IpAddr::V6(v6) => is_globally_routable_v6(v6),
-    }
-}
-
-fn is_globally_routable_v4(v4: Ipv4Addr) -> bool {
-    let [a, b, c, _] = v4.octets();
-    // 0.0.0.0/8 ("this network", RFC 1122 / RFC 6890)
-    if a == 0 {
-        return false;
-    }
-    // RFC 1918 private, 127.0.0.0/8 loopback, 169.254.0.0/16 link-local,
-    // 224.0.0.0/4 multicast, 255.255.255.255 broadcast, documentation ranges.
-    if v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_multicast()
-        || v4.is_broadcast()
-        || v4.is_documentation()
-        || v4.is_unspecified()
-    {
-        return false;
-    }
-    // 100.64.0.0/10 Shared Address Space / CGNAT (RFC 6598)
-    if a == 100 && (64..=127).contains(&b) {
-        return false;
-    }
-    // 192.0.0.0/24 IETF protocol assignments (RFC 6890)
-    if a == 192 && b == 0 && c == 0 {
-        return false;
-    }
-    // 192.88.99.0/24 6to4 relay anycast (deprecated, RFC 7526)
-    if a == 192 && b == 88 && c == 99 {
-        return false;
-    }
-    // 198.18.0.0/15 benchmarking (RFC 2544)
-    if a == 198 && matches!(b, 18 | 19) {
-        return false;
-    }
-    // 240.0.0.0/4 reserved for future use (RFC 1112)
-    if a >= 240 {
-        return false;
-    }
-    true
-}
-
-fn is_globally_routable_v6(v6: Ipv6Addr) -> bool {
-    if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
-        return false;
-    }
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return is_globally_routable_v4(v4);
-    }
-    if ipv4_compatible_v6(v6).is_some() {
-        return false;
-    }
-    let s = v6.segments();
-    // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
-    if s[0] == 0x0064 && s[1] == 0xff9b {
-        if s[2..6] == [0, 0, 0, 0] {
-            let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-            return is_globally_routable_v4(v4);
-        }
-        if s[2] == 1 {
-            return false;
-        }
-    }
-    // Discard-only 100::/64 (RFC 6666)
-    if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
-        return false;
-    }
-    // 2001::/23 IETF protocol assignments (except Teredo/PCP/etc. non-global),
-    // 2001:db8::/32 documentation (RFC 3849), 2001:2::/48 benchmarking (RFC 5180),
-    // 2002::/16 6to4 (deprecated), 3fff::/20 documentation (RFC 9637)
-    if s[0] == 0x2001 && (s[1] == 0x0db8 || (s[1] == 0x0002 && s[2] == 0) || s[1] < 0x0020) {
-        return false;
-    }
-    if s[0] == 0x2002 {
-        return false;
-    }
-    if s[0] == 0x3fff && s[1] < 0x1000 {
-        return false;
-    }
-    // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10
-    if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] & 0xffc0) == 0xfec0 {
-        return false;
-    }
-    // Only 2000::/3 is IANA global unicast space.
-    (s[0] & 0xe000) == 0x2000
-}
-
-/// Writes the body of a reply that was admitted under the lease.
-pub(crate) type Save<'a> =
-    Box<dyn FnOnce(&BudgetLease, Box<dyn Read>) -> Result<Written, CarrierError> + 'a>;
-
-pub(crate) enum Destination {
-    Collect(Option<Download>),
-    #[cfg(feature = "vm")]
-    Reader,
-}
-
-pub(crate) struct AdmittedResponse<'a> {
-    #[cfg(feature = "vm")]
-    session: &'a CapSecSession,
-    reply: HttpResponse<Box<dyn Read>>,
-    lease: BudgetLease,
-    headroom: usize,
-    save: Option<Save<'a>>,
-}
-
-impl AdmittedResponse<'_> {
-    pub(crate) fn head(&mut self) -> HttpResponse {
-        HttpResponse {
-            status: self.reply.status,
-            headers: std::mem::take(&mut self.reply.headers),
-            body: Vec::new(),
-        }
-    }
-
-    #[cfg(feature = "vm")]
-    pub(crate) fn read(&mut self, bytes: &mut [u8]) -> Result<usize, CarrierError> {
-        read_admitted(self.session, &self.lease, &mut *self.reply.body, bytes)
     }
 }
 
@@ -959,7 +730,9 @@ fn read_admitted(
     loop {
         let read = reader.read(chunk);
         let count = *read.as_ref().unwrap_or(&0) as u64;
-        (session.debit_response_bytes(lease, count)).map_err(CarrierError::Denied)?;
+        session
+            .debit_response_bytes(lease, count)
+            .map_err(CarrierError::Denied)?;
         match read {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             read => return read.map_err(|e| CarrierError::Transport(e.to_string())),
@@ -967,13 +740,16 @@ fn read_admitted(
     }
 }
 
-/// Retain only admitted bytes.
+/// Retain only admitted bytes within `max_bytes`, given `reserved` bytes already charged for the
+/// response head.
 fn read_response(
     session: &CapSecSession,
     lease: &BudgetLease,
     mut reader: Box<dyn Read>,
-    headroom: usize,
+    max_bytes: usize,
+    reserved: usize,
 ) -> Result<Vec<u8>, CarrierError> {
+    let limit = max_bytes - reserved;
     let mut body = Vec::new();
     let mut chunk = [0; 8192];
     loop {
@@ -981,18 +757,15 @@ fn read_response(
         if count == 0 {
             return Ok(body);
         }
-        if count > headroom.saturating_sub(body.len()) {
-            return Err(CarrierError::HeapBudgetExceeded(
-                "response exceeds VM heap headroom".into(),
-            ));
+        if count > limit.saturating_sub(body.len()) {
+            return Err(CarrierError::HeapBudgetExceeded(reply_too_large(max_bytes)));
         }
         let spare = body.capacity() - body.len();
         if spare < count {
-            let rem = headroom - body.len();
+            let rem = limit - body.len();
             let want = count.max(body.len()).min(rem);
-            body.try_reserve_exact(want).map_err(|_| {
-                CarrierError::HeapBudgetExceeded("response allocation failed".into())
-            })?;
+            body.try_reserve_exact(want)
+                .map_err(|_| CarrierError::HeapBudgetExceeded("reply allocation failed".into()))?;
         }
         body.extend_from_slice(&chunk[..count]);
     }
@@ -1042,231 +815,4 @@ fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String, Car
         .join(location)
         .map_err(|e| CarrierError::InvalidInput(format!("bad redirect location: {e}")))?;
     Ok(resolved.into())
-}
-
-/// Host filesystem backend with explicit symlink realization hook for dual commit checks.
-pub trait FsBackend: Send + Sync {
-    /// Resolve symlinks / real path for commit-time dual check (`exact-fs` `realize` contract).
-    fn realize_path(&self, spelt_path: &str) -> Result<String, String>;
-
-    fn open_read(&self, realized_path: &str) -> Result<Box<dyn Read>, String>;
-
-    fn write_string(&self, realized_path: &str, text: &str) -> Result<(), String>;
-}
-
-/// Commit-level filesystem carrier performing dual spelt + symlink-realized admission
-/// (`Ibex design record 0013.000` §3.5).
-pub struct ExactFsCarrier {
-    session: CapSecSession,
-    backend: Arc<dyn FsBackend>,
-}
-
-impl ExactFsCarrier {
-    pub fn new(session: CapSecSession, backend: Arc<dyn FsBackend>) -> Self {
-        Self { session, backend }
-    }
-
-    pub fn read_text(
-        &self,
-        principal: &str,
-        spelt_path: &str,
-        vm_heap_headroom: usize,
-    ) -> Result<String, CarrierError> {
-        let spelt_op = Operation::FsRead {
-            path: spelt_path.to_string(),
-        };
-        let lease = self
-            .session
-            .authorize_op(principal, &spelt_op, BudgetDebit::one_call())
-            .map_err(CarrierError::Denied)?;
-
-        let realized = self.backend.realize_path(spelt_path).map_err(|_| {
-            let denial = self.fs_escape_denial(principal, "fs.read");
-            self.session.emit_denial(&denial);
-            CarrierError::Denied(denial)
-        })?;
-        if !self.admits_realized(
-            principal,
-            &Operation::FsRead {
-                path: realized.clone(),
-            },
-        ) {
-            let denial = self.fs_escape_denial(principal, "fs.read");
-            self.session.emit_denial(&denial);
-            return Err(CarrierError::Denied(denial));
-        }
-
-        self.session
-            .debit_response_bytes(&lease, 0)
-            .map_err(CarrierError::Denied)?;
-        let reader = self.backend.open_read(&realized);
-        self.session
-            .debit_response_bytes(&lease, 0)
-            .map_err(CarrierError::Denied)?;
-        let bytes = read_response(
-            &self.session,
-            &lease,
-            reader.map_err(CarrierError::Transport)?,
-            vm_heap_headroom,
-        )?;
-        String::from_utf8(bytes).map_err(|err| CarrierError::Transport(err.to_string()))
-    }
-
-    pub fn write_text(
-        &self,
-        principal: &str,
-        spelt_path: &str,
-        text: &str,
-    ) -> Result<(), CarrierError> {
-        let spelt_op = Operation::FsWrite {
-            path: spelt_path.to_string(),
-        };
-        let debit = BudgetDebit {
-            calls: 1,
-            request_bytes: text.len() as u64,
-            response_bytes: 0,
-            bytes_out: text.len() as u64,
-            hold_concurrency: true,
-        };
-        let lease = self
-            .session
-            .authorize_op(principal, &spelt_op, debit)
-            .map_err(CarrierError::Denied)?;
-
-        let realized = self.backend.realize_path(spelt_path).map_err(|_| {
-            let denial = self.fs_escape_denial(principal, "fs.write");
-            self.session.emit_denial(&denial);
-            CarrierError::Denied(denial)
-        })?;
-        if !self.admits_realized(
-            principal,
-            &Operation::FsWrite {
-                path: realized.clone(),
-            },
-        ) {
-            let denial = self.fs_escape_denial(principal, "fs.write");
-            self.session.emit_denial(&denial);
-            return Err(CarrierError::Denied(denial));
-        }
-
-        self.session
-            .debit_response_bytes(&lease, 0)
-            .map_err(CarrierError::Denied)?;
-        let written = self.backend.write_string(&realized, text);
-        self.session
-            .debit_response_bytes(&lease, 0)
-            .map_err(CarrierError::Denied)?;
-        written.map_err(CarrierError::Transport)
-    }
-
-    fn admits_realized(&self, principal: &str, realized_op: &Operation) -> bool {
-        let realize = |p: &str| {
-            self.backend
-                .realize_path(p)
-                .unwrap_or_else(|_| p.to_string())
-        };
-        let app_real = self.session.policy().policy().app.map_fs(realize);
-        let pkg_real = self
-            .session
-            .policy()
-            .grants_for_principal(principal)
-            .map_fs(realize);
-        let session_real = self.session.session_grant_snapshot().map_fs(realize);
-        app_real.permits(realized_op)
-            && pkg_real.permits(realized_op)
-            && session_real.permits(realized_op)
-    }
-
-    fn fs_escape_denial(&self, principal: &str, cap: &str) -> DenialRecord {
-        DenialRecord {
-            turn_id: self.session.turn_id(),
-            principal: principal.to_string(),
-            cap: cap.to_string(),
-            operation_summary: format!("{cap} realized path outside grant"),
-            reason: DenialReason::OutsideGrant,
-            untrusted: true,
-            suggested_minimal_grant: None,
-        }
-    }
-}
-
-/// Gate-3 live environment variable carrier (`Ibex design record 0013.000` §3.5: never a static bind-time
-/// snapshot; narrowing `session_grant` immediately denies subsequent `env.get(name)` calls).
-pub struct ExactEnvCarrier {
-    session: CapSecSession,
-    vars: BTreeMap<String, String>,
-}
-
-impl ExactEnvCarrier {
-    pub fn new(session: CapSecSession, vars: BTreeMap<String, String>) -> Self {
-        Self { session, vars }
-    }
-
-    pub fn get(&self, principal: &str, name: &str) -> Result<Option<String>, DenialRecord> {
-        let op = Operation::EnvRead {
-            name: name.to_string(),
-        };
-        let lease = self
-            .session
-            .authorize_op(principal, &op, BudgetDebit::one_call())?;
-        let value = self.vars.get(name);
-        self.session
-            .debit_response_bytes(&lease, value.map_or(0, |text| text.len() as u64))?;
-        Ok(value.cloned())
-    }
-}
-
-/// Host backend for `exact:mod/<name>` native module operations.
-pub trait NativeModuleDispatcher: Send + Sync {
-    fn invoke(&self, module: &str, op: &str, payload: &str) -> Result<Box<dyn Read>, String>;
-}
-
-/// Gate-3 native module carrier enforcing `Operation::NativeModule { module, op }` and
-/// coordinated session revocation.
-pub struct ExactNativeModuleCarrier {
-    session: CapSecSession,
-    dispatcher: Arc<dyn NativeModuleDispatcher>,
-}
-
-impl ExactNativeModuleCarrier {
-    pub fn new(session: CapSecSession, dispatcher: Arc<dyn NativeModuleDispatcher>) -> Self {
-        Self {
-            session,
-            dispatcher,
-        }
-    }
-
-    pub fn invoke(
-        &self,
-        principal: &str,
-        module: &str,
-        op_name: &str,
-        payload: &str,
-        vm_heap_headroom: usize,
-    ) -> Result<String, CarrierError> {
-        let op = Operation::NativeModule {
-            module: module.to_string(),
-            op: op_name.to_string(),
-        };
-        let debit = BudgetDebit {
-            request_bytes: payload.len() as u64,
-            bytes_out: payload.len() as u64,
-            ..BudgetDebit::one_call()
-        };
-        let lease = self
-            .session
-            .authorize_op(principal, &op, debit)
-            .map_err(CarrierError::Denied)?;
-        let result = self.dispatcher.invoke(module, op_name, payload);
-        self.session
-            .debit_response_bytes(&lease, 0)
-            .map_err(CarrierError::Denied)?;
-        let bytes = read_response(
-            &self.session,
-            &lease,
-            result.map_err(CarrierError::Transport)?,
-            vm_heap_headroom,
-        )?;
-        String::from_utf8(bytes).map_err(|err| CarrierError::Transport(err.to_string()))
-    }
 }

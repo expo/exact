@@ -274,7 +274,7 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
-        self.config.uikit.window_rotors = exact_core_plan::window_rotors(plan);
+        self.config.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -437,6 +437,10 @@ impl Selected {
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.box_transforms = !has_canvas
             && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
+        self.config.list_transitions = self.config.box_transforms
+            && (resident
+                || self.is_dynamic_core()
+                || exact_core_plan::presentation::uses_list_transition(plan));
         self.config.image_fade =
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =

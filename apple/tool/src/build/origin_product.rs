@@ -89,6 +89,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && plan.localized,
             "exact_wall_clock",
         ),
+        (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
@@ -251,6 +252,7 @@ pub(super) fn account_archive<'a>(
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
         box_transforms: hooks.box_transforms,
+        list_transitions: hooks.list_transitions,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -340,6 +342,11 @@ pub(super) fn command(
             hooks.box_transforms,
             "-box-transforms",
             "exact_box_transforms",
+        ),
+        (
+            hooks.list_transitions,
+            "-list-transitions",
+            "exact_list_transitions",
         ),
         (
             hooks.background_layers,

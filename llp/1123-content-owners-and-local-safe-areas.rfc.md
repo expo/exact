@@ -124,6 +124,17 @@ or clip above it cannot consume the document band. If a native sheet
 or anchored popover supplies an allocation there, use that allocation
 instead. Use the same rule for descendants of the box.
 
+UIKit reports an allocation for a native sheet or anchored popover.
+Until that report arrives, its scroll ports have no window safe-area
+or keyboard overlap. Their local coordinates do not locate them in
+the window. Apply local safe-area reservations in either case. Keep
+document readings for `env()` and `exactGeometry` until the report.
+
+Document dialogs and banners keep the window bands. With an 86-point
+top band, a scroll port at the document origin gets 86 points on the
+page, in a document dialog or in a banner. A port at the origin of
+an unreported sheet or anchored popover gets zero.
+
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
 keep modal focus and dismissal. Place it where the document starts.

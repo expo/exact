@@ -1,9 +1,9 @@
 //! The body of a reply, written to an app file (LLP 1185.002 D4).
 use super::upload::Window;
 use super::*;
-use exact_js_ibex::capsec_carriers::CarrierError;
-use exact_js_ibex::download::Download;
 use exact_linux::worker::Requests;
+use exact_service_http::download::Download;
+use exact_service_http::CarrierError;
 use std::{path::PathBuf, thread};
 
 const MIB: usize = 1 << 20;
