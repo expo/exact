@@ -27,6 +27,20 @@ func edgeOwner(_ box: EdgeView) -> EdgeView? {
   return owner
 }
 
+// Moving an ancestor can leave a band active on the old page. Only the requested
+// edges bind to the owner, so check the first of those on the current owner.
+@MainActor
+func rebindEdgeBands(
+  _ box: EdgeView, _ edges: UInt32, _ background: EdgeView, _ content: EdgeView,
+  _ bindings: inout [NSLayoutConstraint]
+) {
+  guard !bindings.isEmpty, let owner = edgeOwner(box),
+    !owner.constraints.contains(bindings[edges.trailingZeroBitCount])
+  else { return }
+  NSLayoutConstraint.deactivate(bindings)
+  bindings = bindEdgeBands(box, edges, background, content)
+}
+
 @MainActor
 func bindEdgeBands(_ box: EdgeView, _ edges: UInt32, _ background: EdgeView, _ content: EdgeView)
   -> [NSLayoutConstraint]

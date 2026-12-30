@@ -184,6 +184,8 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
   const fields = ['last-3', 'first-0', 'inner-1', 'part-0'];
   controls('a refused patch keeps the field in a row of a windowed list', 'leaving-window', fields, write);
   controls('a refused patch keeps the field in a row beside list regions', 'leaving-window-viewport', fields, write);
+  controls('a refused patch keeps the field of a component used twice', 'leaving-shared',
+    ['second', 'row-3'], write);
   controls('two refused patches in one frame keep the field in a row', 'leaving-window', ['last-3', 'first-0'],
     write, undefined, 2);
   controls('a refused patch keeps a select and its focus', 'leaving-route', ['choice'], write);

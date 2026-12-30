@@ -353,6 +353,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_disabled)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
@@ -405,6 +406,8 @@ fn main() {
     let notifications = "../../modules/registry/declarations/notifications.json";
     println!("cargo:rerun-if-changed={notifications}");
     let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let provider = package["name"].as_str().unwrap();
+    writeln!(out, "pub const NOTIFICATIONS_PACKAGE: &str = {provider:?};").unwrap();
     let mut emitted = Vec::new();
     for (name, stream) in package["streams"].as_object().unwrap() {
         let contract = &stream["contract"];
@@ -416,7 +419,7 @@ fn main() {
             package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
         };
         emitted.push((
-            package["name"].as_str().unwrap(),
+            provider,
             name,
             contract["hold"].as_u64().unwrap(),
             supports("ios"),

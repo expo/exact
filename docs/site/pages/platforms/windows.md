@@ -360,6 +360,15 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
+To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
+
+```rust
+let file = cx.open_granted_file(args.string("source")?)?;
+let input = std::io::BufReader::new(file);
+```
+
+Pass `input` to your PNG decoder. The file is read-only. Drop the decoder when you have the pixels so that its handle won’t keep the file alive after `releaseScreens()`.
+
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
 
 ### Save an existing screenshot
@@ -464,6 +473,7 @@ $to.Dispose(); $copy.Dispose()
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
+| Canvas | [Save a Rust surface as a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot`. The `capture` event reports the path and pixel dimensions or an error. |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.

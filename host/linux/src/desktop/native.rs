@@ -314,7 +314,7 @@ pub(super) struct Native {
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
     pub kind: Kind,
-    role: Role,
+    pub role: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -337,6 +337,18 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
     let text = || Some(inline::label(widget)?.clone().upcast());
     let field = editor(widget).map(|field| field.upcast());
     field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
+/// label of a paragraph, or the first link in a text that the uniform renderer draws.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
+    let holds = widget.is::<gtk4::DropDown>();
+    #[cfg(feature = "uniform")]
+    let holds = holds || widget.is::<uniform::Words>();
+    let inner = || widget.first_child().filter(|_| holds);
+    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
 }
 
 /// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
@@ -629,7 +641,7 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
-pub(super) use fields::{editor, focused_node, keep_language, Editors};
+pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -641,6 +653,10 @@ pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
 impl Native {
+    pub(super) fn hidden(&self) -> bool {
+        self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()
@@ -655,6 +671,11 @@ impl Native {
             return true;
         }
         self.widget.is::<DrawingArea>()
+    }
+
+    /// Whether the app hides it from a screen reader now.
+    pub fn unread(&self) -> bool {
+        self.unread.as_ref().is_some_and(|unread| unread.get())
     }
 
     pub fn holds_text(&self) -> bool {
@@ -688,7 +709,8 @@ impl Native {
             && self.kind == c.kind
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.is_picture()
-            && self.parent == c.parent
+            // A field holds a selection and its undo steps, so it moves to its new parent.
+            && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()

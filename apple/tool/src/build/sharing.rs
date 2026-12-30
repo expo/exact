@@ -42,6 +42,10 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
+    let template = exact_apple_stamp::classify::unlinked_template(plan);
+    if let Some(refusal) = template.filter(|_| limited || reloadable) {
+        return Err(refusal);
+    }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
     let mut directed = false;
     let mut query = false;
@@ -158,6 +162,10 @@ pub(super) fn select(
         editor_sources.push("apple/selection/TextReplacement.swift");
     }
     editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
+    if captured || crate::selection::markdown_format(plan) {
+        editor_sources.push("apple/selection/WaitingFormats.swift");
+        editor_sources.push("apple/swift/FormatMarkdown.swift");
+    }
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     if selection_results {
@@ -179,6 +187,7 @@ pub(super) fn select(
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_files: !limited && (reloadable || share_files_required(plan, "ios")),
         share_html: captured || share_html_required(plan),
+        templates: template.is_some(),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,
@@ -271,6 +280,7 @@ pub(super) struct Commands {
     pub share_html: bool,
     pub share_files: bool,
     pub share_preview: bool,
+    pub templates: bool,
     pub reveal: bool,
     pub reveal_results: bool,
     pub restart: bool,
@@ -391,6 +401,7 @@ pub(super) fn emit(
     );
     sources.swift(commands.show_file, "share-files/ShownFile");
     sources.swift(commands.show_file, "share-files/ShowFile");
+    sources.swift(commands.templates, "share/Template");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
