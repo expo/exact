@@ -11,35 +11,63 @@ public enum HTTP {
     }
   }
 
+  public enum Timeout: Equatable, Sendable {
+    /// Ends only silence, not a long transfer.
+    case idle
+    /// No time limit.
+    case none
+    /// Ends the request after this many milliseconds in all.
+    case milliseconds(UInt64)
+  }
+
   public struct Request: Equatable, Sendable {
     public let method: String
     public let url: String
     public let headers: [Header]
     public let body: [UInt8]?
+    public let timeout: Timeout
 
-    public init(method: String, url: String, headers: [Header] = [], body: [UInt8]? = nil) {
+    public init(
+      method: String,
+      url: String,
+      headers: [Header] = [],
+      body: [UInt8]? = nil,
+      timeout: Timeout = .idle
+    ) {
       self.method = method
       self.url = url
       self.headers = headers
       self.body = body
+      self.timeout = timeout
     }
 
     public func header(_ name: String, _ value: String) -> Request {
       var next = headers
       next.append(Header(name: name, value: value))
-      return Request(method: method, url: url, headers: next, body: body)
+      return Request(method: method, url: url, headers: next, body: body, timeout: timeout)
     }
 
     public func body(_ body: [UInt8]) -> Request {
-      Request(method: method, url: url, headers: headers, body: body)
+      Request(method: method, url: url, headers: headers, body: body, timeout: timeout)
     }
 
     public func body(_ body: String) -> Request {
-      Request(method: method, url: url, headers: headers, body: Array(body.utf8))
+      Request(method: method, url: url, headers: headers, body: Array(body.utf8), timeout: timeout)
+    }
+
+    public func timeout(milliseconds: UInt64) -> Request {
+      let clamped = max(1, milliseconds)
+      return Request(
+        method: method, url: url, headers: headers, body: body, timeout: .milliseconds(clamped))
+    }
+
+    public func noTimeout() -> Request {
+      Request(method: method, url: url, headers: headers, body: body, timeout: .none)
     }
 
     public func send() async throws -> Reply {
-      try await HTTP.send(method: method, url: url, headers: headers, body: body)
+      try await HTTP.send(
+        method: method, url: url, headers: headers, body: body, timeout: timeout)
     }
   }
 
@@ -77,13 +105,18 @@ public enum HTTP {
   }
 
   public static func send(
-    method: String, url: String, headers: [Header] = [], body: [UInt8]? = nil
+    method: String,
+    url: String,
+    headers: [Header] = [],
+    body: [UInt8]? = nil,
+    timeout: Timeout = .idle
   ) async throws -> Reply {
     guard let runtime = currentRuntimeOnTurnThread() else {
       throw ExactError.code(
         "E_CONTEXT", "only the code of a source can do this, on the library's thread")
     }
-    return try await runtime.send(method: method, url: url, headers: headers, body: body)
+    return try await runtime.send(
+      method: method, url: url, headers: headers, body: body, timeout: timeout)
   }
 }
 

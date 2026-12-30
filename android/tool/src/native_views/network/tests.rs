@@ -136,6 +136,7 @@ fn the_client_sends_plain_http_under_the_name_that_the_configuration_opens() {
     let manifest = stage(
         folder.path(),
         "<manifest><application android:label=\"a\"/></manifest>",
+        &config(true, &PlainHttp::NONE).unwrap(),
     );
     let named = "<application android:networkSecurityConfig=\"@xml/exact_network\" android:label";
     assert!(manifest.unwrap().contains(named));
@@ -220,4 +221,32 @@ fn offline_checks_each_media_and_frame_address() {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         assert!(check_offline(&plan, None).is_err(), "{view}");
     }
+}
+
+#[test]
+fn compiled_code_opens_the_addresses_of_its_grants_and_no_others() {
+    let grants = |lines: &[&str]| exact_grants::GrantSet::parse(&lines.join("\n")).unwrap();
+    let hosts = grants(&[
+        "net.fetch http://127.0.0.1:4173",
+        "net.fetch http://[fd00::7]:1400",
+        "net.fetch https://api.example.com",
+        "net.fetch http://example.com",
+    ]);
+    let opened = config(false, &hosts.plain_http()).unwrap();
+    assert!(opened.contains("<domain>127.0.0.1</domain><domain>fd00::7</domain></domain-config>"));
+    assert!(!opened.contains("example.com") && !opened.contains(NAME), "{opened}");
+    let network = grants(&["net.fetch local-network"]).plain_http();
+    assert!(config(true, &network).unwrap().contains("<base-config"));
+    let closed = grants(&["net.fetch https://api.example.com"]).plain_http();
+    assert_eq!(config(false, &closed), None);
+
+    let tree = "N: android=x\n  E: manifest (line=2)\n      E: application (line=5)\n        A: http://schemas.android.com/apk/res/android:networkSecurityConfig(0x01010527)=@0x7f020000\n";
+    let entries = HashMap::from([(FILE, &b""[..])]);
+    let read = "E: network-security-config (line=1)\n    E: domain-config (line=1)\n        E: domain (line=1)\n            T: '127.0.0.1'\n        E: domain (line=1)\n            T: 'fd00::7'\n";
+    let check = |plain: &PlainHttp| {
+        verify_with_app_code(tree, &entries, None, plain, false, |_| Ok(read.into()))
+    };
+    check(&hosts.plain_http()).unwrap();
+    assert!(check(&network).unwrap_err().contains("not the one"));
+    assert!(check(&closed).unwrap_err().contains("does not need"));
 }

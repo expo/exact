@@ -379,8 +379,12 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
-    let windows_across =
-        ACROSS && (has_placement(host) || links.regions.is_some_and(|r| r.hostless_lists()));
+    let presents = match host {
+        #[cfg(not(exact_core_product))]
+        AdmissionHost::Gtk => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ => has_placement(host),
+    };
+    let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
     let unsupported = across && !windows_across;
     let padding = places_vertical_padding(host, links);
     move |b| {

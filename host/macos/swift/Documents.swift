@@ -165,28 +165,45 @@ extension MacWorkspace: NSWindowDelegate {
     return review == .terminateNow
   }
 
-  static func review(windows: [ExactWindow], completion: @escaping @MainActor (Bool) -> Void)
+  static func review(
+    windows: [ExactWindow], quitting: Bool = false, completion: @escaping @MainActor (Bool) -> Void
+  )
     -> NSApplication.TerminateReply
   {
     // A window with a document has its own review.
-    let workspaces = windows.filter { $0.windowController == nil }
-      .compactMap(\.sessionView?.workspace)
+    let workspaces = windows.filter {
+      $0.windowController == nil && $0.sessionView?.retired == false
+    }
+    .compactMap(\.sessionView?.workspace)
     guard !workspaces.contains(where: \.waitingForReview) else { return .terminateCancel }
-    return review(workspaces, deadline: .now() + 2, completion: completion)
+    return review(workspaces, quitting: quitting, deadline: .now() + 2, completion: completion)
+  }
+
+  // AppKit can hold the main dispatch queue while it waits for a quit reply.
+  private static func retry(_ action: @escaping @MainActor () -> Void) {
+    let timer = Timer(fire: Date().addingTimeInterval(0.01), interval: 0, repeats: false) { _ in
+      MainActor.assumeIsolated { action() }
+    }
+    for mode in [RunLoop.Mode.common, .modalPanel] { RunLoop.main.add(timer, forMode: mode) }
   }
 
   private static func review(
-    _ workspaces: [MacWorkspace], deadline: DispatchTime,
+    _ workspaces: [MacWorkspace], quitting: Bool, deadline: DispatchTime,
     completion: @escaping @MainActor (Bool) -> Void
   ) -> NSApplication.TerminateReply {
     // A keystroke can be in flight before the first unsaved indicator appears.
-    let candidates = workspaces.compactMap(\.host).filter { $0.window != nil }
+    let candidates = workspaces.compactMap(\.host)
+    let windows = candidates.compactMap(\.window)
+    guard windows.count == workspaces.count, !candidates.contains(where: \.retired)
+    else { return .terminateCancel }
     guard candidates.allSatisfy({ $0.commitActiveFieldDraft() && macDraftReady($0) }) else {
       if DispatchTime.now() < deadline && !candidates.contains(where: macWorkspaceComposing) {
         for workspace in workspaces { workspace.waitingForReview = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+        retry {
+          for host in candidates { host.take() }
           for workspace in workspaces { workspace.waitingForReview = false }
-          let result = review(workspaces, deadline: deadline, completion: completion)
+          let result = review(
+            workspaces, quitting: quitting, deadline: deadline, completion: completion)
           if result != .terminateLater { completion(result == .terminateNow) }
         }
         return .terminateLater
@@ -197,58 +214,168 @@ extension MacWorkspace: NSWindowDelegate {
       warning.runModal()
       return .terminateCancel
     }
-    let hosts = candidates.filter { $0.window?.isDocumentEdited == true }
-    guard !hosts.isEmpty else { return .terminateNow }
-    for host in hosts { pauseMacDraft(host, true) }
-    var sheets: [(NSWindow, NSPanel)] = []
-    let replies = DispatchGroup()
-    var success = true
-    let confirmed = MacReview.confirm(
-      hosts, allows: { $0.workspace?.confirmDiscard() == true },
-      discard: { host in
-        guard let window = host.window else { return false }
-        let sheet = NSPanel(
-          contentRect: NSRect(x: 0, y: 0, width: 230, height: 58),
-          styleMask: [.titled], backing: .buffered, defer: false)
-        let label = NSTextField(labelWithString: "Discarding changes…")
-        label.frame = NSRect(x: 24, y: 18, width: 182, height: 22)
-        sheet.contentView?.addSubview(label)
-        sheets.append((window, sheet))
-        window.beginSheet(sheet)
-        replies.enter()
-        discardMacDraft(host) { ok in
-          if !ok { success = false }
-          replies.leave()
-        }
-        return true
-      })
-    guard confirmed || !sheets.isEmpty else {
-      for host in hosts { pauseMacDraft(host, false) }
+    let dirty = candidates.filter { $0.window?.isDocumentEdited == true }
+    guard !dirty.isEmpty else { return .terminateNow }
+    // Keep periodic saves from racing the user's choices in the modal loop.
+    let clocks = candidates.map(\.wakeStorage)
+    for workspace in workspaces { workspace.waitingForReview = true }
+    for host in candidates {
+      cancelAppClock(host)
+      pauseMacDraft(host, true)
+    }
+    func resumeEditing() {
+      for workspace in workspaces { workspace.waitingForReview = false }
+      for (host, clock) in zip(candidates, clocks) where !host.retired {
+        host.wakeStorage = clock
+        pauseMacDraft(host, false)
+        rearmAppClock(host)
+      }
+    }
+    func stillOpen() -> Bool {
+      zip(candidates, windows).allSatisfy { !$0.retired && $0.window === $1 }
+    }
+    guard let choices = MacReview(dirty, choose: { $0.workspace?.choice() ?? .cancel }),
+      stillOpen(), windows.allSatisfy({ $0.attachedSheet == nil })
+    else {
+      resumeEditing()
       return .terminateCancel
     }
-    replies.notify(queue: .main) {
-      for (window, sheet) in sheets { window.endSheet(sheet) }
-      if !confirmed || !success {
-        for host in hosts { pauseMacDraft(host, false) }
+    // The sheets block new edits in every reviewed window, including the clean ones.
+    let sheets = windows.map { window in
+      let sheet = ReviewSheet(saving: !choices.saves.isEmpty)
+      window.beginSheet(sheet)
+      return sheet
+    }
+    func cancelled() -> Bool { sheets.contains(where: \.cancelled) }
+    func finish(_ failure: String?) {
+      for (window, sheet) in zip(windows, sheets) { window.endSheet(sheet) }
+      if let failure {
+        resumeEditing()
         let warning = NSAlert()
-        warning.messageText = "Couldn’t discard this draft"
+        warning.messageText = failure
         warning.informativeText = "The window will stay open. Save your changes or try again."
         warning.runModal()
+        completion(false)
+      } else if cancelled() {
+        resumeEditing()
+        completion(false)
+      } else {
+        completion(true)
+        if quitting {
+          // A discarded draft must not autosave while AppKit finishes quitting.
+          RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { resumeEditing() }
+          }
+        } else {
+          resumeEditing()
+        }
       }
-      completion(confirmed && success)
+    }
+    save(choices.saves, cancelled: cancelled) { saved in
+      if cancelled() { return finish(nil) }
+      guard saved && stillOpen() else { return finish("Couldn’t save this draft") }
+      var remaining = choices.discards.count
+      guard remaining > 0 else { return finish(nil) }
+      for sheet in sheets { sheet.discarding() }
+      var success = true
+      for host in choices.discards {
+        discardMacDraft(host) { ok in
+          success = success && ok
+          remaining -= 1
+          if remaining == 0 { finish(success ? nil : "Couldn’t discard this draft") }
+        }
+      }
     }
     return .terminateLater
   }
 
-  private func confirmDiscard() -> Bool {
-    host?.window?.makeKeyAndOrderFront(nil)
+  private final class ReviewSheet: NSPanel {
+    private let label = NSTextField(labelWithString: "Saving changes…")
+    private(set) var cancelled = false
+
+    init(saving: Bool) {
+      super.init(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 62),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      label.frame = NSRect(x: 20, y: 20, width: 174, height: 22)
+      contentView?.addSubview(label)
+      if saving {
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(stopSaving))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.frame = NSRect(x: 194, y: 15, width: 90, height: 32)
+        contentView?.addSubview(cancel)
+      } else {
+        discarding()
+      }
+    }
+
+    @objc private func stopSaving() { cancelled = true }
+
+    func discarding() {
+      label.stringValue = "Discarding changes…"
+      for button in contentView?.subviews ?? [] where button is NSButton {
+        button.removeFromSuperview()
+      }
+    }
+  }
+
+  static func save(
+    _ hosts: [SessionView], cancelled: @escaping @MainActor () -> Bool = { false },
+    completion: @escaping @MainActor (Bool) -> Void
+  ) {
+    guard !hosts.isEmpty else { return completion(true) }
+    var started = [(SessionView, UInt64)]()
+    func settle() {
+      for (host, _) in started { host.take() }
+      var saved =
+        started.count == hosts.count && !cancelled()
+        && !started.contains { workspaceSaveStopped($0.0) }
+      if saved && !started.allSatisfy({ workspaceSaveSettled($0.0) }) {
+        return retry(settle)
+      }
+      for (host, revision) in started {
+        let ok = endWorkspaceSave(host)
+        saved =
+          saved && ok && host.snapshot.map { $0.header.revision > revision } == true
+          && host.window?.isDocumentEdited == false
+      }
+      completion(saved)
+    }
+    for host in hosts {
+      guard let name = macSaveButton, let revision = host.snapshot?.header.revision else { break }
+      let ids = host.testIds.filter { macSameUTF8($0.value, name) }
+      guard ids.count == 1, let id = ids.first?.key, beginWorkspaceSave(host) else { break }
+      guard host.performAccessiblePress(id) else {
+        _ = endWorkspaceSave(host)
+        break
+      }
+      started.append((host, revision))
+    }
+    retry(settle)
+  }
+
+  private func choice() -> MacReview<SessionView>.Choice {
+    guard let window = host?.window else { return .cancel }
+    window.makeKeyAndOrderFront(nil)
     let alert = NSAlert()
-    alert.messageText = "Discard unsaved changes?"
-    alert.informativeText = "To keep your edits, cancel and save before closing this window."
-    alert.addButton(withTitle: "Cancel")
-    let discard = alert.addButton(withTitle: "Discard")
-    discard.hasDestructiveAction = true
-    return alert.runModal() == .alertSecondButtonReturn
+    if macSaveButton != nil {
+      alert.messageText = "Save changes before closing?"
+      alert.informativeText = "Discarding will remove the unsaved changes in this window."
+      alert.addButton(withTitle: "Save")
+    } else {
+      alert.messageText = "Discard unsaved changes?"
+      alert.informativeText = "To keep your edits, cancel and save before closing this window."
+    }
+    let cancel = alert.addButton(withTitle: "Cancel")
+    if macSaveButton != nil { cancel.keyEquivalent = "\u{1b}" }
+    alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+    let response = alert.runModal()
+    if macSaveButton == nil { return response == .alertSecondButtonReturn ? .discard : .cancel }
+    switch response {
+    case .alertFirstButtonReturn: return .save
+    case .alertThirdButtonReturn: return .discard
+    default: return .cancel
+    }
   }
 }
 
