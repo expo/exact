@@ -1272,12 +1272,12 @@ const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
         RETIRE,
     ),
     (
-        "instances:structuredClone(routeLocals)",
-        "instances:structuredClone(routeLocals),bv:$bv.slice()",
+        "instances:[...routeLocals]",
+        "bv:$bv.slice(),instances:[...routeLocals]",
     ),
     (
-        "routeLocals=saved.instances;",
-        "routeLocals=saved.instances;$bv=saved.bv;",
+        "routeLocals=new Map(saved.instances);",
+        "routeLocals=new Map(saved.instances);$bv=saved.bv;",
     ),
 ];
 pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, String> {
