@@ -160,7 +160,7 @@ layout_kinds! {
     AbsentText,
     TextArea,
     Scroll,
-    /// CSS button container (Pressable without href), laid out via `ButtonFrame`.
+    /// CSS button container (Pressable without href).
     ButtonBox,
     /// Indeterminate progress control (`type="progress"` without value/start): 20×20 points.
     Progress,

@@ -963,6 +963,10 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
                 route_body = route_body.replacen(added, "", 1);
             }
+            // The boot of such a document holds the presses until the planned start.
+            let added = "if(r._boot?.start)return r._boot.start(activate);";
+            assert!(route_body.matches(added).count() <= 1, "{app} {file}");
+            route_body = route_body.replacen(added, "", 1);
             let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
