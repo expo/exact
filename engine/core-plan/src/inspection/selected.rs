@@ -179,7 +179,9 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
             host == crate::AdmissionHost::Gtk
                 || matches!(
                     host,
-                    crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+                    crate::AdmissionHost::UIKit
+                        | crate::AdmissionHost::AppKit
+                        | crate::AdmissionHost::AndroidCanvas
                 ) && n.node_type != NodeType::Svg as u8
         };
         if !drawn {

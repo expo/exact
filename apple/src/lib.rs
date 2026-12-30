@@ -594,9 +594,9 @@ impl<E: Engine> SessionState<E> {
 }
 
 mod constructors;
-pub use constructors::{core_engine, create};
+pub use constructors::create;
 #[cfg(not(exact_core_no_std))]
-pub use constructors::{core_styled_engine, create_styled};
+pub use constructors::{core_engine, core_styled_engine, create_styled};
 
 unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     if len == 0 {
@@ -1097,6 +1097,30 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
     read(bytes, len).is_ok_and(|spec| {
         exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
     })
+}
+
+/// # Safety
+/// `cells` holds `count` records and `out` has space for `capacity` indices.
+/// Returns 0 and writes nothing when there are no cells or the order does not fit.
+#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_recovery_order(
+    cells: *const exact_core_engine::recovery::FocusCell,
+    count: usize,
+    focused: usize,
+    out: *mut usize,
+    capacity: usize,
+) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let cells = core::slice::from_raw_parts(cells, count);
+    let order = exact_core_engine::recovery::recovery_order(cells, focused);
+    if order.len() > capacity {
+        return 0;
+    }
+    core::ptr::copy_nonoverlapping(order.as_ptr(), out, order.len());
+    order.len()
 }
 
 /// # Safety

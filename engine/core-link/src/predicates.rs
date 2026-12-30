@@ -1104,7 +1104,8 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 /// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
-    plan_uses_standalone_translate(plan)
+    plan_uses_box_lists(plan)
+        || plan_uses_standalone_translate(plan)
         || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan
