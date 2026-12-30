@@ -5,6 +5,7 @@ use std::path::Path;
 fn standalone_android_surfaces_can_request_the_url_bridge() {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     let app = apps.join("surface-meter");
+    let game = apps.join("plant-life");
     for (command, key) in [
         ("openURL(\"app-settings:\")", "command.openURL"),
         ("share(text=\"Hi\")", "command.share"),
@@ -28,9 +29,8 @@ fn standalone_android_surfaces_can_request_the_url_bridge() {
         for page in [&plan, &canvas] {
             assert_eq!(android_open_url(page, &app, false).unwrap(), Some(vec![]));
             assert_eq!(android_open_url(page, &app, true).unwrap_err().0, key);
+            assert_eq!(android_open_url(page, &game, false).unwrap_err().0, key);
         }
-        let game = apps.join("plant-life");
-        assert_eq!(android_open_url(&plan, &game, false).unwrap_err().0, key);
     }
 }
 
