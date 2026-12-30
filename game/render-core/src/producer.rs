@@ -20,7 +20,7 @@ use exact_game_core::ViewId;
 use exact_gpu_device::{Cull, Format, SamplerDesc, VertexFormat};
 pub use registrar::Registrar;
 use std::borrow::Cow;
-pub use sync::{Changes, Draw, OrderedChange, Records};
+pub use sync::{Changes, Draw, OrderedChange, PreparedMesh, Records};
 pub(crate) use sync::{PoseRead, RestartCursor, RestartRead, WorldRestart};
 
 pub(crate) fn variant_index(

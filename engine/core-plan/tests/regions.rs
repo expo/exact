@@ -344,17 +344,34 @@ fn each_host_windows_the_strips_that_it_presents() {
             }
         }
     }
-    let strip = |view: &str| {
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    // A Windows window presents what GTK does.
+    let gaps = (windows.in_column(Column::Neutral))
+        .admit_on(Host::Portable, &plan, |_, _| {})
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let strip = |links: exact_core_plan::Links, host, view: &str| {
         let source = format!("component App:\n  view:\n    column{view}:\n      list virtualized=true height=72 display=\"flex\" gap=8 estimated-item-width=90:\n        for i in range(2000) key=i:\n          text `${{i}}` width=90\n");
-        let admission = exact_core_link::DYNAMIC.in_column(Column::Web).admit_on(
-            Host::Gtk,
+        let admission = links.in_column(Column::Web).admit_on(
+            host,
             &contract::compile(&source).unwrap(),
             |_, _| {},
         );
         admission.unwrap().missing
     };
-    assert!(!strip("").contains_key("list.window-axis"));
-    assert!(strip(" direction=\"rtl\"").contains_key("list.window-axis"));
+    for (links, host) in [
+        (exact_core_link::DYNAMIC, Host::Gtk),
+        (windows, Host::Portable),
+    ] {
+        assert!(!strip(links, host, "").contains_key("list.window-axis"));
+        assert!(strip(links, host, " direction=\"rtl\"").contains_key("list.window-axis"));
+    }
 }
 
 #[test]
@@ -381,7 +398,12 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&contract::compile(&horizontal).unwrap())
         .unwrap()
         .missing;
-    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    let refusals = (!places).then_some(1);
+    assert_eq!(gaps.get("list.window-axis").copied(), refusals, "{gaps:?}");
     assert!(!gaps.contains_key("list.window-policy"));
     let refused = |plan: &Plan| {
         let missing = admit(&Plan::decode(&plan.encode()).unwrap())
@@ -390,10 +412,6 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
-    let places = matches!(
-        Host::CURRENT,
-        Host::UIKit | Host::AppKit | Host::AndroidHybrid
-    );
     assert_eq!(exact_core_link::emit(&end).is_ok(), places);
     assert_eq!(
         exact_core_link::emit_module_development(&end, false, false).is_ok(),

@@ -988,7 +988,7 @@ session_jni!(Java_exact_android_KeyNative_send(
     u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
 });
 
-/// The atoms of a plain field's text, which its editor asks for after each edit.
+/// The atoms of a field's text, which its editor asks for after each edit.
 #[cfg(all(exact_native, exact_inline_atoms))]
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
@@ -997,10 +997,14 @@ pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
     source: JString,
     kinds: JString,
     faces: JString,
+    plain: JBoolean,
 ) -> JString {
     let source = try_read_utf16(env, source).unwrap_or_default();
     let [kinds, faces] = [kinds, faces].map(|text| read_jstring(env, text));
-    new_jstring(env, &crate::fields::atoms(&source, &kinds, &faces))
+    new_jstring(
+        env,
+        &crate::fields::atoms(&source, &kinds, &faces, plain != 0),
+    )
 }
 
 session_jni!(Java_exact_android_Native_nativeEvent(
@@ -1193,6 +1197,20 @@ session_jni!(Java_exact_android_Native_setSurfaceRecord(
     u8::from(session.set_surface_record(&target, &payload))
 });
 
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_pending(
+    _env, session: &Session
+) -> JBoolean, fallback(0) {
+    u8::from(session.engine.motion_target().is_some())
+});
+
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_answer(
+    _env, session: &mut Session, ready: JBoolean, available: JBoolean,
+) -> (), fallback(()) {
+    session.engine.answer_motion((ready != 0).then_some(available != 0));
+});
+
 session_jni!(Java_exact_android_Native_takeSurfaceMessage(
     env, session: &mut Session
 ) -> JObjectArray, fallback(ptr::null_mut()) {
@@ -1318,6 +1336,14 @@ session_jni!(Java_exact_android_LocalCalls_take(
     } else {
         new_byte_array(env, &bytes)
     }
+});
+
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
+session_jni!(Java_exact_android_LocalCalls_signedOut(
+    _env, session: &mut Session, now: JLong,
+) -> JBoolean, fallback(0) {
+    session.account_signed_out(now as u64);
+    1
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls)))]

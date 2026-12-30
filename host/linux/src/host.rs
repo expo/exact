@@ -44,6 +44,8 @@ mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
+#[cfg(feature = "focus-groups")]
+mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
@@ -70,6 +72,7 @@ pub mod status;
 use stage::Aim;
 mod typing;
 #[cfg(any(
+    feature = "contrast",
     feature = "desktop",
     feature = "frames",
     feature = "full-screen",
@@ -77,6 +80,8 @@ mod typing;
     feature = "place"
 ))]
 mod window;
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
@@ -442,9 +447,11 @@ pub struct Host<
     captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
+    #[cfg(feature = "focus-groups")]
+    last_stops: groups::LastStops,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's distance across from the start of its content. The engine reads only the
-    /// other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads one of the
+    /// two axes, which [`CoreEngine::reports_scroll_x`] tells.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
@@ -663,6 +670,8 @@ impl<
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -979,13 +988,13 @@ impl<
         if self.unshown.is_some() || self.awaiting_display {
             return Ok(());
         }
+        let before = self.readings();
         self.engine
             .prepare_list_viewports_at(|node| {
                 // Only a saved position beyond the old end needs restoring. A smaller
                 // offset after measurement can be the same row under a shorter prefix.
-                let at = *self.scroll.get(&node)?;
-                let old = &self.snapshot.item(node)?.node;
-                (at > scroll_limit(&self.snapshot, old)).then_some(at.into())
+                let list = before.iter().find(|list| list.node == node)?;
+                (list.saved > list.most).then_some(list.saved.into())
             })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
@@ -997,6 +1006,8 @@ impl<
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
+        #[cfg(feature = "focus-groups")]
+        let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1010,6 +1021,21 @@ impl<
                         .map(|item| (node, item.node.generation))
                 })
             });
+            // Compare the displayed generation with the new one before applying the revision.
+            if let Some(next) = &companion {
+                self.typed.retain(|&node, _| {
+                    let Some(meta) = next.nodes.get(&node) else {
+                        return false;
+                    };
+                    meta.value.is_none()
+                        && self.snapshot.item(node).is_some_and(|old| {
+                            self.engine.node_generation(node) == Some(old.node.generation)
+                                && (Kind::of(old.node.kind) != Some(Kind::File)
+                                    || self.companion.node(node).and_then(|m| m.id.as_ref())
+                                        == meta.id.as_ref())
+                        })
+                });
+            }
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -1034,29 +1060,10 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it;
-            // drop entries for unmounted fields and scrollers.
-            let held = &self.companion.nodes;
-            self.typed
-                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
-            self.scroll.retain(|&node, offset| {
-                let Some(item) = self.snapshot.item(node) else {
-                    return false;
-                };
-                if self.native_aim.is_none() && *offset <= scroll_limit(&self.snapshot, &item.node)
-                {
-                    if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
-                    }
-                }
-                true
-            });
+            self.follow_lists(&before);
             // A pinned end belongs to this frame. The last report can still describe the old end.
             #[cfg(feature = "follow-end")]
             self.place_followers();
-            #[cfg(feature = "pointing")]
-            self.across
-                .retain(|&node, _| self.snapshot.item(node).is_some());
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]
@@ -1067,6 +1074,8 @@ impl<
             }
         }
         self.apply_aims();
+        #[cfg(feature = "focus-groups")]
+        self.recover_stops(stops.unwrap_or_default());
         #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
@@ -1285,45 +1294,6 @@ impl<
                 .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
-    }
-
-    /// A native editor sees the same outstanding draft as a painted field.
-    pub fn field_text(&self, node: u32) -> &str {
-        field_value(&self.snapshot, &self.companion, &self.typed, node)
-    }
-
-    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
-    /// after it has applied `maxlength`, so that Undo can restore a longer text.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        if self.record_text(field, &text) {
-            self.posted = true;
-            self.engine.post(Event::Text { node: field, text });
-        }
-    }
-
-    fn record_text(&mut self, field: u32, text: &str) -> bool {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.node(field).is_some_and(read_only)
-        {
-            return false;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.to_owned());
-        }
-        self.typed.insert(field, text.to_owned());
-        self.stale = true;
-        true
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]

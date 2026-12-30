@@ -84,21 +84,50 @@ fn native_video_checks_every_unsupported_binding() {
         options.retain(|option| {
             let part = option.starts_with("startTime") || option.starts_with("endTime");
             let poster = option.starts_with("poster");
-            let home = host == "android" && option.starts_with("canStartPicture");
+            let home = host != "macos" && option.starts_with("canStartPicture");
             !home && !part && !poster && !option.starts_with("disablepicture")
         });
         refused(host, &options);
-        if host == "android" {
-            let out = check(
-                host,
-                &["canStartPictureInPictureAutomaticallyFromInline=true"],
-            );
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        }
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+}
+
+#[test]
+fn a_video_can_float_on_home_only_on_mobile() {
+    let home = "canStartPictureInPictureAutomaticallyFromInline=true";
+    let android = check("android", &[home]);
+    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
+    for (host, reason) in [("ios", "backgroundModes"), ("macos", "no automatic entry")] {
+        let out = check(host, &[home]);
+        assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{:?}",
+            out.findings
+        );
+    }
+    let source =
+        format!("component App\n  view\n    video \"https://example.com/movie.mp4\" {home}\n");
+    let manifest = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let run_ios = |json: &[u8]| {
+        run(
+            "exact check ios --strict",
+            &[("app.contract", source.as_bytes()), ("app.json", json)],
+        )
+        .0
+    };
+    let ios = run_ios(manifest);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+    let shared = run_ios(br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"ios":{"backgroundModes":["audio"]}},"worlds":{"world":"exact-game-plant-life"}}"#);
+    assert!(
+        shared.findings.iter().any(|f| f.actual.as_deref()
+            == Some("video.canStartPictureInPictureAutomaticallyFromInline")
+            && f.message.contains("standalone")),
+        "{:?}",
+        shared.findings
+    );
 }
 
 #[test]
@@ -223,7 +252,8 @@ fn desktop_video_refusals_name_the_part_and_its_remedy() {
     for (name, line) in [("startTime", 5), ("endTime", 6)] {
         refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
     }
-    refused(check("linux", &["startTime=1"]), "assets/clip.mp4", 5);
+    let out = check("linux", &["startTime=1"]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;
     let out = linux(part);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -260,6 +290,113 @@ fn a_linux_app_that_reads_the_clock_plays_a_video() {
     let clock = r#"time datetime=1700000300000 format="countdown""#;
     let out = linux(&format!("{clock}\n      video \"assets/clip.mp4\""));
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+const NOTES: &str = "type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+";
+const ROWS: &str = "      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+";
+
+/// An app for Linux with a video that hears, repeats and moves.
+fn player(head: &str, actions: &str, view: &str) -> String {
+    format!(
+        r#"{head}component App:
+  state at = 0
+{actions}  action seen:
+    at = 0
+  action told(second: number):
+    at = second
+  action again:
+    fastSeek("clip", 1)
+  view:
+    column:
+      video "assets/clip.mp4" id="clip" startTime=1 endTime=2 loop=true ended=seen timeupdate=told width=320 height=180
+      button "Again" press=again
+{view}"#
+    )
+}
+
+#[test]
+fn seeded_a_linux_app_plays_a_video_beside_its_data_and_modules() {
+    let notes = player(NOTES, "", ROWS);
+    let account = include_str!("../../../apps/notes/release/app.contract").replacen(
+        "          button \"Add note\"",
+        "          video \"assets/clip.mp4\" ended=add width=320 height=180\n          button \"Add note\"",
+        1,
+    );
+    let meter = player(
+        "use read from \"local/meter\"\n",
+        "  mutation reading as shape string\n  action measure:\n    send reading = read(name=\"a\")\n",
+        "      button \"Measure\" press=measure\n",
+    );
+    let app = r#"{"app":{"id":"org.example.player","name":"Player"}"#;
+    for (name, source, manifest) in [
+        ("collection", notes, format!("{app}}}")),
+        (
+            "account",
+            account,
+            include_str!("../../../apps/notes/release/app.json").into(),
+        ),
+        (
+            "module",
+            meter,
+            format!(r#"{app},"packages":["local/meter"]}}"#),
+        ),
+    ] {
+        let files: super::Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+            (
+                "modules/meter/module.contract",
+                b"module:\n  async read(name: string) -> string\n",
+            ),
+            ("modules/meter/linux/lib.rs", b"// boundary double"),
+        ];
+        let (out, _) = run("exact check linux --strict", files);
+        assert_eq!(out.exit_code, 0, "{name}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_linux_window_that_plays_no_video_names_what_is_left() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../host/linux/trials/gtk/departure/"
+    );
+    let read = |file| std::fs::read_to_string(format!("{folder}{file}")).unwrap();
+    let placement = read("activities.contract");
+    let column = "    column gap=12 padding=24:\n";
+    let clip = "      video \"assets/clip.mp4\" width=320 height=180\n";
+    let live = read("app.contract").replacen(column, &format!("{column}{clip}"), 1);
+    let ordinary = format!("component App:\n  view:\n{column}{clip}");
+    let uniform = r#"{"app":{"id":"org.example.player","name":"Player"},"renderer":"uniform"}"#;
+    for (source, manifest, reason) in [
+        (
+            live,
+            read("app.json"),
+            "An app plays none with live activities, signed updates, server regions or a game.",
+        ),
+        (
+            ordinary,
+            uniform.into(),
+            "The uniform renderer draws no Linux app with a video,",
+        ),
+    ] {
+        let files: super::Files = &[
+            ("app.contract", source.as_bytes()),
+            ("activities.contract", placement.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+        ];
+        let (out, _) = run("exact check linux", files);
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(messages.any(|m| m.contains(reason)), "{:?}", out.findings);
+    }
 }
 
 #[test]
@@ -469,6 +606,30 @@ fn best_start_is_a_native_video_preference() {
                 "{host}: {:?}",
                 out.findings
             );
+            let reason = "The browser chooses the rendition";
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            assert_eq!(messages.any(|m| m.contains(reason)), host == "web");
         }
     }
+}
+
+#[test]
+fn best_start_on_linux_needs_a_stream() {
+    let run = |source: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      video {source} -exact-video-start=\"best\" width=320 height=180\n"
+        );
+        run(
+            "exact check linux --strict",
+            &[("app.contract", source.as_bytes()), POSTER[1]],
+        )
+        .0
+    };
+    let out = run(r#""https://example.com/clip/master.m3u8""#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = run(r#""https://example.com/clip.mp4""#);
+    assert_eq!(out.exit_code, 1);
+    let repair = "Remove `-exact-video-start`";
+    let mut messages = out.findings.iter().map(|f| &f.message);
+    assert!(messages.any(|m| m.contains(repair)), "{:?}", out.findings);
 }

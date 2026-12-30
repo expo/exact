@@ -399,6 +399,39 @@ fn owns_ink<'p>(
             .any(|id| shares_ink(&plan.node(id)))
 }
 
+/// A value-only edit preserves stacking if its declaration cannot change a paint fact
+/// or the display that makes its children flex or grid items.
+fn dynamic_stacking(plan: &Plan, node: &NodesRow) -> bool {
+    use exact_schema::{PropId as P, StyleId as S};
+    const STYLES: [u16; 9] = [
+        S::PositionType as u16,
+        S::Display as u16,
+        S::ZIndex as u16,
+        S::Order as u16,
+        S::Opacity as u16,
+        S::TintColor as u16,
+        S::Translate as u16,
+        S::Scale as u16,
+        S::Rotate as u16,
+    ];
+    const PROPS: [u16; 7] = [
+        P::SemanticTag as u16,
+        P::ImageSource as u16,
+        P::Type as u16,
+        P::ButtonStyle as u16,
+        P::BackgroundMaterial as u16,
+        P::Disabled as u16,
+        P::Popover as u16,
+    ];
+    node_bindings(plan, node).any(|b| {
+        let keys = match b.kind {
+            BindingKind::Style => STYLES.as_slice(),
+            BindingKind::Prop => PROPS.as_slice(),
+        };
+        keys.contains(&b.id) && crate::code::Scan::scalar(&plan.code_at(b.expr)).is_none()
+    })
+}
+
 #[derive(Copy, Clone, Default)]
 pub struct Site {
     pub declaration: u32,
@@ -408,6 +441,7 @@ pub struct Site {
     pub root: bool,
     pub clips: Clips,
     pub hidden: bool,
+    pub dynamic_stacking: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
     #[cfg(exact_native)]
@@ -471,17 +505,21 @@ impl Site {
 
     /// The site with the product's style and clip links; admission through the same
     /// links has refused a plan that needs one the product lacks.
-    pub fn with_styles(
+    pub fn with_styles<const SELECT: u32>(
         p: &Plan,
         id: exact_plan::NodesId,
         styles: Option<crate::StyleLink>,
         clips: Option<&'static crate::ClipUnit>,
+        stacking: bool,
     ) -> Self {
         let node = p.node(id);
         Self {
             declaration: id.0,
             node_type: node.node_type,
             hidden: false,
+            dynamic_stacking: const { SELECT & crate::PAINT_ORDER != 0 && !cfg!(exact_core_no_std) }
+                && stacking
+                && dynamic_stacking(p, &node),
             clips: scroll::clips(clips, p, &node),
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
@@ -710,6 +748,11 @@ pub fn uses_display_corner(p: &Plan) -> bool {
 /// Whether a resource reads how the screen is turned.
 pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["orientationType", "orientationAngle"])
+}
+
+/// Whether the plan reads how the screen is turned.
+pub fn plan_reads_orientation(p: &Plan) -> bool {
+    p.resources.iter().any(|r| reads_orientation(p, &r))
 }
 
 /// Whether a resource reads which pointers the device has.

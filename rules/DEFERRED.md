@@ -120,13 +120,15 @@ than the beta still needs that reason answered.
 
 ## Authoring and verification
 
-- **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
+- **Kept secrets from TypeScript** (LLP 1172.009.000 D1–D6,
   LLP 1209.001 D1). The owner waiver of 2026-12-23 covers `exact:secrets`
   for the phone and watch entries of an authenticator app, including
   compiler checks and hostless testing. Each host refuses the import
   until qualified under D5. Stateless calls may read eligible `secret.keep`
   names. Only a one-shot `send` may write or
-  remove them. Sign-in and header credentials stay with the account door.
+  remove them. Under the same waiver a session actor in a standalone iOS or
+  macOS development app without a collection may read, write and remove them
+  in any turn once its module has loaded. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
@@ -164,7 +166,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The waiver also covers the Android example for app-supplied frames.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. The owner also released `cropImage` for visitor photo uploads on iOS, macOS and the web. Telling whose face it is stays out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. The owner also released `cropImage` for visitor photo uploads on iOS, macOS, Android and the web. Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
 
@@ -219,7 +221,7 @@ than the beta still needs that reason answered.
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
   profile. The owner waiver of 2026-12-23 releases one development profile
-  per bundle for apps with WidgetKit and share extensions. It also releases
+  per bundle for WidgetKit, share and compiled iOS extensions. It also releases
   installation, launch and live Contract saves for `exact dev ios --phone`
   on a registered development device (LLP 1199 D3). Shop’s native modules
   are the beta consumer. Physical iPhone verification is pending. Account
@@ -251,9 +253,10 @@ than the beta still needs that reason answered.
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
-  The owner also released shared in-memory state and grant-scoped
-  `exact:http` fetch in single-window iOS and macOS account development apps. The account host retires the actor on a change
-  of login and keeps it across a token refresh.
+  In single-window iOS and macOS account development apps, the owner
+  released shared in-memory state, grant-scoped `exact:http` fetch, timers,
+  WebSockets and async iterators under the same waiver. The account host
+  retires the actor on a change of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Apps without a host login must reset
   navigation on every account change. Changing only the user in state
@@ -416,10 +419,10 @@ than the beta still needs that reason answered.
   note again until the session ends. General temporary writes stay
   unavailable on macOS.
 
-- **Video recording on Android, iOS and macOS** (LLP 1172.008.000 §3.5). The owner waiver of
+- **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
-  Android, iOS or macOS app, with the camera, size, frame rate and length
-  the app chooses. The owner released muting on iOS and macOS and still capture
+  Android, iOS, macOS or web app, with the camera, size, frame rate and length
+  the app chooses. The owner released muting on iOS, macOS and the web and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
@@ -487,7 +490,8 @@ than the beta still needs that reason answered.
   Windows in stages beyond the Win32 tally. Start with `apps/hello` and the tally on
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
-  remains deferred.
+  remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
+  stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
@@ -697,12 +701,13 @@ than the beta still needs that reason answered.
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
-  Android apps, and in Linux apps, whose windows play a `video` from the app's own files. The same waiver covers these times on standalone iOS `audio`.
+  Android apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit
   based on the displayed picture for HLS video in standalone iOS and macOS apps.
-  The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps and on Android.
+  The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android and on Linux.
+  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

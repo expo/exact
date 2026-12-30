@@ -22,6 +22,14 @@ fn segment(height: u32) -> Vec<u8> {
 pub fn check(run: impl FnOnce(&str)) {
     let small = segment(360);
     let large = segment(1080);
+    // The solid frame compresses to 16 KiB. Pad the recovery transfer to two
+    // seconds at 900 kbit/s so loopback scheduling does not dominate its rate.
+    let mut recovery = small.clone();
+    let mut null_packet = [0xff; 188];
+    null_packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+    while recovery.len() + 188 <= 225_000 {
+        recovery.extend_from_slice(&null_packet);
+    }
     // A media playlist can name its key even when the master has no session key.
     let mut cipher = Command::new("openssl")
         .args([
@@ -90,10 +98,15 @@ pub fn check(run: impl FnOnce(&str)) {
             }
             const LOW: &str = "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\n360.m3u8\n";
             const HIGH: &str =
-                "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
+                "#EXT-X-STREAM-INF:BANDWIDTH=7500000,AVERAGE-BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
             let master;
             let file = path.rsplit('/').next().unwrap();
             let body: &[u8] = match file {
+                "master.m3u8" if path.starts_with("/ranges/") => {
+                    let high = HIGH.replace("BANDWIDTH=7500000,", "X-NOTE=\"a,AVERAGE-BANDWIDTH=1,b\", BANDWIDTH=7500000, ");
+                    master = format!("#EXTM3U\n{LOW}{high}");
+                    master.as_bytes()
+                }
                 "master.m3u8" => {
                     let padding = if path.starts_with("/oversize/") { 128 * 1024 } else { 0 };
                     let low = LOW.repeat(if path.starts_with("/many/") { 8 } else { 1 });
@@ -106,6 +119,7 @@ pub fn check(run: impl FnOnce(&str)) {
                 "encrypted.ts" => &encrypted.stdout,
                 "360.m3u8" => b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n360.ts\n#EXT-X-ENDLIST\n",
                 "1080.m3u8" => b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n1080.ts\n#EXT-X-ENDLIST\n",
+                "360.ts" if path == "/second/360.ts" => &recovery,
                 "360.ts" => &small,
                 "1080.ts" => &large,
                 _ => continue,
@@ -123,20 +137,23 @@ pub fn check(run: impl FnOnce(&str)) {
                 "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            if path == "/slow/1080.ts" {
-                // Deliver less than a segment during its two seconds of playback.
-                let data = body.to_owned();
-                transfers.push(std::thread::spawn(move || {
-                    for chunk in data.chunks(1024) {
-                        if socket.write_all(chunk).is_err() {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(300));
+            let delay = match path {
+                "/slow/1080.ts" => 300, // Force a switch during playback.
+                "/limited/1080.ts" | "/limited/360.ts" => 20,
+                _ => {
+                    let _ = socket.write_all(body);
+                    continue;
+                }
+            };
+            let data = body.to_owned();
+            transfers.push(std::thread::spawn(move || {
+                for chunk in data.chunks(1024) {
+                    if socket.write_all(chunk).is_err() {
+                        break;
                     }
-                }));
-            } else {
-                let _ = socket.write_all(body);
-            }
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+            }));
         }
         for transfer in transfers {
             transfer.join().unwrap();
@@ -173,11 +190,17 @@ pub fn check(run: impl FnOnce(&str)) {
         "{requests:?}"
     );
     assert!(!requests.iter().any(|p| p == "/target/master.m3u8"));
-    for name in ["best", "slow"] {
+    for (name, height) in [
+        ("limited", 1080),
+        ("second", 360),
+        ("recovered", 1080),
+        ("best", 1080),
+        ("slow", 1080),
+    ] {
         let prefix = format!("/{name}/");
         assert_eq!(
             requests.iter().find(|p| p.starts_with(&prefix)),
-            Some(&format!("{prefix}1080.ts")),
+            Some(&format!("{prefix}{height}.ts")),
             "{requests:?}"
         );
     }

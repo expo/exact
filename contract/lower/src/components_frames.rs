@@ -73,7 +73,8 @@ fn framed_placed(a: &Attr) -> bool {
         return !style_results(&a.value)
             .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
     }
-    FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
+    crate::style_names::contains!(FRAMED_PLACED_ATTRS, a.name.as_str())
+        || a.name.starts_with("navigation")
 }
 
 /// Whether an element of `c` has a role that keeps `c` out of a frame.
@@ -111,7 +112,8 @@ fn framed_element(
     if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
-    if !(FRAMED_BODY_TAGS.contains(&tag) || (modules && crate::is_module_tag(tag)))
+    if !(crate::style_names::contains!(FRAMED_BODY_TAGS, tag)
+        || (modules && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {
@@ -175,14 +177,15 @@ pub(crate) fn copyable(
 pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
-/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call.
+/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
+/// `scrolled` that a scroller of the body can hold its `children`.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws): (bool, bool, bool),
+    (keyed, strict, draws, scrolled): (bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -261,15 +264,13 @@ pub(crate) fn framed_candidate<'a>(
                     return Err("styled-children");
                 }
                 // Call-sized boxes around `children` only affect `scroll` bounds; per-call-site
-                // admission (`Around::sized_children` in `components_admit.rs`) keeps any call
+                // admission (`Scrolled::in_sized_box`) keeps any call
                 // whose `children` hold a `scroll` inline while allowing scroll-free callers
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs)?;
-                    // The rows of a list lower by the list around them, and the caller lowers
-                    // `children`.
-                    if holds() {
+                    if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
                     }
                     let plain = |a: &&Attr| a.name != "listStyle";
@@ -340,6 +341,17 @@ fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
     };
     let placed = attrs.iter().any(reads);
     (!placed).then_some(()).ok_or("placed-scroller")
+}
+
+/// Whether a scroller lowers alike whatever it holds. A zoom, a swipe and a clip margin read the
+/// elements directly inside it.
+fn plain_scroller(attrs: &[Attr]) -> bool {
+    !attrs.iter().any(|a| {
+        matches!(
+            a.name.as_str(),
+            "-exact-max-zoom" | "-exact-scroll-clip-margin"
+        ) || a.name.starts_with("swipe")
+    })
 }
 
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.

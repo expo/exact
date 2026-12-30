@@ -20,7 +20,7 @@ pub struct Budget {
     pub instance_bytes: u64,
     /// Bytes of the animations' keys, tracks, names and markers.
     pub animation_bytes: u64,
-    /// Bytes of all decoded pictures with their mips. A picture used for both
+    /// Bytes of all retained pictures in the chosen encoding with their mips. A picture used for both
     /// colour and data counts twice.
     pub picture_bytes: u64,
     /// Bytes that decoding one picture may hold for a moment. Pictures are

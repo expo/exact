@@ -760,6 +760,7 @@ impl Lowerer<'_> {
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let motion = source == exact_plan::PERMISSION_SEND;
                 let shares = source == exact_plan::SHARE_SEND;
                 let args = if shares {
                     expr::command_args(source, args)
@@ -811,6 +812,15 @@ impl Lowerer<'_> {
                 self.record_host_call(action, asm, *span);
                 if shares {
                     self.record_share_files(action, asm, args[3]);
+                }
+                if motion {
+                    if let (Some(sites), [_, Some(Expr::Str(canvas, _))]) =
+                        (&mut self.sites, args.as_slice())
+                    {
+                        sites
+                            .motion_canvases
+                            .insert((action, asm.position() as usize), canvas.clone());
+                    }
                 }
                 asm.send(m, source, arguments(count, *span)?);
             }
