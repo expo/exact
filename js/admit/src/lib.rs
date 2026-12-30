@@ -28,6 +28,10 @@ pub const CONVEX: &str = "@exact/convex";
 /// Why a function outside the session actor cannot use [`CONVEX`].
 pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, which needs a session actor. In app.json, name its functions in `dataActor`, as in \"dataActor\": {\"scope\": \"session-reset\", \"sources\": [\"messages\"]}.";
 
+/// Why a web app that inlines its `app.ts` cannot use [`CONVEX`].
+pub const CONVEX_NEEDS_MODULE: &str =
+    "`@exact/convex` runs in the page. In app.json, add \"modules\": [\"app-sources\"].";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleOrigin {
     AppAuthored,
