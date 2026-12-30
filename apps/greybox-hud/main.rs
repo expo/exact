@@ -16,7 +16,8 @@ impl Hud {
 
     fn new() -> Self {
         let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/hud.plan"))).unwrap();
-        let host = Host::boot(plan, "/", (), (), (256, 56)).unwrap();
+        let mut host = Host::boot(plan, "/", (), (), (256, 56)).unwrap();
+        host.frame().unwrap();
         Self { host }
     }
 
@@ -30,7 +31,7 @@ impl Hud {
     }
 
     fn pixels(&mut self) -> Option<Panel<'_>> {
-        let changed = self.host.stale() || self.host.presented().is_none();
+        let changed = self.host.stale();
         if changed {
             self.host.frame().unwrap();
         }

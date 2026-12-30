@@ -31,6 +31,7 @@ fn instance() -> wgpu::Instance {
     wgpu::Instance::new(desc)
 }
 
+#[derive(Clone, Copy)]
 enum Contact {
     Button,
     World,
@@ -40,6 +41,7 @@ struct Game<D = WgpuDevice> {
     hud: Hud,
     paused: bool,
     contact: Option<Contact>,
+    cursor: Option<[f64; 2]>,
     world: HostedWorld,
     gpu: D,
     ids: Submissions,
@@ -85,6 +87,7 @@ impl<D: Device> Game<D> {
             hud: Hud::new(),
             paused: false,
             contact: None,
+            cursor: None,
             world,
             gpu,
             ids: Default::default(),
@@ -165,18 +168,22 @@ impl<D: Device> Game<D> {
         }
     }
 
-    fn cancel(&mut self) {
-        self.contact = None;
-        self.hud.cancel();
+    fn cancel(&mut self, now: u64) {
+        self.pointer(self.cursor.unwrap_or_default(), PointerPhase::Cancel, now);
     }
 
     fn hide(&mut self, now: u64) {
-        self.cancel();
+        self.cancel(now);
         self.world.state(Event::Hide, WallTime(now)).unwrap();
     }
 
+    fn shortcut(&mut self, now: u64) {
+        let paused = self.hud.shortcut(self.paused);
+        self.pause(paused, now);
+    }
+
     fn pause(&mut self, paused: bool, now: u64) {
-        self.cancel();
+        self.cancel(now);
         self.world
             .state(
                 if paused {
@@ -190,6 +197,43 @@ impl<D: Device> Game<D> {
         self.paused = paused;
     }
 
+    fn mouse(&mut self, event: WindowEvent, now: u64) -> bool {
+        use PointerPhase::*;
+        let phase = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some(position.into());
+                Move
+            }
+            WindowEvent::MouseInput {
+                button: winit::event::MouseButton::Left,
+                state,
+                ..
+            } => {
+                if state.is_pressed() {
+                    Down
+                } else {
+                    Up
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                return false;
+            }
+            WindowEvent::Focused(false) => {
+                self.cancel(now);
+                self.cursor = None;
+                return true;
+            }
+            _ => return false,
+        };
+        if let Some(at) = self.cursor {
+            self.pointer(at, phase, now);
+        } else if phase == Up {
+            self.cancel(now);
+        }
+        phase != Move
+    }
+
     fn pointer(&mut self, at: [f64; 2], phase: PointerPhase, now: u64) {
         use PointerPhase::*;
         if phase == Down {
@@ -199,7 +243,11 @@ impl<D: Device> Game<D> {
                 Contact::World
             });
         }
-        match self.contact {
+        let contact = self.contact;
+        if matches!(phase, Up | Cancel) {
+            self.contact = None;
+        }
+        match contact {
             None => return,
             Some(Contact::Button) if phase == Up => {
                 if let Some(paused) = self.hud.up(at) {
@@ -219,9 +267,6 @@ impl<D: Device> Game<D> {
                 now,
             ),
         }
-        if phase == Up || phase == Cancel {
-            self.contact = None;
-        }
     }
 }
 
@@ -234,14 +279,19 @@ struct Panel<'a> {
 
 trait Target {
     fn blit(&mut self);
-    fn overlay(&mut self, panel: Panel<'_>);
+    fn has_panel(&self) -> bool;
+    fn upload(&mut self, pixels: &[u8]);
+    fn overlay(&mut self, width: u32, height: u32);
     fn present(self);
 }
 
 fn compose(mut target: impl Target, hud: &mut Hud) {
     target.blit();
     if let Some(panel) = hud.pixels() {
-        target.overlay(panel);
+        if panel.changed || !target.has_panel() {
+            target.upload(panel.pixels);
+        }
+        target.overlay(panel.width, panel.height);
     }
     target.present();
 }
@@ -266,14 +316,11 @@ impl<F: FnOnce()> Target for Picture<'_, F> {
         );
     }
 
-    fn overlay(&mut self, panel: Panel<'_>) {
-        let Panel {
-            pixels,
-            width,
-            height,
-            changed,
-        } = panel;
-        let upload = changed || self.buffer.is_none();
+    fn has_panel(&self) -> bool {
+        self.buffer.is_some()
+    }
+
+    fn upload(&mut self, pixels: &[u8]) {
         let buffer = self.buffer.get_or_insert_with(|| {
             self.raw.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("HUD"),
@@ -282,9 +329,11 @@ impl<F: FnOnce()> Target for Picture<'_, F> {
                 mapped_at_creation: false,
             })
         });
-        if upload {
-            self.raw.queue().write_buffer(buffer, 0, pixels);
-        }
+        self.raw.queue().write_buffer(buffer, 0, pixels);
+    }
+
+    fn overlay(&mut self, width: u32, height: u32) {
+        let buffer = self.buffer.as_ref().unwrap();
         self.encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer,
@@ -390,6 +439,20 @@ fn picture_on_callers_queue() {
     }
 }
 
+fn surface_usage(supported: wgpu::TextureUsages) -> Result<wgpu::TextureUsages, &'static str> {
+    use wgpu::TextureUsages as Usage;
+    let mut usage = Usage::RENDER_ATTACHMENT;
+    if Hud::BUTTON.is_some() {
+        if !supported.contains(Usage::COPY_DST) {
+            return Err(
+                "choose a surface that supports COPY_DST for the HUD or run platform_window",
+            );
+        }
+        usage |= Usage::COPY_DST;
+    }
+    Ok(usage)
+}
+
 struct WindowHost {
     window: Arc<Window>,
     instance: wgpu::Instance,
@@ -402,7 +465,6 @@ struct WindowHost {
     game: Game,
     start: Instant,
     buffer: Option<wgpu::Buffer>,
-    cursor: Option<[f64; 2]>,
     repaint: bool,
 }
 
@@ -439,10 +501,11 @@ impl WindowHost {
             game,
             start: Instant::now(),
             buffer: None,
-            cursor: None,
             repaint: false,
         };
         host.attach(surface);
+        // An input event can pause the world before the first turn.
+        host.game.draw(0);
         host
     }
 
@@ -457,9 +520,7 @@ impl WindowHost {
             .unwrap();
         config.format = wgpu::TextureFormat::Bgra8Unorm;
         config.present_mode = wgpu::PresentMode::Fifo;
-        if Hud::BUTTON.is_some() {
-            config.usage |= wgpu::TextureUsages::COPY_DST;
-        }
+        config.usage = surface_usage(surface.get_capabilities(&self.adapter).usages).unwrap();
         surface.configure(&self.raw, &config);
         self.game.attach(width, height);
         self.size = (width, height);
@@ -541,21 +602,11 @@ impl WindowHost {
     fn key(&mut self, code: KeyCode, down: bool) {
         let now = self.now();
         if code == KeyCode::KeyP && down {
-            let paused = self.game.hud.shortcut(self.game.paused);
-            self.game.pause(paused, now);
+            self.game.shortcut(now);
             self.repaint = true;
         } else if self.surface.is_some() {
             self.game
                 .input(DeviceEvent::Key(format!("{code:?}"), down), now);
-        }
-    }
-
-    fn pointer(&mut self, phase: PointerPhase) {
-        if let Some(at) = self.cursor.filter(|_| self.surface.is_some()) {
-            self.game.pointer(at, phase, self.now());
-            if phase != PointerPhase::Move {
-                self.repaint = true;
-            }
         }
     }
 }
@@ -578,25 +629,6 @@ impl ApplicationHandler for App {
                 events.exit()
             }
             WindowEvent::RedrawRequested => host.repaint = true,
-            WindowEvent::CursorMoved { position, .. } => {
-                host.cursor = Some(position.into());
-                host.pointer(PointerPhase::Move);
-            }
-            WindowEvent::MouseInput {
-                button: winit::event::MouseButton::Left,
-                state,
-                ..
-            } => {
-                host.pointer(if state.is_pressed() {
-                    PointerPhase::Down
-                } else {
-                    PointerPhase::Up
-                });
-            }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                host.pointer(PointerPhase::Cancel);
-                host.cursor = None;
-            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
@@ -606,6 +638,7 @@ impl ApplicationHandler for App {
                     host.key(code, event.state.is_pressed());
                 }
             }
+            other if host.surface.is_some() => host.repaint |= host.game.mouse(other, host.now()),
             _ => {}
         }
     }
@@ -635,9 +668,9 @@ struct Smoke {
 impl Smoke {
     fn press(host: &mut WindowHost) {
         if let Some(at) = Hud::BUTTON {
-            host.cursor = Some(at);
-            host.pointer(PointerPhase::Down);
-            host.pointer(PointerPhase::Up);
+            host.game.pointer(at, PointerPhase::Down, host.now());
+            host.game.pointer(at, PointerPhase::Up, host.now());
+            host.repaint = true;
         } else {
             host.key(KeyCode::KeyP, true);
         }

@@ -461,13 +461,18 @@ assert_eq!(verdict, Verdict::Accepted);
 host.settle().unwrap();
 ```
 
-Configure the BGRA8 unorm swap chain with `COPY_DST` as well as
-`RENDER_ATTACHMENT`. Blit `presented_view()` on the game's queue, copy the
-opaque 256 × 56 pixel panel into the top left, then submit and present.
-Only a changed panel needs a new upload. Give the HUD the pointer down in
-the same pixel coordinates. If `host.pointer_pressed()` is true, send the
-release to the HUD and drain `host.surface_engine().take_surface_messages()`.
-Otherwise send the contact to the game, even if it moves over the button.
+Check that `surface.get_capabilities(&adapter).usages` includes `COPY_DST`
+before requesting it alongside `RENDER_ATTACHMENT` on the BGRA8 unorm swap
+chain. Upload the opaque 256 × 56 pixel panel on the first frame and when
+it changes. For every picture, blit `presented_view()` on the game's queue,
+copy from the retained panel buffer into the top left, then submit and present.
+
+Call `host.frame()` once before accepting input so the button has a hit
+region. Give the HUD the pointer down in the same pixel coordinates.
+If `host.pointer_pressed()` is true, send the release to the HUD and drain
+`host.surface_engine().take_surface_messages()`. Otherwise send the contact
+to the game, even if it moves over the button. Keep the contact when the
+pointer leaves the window. Cancel it on focus loss or a release outside.
 
 Run platform callbacks in `about_to_wait` before `host.turn()`, even while paused.
 A command queued for the next game tick cannot resume a stopped clock.
