@@ -1,4 +1,4 @@
-dialog[data-route-sheet][data-route-modal] {
+:where(dialog[data-route-sheet][data-route-modal]) {
   box-sizing:border-box;
   width:100%;
   max-width:none;
