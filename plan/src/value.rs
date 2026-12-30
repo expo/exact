@@ -73,6 +73,8 @@ impl core::fmt::Debug for Value {
 
 /// Structural equality; text by its bytes, whichever variant holds it.
 impl PartialEq for Value {
+    // Isolate recursion so list searches can inline the scalar comparisons.
+    #[inline]
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
             // Inline bytes are canonical (unused space is zeroed). Comparing
@@ -82,6 +84,14 @@ impl PartialEq for Value {
             (Value::Number(a), Value::Number(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Unit, Value::Unit) => true,
+            _ => self.eq_nested_or_mixed(other),
+        }
+    }
+}
+
+impl Value {
+    fn eq_nested_or_mixed(&self, other: &Value) -> bool {
+        match (self, other) {
             (Value::Option(a), Value::Option(b)) => a == b,
             (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => a == b,
             (a, b) => matches!((a.str_bytes(), b.str_bytes()), (Some(x), Some(y)) if x == y),
