@@ -304,6 +304,8 @@ pub(crate) fn framed_candidate<'a>(
             Node::Use { children, .. } if Node::has_local_id_calls(children) => {
                 return Err("slot-local-id")
             }
+            // The caller lowers `children`, and shapes need the `svg` around them.
+            Node::Children { .. } if in_svg => return Err("svg-children"),
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }
@@ -1119,42 +1121,34 @@ fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
 
 fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     for s in stmts {
+        for expr in s.exprs() {
+            collect_expr_idents(expr, names);
+        }
         match s {
-            Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => {
-                collect_expr_idents(expr, names);
-            }
-            Stmt::Command { args, .. } => {
-                for arg in args {
-                    collect_expr_idents(arg, names);
-                }
-            }
             Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
+                then, otherwise, ..
             } => {
-                collect_expr_idents(cond, names);
                 collect_stmt_idents(then, names);
                 collect_stmt_idents(otherwise, names);
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                collect_expr_idents(subject, names);
+            Stmt::Match { some, none, .. } => {
                 collect_stmt_idents(&some.1, names);
                 collect_stmt_idents(none, names);
             }
-            Stmt::MatchArms { subject, arms, .. } => {
-                collect_expr_idents(subject, names);
+            Stmt::MatchArms { arms, .. } => {
                 for arm in arms {
                     collect_stmt_idents(&arm.body, names);
                 }
             }
-            _ => {}
+            // Each action's own declaration accounts for its body.
+            Stmt::Call { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Let { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

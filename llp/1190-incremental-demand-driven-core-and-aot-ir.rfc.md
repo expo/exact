@@ -1754,7 +1754,11 @@ reads only root inputs can serve the whole pass across distinct rows
 (`children_in_distinct_rows_share_a_derive_of_root_state`). Ordinary
 bindings and a keyed region run in separate passes
 (`bindings_and_rows_each_share_one_pass`).
-Share only repeatable bodies with a call or list callback. Leave geometry
+Share only repeatable bodies. A call, list callback or record construction
+qualifies. A leading at-read derive load followed by another load of the
+same derive or a local binding also qualifies if the
+input walk takes at most 64 instructions. Twelve rows share one calculation
+(`rows_share_a_calculation_with_two_derived_inputs`). Leave geometry
 measurements and navigation refusals with each reader. Check lazy
 arguments for those calls too. Each reader subscribes to the inputs
 the body actually read and spends its execution steps. Replay local

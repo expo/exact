@@ -211,7 +211,7 @@ fn fallback(
     use exact_linux_api::providers::Saved;
     let slug = Saved::owner(source)?;
     let decode = art.decoders.as_ref()?.0.get(slug)?;
-    if !Saved::accepts(bytes) {
+    if !Saved::accepts(source, bytes) {
         return None;
     }
     let edge = u32::from(exact_linux_api::PACKAGED_EDGE);
