@@ -578,6 +578,19 @@ fn a_focused_list_answers_the_keys_of_a_table() {
 }
 
 #[test]
+#[ignore = "selects the destinations of a split's sidebar in an offscreen AppKit window"]
+fn a_split_sidebar_selects_its_destination() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Sidebar",
+            include_str!("sidebar-list.contract"),
+            include_str!("SidebarListWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "deletes the selected rows of a list by key and by menu in an offscreen AppKit window"]
 fn a_focused_list_answers_the_delete_command() {
     for worker in [false, true] {

@@ -17,6 +17,7 @@ use std::{
 };
 
 pub(super) mod providers;
+mod resources;
 use stage::Surfaces;
 
 #[derive(Default)]
@@ -145,6 +146,10 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
         }
         Err(refusals) => refusals,
     };
+    if let Some((manifest, _)) = map.admitted_manifest() {
+        let errors = resources::read(root, manifest).err();
+        refusals.extend(errors.into_iter().flatten().map(api::Refusal::from));
+    }
     refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
     refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
@@ -159,6 +164,9 @@ pub(super) struct Package {
     /// Native modules, which need a program of their own, and the page that uses them.
     modules: Option<(Stage, Plan)>,
     surfaces: Option<Surfaces>,
+    /// Empty for `exact dev`, which leaves the program as it is.
+    #[cfg_attr(not(windows), expect(dead_code))]
+    resources: resources::Resources,
 }
 
 impl Package {
@@ -212,6 +220,10 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     };
     let mut app = api::describe(root, dev)?;
     app.streams = streams(root, &plan, dev)?;
+    let resources = match map.admitted_manifest().filter(|_| !dev) {
+        Some((manifest, _)) => resources::read(root, manifest).map_err(|all| all.join("\n"))?,
+        None => Default::default(),
+    };
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();
@@ -238,6 +250,7 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         bytes,
         surfaces: surfaces(&map, &plan)?,
         modules: modules.map(|stage| (stage, plan)),
+        resources,
     })
 }
 
@@ -517,6 +530,11 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     fs::create_dir(&built).map_err(|e| e.to_string())?;
     let (host, _) = package.host(&request.cwd, tool, release, &built)?;
     let program = stamp(&package, &host, &built)?;
+    #[cfg(windows)]
+    if release {
+        let (version, icon) = package.resources;
+        resources::write(&program, version.as_deref(), icon)?;
+    }
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
     let made = release.then(|| zip(&built)).transpose()?;

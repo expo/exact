@@ -523,10 +523,55 @@ On the web, `scroll document` makes a screen's scroller the page itself: the win
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
 
-- `nav = replace(nav, path("message", id))` changes the page on top. If the address is another one, the page is a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes.
+- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
 Neither tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
+
+### Change a filter or section
+
+A filter or a segmented control can keep its choice in the page's query. `replace` then changes the address without adding a page. Here the text in the search field stays when the reader switches sections:
+
+```contract
+routes nav:
+  library "/" Library
+  book "/book/:id" ?section: string = "overview" Book
+
+component App:
+  view:
+    main width="100%" height="100%" position="relative":
+      outlet
+
+component Library:
+  view:
+    column position="absolute" inset=0:
+      h1 "Library"
+      link "Book 7" href=path("book", "7")
+
+component Book(id: string, section: string):
+  state query = ""
+  action show(next: string):
+    nav = replace(nav, path("book", id, section=next))
+  view:
+    column position="absolute" inset=0:
+      h1 `Book ${id}`
+      row role="group" aria-label="Section":
+        button "Overview" press=show("overview") aria-pressed=(section == "overview")
+        button "Notes" press=show("notes") aria-pressed=(section == "notes")
+      input type="search" bind=query aria-label=`Search ${section}`
+```
+
+To start each section with an empty search field, mark the parameter with `identity`: `?section: string = "overview" identity`. A change of its value is then a new visit.
+
+From `/book/7?section=overview`, `replace` does this:
+
+| New address | `section` | Visit ID and the page's state |
+| --- | --- | --- |
+| `/book/7?section=notes` | Ordinary | Kept |
+| `/book/7?section=notes` | Marked `identity` | New |
+| `/book/8?section=overview` | Either | New |
+
+The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
 
 ## Tabs
 
@@ -701,6 +746,61 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it. Linux takes `"none"` there.
+
+### Show the list as a sidebar
+
+On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. The selected row shows which deck is open.
+
+```contract
+routes nav:
+  library "/" split Library width=240 minWidth=600 empty=NoDeck:
+    deck "/deck/:name" Deck
+    compose "/compose" modal Compose
+
+component App:
+  action follow(url: string):
+    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  action compose:
+    nav = push(nav, "/compose")
+  view:
+    column navigationScroll="decks" height="100%":
+      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          header:
+            text "Decks"
+          link "Birds" href="/deck/birds"
+          link "Trees" href="/deck/trees"
+        section:
+          button "New Deck" press=compose
+
+component NoDeck:
+  view:
+    text "Choose a deck"
+
+component Deck(name: string):
+  view:
+    text name
+
+component Compose:
+  action done:
+    nav = back(nav)
+  view:
+    button "Done" press=done
+```
+
+- Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
+- A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
+- On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
+- While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
+- The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
+- The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 ### Hide the list
 
