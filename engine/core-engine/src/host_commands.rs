@@ -1,6 +1,6 @@
 use super::*;
 use exact_core::SmallSort;
-use exact_core_plan::host_facts::NATIVE_SHARE;
+use exact_core_plan::{host_facts::NATIVE_SHARE, ListName};
 use HostCommand::*;
 
 mod arguments;
@@ -398,6 +398,7 @@ pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
     session: &mut exact_core_plan::Session<DATA, SELECT>,
     args: &[Value],
     scope: &[String],
+    covered: &[SlotId],
 ) -> Option<PendingHostCommand> {
     let options = |block: &Value, inline: &Value, behavior: &Value| {
         let [block, inline] = alignment(block, inline);
@@ -428,7 +429,10 @@ pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
             ];
             let (row, offset) = session
                 .reveal_row(
-                    name.as_str()?,
+                    ListName {
+                        id: name.as_str()?,
+                        covered,
+                    },
                     key,
                     align,
                     outer,
@@ -606,7 +610,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_url_results))]
-            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
+            "canOpenURL" | "openURL" if n == 2 => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_restart_session))]
             "restartSession" => apple && n == 1,
             "openURL" => {
@@ -802,7 +806,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
-                        reveal(session, args, &scope)
+                        reveal(session, args, &scope, &[])
                     } else {
                         element_command(name, args, &scope)
                     };

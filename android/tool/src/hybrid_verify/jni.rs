@@ -120,15 +120,12 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
 /// The bridge of an app that shows live activities (LLP 1126.001 WP12).
 pub(super) const LIVE_UPDATES: &str = "exact.android.LiveUpdateNative";
 
-/// `widgets` has the plans of the home screen widgets, which can draw a progress the app does not.
-pub(crate) fn bridges(
+fn bridge_classes(
     plan: &Plan,
     widgets: &[Plan],
     calls: bool,
-    all_features: bool,
     dex: &HashSet<String>,
-    symbols: &str,
-) -> Result<()> {
+) -> impl IntoIterator<Item = (&'static str, bool, &'static [&'static str])> {
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
     let delivery = dex.contains(super::delivery::APPLICATION);
@@ -152,7 +149,7 @@ pub(crate) fn bridges(
             || exact_core_link::plan_uses_route_sheets(plan));
     let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
-    let classes: &[(&str, bool, &[&str])] = &[
+    let classes: [(&str, bool, &[&str]); _] = [
         ("ProgressKt", progress, &[]),
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
@@ -299,12 +296,24 @@ pub(crate) fn bridges(
         ("ShowFileStubKt", false, &[]),
         ("LaunchQueueStubKt", false, &[]),
     ];
+    classes
+}
+
+/// `widgets` has the plans of the home screen widgets, which can draw a progress the app does not.
+pub(crate) fn bridges(
+    plan: &Plan,
+    widgets: &[Plan],
+    calls: bool,
+    all_features: bool,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
     let exports: HashSet<_> = symbols
         .lines()
         .filter_map(parse_nm_symbol_line)
         .filter_map(|(ty, name)| matches!(ty, 'T' | 'W').then_some(name))
         .collect();
-    for &(class, required, methods) in classes {
+    for (class, required, methods) in bridge_classes(plan, widgets, calls, dex) {
         let name = format!("exact.android.{class}");
         let fix = if required { "add" } else { "remove" };
         if dex.contains(&name) != required && (required || !all_features) {

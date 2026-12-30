@@ -28,13 +28,15 @@ enum ImagePixels {
   /// The picture as its file has it, with the bytes of that file, which are all that it keeps in memory.
   /// Nil for one that its file turns.
   static func undecoded(_ source: CGImageSource?) -> (image: CGImage, size: CGSize, bytes: Int)? {
+    // Each call needs the option: after one without it, ImageIO keeps the decoded pixels of an image
+    // that was made with it.
+    let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source,
-      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, noCache) as? [CFString: Any],
       props[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
-      let image = CGImageSourceCreateImageAtIndex(
-        source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+      let image = CGImageSourceCreateImageAtIndex(source, 0, noCache)
     else { return nil }
-    let file = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
+    let file = CGImageSourceCopyProperties(source, noCache) as? [CFString: Any]
     let bytes = file?[kCGImagePropertyFileSize] as? Int ?? image.bytesPerRow * image.height
     return (image, CGSize(width: image.width, height: image.height), bytes)
   }

@@ -36,6 +36,8 @@ fn only_picture_shares_link_the_private_png_provider() {
             assert_eq!(out.join(file).is_file(), pictures, "{arguments}: {file}");
         }
         if pictures {
+            let rules = std::fs::read_to_string(out.join("activities.pro")).unwrap();
+            assert!(rules.contains("-keep class exact.modules.exact_share.SharedPngs {"));
             assert!(manifest.contains(r#"android:authorities="dev.exact.cards.exact-share""#));
             assert!(manifest.contains(r#"android:exported="false""#));
             assert!(manifest.contains(r#"android:grantUriPermissions="true""#));
@@ -363,6 +365,8 @@ fn a_shown_file_stages_its_provider_and_the_granted_folders() {
         ] {
             assert!(manifest.contains(part), "{part}: {manifest}");
         }
+        let rules = read("activities.pro").unwrap();
+        assert!(rules.contains("-keep class exact.modules.exact_share.ShownFiles {"));
         read("ShownFiles.kt").unwrap();
         read("LentFiles.kt").unwrap();
         assert!(read("SharedPngs.kt").is_err());

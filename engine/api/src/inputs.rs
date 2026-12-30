@@ -55,8 +55,9 @@ pub enum FieldAction {
     Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
-    /// The viewport box under the pointer, or None on leave.
-    Hover(Option<[f32; 4]>),
+    /// The viewport box under the pointer, or None on leave. The mouse follows for an action that
+    /// takes a `PointerEvent`.
+    Hover(Option<[f32; 4]>, Option<Box<Crossing>>),
     /// A secondary click or a menu key on a shown element of any kind.
     #[cfg(feature = "context-input")]
     ContextMenu,
@@ -153,6 +154,14 @@ pub struct Contact {
     /// The point of the border box over the event's target. Without one, the target is the
     /// element that holds the pointer.
     pub aim: Option<[f32; 2]>,
+}
+
+/// The mouse as it comes over an element or leaves it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Crossing {
+    pub at: MouseRelease,
+    /// The buttons that are down, as DOM's `buttons` has them.
+    pub buttons: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

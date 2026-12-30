@@ -87,3 +87,27 @@ fn only_reading_the_batch_adds_samples_to_a_pointer() {
     let error = fields(&(own.to_owned() + &app("e.samples.length"))).unwrap_err();
     assert!(error.contains("rename the app's type"), "{error}");
 }
+
+#[test]
+fn a_hover_action_that_takes_the_pointer_registers_no_hover_event() {
+    let source = |record: &str| {
+        format!("component App:\n  state on = false\n  action over(inside: bool, e: {record}):\n    on = inside\n  view:\n    column:\n      box hover=over\n      Pad(hear=over)\ncomponent Pad(hear: action(bool, {record})):\n  view:\n    box hover=hear\n")
+    };
+    // A prop of type `action` says nothing of the record that its action takes.
+    let passed = source("PointerEvent")
+        .replace("  view:\n    column:\n", "  action size(inside: bool, e: HoverEvent):\n    on = inside\n  view:\n    column:\n      Any(hear=size)\n")
+        + "component Any(hear: action):\n  view:\n    box hover=hear\n";
+    for (record, source, registered) in [
+        ("PointerEvent", source("PointerEvent"), false),
+        ("HoverEvent", source("HoverEvent"), true),
+        ("both", passed, true),
+    ] {
+        let file = contract_syntax::parse(&source).unwrap();
+        let shapes = check(&file, |_| false).unwrap().types.shapes;
+        assert_eq!(
+            shapes.map.contains_key("HoverEvent"),
+            registered,
+            "{record}"
+        );
+    }
+}
