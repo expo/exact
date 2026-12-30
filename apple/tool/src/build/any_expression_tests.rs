@@ -74,6 +74,32 @@ fn seeded_the_setting_links_every_reader_that_an_expression_needs() {
 }
 
 #[test]
+fn the_length_reader_trims_only_css_whitespace() {
+    let plan = app("count == 1");
+    let padding = plan
+        .bindings
+        .iter()
+        .find(|b| b.written && b.kind == exact_plan::BindingKind::Style)
+        .unwrap();
+    let accepts = |s: &str| {
+        exact_core_plan::update_lengths::parse(&plan, &padding, &exact_plan::Value::from(s))
+            .is_some()
+    };
+    assert!(accepts(
+        "\t\ncalc(\u{c}env( safe-area-inset-top\r) + 8px ) "
+    ));
+    for s in [
+        "\u{b}1px",
+        "env(safe-area-inset-top\u{b})",
+        "calc(\u{b}50% + 8px)",
+        "calc(50% + 8px\u{b} )",
+        "2rem\u{a0}",
+    ] {
+        assert!(!accepts(s), "{s:?}");
+    }
+}
+
+#[test]
 fn the_length_reader_matches_the_linker_for_each_edge_and_leaves_other_math_closed() {
     let (_, record) = release(&app("count == 1"), true);
     for (property, value, covered) in [

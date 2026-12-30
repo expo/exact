@@ -257,6 +257,21 @@ export { label };"#;
     check_release(app, "exact:secrets");
 }
 
+fn label_top(launch: &Launch, text: &str) -> f64 {
+    let session = &launch.tree["sessions"][0];
+    let label = session["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["text"] == text)
+        .unwrap();
+    eprintln!(
+        "content area {}, label {}",
+        launch.tree["contentArea"], label["sceneFrame"]
+    );
+    label["sceneFrame"][1].as_f64().unwrap()
+}
+
 #[test]
 #[ignore = "launches a signed safe-area update on a Simulator"]
 fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
@@ -285,23 +300,9 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
             }
         },
     );
-    let top = |launch: &Launch| {
-        let session = &launch.tree["sessions"][0];
-        let label = session["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|n| n["text"] == "Today")
-            .unwrap();
-        eprintln!(
-            "content area {}, label {}",
-            launch.tree["contentArea"], label["sceneFrame"]
-        );
-        label["sceneFrame"][1].as_f64().unwrap()
-    };
     origin.serve(bad.json());
     let first = journey.launch();
-    assert_eq!(top(&first), 24.);
+    assert_eq!(label_top(&first, "Today"), 24.);
     journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
     journey.stop(&first);
     origin.serve(good.json());
@@ -309,7 +310,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let refusal = journey.logged(&kept, "refused the update");
     eprintln!("{refusal}");
     assert!(refusal.contains("style.value-unlinked"), "{refusal}");
-    assert_eq!(top(&kept), 24.);
+    assert_eq!(label_top(&kept, "Today"), 24.);
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     journey.stop(&kept);
 
@@ -317,7 +318,59 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let updated = journey.launch();
     // The default viewport already starts below the safe area.
     assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
-    assert_eq!(top(&updated), 0.);
+    assert_eq!(label_top(&updated, "Today"), 0.);
     assert_eq!(sequence(&journey.record()["a"]), Some(3));
+    journey.stop(&updated);
+}
+
+#[test]
+#[ignore = "checks a signed scroll update on a Simulator"]
+fn a_covering_scroll_credits_updated_padding_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r##"component App:
+  view:
+    scroll height=430 viewport-fit="cover" -exact-scroll-inset-adjustment="always" padding-top=24:
+      box width=100 height=20 background-color="#ff0000"
+      text "Embedded"
+      box height=900
+"##;
+    let next = installed
+        .replace("24", r#""env(safe-area-inset-top)""#)
+        .replace("Embedded", "Updated");
+    let (mut journey, origin, [update]) = install(
+        dir.path(),
+        "f3-update-lengths-scroll",
+        installed,
+        [(&next, None)],
+        "exact_delivery_is_staged",
+        false,
+    );
+    origin.serve(update.json());
+    let first = journey.launch();
+    let marker_height = 20.;
+    assert_eq!(label_top(&first, "Embedded"), 24. + marker_height);
+    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    let top = updated.tree["contentArea"][1].as_f64().unwrap();
+    let scale = updated.tree["scale"].as_f64().unwrap();
+    assert!(top > 0.);
+    assert_eq!(label_top(&updated, "Updated"), top + marker_height);
+    // The scene frame omits UIKit's scroll adjustment. Measure the painted edge.
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bands = drawn(&journey.device, "delivery-scroll.png");
+        if bands.first() == Some(&((top * scale).round() as usize, RED)) {
+            eprintln!("top inset {top} pt at {scale}x, painted bands {bands:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "top inset {top} pt at {scale}x, painted bands {bands:?}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
     journey.stop(&updated);
 }

@@ -104,8 +104,9 @@ setting helps from the next binary on.
 
 Updates to that binary can use every operator and function that the
 platform supports, new text, and new calculations in `derive`s and
-actions. The setting also lets an update change a box length. For example,
-ship the app with `padding-top=24` and `count == 1`, then send this update.
+actions. The setting also lets an update change a literal box length.
+For example, ship the app with `padding-top=24` and `count == 1`, then send
+this update.
 
 ```contract
 component App:
@@ -117,14 +118,18 @@ component App:
 
 With the default iOS viewport the column already starts below the safe
 area, so this adds zero padding. With `viewport-fit="cover"` on the root
-in both versions, the padding moves the text below the top inset.
+in both versions, the padding moves the text below the top inset. If the
+root is a `scroll`, the padding and the automatic scroll adjustment
+count that inset only once. If the build lacks `viewport-fit`, adding
+it in the update fails the iOS build check with `prop.viewportFit`.
 
-For padding, margins, offsets and box sizes, the reader accepts literal numbers,
-`px`, `em`, `rem`, percentages and all four `env(safe-area-inset-*)` values.
-Use lowercase units and function names. In `calc()`, put a space on each
-side of `+` or `-`. The reader accepts a percentage or inset adjusted by
-a fixed pixel length when the sum fits the layout engine’s compact form,
-as in `calc(50% - 5px)` and `calc(env(safe-area-inset-bottom) + 8px)`.
+For padding, margins, offsets and box sizes, the reader accepts literal
+numbers, `px`, `em`, `rem`, percentages and all four
+`env(safe-area-inset-*)` values. Use lowercase units and function names.
+In `calc()`, put a space on each side of `+` or `-`. The reader accepts
+a percentage or inset adjusted by a fixed pixel length when the sum fits
+the layout engine’s compact form, as in `calc(50% - 5px)` and
+`calc(env(safe-area-inset-bottom) + 8px)`.
 For an inset with no adjustment, use `env()` alone. Adding `0px` to an
 inset needs a calculation table built into the app.
 
@@ -536,16 +541,21 @@ Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
 a value or reader key absent from the record. It names each missing style
-property with its first offset. A record from a build with the box length
-reader covers a change from `padding-top=24` to
-`padding-top="env(safe-area-inset-top)"`. Older records can lack the
-reader even when the build accepts any expression. Reusing a text
-expression for padding can require a computed length reader. The check also
-catches a first `letter-spacing` without typography support, a computed
-border width on an unlinked edge and changes to linked keyframe stops.
-If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
-ship a new binary or revert the edit. To avoid the first report in later
-updates, [build the new binary for any expression](#let-updates-use-new-expressions).
+property with its first offset. For builds with the length reader, the
+check covers
+[literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
+including a change from `padding-top=24` to
+`padding-top="env(safe-area-inset-top)"`. Older records can lack this
+reader even when the build accepts any expression.
+A computed value such as `padding-top=(count > 0 ? "12px" : "8px")` can
+still need a separate binding even when both lengths work on their own.
+
+The check also catches a first `letter-spacing` without typography support,
+a computed border width on an unlinked edge and changes to linked
+keyframe stops. If the check reports `evaluator.body-unlinked` or
+`style.value-unlinked`, ship a new binary or revert the edit. To avoid
+the first report in later updates,
+[build the new binary for any expression](#let-updates-use-new-expressions).
 Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
 The installed app refuses the same kinds.
 
