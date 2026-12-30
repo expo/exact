@@ -262,6 +262,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in C++20: use coroutines, RAII tables, strict JSON and direct functions from TypeScript.',
       },
       {
+        route: 'zig',
+        path: '/docs/learn/zig',
+        source: 'site/pages/zig.md',
+        description: 'Write app logic in Zig 0.15.2: use explicit allocators, zero-copy tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

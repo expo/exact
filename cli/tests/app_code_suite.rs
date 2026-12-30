@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c", "cpp"];
+const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c", "cpp", "zig"];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
 fn repo_root() -> PathBuf {
@@ -313,6 +313,12 @@ fn seeded_mistakes_fail_each_suite_row() {
             "cpp",
             "exact::spawn(run_bg(&bg));",
             "// exact::spawn(run_bg(&bg));",
+        ),
+        (
+            "concurrent",
+            "zig",
+            "req.spawn(call.runtime(), self, onBgReply, null);",
+            "req.send(call, self, onSlowReply, null);",
         ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (

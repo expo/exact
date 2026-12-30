@@ -858,6 +858,54 @@ test('app.cpp works on the web in dev, release, coexistence with app.ts, and liv
   );
 }, 120000);
 
+function notesAppZig(apiOrigin, text = 'edit 0') {
+  return `const exact = @import("exact_app");
+const types = @import("exact_types");
+
+pub const exact_sources = .{ "greeting", "addNote", "crash" };
+
+fn onShown(call: *exact.Call, _: exact.HttpReply, _: ?*anyopaque) void {
+  call.answer("${text}");
+}
+
+fn onAdded(call: *exact.Call, reply: exact.HttpReply, _: ?*anyopaque) void {
+  if (!reply.ok) {
+    call.fail("E_HTTP", reply.err_msg);
+    return;
+  }
+  call.answer(types.Added{ .status = @floatFromInt(reply.status), .body = reply.body });
+}
+
+pub const App = struct {
+  pub fn greeting(_: *App, call: *exact.Call) void {
+    var req = exact.http.post("${apiOrigin}/shown");
+    _ = req.body("${text}");
+    req.send(call, null, onShown, null);
+  }
+
+  pub fn addNote(_: *App, call: *exact.Call, title: []const u8) void {
+    var req = exact.http.post("${apiOrigin}/notes");
+    _ = req.body(title);
+    req.send(call, null, onAdded, null);
+  }
+
+  pub fn crash(_: *App, _: *exact.Call) void {
+    @trap();
+  }
+};
+`;
+}
+
+test('app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.zig',
+    notesAppZig,
+    'const exact = @import("exact_app");\npub const exact_sources = .{ "greeting", "addNote", "crash" };\npub const App = struct { pub fn greeting(_: *App, call: *exact.Call) void { call.answer(missing); } };\n',
+    'compile app.zig',
+    false,
+  );
+}, 120000);
+
 test('dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-app-code-web-conc-'));
   const app = join(work, 'app');

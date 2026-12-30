@@ -401,6 +401,10 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_cpp::parse_cpp_export_header(&text)?;
             crate::direct_cpp::inspect_cpp_direct(&text, &decl, shapes)
         }
+        crate::Language::Zig => {
+            let decl = crate::direct_zig::parse_zig_export_header(&text)?;
+            crate::direct_zig::inspect_zig_direct(&text, &decl, shapes)
+        }
         _ => Ok(AppDirectSurface {
             tables: shapes.tables.clone(),
             ..Default::default()

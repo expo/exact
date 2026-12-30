@@ -3,7 +3,7 @@
 
 use crate::{
     c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint, host_target,
-    lock_work, ContractPlans, CrateType, Host, Language, Package,
+    lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
     fs,
@@ -72,6 +72,12 @@ pub fn build_host_libraries(
                     "app.cpp requires compiled Contract plans for exact_types.hpp.".to_owned()
                 })?;
                 Some(cpp::cpp_types_source(&app_canon, plans)?)
+            }
+            Language::Zig => {
+                let plans = plans.ok_or_else(|| {
+                    "app.zig requires compiled Contract plans for exact_types.zig.".to_owned()
+                })?;
+                Some(zig::zig_types_source(&app_canon, plans)?)
             }
             _ => None,
         };
@@ -208,6 +214,9 @@ fn compute_stamp(
     } else if lang == Language::Cpp {
         let cfg = code_config::load(app, "cpp", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Zig {
+        let cfg = code_config::load(app, "zig", target)?;
+        content.extend(cfg.watch);
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");
@@ -230,6 +239,18 @@ fn compute_stamp(
         for hdr in [
             "app-library/cpp/exact_app.hpp",
             "app-library/cpp/exact_wasm_std.hpp",
+        ] {
+            let p = root.join(hdr);
+            if p.is_file() {
+                meta.push(p);
+            }
+        }
+    }
+    if lang == Language::Zig {
+        for hdr in [
+            "app-library/zig/exact_app.zig",
+            "app-library/zig/exact_slab.zig",
+            "app-library/zig/exact_json.zig",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

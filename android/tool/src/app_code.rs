@@ -225,7 +225,7 @@ fn android_abi(target: &str) -> Option<(&'static str, u32)> {
 }
 
 pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBuf> {
-    if !app.join("app.c").is_file() {
+    if !app.join("app.c").is_file() && !app.join("app.cpp").is_file() {
         return Vec::new();
     }
     let Ok(root) = crate::workspace() else {
@@ -706,6 +706,57 @@ struct App {
     exact::Task<std::string> greeting() { co_return std::string("cpp-ok"); }
 };
 EXACT_EXPORT(App, greeting);
+"#,
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries() {
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.zig","name":"Zig"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.zig"),
+            r#"const exact = @import("exact_app");
+pub const exact_sources = .{"greeting"};
+pub const App = struct {
+    pub fn greeting(_: *App, call: *exact.Call) void { call.answer("zig-ok"); }
+};
 "#,
         )
         .unwrap();
