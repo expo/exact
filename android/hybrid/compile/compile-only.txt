@@ -104,6 +104,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+QueryFoldersStubKt.class
 RefusalsStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class

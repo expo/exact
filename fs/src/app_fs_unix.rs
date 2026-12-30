@@ -490,7 +490,7 @@ impl AppDirectories {
                 ));
             }
             match document_metadata(parent.as_file(), Some(leaf)) {
-                Ok(info) if info.st_mode & libc::S_IFMT != libc::S_IFREG => {
+                Ok(info) if file_type(&info) != libc::S_IFREG => {
                     return Err(error("database is not a regular file"))
                 }
                 Ok(_) => {}
@@ -883,13 +883,13 @@ fn at_parent_raw(
                     &mut st,
                     libc::AT_SYMLINK_NOFOLLOW,
                 ))?;
-                let kind = st.st_mode & libc::S_IFMT;
+                let kind = file_type(&st);
                 Ok(FsResult::Stat(Stat {
                     size: u64::try_from(st.st_size).unwrap_or(0),
                     is_file: kind == libc::S_IFREG,
                     is_directory: kind == libc::S_IFDIR,
                     modified_ms: u64::try_from(st.st_mtime).unwrap_or(0).saturating_mul(1000),
-                    mode: mode_bits(st.st_mode),
+                    mode: mode_bits(&st),
                     is_symlink: kind == libc::S_IFLNK,
                 }))
             }
@@ -924,7 +924,7 @@ fn at_parent_raw(
                     &mut st,
                     libc::AT_SYMLINK_NOFOLLOW,
                 ))?;
-                if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+                if file_type(&st) == libc::S_IFLNK {
                     return Err(io_error(io::Error::from_raw_os_error(libc::ELOOP)));
                 }
                 #[cfg(not(target_os = "android"))]
@@ -1027,7 +1027,7 @@ fn document_metadata(parent: &File, leaf: Option<&str>) -> io::Result<libc::stat
     }
     // SAFETY: fstatat/fstat returned 0 so info is initialized.
     let info = unsafe { info.assume_init() };
-    if info.st_mode & libc::S_IFMT == libc::S_IFLNK {
+    if file_type(&info) == libc::S_IFLNK {
         return Err(io::Error::from_raw_os_error(libc::ELOOP));
     }
     Ok(info)
@@ -1143,11 +1143,11 @@ pub(crate) fn document(
             FsOp::Stat => {
                 let meta = document_metadata(parent, leaf)?;
                 Ok(FsResult::Stat(Stat {
-                    mode: mode_bits(meta.st_mode),
+                    mode: mode_bits(&meta),
                     is_symlink: false,
                     size: u64::try_from(meta.st_size).unwrap_or(0),
-                    is_file: meta.st_mode & libc::S_IFMT == libc::S_IFREG,
-                    is_directory: meta.st_mode & libc::S_IFMT == libc::S_IFDIR,
+                    is_file: file_type(&meta) == libc::S_IFREG,
+                    is_directory: file_type(&meta) == libc::S_IFDIR,
                     modified_ms: u64::try_from(meta.st_mtime)
                         .map(|s| {
                             s.saturating_mul(1000)
@@ -1177,7 +1177,7 @@ pub(crate) fn document(
             FsOp::AtomicWriteFile => {
                 let leaf = leaf.ok_or_else(|| io::Error::from_raw_os_error(libc::EISDIR))?;
                 match document_metadata(parent, Some(leaf)) {
-                    Ok(meta) if meta.st_mode & libc::S_IFMT == libc::S_IFREG => {}
+                    Ok(meta) if file_type(&meta) == libc::S_IFREG => {}
                     Ok(_) => return Err(io::Error::other("document must be a regular file")),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e),
@@ -1189,7 +1189,7 @@ pub(crate) fn document(
                 let leaf =
                     leaf.ok_or_else(|| io::Error::other("cannot remove the chosen directory"))?;
                 let meta = document_metadata(parent, Some(leaf))?;
-                unlink(parent, leaf, meta.st_mode & libc::S_IFMT == libc::S_IFDIR)?;
+                unlink(parent, leaf, file_type(&meta) == libc::S_IFDIR)?;
                 Ok(FsResult::Done)
             }
             _ => Err(io::Error::other("operation is not available on a document")),
@@ -1358,7 +1358,14 @@ impl AtomicTarget {
     }
 }
 
-#[allow(clippy::useless_conversion)]
-fn mode_bits(mode: libc::mode_t) -> u32 {
-    u32::from(mode) & 0o7777
+/// The type bits of a file's mode. On 32-bit Android `st_mode` is wider than `mode_t`, the type of
+/// the constants it is compared with.
+#[allow(clippy::unnecessary_cast)]
+pub(crate) fn file_type(info: &libc::stat) -> libc::mode_t {
+    info.st_mode as libc::mode_t & libc::S_IFMT
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn mode_bits(info: &libc::stat) -> u32 {
+    info.st_mode as u32 & 0o7777
 }

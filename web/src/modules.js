@@ -280,7 +280,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       queueOwner = login.signal;
       callQueue = Promise.resolve();
     }
-    /*}else{*//*}write-queue*/const turn = callQueue, run = turn.then(async () => {
+    /*}else{*//*}write-queue*/const turn = /*pastes{*/
+      // Safari reads a picture only in the task of the press, so this call takes no turn.
+      extension === "clipboard" && op === "readImage" ? Promise.resolve() : /*}else{*//*}pastes*/callQueue, run = turn.then(async () => {
       // app.ts can give up on this call while it is queued, or while its package loads.
       signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -294,7 +296,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     });
     /*reads{*/
     // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
-    if (extension === "clipboard" && op === "readText") return run;
+    if (extension === "clipboard" && op.startsWith("read")) return run;
     /*}else{*//*}reads*/callQueue = turn.then(() => signal ? signal.aborted || Promise.race([run, new Promise(done => signal.addEventListener("abort", done, {once: true}))]) : run).catch(() => {});
     return run;
   };

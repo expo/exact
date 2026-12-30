@@ -618,7 +618,9 @@ impl Records<'_> {
         self.poses.give_run(range);
     }
 
-    /// Rewrites vertices of a geometry, from vertex `first`.
+    /// Rewrites vertices of a geometry, from vertex `first`. They go whole with
+    /// the next draw, so register a large mesh with its vertices instead of
+    /// filling it here.
     ///
     /// # Panics
     /// When `bytes` is not whole vertices, or runs past the geometry's end.

@@ -261,14 +261,27 @@ fn lower_with_census(
     tier: crate::ComponentTier,
     capture_census: bool,
 ) -> (exact_plan::Plan, Option<crate::FramingCensus>) {
+    lower_with_options(
+        source,
+        design,
+        tier,
+        crate::LowerOptions {
+            capture_framing_census: capture_census,
+            ..Default::default()
+        },
+    )
+}
+
+fn lower_with_options(
+    source: &str,
+    design: Option<&str>,
+    tier: crate::ComponentTier,
+    options: crate::LowerOptions,
+) -> (exact_plan::Plan, Option<crate::FramingCensus>) {
     let file = designed(source, design);
     let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let mut capture = crate::LowerCapture::default();
-    let options = crate::LowerOptions {
-        capture_framing_census: capture_census,
-        ..crate::LowerOptions::default()
-    };
     let (plan, _) = crate::lower_all_with_options(
         &checked,
         &analysis,

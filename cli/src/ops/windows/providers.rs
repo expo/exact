@@ -1,4 +1,4 @@
-//! Compile a program of its own for an app with native modules (LLP 1271.008) or with the uniform
+//! Compile a program for an app with Rust queries or modules (LLP 1271.008) or with the uniform
 //! renderer (LLP 1172.023.007 D19).
 use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
 use exact_core_plan::{vocab::StyleId, BindingKey};
@@ -67,12 +67,22 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    stage(root, plan, app, false)
+}
+
+pub(super) fn stage(
+    root: &Path,
+    plan: &Plan,
+    app: &mut api::App,
+    testing: bool,
+) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
+    let queries = queries(root, plan, app)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     if uniform {
         drawn(plan)?;
-    } else if !modules && plan.surfaces.is_empty() {
+    } else if !testing && !modules && plan.surfaces.is_empty() && queries.is_none() {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -156,12 +166,75 @@ pub(super) fn collect(
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }
+    let mut identity = app.id.clone();
+    if let Some(selected) = queries {
+        let names = exact_core_plan::app_sources(plan);
+        // An edit to the data crate replaces the program even when the plan stays the same.
+        let hash = if selected.supply == exact_engine_carrier::Supply::Sdk {
+            let mut hash = Sha256::new();
+            for path in exact_engine_carrier::contents(&selected.data) {
+                if path.is_file() {
+                    let name = path.strip_prefix(&selected.data).unwrap();
+                    hash.update(Sha256::digest(name.as_os_str().as_encoded_bytes()));
+                    hash.update(digest(&path)?);
+                }
+            }
+            hash.finalize().into()
+        } else {
+            crate::ops::providers::data_inputs(&selected)?.sources()?
+        };
+        identity.push_str(&format!(
+            " {:?} {:?} {names:?} {}",
+            selected.package,
+            selected.constructor,
+            exact_delivery::encode_hex(hash)
+        ));
+        stage.queries = Some((selected, names));
+    }
     let digest = match uniform {
-        true => stage.identity(&format!("{} uniform", app.id)),
-        false => stage.identity(&app.id),
+        true => stage.identity(&format!("{identity} uniform")),
+        false => stage.identity(&identity),
     };
-    app.providers = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+    let mut stamp = exact_delivery::encode_hex(digest);
+    if stage.queries.is_some() {
+        stamp.insert_str(0, "queries:");
+    }
+    app.providers = Some(stamp);
     Ok(Some(stage))
+}
+
+fn queries(
+    root: &Path,
+    plan: &Plan,
+    app: &mut api::App,
+) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
+    use exact_engine_carrier::live;
+    if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
+        return Ok(None);
+    }
+    let manifest = contract::Manifest::read(root)?;
+    let Some(package) = manifest
+        .json
+        .pointer("/rust/module/package")
+        .and_then(|v| v.as_str())
+    else {
+        return Ok(None);
+    };
+    // Admission still checks the rest of the plan if this provider fails.
+    // The author chose Rust, so a missing app.ts export is no further error.
+    app.providers = Some("queries:".into());
+    let names = exact_core_plan::app_sources(plan).join(", ");
+    if !manifest.data_actor().is_empty() {
+        return Err(format!(
+            "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
+        ));
+    }
+    if let Some(grant) = contract::data_grants(root)?.lines().next() {
+        return Err(format!("Windows cannot serve `{grant}` to rust.module.package `{package}`. Remove the grant or export {names} from app.ts."));
+    }
+    live::resource_queries(root, package, plan, false)
+        .map(Some)
+        .map_err(|why| format!("Windows cannot answer {names}. {why}"))
 }
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
@@ -196,14 +269,18 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     if runner >= api::Runner::Script && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
-    let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
-        format!(
-            "An app with native modules, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
-            missing.join(" and ")
-        )
-    })?;
+    let cargo = cargo
+        .filter(|_| missing.is_empty())
+        .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+fn missing_tools(missing: &[&str]) -> String {
+    format!(
+            "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            missing.join(" and ")
+        )
 }
 
 /// Whether Visual Studio or its build tools have the C++ compiler and linker.
@@ -238,10 +315,17 @@ fn source() -> Result<PathBuf, String> {
         let files = ["Cargo.lock", "host/windows/app/Cargo.toml"];
         files.iter().all(|file| source.join(file).is_file())
     };
-    sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
+    sources
+        .into_iter()
+        .find(whole)
+        .ok_or_else(|| missing_source(&installed))
+}
+
+fn missing_source(installed: &Path) -> String {
+    format!(
+        "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
-    ))
+    )
 }
 
 /// The key of the builds that used `source`. Cargo compares the files of a checkout itself.
@@ -286,7 +370,7 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, embedded): (&api::App, api::Runner, Option<&[u8]>),
+    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -302,14 +386,6 @@ pub(super) fn link(
         let file = library.file();
         let hash = digest(&folder.join(&file))?;
         libraries.push((file, hash));
-    }
-    if !stage.libraries.is_empty() {
-        // Cargo read the app's own files.
-        let mut now = app.clone();
-        collect(root, plan, &mut now)?;
-        if now.providers != app.providers {
-            return Err("a module changed during the build. Build again.".into());
-        }
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");
@@ -355,16 +431,84 @@ pub(super) fn link(
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        let more = if uniform { UNIFORM_FLAGS } else { "" };
-        cargo.env(
-            "RUSTFLAGS",
-            format!("-Ctarget-feature=+crt-static {more}").trim_end(),
-        );
-    })?;
+    sdk.build(
+        &stage,
+        cargo,
+        release,
+        (PROGRAM, output),
+        |cargo, target, vendor| {
+            if testing {
+                cargo.args(["--features", "exact-windows-app/authored-tests"]);
+            }
+            configure(cargo, release, uniform, &source, target, vendor)
+        },
+    )?;
+    if stage.queries.is_some() || !stage.libraries.is_empty() {
+        verify_providers(root, plan, app)?;
+    }
     Ok(built_surface)
+}
+
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+    let mut now = app.clone();
+    now.providers = None;
+    collect(root, plan, &mut now)?;
+    if now.providers != app.providers {
+        return Err("A Rust provider changed during the build. Build again.".into());
+    }
+    Ok(())
+}
+
+fn configure(
+    cargo: &mut Command,
+    release: bool,
+    uniform: bool,
+    source: &Path,
+    target: &Path,
+    vendor: Option<&Path>,
+) -> Result<(), String> {
+    // Every crate, including those that compile C or C++, needs the same static runtime.
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    if uniform {
+        flags.extend(UNIFORM_FLAGS.split_whitespace().map(str::to_owned));
+    }
+    if release {
+        use local::rust::build::{remap_paths, variables};
+        let cwd = cargo.get_current_dir().expect("SDK workspace");
+        let mut roots = vec![
+            (target.to_owned(), "target"),
+            (sysroot(cwd)?, "rust"),
+            (source.to_owned(), "exact"),
+        ];
+        if let Some(vendor) = vendor {
+            roots.push((vendor.to_owned(), "cargo"));
+        }
+        let env = variables(std::env::vars_os(), cfg!(windows));
+        flags.push(remap_paths(cwd, &env, roots));
+    }
+    cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    Ok(())
+}
+
+/// Ask in the staged workspace, where the SDK pins Cargo's toolchain.
+fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rust = Command::new(compiler)
+        .current_dir(cwd)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|e| format!("Cannot run rustc --print sysroot: {e}"))?;
+    let root = std::str::from_utf8(&rust.stdout)
+        .unwrap_or_default()
+        .trim_end();
+    if !rust.status.success() || !Path::new(root).is_absolute() {
+        return Err(format!(
+            "Cannot locate the Rust toolchain. Run rustc --print sysroot. {}",
+            String::from_utf8_lossy(&rust.stderr)
+        ));
+    }
+    Ok(root.into())
 }
 
 fn program(
@@ -376,11 +520,13 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
+        api::Runner::Plain => ("standard", "Plain"),
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
+        api::Runner::Standard => ("standard", "Standard"),
+        api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
@@ -424,13 +570,34 @@ fn program(
         feature.push_str(r#", "clipboard-image""#);
         extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
+    let mut dependencies = String::new();
+    if let Some((query, names)) = &stage.queries {
+        if query.sdk.canonicalize().ok() != source.canonicalize().ok() {
+            return Err("Build with the Windows CLI from the same checkout as exact-data-seam and exact-logic-abi.".into());
+        }
+        feature.push_str(r#", "queries""#);
+        let make = exact_engine_carrier::construct(&query.constructor);
+        extra_args.push_str(&format!(
+            ", &{names:?}, || exact_windows_app::modules::Queries::linked(|| {make})"
+        ));
+        dependencies = format!(
+            "app-data = {}\nexact-engine-carrier = {{ path = {} }}\n",
+            crate::ops::providers::app_data(query)?,
+            quoted(&source.join("engine/carrier"))?
+        );
+    }
     let manifest = MANIFEST
         .replace("RUNNER", &feature)
         .replace(
             "BUILDPATH",
             &quoted(&source.join("host/windows/manifest.rs"))?,
         )
-        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
+        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?)
+        .replace("[dependencies]", &format!("[dependencies]\n{dependencies}"));
+    let manifest = match &stage.queries {
+        Some((query, _)) => manifest + &exact_engine_carrier::app_patches(&query.data, source)?,
+        None => manifest,
+    };
     let (mut modules, mut packages) = (String::new(), String::new());
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {

@@ -2,14 +2,14 @@
 # expect: nothing refused the call
 --- a/layout/api/src/child_list.rs
 +++ b/layout/api/src/child_list.rs
-@@ -205,10 +205,6 @@ impl ChildList {
+@@ -562,10 +562,6 @@
      }
-     /// Places `child` at the list's end.
-     fn push(&mut self, arena: &FragmentArena, child: PlacedChild) {
+     #[inline(never)]
+     fn push_chunked(&mut self, arena: &FragmentArena, child: PlacedChild) {
 -        debug_assert!(
--            self.held || self.is_empty(),
+-            self.is_retained() || self.is_empty(),
 -            "a child placed in a list that is not being written"
 -        );
          self.written_in(arena);
-         self.held = true;
-         let last = self.len() / CHUNK_SIZE;
+         if let Chunks::Inline { len, hint, buf, .. } = &self.0 {
+             let len = *len as usize;

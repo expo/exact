@@ -220,28 +220,35 @@ pub(super) fn tree(
             RegionKind::Each => {
                 membership.codes.push(region.key);
                 membership.collection = true;
-                let key = crate::resource::key_expr(
-                    plan,
-                    region.key,
-                    &scope.with(Some(v.clone()), x.clone(), false),
-                )?;
-                let (subject, row) = if let Some(x) = x {
-                    (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
-                } else {
-                    (subject, v.clone())
-                };
-                // Only a key that reads the row itself can drop the joined frame.
-                let key = if joined && key == "items[0]" {
-                    v
-                } else {
-                    frame(Some(&key), "v", "x")
-                };
-                // Extend the encoded path once. A leaf needs no child frame.
                 // Inside another list the path already holds that list's row.
                 let nested = plan
                     .lexical_arms(region.arm)
                     .iter()
                     .any(|&(_, outer)| plan.region(outer).kind == RegionKind::Each);
+                // A derive can take the whole joined frame. Other keys read
+                // the row arguments and the enclosing array directly.
+                let named = joined
+                    && nested
+                    && !exact_plan::bytecode::instructions(plan.code(region.key))
+                        .any(|op| op.unwrap().op == Opcode::LoadDerive);
+                let mut args = scope.with(Some(v.clone()), x.clone(), false);
+                if named {
+                    args = args.key_arguments(plan, "items");
+                }
+                let key = crate::resource::key_expr(plan, region.key, &args)?;
+                let (subject, row) = if let Some(x) = x {
+                    (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
+                } else {
+                    (subject, v.clone())
+                };
+                let key = if named {
+                    key
+                } else if joined && key == "items[0]" {
+                    v
+                } else {
+                    frame(Some(&key), "v", "x")
+                };
+                // Extend the encoded path once. A leaf needs no child frame.
                 let owner = if nested {
                     "k.slice(0,-1)+','"
                 } else {

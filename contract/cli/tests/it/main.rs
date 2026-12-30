@@ -176,6 +176,7 @@ mod package_designs;
 mod package_icons;
 mod packages;
 mod page_transition;
+mod permission;
 mod plan_surface;
 mod platform_arms;
 mod plurals;

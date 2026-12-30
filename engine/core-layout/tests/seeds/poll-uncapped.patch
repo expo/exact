@@ -2,12 +2,12 @@
 # expect: a poll takes one charge whatever its budget
 --- a/layout/api/src/job.rs
 +++ b/layout/api/src/job.rs
-@@ -21,7 +21,7 @@
-         task: std::pin::Pin<&mut F>,
+@@ -35,7 +35,7 @@
+         task: core::pin::Pin<&mut F>,
          budget: &mut Budget,
-     ) -> std::task::Poll<F::Output> {
+     ) -> core::task::Poll<F::Output> {
 -        let withheld = budget.remaining.saturating_sub(1);
 +        let withheld = 0;
          budget.remaining -= withheld;
          self.0.set(*budget);
-         let result = task.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+         let result = task.poll(&mut core::task::Context::from_waker(

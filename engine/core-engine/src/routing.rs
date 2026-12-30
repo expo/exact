@@ -7,6 +7,7 @@ use exact_scene::Rows;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RouteChange {
     Move,
+    ReplaceCovered,
     Reset,
     #[cfg(not(exact_core_no_std))]
     Restore,
@@ -587,23 +588,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Replace the active visit with `location`, resolving static redirects and minting a fresh
     /// visit ID when route, path parameter, or declared identity query changes (LLP 1212 D1/D3).
     pub fn replace(&mut self, location: &str) -> Verdict {
+        self.replace_with(RouteChange::Move, |routes, router, keys| {
+            let url = routes.resolve_redirect(location);
+            Some(exact_route::replace_entity(&routes.table, router, &url, keys).0)
+        })
+    }
+
+    /// Replace only `visit` below the selected stack's top. Capture its ID before
+    /// pushing the next screen. If it is gone or on top, leave the stack alone.
+    /// A pending leave confirmation keeps the visit and returns `CommitRefused`.
+    pub fn replace_covered(&mut self, visit: u64, location: &str) -> Verdict {
+        self.replace_with(RouteChange::ReplaceCovered, |routes, router, keys| {
+            // The commit checks only the top, which stays in place.
+            let url = routes.canonical_url(location).ok()?;
+            let (next, refusal) =
+                exact_route::replace_covered(&routes.table, router, visit, &url, keys);
+            refusal.is_none().then_some(next)
+        })
+    }
+
+    fn replace_with(
+        &mut self,
+        change: RouteChange,
+        replace: impl FnOnce(&exact_core_route::Routes, Router, &[&str]) -> Option<Router>,
+    ) -> Verdict {
         let mut writes = Vec::new();
-        let verdict = self.navigate(
+        let verdict = self.navigate_with_policy(
             |routes, router| {
-                let id_qs: Vec<&str> = routes
+                let keys: Vec<&str> = routes
                     .identity_queries()
                     .iter()
                     .map(String::as_str)
                     .collect();
-                exact_route::replace_entity(
-                    &routes.table,
-                    router,
-                    &routes.resolve_redirect(location),
-                    &id_qs,
-                )
-                .0
+                replace(routes, router, &keys)
             },
             &mut writes,
+            change,
         );
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
@@ -984,9 +1004,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.navigate_with_policy(step, writes, RouteChange::Move)
     }
 
-    fn navigate_with_policy(
+    fn navigate_with_policy<R: Into<Option<Router>>>(
         &mut self,
-        step: impl FnOnce(&exact_core_route::Routes, Router) -> Router,
+        step: impl FnOnce(&exact_core_route::Routes, Router) -> R,
         writes: &mut Vec<Write>,
         change: RouteChange,
     ) -> Verdict {
@@ -1000,7 +1020,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::CommitRefused;
         };
         let router = routes.router(current).expect("settled router");
-        let value = routes.value(&step(routes, router));
+        let Some(next) = step(routes, router).into() else {
+            return Verdict::CommitRefused;
+        };
+        let value = routes.value(&next);
         if &value == current {
             return Verdict::Accepted;
         }
@@ -1018,18 +1041,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let result = match change {
             RouteChange::Reset => session.reset_route(value, sample),
             #[cfg(exact_confirm_leave)]
-            RouteChange::Move => session.move_route(value, sample),
+            RouteChange::Move | RouteChange::ReplaceCovered => session.move_route(value, sample),
             #[cfg(not(exact_core_no_std))]
             RouteChange::Restore => session.set_route(value, sample),
             #[cfg(not(exact_confirm_leave))]
-            RouteChange::Move => session.set_route(value, sample),
+            RouteChange::Move | RouteChange::ReplaceCovered => session.set_route(value, sample),
         };
         if result.is_err() {
             return Verdict::CommitRefused;
         }
         #[cfg(exact_confirm_leave)]
         if session.move_withheld() {
-            return Verdict::Accepted;
+            return if change == RouteChange::ReplaceCovered {
+                Verdict::CommitRefused
+            } else {
+                Verdict::Accepted
+            };
         }
         let slot = self.plan.router.unwrap();
         writes.push(journal::write(
@@ -1244,6 +1271,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
     /// The stored image can hold some that this window never had.
     pub(super) fn drop_kept(&mut self) {
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
         if exact_core_plan::kept::has_kept_declared(&self.plan) {
             let store = self.kept.get_or_insert_with(Default::default);
             store.dirty = true;
