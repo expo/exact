@@ -1,6 +1,6 @@
 //! Run app.ts beside the packages that it calls, on one thread per window (LLP 1231.000 D29).
 //! A call of app.ts can wait for a package while the thread runs other calls.
-use super::Gate;
+use super::{arrays::Typed, Gate};
 use crate::{
     answer::{Mail, Mailbox},
     worker::QUEUE_CAPACITY,
@@ -8,7 +8,10 @@ use crate::{
 };
 use exact_engine_api::Reply;
 use exact_js_ibex::{
-    carrier::{arrays, LocalCall},
+    carrier::{
+        arrays::{framed, split},
+        LocalCall,
+    },
     IbexAppCarrier,
 };
 use exact_module_schema::local::provider_interface;
@@ -51,8 +54,9 @@ impl Script {
             .spawn(move || {
                 let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
-                let Ok(app) = opened else { return };
-                let app = app.with_local_arrays();
+                let Ok(app) = opened.map(IbexAppCarrier::with_local_arrays) else {
+                    return;
+                };
                 let replies = Arc::<Mailbox>::default();
                 replies.wake_with(Box::new(move || {
                     let _ = wake.send(Message::Replied);
@@ -114,8 +118,15 @@ struct Running {
     live: Arc<Mutex<Live>>,
     requests: u64,
     calls: BTreeMap<u64, (Answer, LocalCall)>,
-    /// The call and the request that each package call answers.
-    waiting: BTreeMap<u64, (u64, u64)>,
+    /// What each package call answers.
+    waiting: BTreeMap<u64, Waiting>,
+}
+
+struct Waiting {
+    call: u64,
+    request: u64,
+    /// The operation, if its arguments and its reply have arrays beside them.
+    typed: Option<Typed>,
 }
 
 impl Running {
@@ -138,7 +149,7 @@ impl Running {
                     if let Some((answer, _)) = self.calls.remove(&key) {
                         answer.discard();
                     }
-                    self.waiting.retain(|_, (call, _)| *call != key);
+                    self.waiting.retain(|_, waiting| waiting.call != key);
                 }
                 Message::Closed => {
                     let calls = self.calls.into_values();
@@ -153,14 +164,18 @@ impl Running {
             let Mail::Called(package, result) = mail else {
                 continue;
             };
-            let Some((key, request)) = self.waiting.remove(&package) else {
+            let Some(waiting) = self.waiting.remove(&package) else {
                 continue;
             };
             // The function can have answered without waiting for this package.
-            let Some((answer, mut call)) = self.calls.remove(&key) else {
+            let Some((answer, mut call)) = self.calls.remove(&waiting.call) else {
                 continue;
             };
-            match call.complete_reply(request, result) {
+            let result = match waiting.typed {
+                Some(typed) => result.and_then(|value| typed.reply(&value).map_err(refused)),
+                None => result,
+            };
+            match call.complete_reply(waiting.request, result) {
                 Ok(()) => self.advance(answer, call, false),
                 Err(e) => self.finish(answer, Reply::Called(Err(refused(e)))),
             }
@@ -177,21 +192,45 @@ impl Running {
         for request in call.take_requests() {
             self.requests += 1;
             let package = FROM_SCRIPT | self.requests;
-            self.waiting.insert(package, (key, request.id));
             let mut reply = Answer::to(package, self.replies.clone());
             reply.activated = activated;
-            let args = arrays::split(&request.args).ok();
-            let args =
-                args.and_then(|(given, value)| Some((given, Value::from_bytes(value).ok()?)));
-            let Some((given, Value::List(args))) = args else {
-                reply.give(Err("Expected a module argument list".into()));
-                continue;
-            };
-            let given = given.into_iter().map(<[u8]>::to_vec).collect();
             let interface = provider_interface(&request.package);
             let export = self.gate.exports.values().find(|export| {
                 export.package == interface && export.operation == request.operation
             });
+            let typed = export
+                .filter(|_| framed(&request.args))
+                .and_then(|export| export.declared.clone())
+                .map(|schema| Typed {
+                    schema,
+                    operation: request.operation,
+                });
+            let args = match &typed {
+                Some(typed) => typed
+                    .arguments(&request.args)
+                    .map(|args| (Vec::new(), args)),
+                None => split(&request.args).and_then(|(given, args)| {
+                    let args = Value::from_bytes(args).map_err(|e| e.to_string())?;
+                    Ok((given.into_iter().map(<[u8]>::to_vec).collect(), args))
+                }),
+            };
+            let waiting = Waiting {
+                call: key,
+                request: request.id,
+                typed,
+            };
+            self.waiting.insert(package, waiting);
+            let (given, args) = match args {
+                Ok((given, Value::List(args))) => (given, args),
+                Ok(_) => {
+                    reply.give(Err("Expected a module argument list".into()));
+                    continue;
+                }
+                Err(e) => {
+                    reply.give(Err(e));
+                    continue;
+                }
+            };
             // The lock stays until the package has the request: a cancellation finds it, or comes
             // first and stops it.
             let mut live = self.live.lock().unwrap();

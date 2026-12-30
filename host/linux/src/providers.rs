@@ -94,7 +94,7 @@ impl Context {
 pub type Fields = BTreeMap<String, Json>;
 /// The byte arguments of a call, which app.ts gives beside the others.
 type Bytes = BTreeMap<String, Vec<u8>>;
-/// Only `writePng` takes bytes, so an app without it links none of their code.
+/// Only `writePng` gets bytes beside its text, so an app without it links none of their code.
 const TAKES_BYTES: bool = cfg!(feature = "clipboard-image");
 
 /// The generated adapter converts fields to the provider's native argument type.
@@ -125,6 +125,8 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+#[cfg(feature = "script-worker")]
+mod arrays;
 mod later;
 mod library;
 #[cfg(feature = "nearby")]
@@ -133,7 +135,7 @@ mod nearby;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
-#[cfg(all(feature = "script", feature = "providers"))]
+#[cfg(feature = "script-worker")]
 mod script;
 mod stream;
 #[cfg(test)]
@@ -156,6 +158,9 @@ struct Export {
     reads_clipboard: bool,
     result: Shape,
     stream: Option<StreamContract>,
+    /// The module as declared, where the door and the plan have text for each `bytes`.
+    #[cfg(feature = "script-worker")]
+    declared: Option<Arc<ModuleSchema>>,
 }
 
 impl Export {
@@ -515,7 +520,7 @@ struct Gate {
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
 
 pub struct Services {
-    #[cfg(all(feature = "script", feature = "providers"))]
+    #[cfg(feature = "script-worker")]
     script: Option<script::Script>,
     #[cfg(all(feature = "queries", feature = "providers"))]
     queries: Option<crate::live::Queries>,
@@ -538,11 +543,16 @@ impl Services {
     }
 
     /// Answer the plan's other sources with app.ts, which can call the linked packages.
-    #[cfg(all(feature = "script", feature = "providers"))]
-    pub(crate) fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
+    #[cfg(feature = "script-worker")]
+    pub fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
         self.script = Some(script);
         Ok(())
+    }
+
+    #[cfg(feature = "script-worker")]
+    pub fn runs_script(&self) -> bool {
+        self.script.is_some()
     }
 
     /// Answer the plan's other sources with the worker in `file`. The caller joins its supervisor
@@ -609,7 +619,14 @@ impl Services {
             }
             let streams = schema.streams.iter().map(StreamDecl::call);
             schema.operations.extend(streams.collect::<Vec<_>>());
-            let folders = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+            let local = schema.kind == exact_module_schema::ModuleKind::AppLocal;
+            #[cfg(feature = "script-worker")]
+            let declared = local.then(|| Arc::new(schema.clone()));
+            if local {
+                schema.bytes_as_text();
+            }
+            let package = &schema.package_id;
+            let folders = if local {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
@@ -679,6 +696,8 @@ impl Services {
                             .iter()
                             .find(|stream| stream.name == op.name)
                             .map(|stream| stream.contract),
+                        #[cfg(feature = "script-worker")]
+                        declared: declared.clone(),
                     },
                 );
             }
@@ -726,7 +745,7 @@ impl Services {
         }));
         let foreground = Arc::<Foreground>::default();
         Ok(Self {
-            #[cfg(all(feature = "script", feature = "providers"))]
+            #[cfg(feature = "script-worker")]
             script: None,
             #[cfg(all(feature = "queries", feature = "providers"))]
             queries: None,
@@ -903,7 +922,7 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
-        #[cfg(all(feature = "script", feature = "providers"))]
+        #[cfg(feature = "script-worker")]
         if let Some(script) = &self.script {
             script.cancel(key);
         }
@@ -920,7 +939,7 @@ impl Calls for Services {
         if self.methods.contains_key(source) {
             return answer.complete(Err(target_gone()));
         }
-        #[cfg(all(feature = "script", feature = "providers"))]
+        #[cfg(feature = "script-worker")]
         if let Some(script) = self.script.as_ref().filter(|_| !self.answers(source)) {
             return script.call(source, args, answer);
         }
