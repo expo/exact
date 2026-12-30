@@ -60,6 +60,9 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+[target.'cfg(exact_app_direct)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
+
 [target.'cfg(exact_app_http)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", default-features = false }
 
@@ -275,6 +278,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
+  'cfg(exact_app_direct)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',

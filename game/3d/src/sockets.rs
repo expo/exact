@@ -43,4 +43,21 @@ impl crate::Solids {
     ) -> Result<(crate::Solids<crate::Animated>, crate::AnimationState), &'static str> {
         crate::animate::socket_models(self, assets, instances, rows)
     }
+    /// [`Self::socket_models`] that also draws [`crate::JointTurns`]; list
+    /// [`crate::joint_list`] in the game's registration.
+    #[inline(always)]
+    pub fn turned_socket_models<A: Into<crate::ModelAssets>>(
+        self,
+        assets: A,
+        instances: u32,
+        rows: u32,
+    ) -> Result<
+        (
+            crate::Solids<crate::Animated>,
+            crate::AnimationState<crate::Turned>,
+        ),
+        &'static str,
+    > {
+        crate::animate::socket_models(self, assets, instances, rows)
+    }
 }

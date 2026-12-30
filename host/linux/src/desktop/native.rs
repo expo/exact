@@ -328,6 +328,8 @@ pub(super) struct Native {
     dataset: Option<String>,
     pub kind: Kind,
     pub role: Role,
+    /// The role that the author wrote.
+    pub written: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -377,13 +379,6 @@ fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
             glib::ControlFlow::Break
         });
     });
-}
-
-/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
-/// time.
-pub(super) fn concealed(widget: &Widget) -> bool {
-    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
-    around.any(|w| !w.can_focus())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -453,6 +448,8 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    /// Its `visibility` hides it, and something in it still shows.
+    hollow: Cell<bool>,
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
@@ -476,7 +473,7 @@ unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        if glass::snapshot(&self.obj(), frame).is_none() {
+        if self.hollow.get() || glass::snapshot(&self.obj(), frame).is_none() {
             self.parent_snapshot(frame);
         }
     }
@@ -485,7 +482,11 @@ impl WidgetImpl for GroupData {
         // A `Fixed` grows around a child that sticks out, and the box does not.
         let (wide, high) = self.obj().size_request();
         let boxed = |at: f64, size: i32| size < 0 || at < size.into();
-        !self.passive.get() && boxed(x, wide) && boxed(y, high) && self.parent_contains(x, y)
+        !self.passive.get()
+            && !self.hollow.get()
+            && boxed(x, wide)
+            && boxed(y, high)
+            && self.parent_contains(x, y)
     }
 }
 
@@ -643,6 +644,7 @@ pub(super) mod crossing;
 mod fading;
 mod fields;
 mod hints;
+mod hollow;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -656,6 +658,7 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
+pub(super) use hollow::{concealed, hollow, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
@@ -721,6 +724,7 @@ impl Native {
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
+            && self.written == c.written
             && (!canvas && standalone_image(c)) == self.is_picture()
             // A field holds a selection and its undo steps, so it moves to its new parent.
             && (self.parent == c.parent || self.holds_text())
@@ -871,7 +875,7 @@ impl Native {
                     let _ = submit.send(Action::Submit(target, editor.focus_serial.get()));
                     if editor.advance.get() {
                         if let Some(root) = entry.root().and_then(|r| r.downcast::<Window>().ok()) {
-                            root.child_focus(gtk4::DirectionType::TabForward);
+                            root.emit_move_focus(gtk4::DirectionType::TabForward);
                         }
                     }
                 });
@@ -1059,6 +1063,7 @@ impl Native {
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),
             role: c.role,
+            written: c.written,
             pressed_state: false,
             expanded_state: None,
             described: false,
@@ -1297,6 +1302,13 @@ impl Native {
         }
         if described {
             spoken.update_property(&[Property::Description(&c.description)]);
+        }
+        if c.role == Role::Toolbar {
+            let along = match c.state & state::VERTICAL != 0 {
+                true => gtk4::Orientation::Vertical,
+                false => gtk4::Orientation::Horizontal,
+            };
+            w.update_property(&[Property::Orientation(along)]);
         }
         sets::apply(spoken, &mut self.widget_facts, c.meta.widget.as_deref());
         let selected = c.state & state::SELECTED != 0;

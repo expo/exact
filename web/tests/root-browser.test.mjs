@@ -340,7 +340,7 @@ test('repeating timers follow runner deadline order, rekeying and retirement on 
     expect(data.frames.length).toBe(12);await compare();await compare(s=>s,true);
     for(const [name,from,to,detach]of [
       ['interval stays spent','t.repeat?at+t.d:Infinity','Infinity',false],
-      ['wrong tie order','b.at<a.at','b.at<=a.at',false],
+      ['wrong tie order','a.at>b.at','a.at>=b.at',false],
       ['lost phase','at+t.d','at+t.d+1',false],
       ['unmounted interval','||!r.isConnected','',true],
     ]){const seed=s=>s.replace(from,to);expect(seed(data.html),name+' applies').not.toBe(data.html);await expect(compare(seed,detach),name+' is refused').rejects.toThrow();console.info('repeating seed refused: '+name);}
