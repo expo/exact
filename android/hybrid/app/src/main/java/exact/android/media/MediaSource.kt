@@ -65,12 +65,16 @@ internal inline fun openSource(
         val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(src) ?: return false
         FileInputStream(file.toFile()).use { stored(it.fd) }
     } else {
-        val uri = Uri.parse(address(src).trim())
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "https" && scheme != "http" || uri.host.isNullOrEmpty()) return false
+        val uri = webMediaUri(address(src).trim()) ?: return false
         web(uri)
     }
     return true
+}
+
+internal fun webMediaUri(url: String): Uri? {
+    val uri = Uri.parse(url)
+    val scheme = uri.scheme?.lowercase()
+    return if ((scheme == "https" || scheme == "http") && !uri.host.isNullOrEmpty()) uri else null
 }
 
 internal fun normalizeBundledAssetPath(raw: String, types: String): String? {

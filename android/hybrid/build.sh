@@ -343,7 +343,7 @@ set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
-if [ "$has_app_code" = 1 ] && [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
+if [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"

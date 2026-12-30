@@ -214,6 +214,30 @@ mod video_tests {
             .encode()
     }
 
+    #[cfg(not(exact_video_start))]
+    #[test]
+    fn a_library_without_video_start_refuses_a_best_start() {
+        let plan = compile_plan(
+            r#"component App
+  view
+    video "https://example.com/a.m3u8" -exact-video-start="best" width=960 height=540
+"#,
+        );
+        let error = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .err()
+        .expect("the app needs the video start loader");
+        assert!(
+            error.contains("-exact-video-start requires --cfg exact_video_start"),
+            "{error}"
+        );
+    }
+
     #[cfg(exact_video_start)]
     #[test]
     fn a_best_start_and_a_time_listener_have_independent_flags() {

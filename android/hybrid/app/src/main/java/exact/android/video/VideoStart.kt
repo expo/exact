@@ -15,8 +15,9 @@ internal const val VIDEO_START = true
 
 /** Android starts at the bandwidth listed first, then measures the connection itself. */
 internal fun startVideo(
-    context: Context, source: String, width: Int, height: Int, fit: Int, ready: (String) -> Unit,
+    context: Context, url: String, width: Int, height: Int, fit: Int, ready: (String) -> Unit,
 ) {
+    val source = android.net.Uri.parse(url).normalizeScheme().toString()
     val uri = runCatching { URI(source) }.getOrNull()
     if (uri == null || uri.scheme !in listOf("https", "http") || uri.host == null ||
         uri.userInfo != null || !uri.path.endsWith(".m3u8", true) || width <= 0 || height <= 0
@@ -80,9 +81,10 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: 
         val path = lines.next()
         if (w <= 0 || h <= 0 || path.startsWith('#')) return null
         val url = uri.resolve(path)
-        if (url.scheme != uri.scheme || url.rawAuthority != uri.rawAuthority) return null
+        if (!url.scheme.equals(uri.scheme, ignoreCase = true) || url.rawAuthority != uri.rawAuthority) return null
         val fits = if (fit == 3) w <= width || h <= height else w <= width && h <= height
-        variants.add(Variant(w.toLong() * h, fits, "$tag\n$url\n"))
+        val link = url.toString().replaceBefore(':', uri.scheme)
+        variants.add(Variant(w.toLong() * h, fits, "$tag\n$link\n"))
     }
     val best = variants.filter { it.fits }.maxByOrNull { it.pixels } ?: variants.minByOrNull { it.pixels }
     if (best == null || best === variants.first()) return null

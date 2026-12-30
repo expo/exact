@@ -13,7 +13,8 @@ object VideoStartTest {
         val root = URI("http://127.0.0.1:${server.address.port}/feed/")
         val sizes = listOf(180, 540, 360)
         val master = "#EXTM3U\n" + sizes.joinToString("") {
-            "#EXT-X-STREAM-INF:BANDWIDTH=${it * 5000},RESOLUTION=${it * 16 / 9}x$it\n$it.m3u8?clip=1\n"
+            val path = if (it == 540) root.toString().replace("http:", "HTTP:") else ""
+            "#EXT-X-STREAM-INF:BANDWIDTH=${it * 5000},RESOLUTION=${it * 16 / 9}x$it\n$path$it.m3u8?clip=1\n"
         }
         val requests = AtomicInteger()
         server.createContext("/feed/") { exchange ->

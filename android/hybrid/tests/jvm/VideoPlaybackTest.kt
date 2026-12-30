@@ -27,6 +27,7 @@ internal object VideoPlaybackTest {
     private const val LOOP = 1 shl 1
     private const val CONTROLS = 1 shl 5
     private const val BACKGROUND = 1 shl 6
+    private const val BEST = 1 shl 11
     private const val TICKS = 1 shl 12
     private const val STACKED = 1 shl 9
     private const val PART = 1 shl 10
@@ -133,8 +134,28 @@ internal object VideoPlaybackTest {
         row(flags or TICKS)
     }.also { it.player.prepare() }
 
+    private fun bestStart() {
+        val refused = listOf("content://media/movie", "file:///movie", "android.resource://app/movie", "https:///movie")
+        val opened = refused.filter { url ->
+            val clip = Clip { row(PAUSED or BEST, file = url) }
+            clip.player.source != null || !clip.player.released
+        }
+        val url = "HTTPS://example.org/master.m3u8"
+        val clip = Clip { row(PAUSED or BEST, file = url) }
+        val old = clip.player
+        check(opened.isEmpty()) { "Unexpected sources: $opened" }
+        check(old.source == null) { "Opened ${old.source} synchronously" }
+        clip.leaveAndReturn()
+        check(old.released && clip.player.source == null)
+        // With no network service the worker posts the original URL to the main thread.
+        Handler.runNext()
+        Handler.runNext()
+        check(old.source == null && clip.player.source == "https://example.org/master.m3u8")
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
+        if (VIDEO_START) bestStart()
         backgroundStory()
         handoffAndExpiry()
         whilePaused()

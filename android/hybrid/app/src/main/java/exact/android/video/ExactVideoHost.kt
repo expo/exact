@@ -1272,7 +1272,7 @@ internal class ExactVideoHost(
                 startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
                     if (binding.player !== mp || destroyed) return@startVideo
                     try {
-                        mp.setDataSource(context, android.net.Uri.parse(url))
+                        mp.setDataSource(context, requireNotNull(webMediaUri(url)))
                         mp.prepareAsync()
                     } catch (_: Exception) {
                         releasePlayer(binding)
