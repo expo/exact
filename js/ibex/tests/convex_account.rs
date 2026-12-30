@@ -14,6 +14,17 @@ use std::collections::BTreeMap;
 const TOKEN_SECONDS: u64 = 60;
 /// The refresh comes ten seconds before the token expires.
 const REFRESH_MS: f64 = 50_000.;
+/// How long a sign-in waits for the server's answer.
+const SIGN_IN_MS: f64 = 15_000.;
+
+/// What a new connection meets.
+enum Network {
+    Up,
+    /// It fails at once.
+    Down,
+    /// It neither opens nor fails.
+    Silent,
+}
 
 #[derive(Default)]
 struct Connection {
@@ -42,7 +53,12 @@ struct World {
     now: f64,
     connections: BTreeMap<u64, Connection>,
     issued: Vec<String>,
+    network: Network,
     refuses: bool,
+    /// Leave a token without an answer.
+    ignores_tokens: bool,
+    /// Keep the client's request to close, as a lost network does.
+    holds_closes: bool,
     session_ended: bool,
     rows: Vec<&'static str>,
     /// The values that the app received, as text.
@@ -74,14 +90,18 @@ impl World {
         plan.source("signOut", &[], text);
         let config = EngineConfig::default();
         let app = Carrier::from_plan(plan.finish().unwrap(), bytes, config.clone()).unwrap();
-        let actor = Actor::new(config, 1, ExecutionMode::StatefulActor, []).unwrap();
+        let mut actor = Actor::new(config, 1, ExecutionMode::StatefulActor, []).unwrap();
+        actor.drive_timers(0.);
         Self {
             actor,
             app,
             now: 0.,
             connections: BTreeMap::new(),
             issued: Vec::new(),
+            network: Network::Up,
             refuses: false,
+            ignores_tokens: false,
+            holds_closes: false,
             session_ended: false,
             rows: vec!["one"],
             seen: Vec::new(),
@@ -149,8 +169,15 @@ impl World {
             SocketRequest::Open { url, .. } => {
                 assert_eq!(url, "wss://a.example.test/api/1.51.0/sync");
                 self.connections.insert(id, Connection::default());
-                (self.actor).hear_socket(id, SocketEvent::Open(String::new()));
+                match self.network {
+                    Network::Up => {
+                        (self.actor).hear_socket(id, SocketEvent::Open(String::new()));
+                    }
+                    Network::Down => self.close(id, 1006, ""),
+                    Network::Silent => {}
+                }
             }
+            SocketRequest::Close { .. } if self.holds_closes => {}
             SocketRequest::Close { code, .. } => self.close(id, code, ""),
             SocketRequest::Send(SocketMessage::Text(text)) => {
                 self.answer(id, serde_json::from_str(&text).unwrap());
@@ -170,6 +197,7 @@ impl World {
         c.heard.push(m.clone());
         match m["type"].as_str().unwrap() {
             "Connect" => {}
+            "Authenticate" if self.ignores_tokens => {}
             "Authenticate" => {
                 let base = m["baseVersion"].as_u64().unwrap();
                 let known = (self.issued.iter()).any(|token| m["value"] == token.as_str());
@@ -338,4 +366,78 @@ fn a_convex_account_says_why_nobody_is_signed_in() {
     assert!(w.saw("The sign-in ended. Sign in again."));
     assert!(w.live().is_empty());
     assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_sign_in_fails_without_a_server() {
+    for network in [Network::Down, Network::Silent] {
+        let mut w = World::new();
+        w.network = network;
+        w.start("signIn", &["kit", "a long password"]);
+        w.advance(SIGN_IN_MS - 1.);
+        assert!(!w.saw("Err("));
+        w.advance(1.);
+        assert!(w.saw("Err("));
+        let connections = w.connections.len();
+        w.advance(REFRESH_MS);
+        assert_eq!(w.connections.len(), connections);
+
+        w.network = Network::Up;
+        w.start("account", &[]);
+        w.start("signIn", &["kit", "a long password"]);
+        assert!(w.saw("Bool(true)"));
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_sign_out_ends_what_waits() {
+    // A sign-in that waits for the answer to its password, and then to its token.
+    for asks in [true, false] {
+        let mut w = World::new();
+        w.start("account", &[]);
+        if asks {
+            w.network = Network::Silent;
+        }
+        w.ignores_tokens = true;
+        w.start("signIn", &["kit", "a long password"]);
+        assert!(!w.saw("\"ok\""));
+        w.start("signOut", &[]);
+        w.advance(3000.);
+        assert_eq!(w.seen.join(" ").matches("\"ok\"").count(), 2, "{asks}");
+        w.advance(REFRESH_MS);
+        assert!(!w.saw("Bool(true)"));
+    }
+
+    // A refresh that waits for the network: it signs nobody out, and it ends with the sign-out.
+    let mut w = World::new();
+    w.start("account", &[]);
+    let id = w.sign_in();
+    w.network = Network::Down;
+    w.close(id, 1006, "");
+    w.advance(REFRESH_MS * 2.);
+    assert!(!w.saw("The sign-in ended"));
+    w.start("signOut", &[]);
+    w.advance(3000.);
+    let connections = w.connections.len();
+    w.advance(REFRESH_MS * 2.);
+    assert_eq!(w.connections.len(), connections);
+    assert_eq!(w.actor.next_timer_ms(), None);
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_account_ignores_the_connection_before() {
+    let mut w = World::new();
+    w.start("account", &[]);
+    let old = w.sign_in();
+    w.holds_closes = true;
+    w.start("signOut", &[]);
+    assert_eq!(w.actor.next_timer_ms(), None);
+    w.holds_closes = false;
+    w.start("signIn", &["kit", "a long password"]);
+    assert!(w.saw("Bool(true)"));
+    w.close(old, 1006, "");
+    assert!(!w.saw("The connection ended"));
 }

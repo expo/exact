@@ -438,24 +438,34 @@ export function watchAccount() {
 
 let client: ConvexClient | undefined
 let tokens: { accessToken: string; refreshToken: string } | undefined
+// `finish` settles `over` when the sign-in ends.
+let over: Promise<void> | undefined
+let finish: (() => void) | undefined
 
-class Socket extends WebSocket {
-  constructor(address: string | URL, protocols?: string | string[]) {
-    super(address, protocols)
-    this.addEventListener("close", ({ code, reason }) => {
-      // The client closes with 1000 itself, for example to replace a token.
-      if (client && code !== 1000) tell({ closed: reason || `The connection ended (${code})` })
-    })
+/** Rejects after `ms` without an answer. The client itself keeps trying. */
+async function within<T>(ms: number, answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error("The server did not answer")), ms)
+  })
+  try {
+    return await Promise.race([answer, late])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-/** Runs a mutation on a connection of its own, because the client's waits for the token. */
-async function apart<T>(run: (door: ConvexClient) => Promise<T>): Promise<T> {
+/**
+ * Runs a mutation on a connection of its own, because the client's waits for the token.
+ * Answers nothing if the sign-in ends first.
+ */
+async function apart<T>(run: (door: ConvexClient) => Promise<T>): Promise<T | void> {
   const door = new ConvexClient(url, { unsavedChangesWarning: false })
   try {
-    return await run(door)
+    return await Promise.race([run(door), over])
   } finally {
-    await door.close()
+    // Do not wait: a connection that is still opening closes only once it has opened or failed.
+    void door.close()
   }
 }
 
@@ -474,13 +484,16 @@ const fetchToken: AuthTokenFetcher = async ({ forceRefreshToken }) => {
 function end(refused: string) {
   void client?.close()
   client = tokens = undefined
+  finish?.()
   tell({ signedIn: false, refused, closed: "" })
 }
 
 export async function signIn(username: string, password: string) {
   end("")
-  const answer = await apart(door =>
-    door.mutation(api.auth.signInWithUsernamePassword, { username, password }))
+  over = new Promise(resolve => { finish = resolve })
+  const answer = await apart(door => within(15_000,
+    door.mutation(api.auth.signInWithUsernamePassword, { username, password })))
+  if (!answer) return
   if (answer.status === "error") {
     return tell({
       refused: answer.userError.error === "RATE_LIMITED"
@@ -492,27 +505,36 @@ export async function signIn(username: string, password: string) {
   const next = client = new ConvexClient(url, {
     initialAuthTokenReuse: true,
     unsavedChangesWarning: false,
-    webSocketConstructor: Socket,
+    webSocketConstructor: class extends WebSocket {
+      constructor(address: string | URL, protocols?: string | string[]) {
+        super(address, protocols)
+        this.addEventListener("close", ({ code, reason }) => {
+          // The client closes with 1000 itself, for example to replace a refused token.
+          if (next === client && code !== 1000) {
+            tell({ closed: reason || `The connection ended (${code})` })
+          }
+        })
+      }
+    },
   })
   next.subscribeToConnectionState(({ isWebSocketConnected }) => {
     if (isWebSocketConnected && account.closed) tell({ closed: "" })
   })
-  await new Promise<void>(resolve => {
+  await Promise.race([over, new Promise<void>(resolve => {
     next.setAuth(fetchToken, signedIn => {
       if (next !== client) return
       if (signedIn) tell({ signedIn })
       else end(tokens ? "Convex refused this sign-in." : "The sign-in ended. Sign in again.")
       resolve()
     })
-  })
+  })])
 }
 
 export async function signOut() {
   if (client && tokens) {
     const { refreshToken } = tokens
-    const ended = client.mutation(api.auth.signOut, { refreshToken }).catch(() => {})
     // Without a connection, let the session end on the server by itself.
-    await Promise.race([ended, new Promise(resolve => setTimeout(resolve, 3000))])
+    await within(3000, client.mutation(api.auth.signOut, { refreshToken })).catch(() => {})
   }
   end("")
 }
@@ -599,6 +621,7 @@ component App:
 - **The tokens stay in `account.ts`.** No source returns them, and the client does not log them. Leave its `verbose` option off, because it logs the end of each token. Clear the password field after the send, as `enter` does.
 - **The client asks for the next token 10 seconds before the current one expires** and sends it on the same connection. Convex Auth’s tokens last a minute by default. The lists stay subscribed. `authRefreshTokenLeewaySeconds` changes the time. If Convex refuses a token, the client asks for a new one up to three times, then `refused` says so.
 - **`closed` has the reason that the server gave**, or the code when it gave none, as after a lost network. It is empty again once the client has connected.
+- **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **Signing out closes the connection.** The `reset` in `then` also discards the module and its last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 - **Create the client in `signIn`, without `expectAuth`.** With `convex` 1.51.0, a client that waits with `expectAuth` and gets its token after the connection opened leaves out the message that starts the session.
 - **The sign-in lasts as long as the module.** A reload or a restart asks for the password again, because a session actor cannot import `exact:secrets`.
