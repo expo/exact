@@ -624,3 +624,11 @@ object VideoCanvasTest {
         requireEquals(count + 1, wideOrder.last(), "latest sibling preserved in wide scene")
     }
 }
+
+// StylePlayback runs the same Java bytecode on both hosts. Compile the constructor
+// calls here because the motion program has a different type in the stub host.
+internal fun fadeMotion(timing: CanvasTiming) =
+    CanvasMotion(0, 0, 0, 0f, 0f, 1f, null, timing)
+
+internal fun playbackMotion(timing: CanvasTiming) =
+    CanvasMotion(0, 0, 0, 20f, 10f, 1f, null, timing, timing, 50f, 25f, 0, timing, 375f)
