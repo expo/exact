@@ -137,6 +137,7 @@ grow = [
   [6, "android-app-library and android-app-library-jvm run compiled app code in the Android host."],
   [24, "The app code tests for the web compile each app.rs in the shared build directory, which brings the cold replay to 4354.986 seconds."],
   [8, "The tests that compile app.rs, app.c and app.swift for macOS and iOS, measured at 7.95 s, extend the measured cold replay on macOS."],
+  [37, "app-library-direct builds and tests the table crate and its consumers one after the other, which brings the cold replay to 4399.263 seconds."],
 ]
 
 [shared_writers]
@@ -298,6 +299,7 @@ grow = [
   [1, "The build test of app.rs compiles one for WebAssembly."],
   [2, "android-app-library and android-app-library-jvm build the Android host with compiled app code."],
   [1, "The tests of app.rs, app.c and app.swift build in the shared directory."],
+  [1, "app-library-direct runs its packages in one command, which builds in the shared directory."],
 ]
 
 [measured_seconds]
