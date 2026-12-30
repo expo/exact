@@ -42,7 +42,11 @@ pub(in crate::desktop) fn focuses(
     widgets: &HashMap<Target, Native>,
 ) -> bool {
     let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
-    aims.any(|(target, _)| widgets.get(target).is_some_and(|n| stop(&n.widget).is_some()))
+    aims.any(|(target, _)| {
+        widgets
+            .get(target)
+            .is_some_and(|n| stop(&n.widget).is_some())
+    })
 }
 
 pub(in crate::desktop) enum Request {
