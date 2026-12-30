@@ -83,13 +83,23 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
             auth: names.auth,
             headers: names.headers,
         });
-        calls::compile_hostless(
+        let direct = if input.direct {
+            let inspected = exact_library_build::direct::inspect(input.app)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        calls::compile_hostless_with_direct(
             input.app,
             input.declarations,
             input.sources,
             &env,
             kept.as_ref(),
             input.actor,
+            direct.as_ref(),
         )
     },
     rust: rust_answers,
