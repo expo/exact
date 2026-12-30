@@ -28,7 +28,7 @@ private struct Click: Sendable {
     else { return nil }
     let id: String
     if parts[1] == "app" {
-      owner = nil
+      owner = request.content.userInfo["exact.actionOwner"] as? UInt64
       id = String(request.identifier.dropFirst("exact.app.".count))
     } else {
       guard parts.count == 4, let session = UInt64(parts[1]), UInt64(parts[2]) != nil else {

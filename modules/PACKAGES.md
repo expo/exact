@@ -3239,7 +3239,7 @@ uses `tapUrl=path("batch", id)` to open the same page on launch and while
 the app is running. A path identifies a page. It grants no access to its
 data. Look up the import under the current account and show an unavailable
 state if the account cannot read it. Cancel outstanding reminders on sign-out
-with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
+with `cancelLocal(id=id)`. Use `notificationclick` to hear a button press.
 The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
 from an Exact checkout on a Mac with Xcode, `exact dev ios`
 [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
@@ -3358,6 +3358,27 @@ The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
 the action. `exact check` refuses `notificationclick` on Android, Linux and
 Windows. On Android and Linux, use `tapUrl` to open a page instead.
+
+In standalone iOS and macOS apps, import `ReminderAction` from
+`@exact/notifications` to add up to four buttons with distinct action IDs.
+Write the list and its fields as literals so the system stores a bounded
+set of button definitions.
+The [reply example](packages/notifications/tests/replies/app.contract)
+asks where a visitor found an item. The first button says Reply and the
+button beside the text field says Send.
+
+```contract
+action post:
+  scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
+```
+
+Read `e.action` and `e.reply` in the root handler. A reply can open the app
+after it ends. Use `textInputButtonTitle=none` to repeat the action title.
+For a button without a field, write `placeholder=none` and
+`textInputButtonTitle=none`. A submit title needs a field and cannot be
+blank. Omit `at`, `daily` and `tapUrl` when adding buttons. Both
+`actions=none` and `actions=[]` leave the reminder without buttons.
+Android, Linux, Windows and the web do not accept local reminder buttons.
 
 #### Hear that a reminder appeared
 

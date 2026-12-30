@@ -692,6 +692,7 @@ fn expand_once<'a>(
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
+        placed_views: HashMap::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -855,6 +856,7 @@ struct Ctx<'a> {
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
     /// Per-component cached resolved derives so repeated uses don't re-resolve them.
+    placed_views: HashMap<usize, use_node::PlacedView<'a>>,
     resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
