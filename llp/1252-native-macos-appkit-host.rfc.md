@@ -726,7 +726,7 @@ With `user-select="text"` on the block, set the reader’s layout orientation to
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
 
-On AppKit and UIKit, report paragraph selections in UTF-16 units of the source string. Map both ends through whitespace collapse and inline labels before taking the selected text. Measure rectangles in the displayed text. In `One    two three`, selecting `two` gives the range [7, 10) in all five whitespace modes.
+On AppKit and UIKit, report paragraph selections in UTF-16 units of the source string. Map both ends through whitespace collapse and inline labels before taking the selected text. On AppKit a caret reports its source offset at both ends. UIKit reports a cleared paragraph selection as [0, 0). Measure rectangles in the displayed text. In `One    two three`, selecting `two` gives the range [7, 10) in all five whitespace modes.
 
 On UIKit, `removeAllRanges()` clears selectable paragraphs, groups and shaped labels in the session. Retain each field’s selection. Deliver the command even when the app has no fields.
 

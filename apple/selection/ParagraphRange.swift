@@ -4,7 +4,7 @@ import Foundation
 // whitespace, and one attachment stands for the entire label in the scene.
 func paragraphSourceRange(
   _ range: NSRange, _ source: String, _ shown: String, _ white: UInt32,
-  labelAt: (Int) -> String? = { _ in nil }
+  labelAt: (Int) -> String?
 ) -> NSRange? {
   guard NSMaxRange(range) <= shown.utf16.count else { return nil }
   if source.utf8.elementsEqual(shown.utf8) { return range }
@@ -39,5 +39,6 @@ func paragraphSourceRange(
     }
   }
   guard cursor <= original.length else { return nil }
+  if range.length == 0 { start = cursor }
   return NSRange(start..<cursor)
 }

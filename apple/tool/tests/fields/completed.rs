@@ -1305,3 +1305,21 @@ fn paragraph_selection() -> Result<()> {
         r#"      textarea bind=draft selectionchange=moved aria-label="Draft" width=240 height=40"#;
     run_editors("a-edit-rotor", &format!("{fixture}{field}\n"))?.delete()
 }
+
+#[test]
+#[ignore = "clears a shaped label on the iOS simulator"]
+fn clear_shaped_selection() -> Result<()> {
+    run_editors(
+        "clear-shaped",
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Shaped" text-wrap-style="balance" color="red" width=200
+      button "Clear" press=clear
+      textarea aria-label="Notes"
+"#,
+    )?
+    .delete()
+}

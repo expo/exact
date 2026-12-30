@@ -130,7 +130,7 @@ import AppKit
     let value = editor?.string ?? (owner as? NSTextField)?.stringValue ?? ""
     let range = editor?.selectedRange() ?? saved ?? NSRange()
     guard range.location != NSNotFound, NSMaxRange(range) <= value.utf16.count else { return }
-    var offsets = atomOffsets(owner, range)
+    var offsets = range
     let source = (editor as? MacSelectionSource)?.sourceForSelection(&offsets) ?? value
     // The worker can have published the controlled echo before AppKit takes it.
     if macCoreOffMain, node.flags & SceneFlag.fieldInput != 0, !macEditsSettled(host),
@@ -145,19 +145,20 @@ import AppKit
     changed = false
     last = range
     var selected = source
-    if paragraph && range.length == 0 {
-      selected = ""
-    } else if paragraph {
+    if paragraph {
       let original = scene.text(id)
       let style: ExactSceneTextStyle? = scene.row(id, .textstyle)
       let white = style.map(snapshotTextStyleExtra)?.whitespace ?? 0
-      let shown = atomWords(owner, NSRange(location: 0, length: value.utf16.count), value)
-      if let own = paragraphSourceRange(offsets, original, shown, white) {
+      if let own = paragraphSourceRange(
+        range, original, value, white,
+        labelAt: { index in editor?.textStorage.flatMap { paragraphLabel($0, index) } })
+      {
         offsets = own
         selected = (original as NSString).substring(with: own)
       } else {
         // A paragraph made of child runs has no single source string.
-        selected = (shown as NSString).substring(with: offsets)
+        offsets = atomOffsets(owner, range)
+        selected = atomWords(owner, range, (value as NSString).substring(with: range))
       }
     }
     var record =
@@ -174,10 +175,11 @@ import AppKit
 }
 
 // A field-only host has no paragraph reader.
-@inline(__always) private func paragraphSourceRange<T>(_: NSRange, _: T, _: String, _: UInt32)
-  -> NSRange?
-{ nil }
+@inline(__always) private func paragraphSourceRange<T>(
+  _: NSRange, _: T, _: String, _: UInt32, labelAt: (Int) -> String?
+) -> NSRange? { nil }
 
 // An app with inline atoms links the concrete overloads.
 @inline(__always) private func atomOffsets<T>(_: T, _ range: NSRange) -> NSRange { range }
 @inline(__always) private func atomWords<T>(_: T, _: NSRange, _ text: String) -> String { text }
+@inline(__always) private func paragraphLabel<T>(_: T, _: Int) -> String? { nil }

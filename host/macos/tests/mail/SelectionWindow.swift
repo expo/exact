@@ -245,6 +245,23 @@ extension ExactMacAppDelegate {
       until(mode) {
         text("reading") == "One    two" && text("fragments")?.hasPrefix("0:10:") == true
       }
+      paragraph.setSelectedRange(NSRange(location: start, length: 0))
+      until(mode) { text("reading") == "" && text("fragments") == "7:7:0" }
+    }
+    let badge = MacParagraph.reader(host.views[find("badge")!] as! SceneTextView)!
+    precondition(badge.string == "By \u{fffc} now")
+    // Markdown folds the label to one line before the scene sees it. Also exercise
+    // the TextKit boundary with a label that retains both spaces.
+    for (range, word, offsets, source) in [
+      (0..<2, "By", "0:2:", 0..<2), (3..<4, "A B", "4:7:", 4..<8),
+      (5..<8, "now", "9:12:", 10..<13),
+    ] {
+      let mapped = paragraphSourceRange(
+        NSRange(range), "By  A  B  now", badge.string, SceneKernelWhiteSpace.nowrap.rawValue,
+        labelAt: { $0 == 3 ? "A  B" : nil })
+      precondition(mapped == NSRange(source))
+      badge.setSelectedRange(NSRange(range))
+      until(word) { text("reading") == word && text("fragments")?.hasPrefix(offsets) == true }
     }
     func checkArticle(_ order: [MacParagraph]) {
       for paragraph in order {
