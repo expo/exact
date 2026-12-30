@@ -467,12 +467,10 @@ fn classify_compiled(
     }
     let local_push = local_push_registration(req.app_dir, &manifest, &plan)
         .map_err(|e| StampError::new("stamp.compile-failed", e))?;
-    if remote_notification
-        || local_push
-        || packages
-            .values()
-            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
-    {
+    let incoming_calls = packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID);
+    if remote_notification || local_push || incoming_calls {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
     if packages
@@ -534,6 +532,9 @@ fn classify_compiled(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if incoming_calls {
+            standalone("push_unsupported", "windowless delivery for `callEvents`");
         }
         if local_push {
             standalone(
