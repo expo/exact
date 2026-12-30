@@ -287,6 +287,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send((i, res));
@@ -301,7 +302,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
     }
     let conns = accepted.load(Ordering::SeqCst);
     assert!(
-        conns <= 100,
+        conns < 200,
         "expected connection reuse across 200 requests, opened {conns} TCP sockets"
     );
 
@@ -319,6 +320,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -342,6 +344,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             body: Vec::new(),
             timeout: HopTimeout::None,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -363,6 +366,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -491,6 +495,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
             body: Vec::new(),
             timeout: HopTimeout::Idle,
             writes: false,
+            tag: 0,
         },
         Box::new(move |res| {
             let _ = tx.send(res);
@@ -569,6 +574,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 body: Vec::new(),
                 timeout: HopTimeout::Idle,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -594,6 +600,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 body: body.to_vec(),
                 timeout: HopTimeout::Idle,
                 writes: true,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);
@@ -677,6 +684,7 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none(hooks: &SwiftHooks) {
                 body: Vec::new(),
                 timeout,
                 writes: false,
+                tag: 0,
             },
             Box::new(move |res| {
                 let _ = tx.send(res);

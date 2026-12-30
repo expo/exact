@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use exact_game_arena_shooter::{
     bots::Brain,
     hud,

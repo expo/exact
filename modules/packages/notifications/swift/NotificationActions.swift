@@ -85,9 +85,10 @@ extension ExactNotificationsSession {
     _ reminder: ExactLocalReminder, actions: [NotificationAction], context: CallContext
   ) async throws {
     if actions.isEmpty { return try await scheduleLocal(reminder, context: context) }
-    guard reminder.time == nil, hasTapHandler else {
+    guard !reminder.lasting, hasTapHandler else {
       throw ModuleCallError.invalidArgument(
-        field: "actions", detail: "Use an immediate reminder in a session with an onTap handler.")
+        field: "actions",
+        detail: "Set onTap and omit the time and app path for a reminder with actions.")
     }
     let category = try NotificationAction.category(actions)
     try await post(reminder, context: context, claimed: nil) { [self] targetCenter, request, call in
