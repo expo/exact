@@ -185,7 +185,7 @@ impl List {
             Some((index.held_key(i)?, top, visible.contains(&i)))
         });
         let rows: Rc<[_]> = rows.collect();
-        let paging = !self.start_armed && at <= 0. && index.max_offset(port) > 0.;
+        let paging = !self.start_armed && index.max_offset(port) > 0.;
         let first = rows.first().filter(|_| paging);
         self.placement.paging = first.and_then(|(key, ..)| index.position(key));
         self.placement.shown = Some(rows);
@@ -208,7 +208,8 @@ impl List {
             return index.restore_anchor(anchor, port, resolve).map(restored);
         };
         let shift = |(key, top, visible): &(Rc<str>, f64, bool)| {
-            Some((index.prefix(index.position(key)?)? - top, *visible))
+            let now = index.prefix(index.position(key)?)?;
+            Some((now, now - top, *visible))
         };
         let shifts = rows.iter().filter_map(shift);
         let section = self.placement.section.as_ref();
@@ -222,18 +223,20 @@ impl List {
         // A reader at the start stays there otherwise. The host decides for one who left.
         let common = if at <= 0. && !paged {
             staged
-        } else if let Some((by, _)) = section.and_then(shift) {
+        } else if let Some((_, by, _)) = section.and_then(shift) {
             by
         } else {
-            let visible = shifts.clone().filter(|&(_, visible)| visible);
-            visible_shift(visible.map(|(by, _)| by))
+            // The rows behind a leading "Loading…" row are the reader's when their page arrives.
+            let led = paged && shifts.clone().next().is_some_and(|(_, by, _)| by == 0.);
+            visible_shift(shifts.clone().skip(usize::from(led)))
         };
-        if shifts.clone().any(|(by, _)| by.abs() > 1. / 64.) || shifts.clone().count() < rows.len()
+        if shifts.clone().any(|(_, by, _)| by.abs() > 1. / 64.)
+            || shifts.clone().count() < rows.len()
         {
             self.placement.moves.set(true);
         }
         // A plain edit keeps the other shift of an unanswered mixed edit.
-        let mut others = shifts.map(|(by, _)| by - common);
+        let mut others = shifts.map(|(_, by, _)| by - common);
         if let Some(other) = others.find(|by| by.abs() > 1. / 64.) {
             self.placement.other.set(other);
         }
@@ -524,7 +527,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     || (list.port.is_some() && end_measured(list, &index, height)),
             };
             // The reader can see other rows at delivery than Core knows now.
-            // Every edit that moves a row near them needs the host's vote.
+            // Every edit that moves a row near them needs the host's comparison.
             list.placement.shown = None;
             let vote = list.placement.moves.take();
             list.placement.planner.set_pixel(pixel);

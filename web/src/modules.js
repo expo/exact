@@ -139,7 +139,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   const files = new Map();
   function temporaryFile(blob) {
     const path = `app:/tmp/${Math.random().toString(36).slice(2)}`;
-    files.set(path, blob);
+    files.set(path, blob);/*clips{*/
+    // An `app:` path means nothing to a browser, so the page keeps an address for its players.
+    (mountRoot._picked ??= new Map()).set(path, URL.createObjectURL(blob));/*}else{*//*}clips*/
     return path;
   }
   function fileContext(extension, api) {
@@ -160,7 +162,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         },
         async rm(path) {
           lookup(path, "fs.write");
-          files.delete(path);
+          files.delete(path);/*clips{*/
+          URL.revokeObjectURL(mountRoot._picked?.get(path));
+          mountRoot._picked?.delete(path);/*}else{*//*}clips*/
         },
       };
       return {storage: {fs}};
@@ -573,7 +577,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.destroy = () => {
     if (destroyed) return;
     destroyed = true;
-    /*files{*/files.clear();
+    /*files{*//*clips{*/for (const path of files.keys()) URL.revokeObjectURL(mountRoot?._picked?.get(path));
+    /*}else{*//*}clips*/files.clear();
     /*}else{*//*}files*//*typed{*/
     for (const lease of calls) lease.abort();
     calls.clear();
