@@ -1113,7 +1113,8 @@ impl Links {
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. `contract` refuses each one that a native host could run.
-                    "send.@requestPermission" | "completion.@requestPermission" => true,
+                    "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
+                    | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" => apple || host == AdmissionHost::AndroidCanvas,

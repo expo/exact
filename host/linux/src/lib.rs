@@ -36,6 +36,11 @@ pub mod bars;
 pub mod desktop;
 #[cfg(feature = "event-streams")]
 pub mod event_streams;
+#[cfg(any(
+    feature = "focus-groups",
+    all(target_os = "linux", feature = "desktop")
+))]
+mod focus_group;
 pub mod font;
 pub mod frame;
 pub mod host;

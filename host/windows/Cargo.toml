@@ -279,9 +279,10 @@ text-export = [
 ]
 range-text = ["fields", "display/range-text"]
 slider = ["display/slider"]
-# Painted controls and their system menus and dialogs (LLP 1271.002 D5).
+# Painted controls and their system menus and dialogs (LLP 1271.002 D5), and the keys of
+# toolbars and grids (D9).
 controls = [
-    "semantics", "slider", "toggles", "file-picker",
+    "semantics", "slider", "toggles", "file-picker", "display/focus-groups",
     "dep:tempfile", "dep:exact-schema", "dep:getrandom",
     "windows/Win32_Storage_FileSystem", "windows-sys/Win32_System_Registry",
 ]

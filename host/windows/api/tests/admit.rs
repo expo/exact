@@ -99,6 +99,21 @@ fn a_text_app_uses_the_smallest_program() {
     assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
 }
 
+/// The plain program has no keys for a toolbar or a grid.
+#[test]
+fn seeded_a_toolbar_or_grid_needs_the_standard_program() {
+    let runner = |role: &str| {
+        let source = format!(
+            "component App:\n  state on = false\n  action turn:\n    on = !on\n  view:\n    row role={role}:\n      button \"Bold\" press=turn\n"
+        );
+        admit(&plan(&source), &App::default()).unwrap()
+    };
+    for role in [r#""toolbar""#, r#""grid""#, r#"(on ? "toolbar" : "group")"#] {
+        assert_eq!(runner(role), Runner::Standard, "{role}");
+    }
+    assert_eq!(runner(r#""group""#), Runner::Plain);
+}
+
 /// The plain program never asks Windows for the person's languages.
 #[test]
 fn a_text_app_with_a_translation_uses_the_standard_program() {
