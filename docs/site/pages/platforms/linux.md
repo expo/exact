@@ -346,10 +346,10 @@ A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pix
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
 
-For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live` and `signed-network` even for next-launch updates. They enable `signed-updates` automatically.
+For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation
 ```
 
 Choose one mode under `host.linux.updates` in `app.json`. In `nextLaunch` mode, the app uses a verified update the next time it starts.

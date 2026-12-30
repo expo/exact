@@ -21,6 +21,8 @@ struct Output {
     name: String,
     /// Its [`orientation::SCREEN`] bits.
     screen: u32,
+    /// Its left and top edge, width and height in pixels. Only an X server gives them.
+    area: [i32; 4],
 }
 
 impl Output {
@@ -28,7 +30,11 @@ impl Output {
     /// of the turned picture.
     fn new(name: String, counterclockwise: u32, (width, height): (i32, i32)) -> Self {
         let screen = orientation::display(4 - counterclockwise % 4, width > height);
-        Self { name, screen }
+        Self {
+            name,
+            screen,
+            area: [0; 4],
+        }
     }
 }
 
@@ -65,31 +71,69 @@ impl Server {
     }
 }
 
-/// The display with this connector. A compositor older than `wl_output` 4 names none, and then
-/// only a single display is certain. `shown` is whether the window is on a display yet.
-fn find<'a>(outputs: &'a [Output], shown: bool, name: Option<&str>) -> Option<&'a Output> {
-    match outputs {
-        [only] => Some(only),
-        _ if shown => outputs.iter().find(|o| Some(o.name.as_str()) == name),
-        _ => outputs.first(),
-    }
+/// What GDK knows of the display that shows the window: its connector and its centre in pixels.
+type Shown<'a> = (Option<&'a str>, (i32, i32));
+
+/// The display with this connector, or the one at this place. A compositor older than `wl_output`
+/// 4 gives neither, and then only a single display is certain.
+fn find<'a>(outputs: &'a [Output], shown: Option<Shown>) -> Option<&'a Output> {
+    let (name, (x, y)) = match (outputs, shown) {
+        ([only], _) => return Some(only),
+        (_, None) => return outputs.first(),
+        (_, Some(shown)) => shown,
+    };
+    let named = |o: &&Output| Some(o.name.as_str()) == name;
+    let here = |o: &&Output| {
+        let [left, top, w, h] = o.area;
+        (left..left + w).contains(&x) && (top..top + h).contains(&y)
+    };
+    let outputs = outputs.iter();
+    outputs
+        .clone()
+        .find(named)
+        .or_else(|| outputs.clone().find(here))
+}
+
+fn monitor(window: &Window) -> Option<gdk::Monitor> {
+    WidgetExt::display(window).monitor_at_surface(&window.surface()?)
 }
 
 /// The bits of the display that shows the window. A window that is not on one yet gets the first.
-fn screen(window: &Window, outputs: &[Output]) -> u32 {
-    let display = WidgetExt::display(window);
-    let shown = window
-        .surface()
-        .and_then(|surface| display.monitor_at_surface(&surface));
+fn screen(window: &Window, shown: Option<gdk::Monitor>, outputs: &[Output]) -> u32 {
     let name = shown.as_ref().and_then(|monitor| monitor.connector());
-    if let Some(output) = find(outputs, shown.is_some(), name.as_deref()) {
+    let place = shown.as_ref().map(|monitor| {
+        let (at, scale) = (monitor.geometry(), monitor.scale_factor());
+        let centre = (at.x() + at.width() / 2, at.y() + at.height() / 2);
+        (name.as_deref(), (centre.0 * scale, centre.1 * scale))
+    });
+    if let Some(output) = find(outputs, place) {
         return output.screen;
     }
     // Without an answer of the server, the shape gives the primary position, as in a browser that
     // lacks `screen.orientation`.
-    let first = || display.monitors().item(0).and_downcast::<gdk::Monitor>();
+    let first = || {
+        WidgetExt::display(window)
+            .monitors()
+            .item(0)
+            .and_downcast::<gdk::Monitor>()
+    };
     let size = shown.or_else(first).map(|monitor| monitor.geometry());
     size.map_or(0, |s| orientation::display(0, s.width() > s.height()))
+}
+
+/// Call `tell` when the window comes to another display. A window gets a new surface each time it
+/// is realized.
+fn on_another_display(window: &Window, tell: impl Fn() + Clone + 'static) {
+    let listen = move |window: &Window| {
+        let Some(surface) = window.surface() else {
+            return;
+        };
+        let (enter, leave) = (tell.clone(), tell.clone());
+        surface.connect_enter_monitor(move |_, _| enter());
+        surface.connect_leave_monitor(move |_, _| leave());
+    };
+    listen(window);
+    window.connect_realize(listen);
 }
 
 /// Read the window's display, and send each later turn as [`Action::Turned`].
@@ -97,24 +141,26 @@ fn follow(window: &Window, input: Sender<Action>) -> u32 {
     let mut server = Server::open(&WidgetExt::display(window));
     let outputs = server.as_mut().and_then(Server::outputs);
     let outputs = Rc::new(RefCell::new(outputs.unwrap_or_default()));
-    let first = screen(window, &outputs.borrow());
+    let first = screen(window, monitor(window), &outputs.borrow());
     let tell = {
         let (weak, outputs, last) = (window.downgrade(), outputs.clone(), Cell::new(first));
-        Rc::new(move || {
+        let tell = move || {
             let Some(window) = weak.upgrade() else {
                 return;
             };
-            let now = screen(&window, &outputs.borrow());
+            // A hidden window keeps the turn of its last display.
+            let Some(shown) = monitor(&window) else {
+                return;
+            };
+            let now = screen(&window, Some(shown), &outputs.borrow());
             if last.replace(now) != now {
                 let _ = input.send(Action::Turned(now));
             }
-        })
+        };
+        Rc::new(tell)
     };
-    if let Some(surface) = window.surface() {
-        let (enter, leave) = (tell.clone(), tell.clone());
-        surface.connect_enter_monitor(move |_, _| enter());
-        surface.connect_leave_monitor(move |_, _| leave());
-    }
+    let moved = tell.clone();
+    on_another_display(window, move || moved());
     if let Some(mut server) = server {
         let source = Rc::new(Cell::new(None));
         let ended = source.clone();
@@ -124,7 +170,10 @@ fn follow(window: &Window, input: Sender<Action>) -> u32 {
                 ended.set(None);
                 return glib::ControlFlow::Break;
             };
-            outputs.replace(now);
+            // While every display is off, the last answer stays.
+            if !now.is_empty() {
+                outputs.replace(now);
+            }
             tell();
             glib::ControlFlow::Continue
         });
@@ -161,9 +210,9 @@ impl Door {
                 return;
             };
             let now = follow(&window, input.clone());
-            if answer.send(now).is_err() {
-                let _ = input.send(Action::Turned(now));
-            }
+            // The worker may be late for the answer, or refuse the update that asked.
+            let _ = input.send(Action::Turned(now));
+            let _ = answer.send(now);
         });
         // A window that closes meanwhile never answers.
         first

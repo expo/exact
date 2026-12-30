@@ -602,8 +602,8 @@ fn present(
             else {
                 return Ok(());
             };
-            if turns {
-                channels.follow_every_turn();
+            if let Some(door) = channels.turns.take().filter(|_| turns) {
+                channels.seen.turn = door.follow();
             }
             let input = channels.input.clone();
             let _changes = store

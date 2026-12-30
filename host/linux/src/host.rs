@@ -78,7 +78,7 @@ mod typing;
     feature = "place"
 ))]
 mod window;
-#[cfg(feature = "contrast")]
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
 pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;

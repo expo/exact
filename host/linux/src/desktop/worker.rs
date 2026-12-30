@@ -300,17 +300,14 @@ pub(super) struct Channels {
 }
 
 impl Channels {
-    /// Follow the turns of the display for an app whose plan reads them. Call this before the
-    /// first page opens, so that its first requests know the turn.
+    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
+    /// its server. Call this before the first page opens, so that its first requests know the turn.
     pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
         if exact_core_plan::plan_reads_orientation(plan) {
-            self.follow_every_turn();
+            if let Some(door) = self.turns.take() {
+                self.seen.turn = door.follow();
+            }
         }
-    }
-
-    /// The same for a window whose plan an update can replace.
-    pub fn follow_every_turn(&mut self) {
-        self.seen.turn = self.turns.as_ref().map_or(0, turn::Door::follow);
     }
 }
 
@@ -597,6 +594,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    // An update can bring the first read of the orientation.
+                    let now = host.surface().engine.viewport_sample().preferences;
+                    seen.turn = now & exact_plan::orientation::SCREEN;
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;

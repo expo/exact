@@ -22,6 +22,8 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
 
 pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
 
+pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
+
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
 pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";

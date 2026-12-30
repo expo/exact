@@ -420,9 +420,6 @@ pub(super) fn link(
             features,
             "updated_vulkan",
         )
-    } else if exact_core_plan::plan_reads_orientation(plan) {
-        let feature = format!(r#"{feature}","orientation"#);
-        (format!("orientation-{lock}"), feature, launch)
     } else {
         (lock.to_owned(), feature.to_owned(), launch)
     };

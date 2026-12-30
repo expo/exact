@@ -50,7 +50,7 @@ impl WindowFacts {
 
 /// Tell an engine how its display is turned, as `exact_plan::orientation::SCREEN` bits. Returns
 /// whether that is new.
-#[cfg(feature = "contrast")]
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
 pub fn turn<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     screen: u32,

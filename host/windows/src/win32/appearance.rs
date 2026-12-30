@@ -31,7 +31,7 @@ pub(crate) struct Look {
     /// How the display is turned, in an app that reads it: `exact_plan::orientation::SCREEN` bits
     /// and [`READS`].
     turn: AtomicU32,
-    /// The display of the last move, as the number of its handle.
+    /// The display that `turn` describes, as the number of its handle.
     monitor: AtomicUsize,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
@@ -45,8 +45,8 @@ fn monitor(hwnd: HWND) -> HMONITOR {
     unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
 }
 
-/// How this display is turned.
-fn turn(shown: HMONITOR) -> u32 {
+/// How this display is turned; none if Windows does not say.
+fn turn(shown: HMONITOR) -> Option<u32> {
     let mut monitor = MONITORINFOEXW::default();
     monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     let mut mode = DEVMODEW {
@@ -59,19 +59,19 @@ fn turn(shown: HMONITOR) -> u32 {
                 != 0
     };
     if !read {
-        // The shape gives the primary position.
-        let RECT {
-            left,
-            top,
-            right,
-            bottom,
-        } = monitor.monitorInfo.rcMonitor;
-        return exact_plan::orientation::display(0, right - left > bottom - top);
+        return None;
     }
     // DMDO_90 is a device turned counterclockwise, so its picture is turned clockwise. The size
     // is that of the turned picture.
     let quarters = unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation };
-    exact_plan::orientation::display(quarters, mode.dmPelsWidth > mode.dmPelsHeight)
+    let wide = mode.dmPelsWidth > mode.dmPelsHeight;
+    Some(exact_plan::orientation::display(quarters, wide))
+}
+
+/// The primary position of the main display.
+fn upright() -> u32 {
+    let [width, height] = [SM_CXSCREEN, SM_CYSCREEN].map(|edge| unsafe { GetSystemMetrics(edge) });
+    exact_plan::orientation::display(0, width > height)
 }
 
 pub(super) struct Watch(UISettings, i64);
@@ -234,8 +234,13 @@ impl Look {
     /// `turns` is whether the app reads how the display is turned.
     pub(super) fn watch(self: &Arc<Self>, hwnd: HWND, turns: bool) -> Option<Watch> {
         if turns {
-            self.turn
-                .store(turn(monitor(hwnd)) | READS, Ordering::Release);
+            let shown = monitor(hwnd);
+            let now = turn(shown);
+            if now.is_some() {
+                self.monitor.store(shown as usize, Ordering::Release);
+            }
+            let now = now.unwrap_or_else(upright) | READS;
+            self.turn.store(now, Ordering::Release);
         }
         *self.contrast.lock().unwrap() = contrast();
         self.active
@@ -266,13 +271,16 @@ impl Look {
             // A window can move to a display that is turned another way.
             WM_DISPLAYCHANGE | WM_MOVE if self.turn().is_some() => {
                 let shown = monitor(hwnd);
-                let before = self.monitor.swap(shown as usize, Ordering::AcqRel);
                 // A drag sends many moves on one display.
-                if message == WM_MOVE && before == shown as usize {
+                if message == WM_MOVE && self.monitor.load(Ordering::Acquire) == shown as usize {
                     return false;
                 }
-                let now = turn(shown) | READS;
-                self.turn.swap(now, Ordering::AcqRel) != now
+                // Without an answer the last one stays, and the next move asks again.
+                let Some(now) = turn(shown) else {
+                    return false;
+                };
+                self.monitor.store(shown as usize, Ordering::Release);
+                self.turn.swap(now | READS, Ordering::AcqRel) != now | READS
             }
             WM_ACTIVATE => {
                 let active = wparam as u32 & 0xffff != WA_INACTIVE;

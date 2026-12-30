@@ -99,6 +99,8 @@ struct Owner<A = api::App, H = Host> {
     first: Option<(u64, Instant)>,
     stable: bool,
     fonts: fonts::Live,
+    /// Where to ask how the display is turned, until a release reads it.
+    turns: Option<turn::Door>,
 }
 
 fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
@@ -108,7 +110,13 @@ fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
     host.settle()
 }
 
-fn prepare(host: &Host, plan: exact_plan::Plan, facts: &DeliveryFacts) -> Result<Host, String> {
+fn prepare(
+    host: &Host,
+    plan: exact_plan::Plan,
+    facts: &DeliveryFacts,
+    turns: &mut Option<turn::Door>,
+) -> Result<Host, String> {
+    let reads = exact_core_plan::plan_reads_orientation(&plan);
     let id = host
         .engine
         .session()
@@ -116,7 +124,7 @@ fn prepare(host: &Host, plan: exact_plan::Plan, facts: &DeliveryFacts) -> Result
         .ok_or("Session ID exhausted")?;
     // Pass no development defaults. Values equal to an initializer also belong
     // to the user when installing a signed replacement.
-    let (engine, _, report) =
+    let (mut engine, _, report) =
         host.engine
             .reload_terminal_plan(plan, id, &[], Default::default())?;
     if report.route_reset
@@ -125,6 +133,10 @@ fn prepare(host: &Host, plan: exact_plan::Plan, facts: &DeliveryFacts) -> Result
         || engine.open_modals() != host.engine.open_modals()
     {
         return Err("Keep the current route and state compatible for a live update.".into());
+    }
+    // The first frame of the update already shows the turn.
+    if let Some(door) = turns.take_if(|_| reads) {
+        crate::host::turn(&mut engine, door.follow());
     }
     let mut next = Host::mounted(engine, ((), ()), host.size());
     set_facts(&mut next, facts)?;
@@ -182,6 +194,7 @@ impl<A, H> Owner<A, H> {
     fn new(install: Installation, session: HostSession, app: A, facts: DeliveryFacts) -> Self {
         Self {
             fonts: fonts::Live::new(&install.config.embedded_dir, None),
+            turns: None,
             install,
             session,
             app,
@@ -350,7 +363,7 @@ impl Handoff<Host> for Owner {
                 self.fonts
                     .show(&content.plan)
                     .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
-                let next = prepare(current, content.plan, &content.facts)
+                let next = prepare(current, content.plan, &content.facts, &mut self.turns)
                     .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
                 prepared = Some((content.app, content.facts));
                 Ok(next)
@@ -389,7 +402,8 @@ impl Handoff<Host> for Owner {
         self.offer = None;
         self.check_pending = false;
         self.fonts.show(retired.host.engine.plan())?;
-        *host = prepare(host, retired.host.engine.plan().clone(), &self.facts)?;
+        let plan = retired.host.engine.plan().clone();
+        *host = prepare(host, plan, &self.facts, &mut self.turns)?;
         self.first = None;
         self.stable = false;
         Ok(true)
@@ -592,7 +606,8 @@ impl Installation {
                 let measure = font
                     .prepare(&content.plan)
                     .unwrap_or_else(|| font.measurer());
-                channels.follow_every_turn();
+                channels.follow_turns(&content.plan);
+                let turns = channels.turns.take();
                 let (mut owner, host) = Owner::start(
                     self,
                     session,
@@ -602,6 +617,7 @@ impl Installation {
                     Box::new(measure),
                 )?;
                 owner.fonts = fonts;
+                owner.turns = turns;
                 let mut boundary = Boundary {
                     #[cfg(feature = "signed-network")]
                     notify: owner.install.online.then(|| channels.input.clone()),

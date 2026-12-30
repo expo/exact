@@ -210,8 +210,7 @@ frames = ["clear-ground", "dialogs", "poses", "smooth-pictures", "web-links", "d
 # Boxes drawn away from their layout, such as those with a `scale`.
 poses = ["exact-core-engine/painted-motion"]
 reorder-steps = []
-# An update can bring the first read of the orientation.
-signed-updates = ["desktop", "orientation", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
+signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
 signed-live = ["signed-updates", "exact-linux-api/signed-live"]
 activities = ["query-clock", "dep:serde_json", "exact-linux-api/activities"]
@@ -596,7 +595,8 @@ test = false
 name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
-required-features = ["signed-live", "signed-network"]
+# An update can bring the first read of the orientation.
+required-features = ["signed-live", "signed-network", "orientation"]
 
 [[test]]
 name = "all"

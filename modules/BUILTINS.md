@@ -243,8 +243,8 @@ On Linux, these fields need presenters with the
 [`orientation` feature](../docs/site/pages/platforms/linux.md#install-the-tools).
 On iOS and macOS, they require a standalone app without collections.
 `exact check` refuses them in apps with local or account collections. The
-embedded UIKit view also refuses them, as do embedded frames and live
-activities on Linux. There, compare `width` and `height` to tell whether the
+embedded UIKit view also refuses them, as do embedded frames, live activities
+and apps with `host.linux.drawing` on Linux. There, compare `width` and `height` to tell whether the
 window is wide.
 
 An iOS update can use either field if the installed app already reads one

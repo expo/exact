@@ -139,7 +139,7 @@ theme
     let without_value = release("Night", |text| sized(text).replace("warm", "cool"));
     for bytes in [without_axis, without_value] {
         let content = owner.install.mounted(&bytes, ActiveRelease::Embedded);
-        let mut next = prepare(&host, content.unwrap().plan, &owner.facts).unwrap();
+        let mut next = prepare(&host, content.unwrap().plan, &owner.facts, &mut None).unwrap();
         next.frame().unwrap();
         shows(&next, "Night", plain);
         assert_eq!(next.engine.app_scheme(), 2);
@@ -535,15 +535,18 @@ fn an_app_with_signed_updates_opens_in_the_second_language() {
     });
 }
 
-#[test]
-fn a_live_window_knows_the_turn_of_its_display_when_it_opens() {
-    let source = SOURCE
+fn turned() -> String {
+    SOURCE
         .replace(
             "component App:\n",
             "type Turn = { orientationType: string, orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n",
         )
-        .replace("\"Morning\"", "`${at.orientationType} ${at.orientationAngle}`");
-    let (_f, install) = app(api::Provider::Live, package(&source, SLOTS).unwrap());
+        .replace("\"Morning\"", "`${at.orientationType} ${at.orientationAngle}`")
+}
+
+#[test]
+fn a_live_window_knows_the_turn_of_its_display_when_it_opens() {
+    let (_f, install) = app(api::Provider::Live, package(&turned(), SLOTS).unwrap());
     let session = install.launch().unwrap();
     let content = install.load(&session).unwrap();
     let seen = appearance::Seen {
@@ -556,6 +559,86 @@ fn a_live_window_knows_the_turn_of_its_display_when_it_opens() {
     host.frame().unwrap();
     let shown = host.text("period");
     assert_eq!(shown.as_deref(), Some("landscape-secondary 180"));
+}
+
+/// The first release does not read the turn of the display, and its update does.
+#[cfg(all(feature = "context-menus", feature = "orientation", feature = "origin"))]
+#[test]
+#[ignore = "requires an X11 display"]
+fn an_update_that_reads_the_turn_shows_it_in_its_first_frame() {
+    use crate::desktop::{layers::tests, origin::tests as pages, worker, LaunchUrl};
+    fn update(door: turn::Door) {
+        let (f, install) = app(api::Provider::Live, package(SOURCE, SLOTS).unwrap());
+        let session = install.launch().unwrap();
+        let content = install.load(&session).unwrap();
+        let seen = appearance::Seen::default();
+        let measure = Box::new(crate::font::Measurer);
+        let (mut owner, mut host) =
+            Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
+        owner.turns = Some(door);
+        let start = Instant::now();
+        let turned = package(&turned(), SLOTS).unwrap();
+        publish(&f, &owner.install, 1, &turned);
+        owner.painted(1, start).unwrap();
+        owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+        owner.check(&mut host).unwrap();
+        assert!(owner.turns.is_some(), "nothing reads the turn yet");
+
+        let (channels, mut frames) = pages::channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        let input = channels.input.clone();
+        let window = std::thread::spawn(move || {
+            // The first frame of the update no longer says `Morning`.
+            let shown = loop {
+                let frame = pages::page(&mut frames);
+                input.send(Action::Presented(frame.receipt.id)).unwrap();
+                let texts: Vec<_> = frame.controls.iter().map(|c| c.name.clone()).collect();
+                if texts.iter().all(|text| text != "Morning") {
+                    break texts;
+                }
+            };
+            input.send(Action::End).unwrap();
+            shown
+        });
+        let mut updated = false;
+        let mut control = |host: &mut Host, event: Event| {
+            if updated || !matches!(event, Event::Idle) || !host.ready_for_update() {
+                return Ok(Step::None);
+            }
+            updated = true;
+            assert!(owner.adopt(host)?);
+            Ok(Step::Replace)
+        };
+        worker::drive::<false, _>(
+            host,
+            Default::default(),
+            Default::default(),
+            api::Images::default(),
+            27.,
+            Instant::now(),
+            channels,
+            Some(&mut control),
+        )
+        .unwrap();
+        let shown = window.join().unwrap();
+        let turn = |text: &String| text == "landscape-primary 0";
+        assert!(shown.iter().any(turn), "{shown:?}");
+    }
+    let name = "updates::live::tests::an_update_that_reads_the_turn_shows_it_in_its_first_frame";
+    let plain = "component App:\n  view:\n    column:\n      text \"Plain\"\n";
+    tests::in_window(name, contract::compile(plain).unwrap(), async {
+        let hand = tests::Hand::opened("Plain").await;
+        let door = turn::Door::new(&hand.0, &mpsc::channel().0);
+        let worker = std::thread::spawn(move || update(door));
+        while !worker.is_finished() {
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        worker.join().unwrap();
+        hand.0.close();
+    });
 }
 
 /// The first page and the page of an update both write times with the clock that the person chose.

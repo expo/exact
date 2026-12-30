@@ -62,17 +62,58 @@ fn a_display_without_a_name_does_not_take_the_turn_of_another() {
     let output = |name: &str, screen| Output {
         name: name.into(),
         screen,
+        area: [0; 4],
     };
     let two = [output("A", 1), output("B", 2)];
-    let screen = |outputs, shown, name| find(outputs, shown, name).map(|o| o.screen);
-    assert_eq!(screen(&two, true, Some("B")), Some(2));
-    assert_eq!(screen(&two, true, Some("C")), None);
+    fn screen(outputs: &[Output], shown: Option<Shown>) -> Option<u32> {
+        find(outputs, shown).map(|o| o.screen)
+    }
+    let named = |name| Some((name, (150, 50)));
+    assert_eq!(screen(&two, named(Some("B"))), Some(2));
+    assert_eq!(screen(&two, named(Some("C"))), None);
     // A compositor may give no names. The only display is then still known.
     let unnamed = [output("", 1), output("", 2)];
-    assert_eq!(screen(&unnamed, true, None), None);
-    assert_eq!(screen(&unnamed[1..], true, None), Some(2));
+    assert_eq!(screen(&unnamed, named(None)), None);
+    assert_eq!(screen(&unnamed[1..], named(None)), Some(2));
     // The window is not on a display yet.
-    assert_eq!(screen(&two, false, None), Some(1));
+    assert_eq!(screen(&two, None), Some(1));
+    // An X server also says where its displays are.
+    let mut placed = two;
+    placed[0].area = [0, 0, 100, 100];
+    placed[1].area = [100, 0, 100, 100];
+    assert_eq!(screen(&placed, named(None)), Some(2));
+    assert_eq!(screen(&placed, named(Some("A"))), Some(1));
+}
+
+#[test]
+#[ignore = "requires an X11 display"]
+fn a_window_that_gets_its_surface_later_hears_of_its_display() {
+    let name = "turn::tests::a_window_that_gets_its_surface_later_hears_of_its_display";
+    let plan = contract::compile(&page("", "")).unwrap();
+    in_window(name, plan, async {
+        let hand = Hand::opened("landscape-primary 0").await;
+        let window = Window::new();
+        let told = Rc::new(Cell::new(0));
+        let count = told.clone();
+        on_another_display(&window, move || count.set(count.get() + 1));
+        assert!(window.surface().is_none());
+        // The second round gives the window another surface.
+        for _ in 0..2 {
+            window.present();
+            for _ in 0..250 {
+                if told.get() > 0 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            assert!(told.get() > 0);
+            window.set_visible(false);
+            WidgetExt::unrealize(&window);
+            told.set(0);
+        }
+        window.destroy();
+        hand.0.close();
+    });
 }
 
 /// Give the only output of the display this size, as a settings panel does.
@@ -118,7 +159,7 @@ fn a_display_that_changes_its_shape_tells_the_app_once() {
     in_window(name, plan, async {
         let hand = Hand::opened("landscape-primary 0").await;
         let window = &hand.0;
-        let server = x11::Server::open(&WidgetExt::display(window).name()).unwrap();
+        let mut server = x11::Server::open(&WidgetExt::display(window).name()).unwrap();
         let outputs = server.outputs().unwrap();
         let [output] = &outputs[..] else {
             panic!("{outputs:?}");
