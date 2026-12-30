@@ -629,6 +629,13 @@ macro_rules! viewport_entries {
         );
 
         $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "window_corners")),
+            exact_session_window_corners(x: f32, y: f32, width: f32, height: f32,
+                tl: f32, tr: f32, br: f32, bl: f32)
+                => set_window_corners([x, y, width, height], [tl, tr, br, bl])
+        );
+
+        $crate::viewport_entries!(@update $session,
             cfg_attr($export, export_name = concat!($prefix, "keyboard_settled")),
             exact_session_keyboard_settled(height: f32) => keyboard_settled(height)
         );

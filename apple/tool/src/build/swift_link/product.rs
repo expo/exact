@@ -146,7 +146,7 @@ pub(super) fn link_and_finalize(
         &mut args,
         ctx.delivery_json.is_some(),
         simulator,
-        ctx.own.config.uikit.update_refusals,
+        ctx.own.config.update_refusals,
     )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
