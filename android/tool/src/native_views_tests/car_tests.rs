@@ -1,4 +1,4 @@
-//! `host.android.carAppService`: what the build writes and what the base class lets through.
+//! What the build writes for car screens and watch updates and which callers reach the app.
 use super::tools;
 use crate::link_fixture::ran_apart;
 use crate::native_views::sdk_tests::linked_manifest;
@@ -73,7 +73,7 @@ fn library(root: &Path, jar: &[u8]) {
 }
 
 #[test]
-fn a_car_service_needs_its_library_and_stays_the_only_open_component() {
+fn a_car_service_needs_its_library_and_keeps_other_components_closed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let plan = app(root);
@@ -164,12 +164,17 @@ fn a_car_service_answers_only_car_hosts() {
         "Os.kt",
         "Log.kt",
         "Validator.kt",
+        "UidVerifier.kt",
     ];
     compile(&sources(&files), &[&stdlib], &doubles).unwrap();
     let output = jdk
         .command("javac")
         .args(["-d", "doubles", "-cp", "doubles"])
-        .args(sources(&["CarAppService.java", "Session.java"]))
+        .args(sources(&[
+            "CarAppService.java",
+            "Session.java",
+            "WearableListenerService.java",
+        ]))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -179,6 +184,74 @@ fn a_car_service_answers_only_car_hosts() {
         tools::diagnostic(&output.stderr)
     );
     let class = |name: &str| fs::read(doubles.join(name)).unwrap();
+    let root = dir.join("wear");
+    let plan = app(&root);
+    watch(&root, "/sync");
+    let names = ["WearableListenerService", "WearableListenerService$1"].map(|name| {
+        let entry = format!("com/google/android/gms/wearable/{name}.class");
+        let bytes = class(&entry);
+        (entry, bytes)
+    });
+    let entries = names
+        .each_ref()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), 0));
+    library(&root, &crate::hybrid_fixture::zip(&entries, false, None));
+    let wear = dir.join("listener");
+    crate::stage_android_native_views(&plan, &root, &wear).unwrap();
+    let tree = linked_manifest(&wear, "com.example.charge");
+    for value in [
+        "com.example.charge.Watch",
+        "com.google.android.gms.wearable.DATA_CHANGED",
+        "\"wear\"",
+        "\"*\"",
+        "\"/sync\"",
+    ] {
+        assert!(tree.contains(value), "{tree}");
+    }
+    let staged_jar = |folder: &Path| {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                p.extension().is_some_and(|e| e == "jar") && p.file_stem().unwrap().len() == 64
+            })
+            .unwrap()
+    };
+    let jar = staged_jar(&wear);
+    assert!(fs::read_to_string(wear.join("release.kt"))
+        .unwrap()
+        .contains("listOf<dev.exact.wear.WearDataService>"));
+    let out = dir.join("events");
+    compile(
+        &[
+            wear.join("WearDataService.kt"),
+            wear.join("release.kt"),
+            fixtures.join("Watch.kt"),
+        ],
+        &[&jar, &doubles, &stdlib],
+        &out,
+    )
+    .unwrap();
+    let result = jdk
+        .command("java")
+        .arg("-cp")
+        .arg(std::env::join_paths([&out, &jar, &doubles, &stdlib]).unwrap())
+        .arg("com.example.charge.WatchKt")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        tools::diagnostic(&result.stderr)
+    );
+    declare(&root, "");
+    let plain = dir.join("no-listener");
+    crate::stage_android_native_views(&plan, &root, &plain).unwrap();
+    assert!(!plain.join("WearDataService.kt").exists());
+    assert!(!fs::read_to_string(plain.join("AndroidManifest.xml"))
+        .unwrap()
+        .contains("DATA_CHANGED"));
+
     let entries = ["CarAppService", "CarAppService$1", "Session"].map(|name| {
         let entry = format!("androidx/car/app/{name}.class");
         let bytes = class(&entry);
@@ -236,11 +309,7 @@ fn a_car_service_answers_only_car_hosts() {
     }
 
     // The staged library comes first, with the `onBind` that the base class overrides.
-    let jars = fs::read_dir(&staged).unwrap().map(|e| e.unwrap().path());
-    let library = jars
-        .filter(|p| p.extension().is_some_and(|e| e == "jar"))
-        .find(|p| p.file_stem().unwrap().len() == 64)
-        .unwrap();
+    let library = staged_jar(&staged);
     let classpath = [library.as_path(), &doubles, &stdlib];
     let build = |service: &str, out: &str| {
         let file = dir.join(format!("{out}.kt"));
@@ -364,4 +433,48 @@ fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
     }
     let other = xml.replace("template", "media");
     assert!(verify(tree, true, expected, || Ok((table, other))).is_err());
+}
+
+fn watch(root: &Path, path: &str) {
+    declare(root, "");
+    let file = root.join("app.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    json["host"] = serde_json::json!({"android":{"wearableListenerService":{
+        "name":"com.example.charge.Watch", "path":path
+    }}});
+    fs::write(file, json.to_string()).unwrap();
+}
+
+#[test]
+fn wear_requires_a_literal_path_and_a_runtime_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = app(root);
+    let check = || crate::check_manifests(&plan, root, 29);
+    for path in ["sync", "/sync\"", "/sync*", "/sync&more"] {
+        watch(root, path);
+        let error = check().unwrap_err();
+        assert!(
+            error.contains("wearableListenerService") && error.contains("path"),
+            "{error}"
+        );
+    }
+    watch(root, "/sync");
+    let error = check().unwrap_err();
+    assert!(error.contains("play-services-wearable"), "{error}");
+    let sdk = root.join("modules/stations/android/SDK");
+    fs::create_dir(&sdk).unwrap();
+    fs::write(sdk.join("build.gradle"), "").unwrap();
+    let lock = sdk.join("gradle.lockfile");
+    for (config, accepted) in [
+        ("testRuntimeClasspath", false),
+        ("releaseRuntimeClasspath", true),
+    ] {
+        fs::write(
+            &lock,
+            format!("com.google.android.gms:play-services-wearable:19.0.0={config}"),
+        )
+        .unwrap();
+        assert_eq!(check().is_ok(), accepted);
+    }
 }
