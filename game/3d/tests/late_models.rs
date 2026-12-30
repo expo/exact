@@ -16,7 +16,6 @@ use exact_game_post::{Grade, Post, ViewPost};
 use exact_game_render_core::Renderer;
 use exact_gpu_device::{Command, Frame};
 
-#[path = "late_places.rs"]
 mod places;
 #[path = "../../asset-bake/tests/models/skin.rs"]
 mod skin;
