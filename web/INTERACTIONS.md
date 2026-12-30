@@ -138,9 +138,12 @@ Otherwise, removing or disabling the focused tab moves focus to the next enabled
 
 On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). All three move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
 
-On iOS a grid is a named group, without these keys or this focus recovery.
+iPad and Android differ:
 
-On these three hosts, a `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
+- On iPad with a keyboard, a grid also has one Tab stop and these arrow keys. When the focused button, link, checkbox or switch is removed or disabled, focus moves to a nearby available control.
+- On Android, each control in a toolbar or grid keeps its own Tab stop, and Exact supplies no arrow keys. A `keydown` action on the group or on one of those controls does not run while a button, link, checkbox or switch has the focus. When the button, link, checkbox or switch with keyboard focus is removed or disabled, focus moves to a nearby available control in the group.
+
+On the web, macOS and Linux, and in a grid on iPad, a `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 

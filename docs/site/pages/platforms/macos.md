@@ -122,11 +122,15 @@ component App:
 
 ### What a relaunch opens
 
-Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+In an app without [`restore` state](../data.md#keep-a-value-with-its-window), relaunching without a file or link opens only one window with the app's pages, the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings. The same holds for an app that uses Exact's sign-in or declares a `collection`, even if it has `restore` state. In these apps:
 
-- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
+- An unnamed window, such as one opened with `openWindow` or `window="new"`, does not return, and its place is not saved.
 - A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
 - The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+In a standalone app with `restore` state, and without Exact's sign-in or a `collection`, macOS can also reopen the unnamed windows that were open when the app quit. When the app relaunches without a file or link, the main window and each unnamed window that macOS reopens have their own last position, size and restored values. Named windows still wait for the app to open them.
+
+If **Close windows when quitting an application** is on, a normal quit leaves no windows to reopen, and the next launch opens only the main window.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
