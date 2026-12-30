@@ -135,6 +135,26 @@ pub(crate) fn open(
     let web = Web::default();
     let kept = web.0.clone();
     if let Some(sources) = &sources {
+        #[cfg(not(all(windows, feature = "uniform")))]
+        {
+            let kept = kept.clone();
+            sources.preview_with(
+                crate::picture::EDGE.into(),
+                Arc::new(move |source, raster| {
+                    let natural = (raster.width as f32, raster.height as f32);
+                    if let Ok(picture) = crate::picture::fit(raster, crate::picture::EDGE) {
+                        let shown = Shown {
+                            picture,
+                            natural,
+                            held: None,
+                        };
+                        kept.lock()
+                            .unwrap()
+                            .finish(source.into(), State::Ready(shown, true, None));
+                    }
+                }),
+            );
+        }
         let (kept, detail) = (kept.clone(), detail.clone());
         sources.forget_with(Box::new(move |source| {
             kept.lock().unwrap().0.remove(source);
