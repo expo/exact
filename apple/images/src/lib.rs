@@ -97,6 +97,8 @@ struct ImageSession {
     unpublished_edits: BTreeSet<(Node, u32)>,
 }
 
+const _: () = assert!(core::mem::offset_of!(ImageSession, base) == 0);
+
 enum Pending {
     Engine(ParkedInput),
     /// The image scene judges the target of this press or edit when its turn comes.

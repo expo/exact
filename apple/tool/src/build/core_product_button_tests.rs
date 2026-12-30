@@ -331,10 +331,19 @@ fn resident_hosts_link_date_metrics() {
     for recipe in [
         prebuilt::Recipe::LIVE,
         prebuilt::Recipe::new(prebuilt::ResidentKind::Core),
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Calls),
     ] {
         let flags = recipe.rust_flags(true, None);
         for flag in ["exact_date_metrics", "exact_button_metrics"] {
             assert!(flags.contains(flag), "{flag}");
         }
+    }
+    for kind in [
+        prebuilt::ResidentKind::Canvas,
+        prebuilt::ResidentKind::CanvasCalls,
+    ] {
+        assert!(!prebuilt::Recipe::new(kind)
+            .rust_flags(true, None)
+            .contains("exact_date_metrics"));
     }
 }

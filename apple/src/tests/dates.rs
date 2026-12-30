@@ -13,12 +13,19 @@ fn boot(body: &str) -> SessionState<CoreEngine> {
 "#
     );
     let plan = contract::compile_path_source(&file, &source).unwrap();
+    prepared(plan)
+}
+
+fn prepared(plan: exact_plan::Plan) -> SessionState<CoreEngine> {
     let host = exact_core_engine::HostInputs {
         viewport: DEFAULT_VIEWPORT,
         column: exact_core_plan::StyleColumn::Ios,
         platform: Box::new(StyledFixed),
     };
     let mut links = exact_core_link::apple_window(false, true);
+    if !plan.theme.is_empty() {
+        links.theme = Some(exact_core_plan::FULL_THEME);
+    }
     links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
     let engine = CoreEngine::product(&plan, 1, host, links).unwrap();
     SessionState::prepared::<false>(engine).unwrap()
@@ -123,4 +130,36 @@ fn resident_dates_reopen_when_capture_inputs_change() {
         let result = loaded.engine.replace_presentation(&changed.encode());
         assert!(result.is_err(), "{from}");
     }
+}
+
+#[cfg(exact_date_metrics)]
+#[test]
+fn resident_dates_reopen_on_limit_token_edit() {
+    // Exercise the design publication boundary directly. Contract has no category token kind.
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column -exact-max-text-size="large":
+      input type="date" aria-label="Day"
+"#,
+    )
+    .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.theme_entry("large", "", "medium");
+    let mut changed = builder.finish().unwrap();
+    let mut session = prepared(changed.clone());
+    let loaded = session.engine().unwrap();
+    loaded.open("/").unwrap();
+    loaded
+        .engine
+        .replace_design_plan(&changed.encode())
+        .unwrap();
+    changed
+        .strings
+        .set(changed.theme[0].value.0 as usize, "small");
+    let reason = loaded
+        .engine
+        .replace_design_plan(&changed.encode())
+        .unwrap_err();
+    assert!(reason.contains("Reopen the session"), "{reason}");
 }

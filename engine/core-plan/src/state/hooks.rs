@@ -634,13 +634,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        // Only retained programs need the previous string indices. The engine
-        // keeps the published plan for development tables and future opens.
         let plan = match self.plan.with_design(&plan) {
             Some(alloc::borrow::Cow::Borrowed(_)) => plan,
             Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
             None => return Err("the app structure changed; reload before editing a token".into()),
         };
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&self.plan, &plan)?;
         self.republish(plan, links, roots, None)
     }
 
