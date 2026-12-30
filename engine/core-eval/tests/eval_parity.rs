@@ -3,7 +3,7 @@ use exact_core_eval::{
 };
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind, Value};
+use exact_plan::{DerivesId, Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind, Value};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -102,6 +102,46 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
             "{call:?}"
         );
     }
+}
+
+/// A calculation without calls shares only when it opens with a repeated input,
+/// and only while the walk of its inputs stays short.
+#[test]
+fn a_repeated_input_shares_a_short_calculation() {
+    let shares = |open: fn(&mut Asm, DerivesId), additions| {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let one = b.constant(&Value::Number(1.));
+        let input = b.derive("input", ty, one);
+        b.set_derive_unsettled(input, None);
+        let mut body = Asm::new();
+        open(&mut body, input);
+        for _ in 0..additions {
+            body.number(1.).simple(Opcode::Add);
+        }
+        let body = b.code(body);
+        let total = b.derive("total", ty, body);
+        b.set_derive_unsettled(total, None);
+        let mut reader = Asm::new();
+        reader.load_derive(total).load_derive(total);
+        reader.simple(Opcode::Add);
+        let reader = b.code(reader);
+        b.derive("reader", ty, reader);
+        exact_core_eval::shares(&b.finish().unwrap())
+    };
+    let twice = |a: &mut Asm, input| {
+        a.load_derive(input).load_derive(input).simple(Opcode::Add);
+    };
+    let bound = |a: &mut Asm, input| {
+        a.load_derive(input).bind_local().load_local(0);
+        a.load_local(0).simple(Opcode::Add).drop_local();
+    };
+    let once = |a: &mut Asm, input| {
+        a.load_derive(input);
+    };
+    assert!(shares(twice, 8) && shares(bound, 8));
+    assert!(!shares(once, 8));
+    assert!(!shares(twice, 40) && !shares(bound, 40));
 }
 
 #[test]

@@ -1233,18 +1233,30 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On the other hosts, you
-can also `await` it in `app.ts` to learn whether the copy failed. A picture
-that the host cannot read or decode, or that is over a limit, leaves the
-clipboard unchanged.
+On Windows, call `writeImage` from a Contract action. On iOS, macOS,
+Android, Linux and the web, you can also call it from `app.ts`. If the host
+cannot read or decode the picture or the picture exceeds a limit, the
+clipboard stays unchanged. Use the error's `code` to suggest what to try
+next. Other failures can have no code.
 
-The error's `code` for such a picture depends on the host:
+```ts
+import { writeImage } from "@exact/clipboard";
 
-- On Android, Linux and the web, it is one of the values below.
-- On iOS and macOS, it is `PAYLOAD_TOO_LARGE` for a picture over a limit. It
-  is `undefined` for an unreadable or damaged picture.
+export const grants = `clipboard.write`;
 
-Other failures can have no `code`. Show a general message for them.
+export async function copyPicture(source: string): Promise<string> {
+  try {
+    await writeImage({ source });
+    return "Copied";
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "UNREADABLE_SOURCE") return "Check the file location";
+    if (code === "INVALID_IMAGE") return "Choose another picture";
+    if (code === "PAYLOAD_TOO_LARGE") return "Choose a smaller picture";
+    return "Could not copy the picture";
+  }
+}
+```
 
 | Code | Reason |
 |---|---|

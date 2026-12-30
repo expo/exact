@@ -518,6 +518,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert!(page.contains("node:document.activeElement"));
         assert!(chunks.contains("node:document.activeElement"));
         let all = page + &chunks;
+        assert!(!all.contains("traverseTo(){}"));
         // The browser goes to the part that a link names. The commit places the others, and
         // every page of an app with scroll boxes.
         assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
@@ -664,7 +665,7 @@ fn a_split_page_that_keeps_its_panes_keeps_its_router() {
         .collect();
     let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
     assert!(holds("routeScrollAdd(node)") > 0);
-    assert!(holds("node.matches('[data-route-pane]')") > 0);
+    assert!(holds("routeOwner=node=>node.closest('[data-route-pane]')") > 0);
     // A router in a file of its own would come after the boxes that register with it.
     assert_eq!(holds("async handleLink("), 0);
 }

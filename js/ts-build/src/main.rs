@@ -7,7 +7,9 @@ use serde::Deserialize;
 use std::io;
 use std::path::PathBuf;
 
+// A field from a newer `exact` is refused, because ignoring it would build the wrong program.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Request {
     app_dir: PathBuf,
     contract_dts: String,
@@ -37,6 +39,7 @@ struct Request {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reserved {
     auth: Option<String>,
     headers: Vec<String>,
