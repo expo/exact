@@ -37,6 +37,29 @@ struct VisitPlacement {
     slot: SlotId,
 }
 
+/// Visit orders can span columns or restart in each column. Prefer the
+/// nearest earlier page in this column. Only a named source at the root
+/// can reach the top page of the preceding column.
+#[cfg(any(test, exact_native))]
+pub(super) fn source_page(key: u64, entries: &Rows<Entry>, named_source: bool) -> Option<&Entry> {
+    let page = &entries.get(&key)?.0;
+    let adjacent = named_source && matches!(page.column, 1 | 2);
+    entries
+        .values()
+        .map(|(entry, _)| entry)
+        .filter(|entry| {
+            entry.outlet == page.outlet
+                && entry.modal_group == page.modal_group
+                && entry.presented_stack == page.presented_stack
+                && if entry.column == page.column {
+                    entry.stack_order() < page.stack_order()
+                } else {
+                    adjacent && entry.column == page.column - 1
+                }
+        })
+        .max_by_key(|entry| (entry.column, entry.stack_order()))
+}
+
 impl Entries {
     #[cfg(exact_native)]
     fn project_search(&mut self, search: VisitPlacement, router: &Router) {

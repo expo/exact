@@ -478,6 +478,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-slab",
  "exact-stdlib",
  "exact-text",
  "exact-vector",

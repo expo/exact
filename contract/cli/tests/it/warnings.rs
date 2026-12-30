@@ -1058,7 +1058,8 @@ component App
         link href="/a" class=Wide
           text "inline on the web"
 "##;
-    let named = [11, 13, 17, 20].map(|line| (WIDTH_PADDING.to_string(), line));
+    // The places of one style follow one another.
+    let named = [11, 20, 13, 17].map(|line| (WIDTH_PADDING.to_string(), line));
     assert_eq!(warned(source), named);
 }
 
@@ -1081,16 +1082,13 @@ component App:
 "#;
     assert_eq!(
         warned(source),
-        [7, 8, 9].map(|line| (WIDTH_PADDING.to_string(), line))
+        [7, 9, 8].map(|line| (WIDTH_PADDING.to_string(), line))
     );
     let (_, warnings) = contract::compile_warned(source);
-    assert!(
-        warnings[0]
-            .message
-            .ends_with("right side: say `box-sizing=\"border-box\"`"),
-        "{}",
-        warnings[0]
-    );
+    let repair = "right side: say `box-sizing=\"border-box\"`";
+    let styled = format!("{repair}. This comes from `style Field`, line 2");
+    assert!(warnings[0].message.ends_with(&styled), "{}", warnings[0]);
+    assert!(warnings[2].message.ends_with(repair), "{}", warnings[2]);
 }
 
 #[test]

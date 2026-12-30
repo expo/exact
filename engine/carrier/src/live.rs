@@ -16,6 +16,8 @@ pub struct Selection {
     pub constructor: String,
     /// Whether the export makes the source with `Default`.
     pub stateful: bool,
+    /// Whether the export declares `exact_logic_abi::export!` for live data queries.
+    pub queries: bool,
     pub drawing: bool,
     pub supply: Supply,
     /// What the source may ask of its host, a line each. The build that reads the app's grants
@@ -112,6 +114,7 @@ fn sdk(dir: &Path, name: &str, place: &str) -> Result<PathBuf, String> {
 struct Export {
     source: String,
     stateful: bool,
+    queries: bool,
     drawing: bool,
 }
 
@@ -187,14 +190,25 @@ fn export(text: &str, library: &str) -> Result<Export, String> {
             _ => return Err(refusal()),
         }
     }
-    query
-        .filter(|(source, _)| drawing.as_ref().is_none_or(|drawing| drawing == source))
-        .map(|(source, stateful)| Export {
+    match (query, drawing) {
+        (Some((source, stateful)), drawing)
+            if drawing.as_ref().is_none_or(|drawn| drawn == &source) =>
+        {
+            Ok(Export {
+                source,
+                stateful,
+                queries: true,
+                drawing: drawing.is_some(),
+            })
+        }
+        (None, Some(source)) => Ok(Export {
             source,
-            stateful,
-            drawing: drawing.is_some(),
-        })
-        .ok_or_else(refusal)
+            stateful: false,
+            queries: false,
+            drawing: true,
+        }),
+        _ => Err(refusal()),
+    }
 }
 
 /// Whether a Cargo configuration of the app applies to `data`, up to the folder of the app or of
@@ -233,7 +247,12 @@ pub fn admit(app: &Path, package: &str, origin: bool) -> Result<Selection, Strin
     if app.join("delivery.json").exists() {
         return Err(refusal("needs a build without delivery.json"));
     }
-    selection(app, package).map_err(|why| refusal(&format!("needs a live data crate. {why}")))
+    let selected = selection(app, package)
+        .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;
+    if !selected.queries {
+        return Err(refusal("exports only a Canvas drawer and no data queries"));
+    }
+    Ok(selected)
 }
 
 pub fn selection(root: &Path, name: &str) -> Result<Selection, String> {
@@ -301,6 +320,7 @@ pub fn selection(root: &Path, name: &str) -> Result<Selection, String> {
         package,
         constructor: export.source,
         stateful: export.stateful,
+        queries: export.queries,
         drawing: export.drawing,
         supply: if alone {
             Supply::Sdk

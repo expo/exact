@@ -51,6 +51,7 @@ impl SwiftHooks {
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
+            sources.swift(self.sidebar_lists(), "panes/SidebarSelection");
             sources.swift(self.sidebar_lists(), "panes/SidebarList");
             self.sidebar_counts = self.sidebar_lists()
                 && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
