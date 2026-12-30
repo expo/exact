@@ -1303,6 +1303,8 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
 #[test]
 fn embedded_host_refuses_inline_search_cancel() {
     let app = plan(r#"input type="search" bind=text cancel=go aria-label="Search""#);
+    let dir = tempfile::tempdir().unwrap();
+    crate::build::EmbeddedSwift::check_inputs(dir.path(), &app).unwrap();
     let error = host_without("").emit(&app).err().expect("embedded Cancel");
     assert!(error.to_string().contains("Remove `cancel`"));
 }

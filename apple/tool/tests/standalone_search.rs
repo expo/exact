@@ -253,12 +253,23 @@ final class Snapshot {
 }
 
 extension SessionView {
+  func postNativeInput(
+    _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
+  ) -> Bool {
+    nativeInput(target, kind, request: request, value: value)
+  }
+
   @discardableResult func nativeInput(
     _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String, reportError: Bool = true
   ) -> Bool {
     if kind == .key { keys.append(target.node) }
     if kind == .selectionchange { selections.append(value) }
-    if kind == .requestclose { cancels.append(target.node) }
+    if kind == .compositionstart { events.append("start") }
+    if kind == .compositionend { events.append("end \(request) \(value)") }
+    if kind == .requestclose {
+      events.append("cancel")
+      cancels.append(target.node)
+    }
     if kind == .compositionend { completions.append(value) }
     return true
   }
@@ -272,6 +283,8 @@ final class SessionView: UIView {
   var heldKeys: [UIKeyboardHIDUsage: HeldKey] = [:]
   var keys: [UInt32] = []
   var selections: [String] = []
+  var layouts: [Bool] = []
+  var events: [String] = []
   var cancels: [UInt32] = []
   var completions: [String] = []
   var snapshot: Snapshot? = Snapshot()
@@ -708,6 +721,7 @@ struct Runner {
     check(!field.isFirstResponder && field.cancelBar == nil, "blur command")
     host.applyEditorCommand(2, 1)
     check(field.isFirstResponder, "focus command")
+    check(host.layouts == [true, false, true], "Cancel layout notifications")
     snap.nodes[1]!.flags |= SceneFlag.fieldKey
     KeyWindow().routeSearchKey(field)
     check(host.keys == [1], "missing keydown")
@@ -741,18 +755,22 @@ struct Runner {
     field.layer.zPosition = 5
     check(bar.superview?.alpha == field.alpha && bar.superview?.layer.zPosition == 5, "paint order")
     func tap(_ item: UIBarButtonItem) { _ = (item.target as? NSObject)?.perform(item.action!, with: item) }
+    snap.hints[1]!.editor_events |= 8
     field.text = "東"
     host.fieldValues[1] = "東"
     field.setMarkedText("きょ", selectedRange: NSRange(2..<2))
     check(field.markedTextRange != nil, "missing marked text")
     field.sendActions(for: .editingChanged)
+    host.observeMarkedRange(field)
     host.postedTexts.removeAll()
     tap(item)
     field.sendActions(for: .editingChanged)
     tap(item)
     check(!field.isFirstResponder && bar.superview == nil && field.markedTextRange == nil && field.text == "東",
       "Cancel must discard the mark and dismiss")
-    check(host.cancels == [1] && host.postedTexts.isEmpty && host.completions.isEmpty, "late candidate or repeated Cancel")
+    check(host.cancels == [1] && host.postedTexts.isEmpty, "late candidate or repeated Cancel")
+    check(host.events == ["start", "end 0 東", "cancel"], "composition order \(host.events)")
+    snap.hints[1]!.editor_events &= ~8
     check(field.becomeFirstResponder(), "refocus")
     check(host.textFieldShouldClear(field), "clear refused")
     field.text = ""
@@ -769,6 +787,22 @@ struct Runner {
     field.setMarkedText("え", selectedRange: NSRange(1..<1))
     tap(field.cancelBar!.items!.first!)
     check(field.text == "東京" && host.cancels == [1, 1], "unbound draft erased")
+    snap.nodes[1]!.flags |= SceneFlag.fieldReadonly
+    check(field.becomeFirstResponder(), "read-only focus")
+    let readonlyBar = field.cancelBar!
+    host.fieldValues[1] = "stale"
+    let german = UIBarButtonItem(title: "Abbrechen", style: .plain, target: nil, action: nil)
+    let system = readonlyBar.items!
+    readonlyBar.items = [german]
+    field.setNeedsLayout()
+    field.layoutIfNeeded()
+    let titleWidth = ("Abbrechen" as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17)]).width
+    check(readonlyBar.bounds.width >= titleWidth + 24, "clipped Abbrechen")
+    readonlyBar.items = system
+    tap(system[0])
+    check(!field.isFirstResponder && field.text == "東京" && host.cancels.count == 3, "read-only Cancel")
+    host.fieldValues[1] = nil
+    snap.nodes[1]!.flags &= ~SceneFlag.fieldReadonly
     for gate in [\InlineSearch.isEnabled, \.isUserInteractionEnabled, \.isHidden] {
       check(field.becomeFirstResponder(), "focus before gate")
       let old = field[keyPath: gate]
@@ -784,7 +818,7 @@ struct Runner {
     check(field.becomeFirstResponder(), "focus before removal")
     snap.inertIds.insert(1)
     tap(field.cancelBar!.items!.first!)
-    check(host.cancels == [1, 1], "covered Cancel activated")
+    check(host.cancels.count == 3, "covered Cancel activated")
     snap.inertIds.remove(1)
     host.views.removeValue(forKey: 1)?.removeFromSuperview()
     check(field.cancelBar == nil && field.delegate == nil && field.superview == nil, "leaked editor")
@@ -1103,9 +1137,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         source.push_str(include_str!("../../controls/FieldLimit.swift"));
         source.push_str(include_str!("../../controls/FieldPaste.swift"));
         source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
+        source.push_str(include_str!("../../scene/ComposedDraft.swift"));
+        source.push_str(include_str!("../../swift/CompositionStart.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../search/SearchField.swift"));
-        source.push_str(include_str!("../../search/InlineSearch.swift"));
+        source.push_str(&include_str!("../../search/InlineSearch.swift").replace(
+            "UIAccessibility.post(notification: .layoutChanged, argument: nil)",
+            "textInputHost?.layouts.append(cancelBar != nil)",
+        ));
         let (offsets, _) = include_str!("../../search/SearchTokens.swift")
             .split_once("@MainActor func searchQueryRange")
             .unwrap();

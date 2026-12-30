@@ -19,6 +19,10 @@ import UIKit
   if let field = input as? InlineSearch, field.isFirstResponder { field.resignFirstResponder() }
 }
 
+extension SessionView {
+  @inline(__always) func announcedComposition<T>(_ input: T, _ generation: UInt32) -> Bool { false }
+}
+
 // The field remains the scene view. UIKit supplies the localized action and
 // chooses its presentation, including the glass close button on iOS 26.
 final class InlineSearch: SessionView.PlatformSearchField {
@@ -41,15 +45,18 @@ final class InlineSearch: SessionView.PlatformSearchField {
       cancelBar = bar
       addSubview(bar)
       setNeedsLayout()
+      UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
     return true
   }
 
   @discardableResult override func resignFirstResponder() -> Bool {
     guard super.resignFirstResponder() else { return false }
-    cancelBar?.removeFromSuperview()
-    cancelBar = nil
+    guard let bar = cancelBar else { return true }
+    bar.removeFromSuperview()
+    self.cancelBar = nil
     setNeedsLayout()
+    UIAccessibility.post(notification: .layoutChanged, argument: nil)
     return true
   }
 
@@ -71,13 +78,27 @@ final class InlineSearch: SessionView.PlatformSearchField {
     super.removeFromSuperview()
   }
 
-  private var actionWidth: CGFloat {
-    guard cancelBar != nil else { return 0 }
+  private var actionWidth: CGFloat = 0
+
+  private func measureAction() -> CGFloat {
+    guard let bar = cancelBar else { return 0 }
+    if let title = bar.items?.first?.title {
+      let font = UIFont.preferredFont(forTextStyle: .body)
+      let width = (title as NSString).size(withAttributes: [.font: font]).width
+      return min(bounds.width, max(56, ceil(width) + 32))
+    }
     if #available(iOS 26, *) { return min(bounds.width, 56) }
-    return min(bounds.width, 116)
+    bar.layoutIfNeeded()
+    // Earlier system items can expose their localized title only in the rendered label.
+    func labelWidth(_ view: UIView) -> CGFloat {
+      if let label = view as? UILabel { return label.intrinsicContentSize.width }
+      return view.subviews.reduce(0) { max($0, labelWidth($1)) }
+    }
+    return min(bounds.width, max(56, ceil(labelWidth(bar)) + 32))
   }
 
   override func layoutSubviews() {
+    actionWidth = measureAction()
     super.layoutSubviews()
     guard let bar = cancelBar else { return }
     let edge: CGRectEdge =
@@ -128,9 +149,12 @@ final class InlineSearch: SessionView.PlatformSearchField {
   @objc private func cancel(_ sender: UIBarButtonItem) {
     let id = UInt32(clamping: tag)
     guard sender === cancelBar?.items?.first, !cancelled, let host = textInputHost,
-      host.textInputPermitsEdit(self), let target = host.snapshot?.nativeTarget(id)
+      isEnabled, host.views[id] === self, let scene = host.snapshot, !scene.fieldInert(id),
+      let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
+      let target = scene.nativeTarget(id)
     else { return }
     cancelled = true
+    let announced = host.announcedComposition(self as TextInputView, node.generation)
     host.forgetMarkedRange(self)
     host.composingFields[id] = nil
     host.dirtyFields[id] = nil
@@ -138,12 +162,19 @@ final class InlineSearch: SessionView.PlatformSearchField {
     host.fieldCompletion(self, .cancel)
     host.clearTextInputChange(id)
     host.forgetFieldLength(self)
-    if let value = host.fieldValues[id] {
-      text = value
-    } else if let mark = markedTextRange {
-      replace(mark, withText: "")
+    if host.textInputPermitsEdit(self) {
+      if let value = host.fieldValues[id] {
+        text = value
+      } else if let mark = markedTextRange {
+        replace(mark, withText: "")
+      }
+      unmarkText()
     }
-    unmarkText()
+    if announced {
+      _ = host.postNativeInput(
+        target, .compositionend, request: textInputIsSecure ? 1 : 0,
+        value: textInputText)
+    }
     host.nativeInput(target, .requestclose, request: 0, value: "")
     resignFirstResponder()
   }
