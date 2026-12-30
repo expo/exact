@@ -465,3 +465,21 @@ fn an_edited_card_of_the_exact_share_holds_its_column() {
         }
     }
 }
+
+/// The text makes the row higher and the square wider, until it is as wide as its share. In
+/// binary32 that share is less, so the square holds its column.
+#[test]
+fn a_square_that_grows_to_its_exact_share_holds_its_column() {
+    let mut square = style(Display::Block);
+    square.size[0] = LengthValue::Percent(1.);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let cards = vec![
+        text(style(Display::Block), 1),
+        node(wide(256), vec![]),
+        node(square, vec![]),
+    ];
+    let around = node(style(Display::Grid), vec![node(shares(&[1.1; 3]), cards)]);
+    let page = node(flex(FlexDirection::Row), vec![around]);
+    let edits = [Edit::Text(3, 22), Edit::Text(3, 9)];
+    assert_fresh_in(in_width(178), page, &edits);
+}

@@ -388,3 +388,27 @@ fn a_card_of_the_exact_share_can_hold_its_column() {
         }
     }
 }
+
+/// Three columns of `1.1fr`, each of a share of 5037/64 px. In binary32 it is less, so a square as
+/// wide as its column holds that, and the first column loses 1/64 px. As in Chromium.
+#[test]
+fn a_square_of_the_exact_share_holds_its_column() {
+    let share = 5037. / 64.;
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(3. * share);
+    grid.grid.columns = vec![fr(1.1); 3];
+    let mut low = style(Display::Block);
+    low.size[1] = px(12.);
+    let mut square = style(Display::Block);
+    square.size[0] = LengthValue::Percent(1.);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let first = share - 1. / 64.;
+    assert_boxes(
+        node(grid, vec![node(low, vec![]), node(square, vec![])]),
+        &[
+            [0., 0., 3. * share, share],
+            [0., 0., first, 12.],
+            [first, 0., share, share],
+        ],
+    );
+}

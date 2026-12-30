@@ -238,6 +238,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - An item as wide as the exact share of its column can hold it, by the last bit of a product in binary32. That is as
   in Chromium. Firefox differs in some: with an item of 120px in the second of `0.7fr 1.2fr` in 190px the first column
   is 70px wide here and in Chromium, and 49px in Firefox.
+- So does a square as wide as its column. With `1.1fr 1.1fr 1.1fr` in 236.109375px and a square in the second column,
+  the first is 78.6875px wide here and in Chromium, and 78.7px in Firefox, where the columns are equal.
+- By calculation, not from a page: in a grid wider than about 27,700px, an item as wide as the exact share of its
+  column can hold it in the general solver and not on the fast path. The two compare it with sums that are 1/64 px apart.
 - Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
   across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
