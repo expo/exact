@@ -17,13 +17,6 @@ pub fn declaration(b: &BindingsRow) -> bool {
 }
 
 impl crate::Links {
-    pub fn projects_visibility(&self) -> bool {
-        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
-        return self.columns.is_some_and(|c| c.project_visibility);
-        #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]
-        false
-    }
-
     /// Whether each node carries the `visibility` that it declares.
     pub fn carries_visibility(&self) -> bool {
         self.columns.is_some_and(crate::ColumnLink::visibility)

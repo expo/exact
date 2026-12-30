@@ -1240,7 +1240,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
                 && (!links.carries_visibility()
-                    || links.projects_visibility() && !apple_visibility(node_id))
+                    || links.columns.is_some_and(ColumnLink::projects_visibility)
+                        && !apple_visibility(node_id))
                 && !hidden_content(node_id)
             {
                 mark(

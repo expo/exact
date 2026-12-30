@@ -65,6 +65,13 @@ impl ColumnLink {
         false
     }
 
+    pub fn projects_visibility(&self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+        return self.project_visibility;
+        #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]
+        false
+    }
+
     pub fn visibility(&self) -> bool {
         #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
         return self.visibility;
