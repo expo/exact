@@ -378,9 +378,10 @@ The app resolves the token at the canvas. `light-dark()`, the nearest `color-sch
 with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
 is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
 surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
-blue instead. Give both an explicit token to match them. On Android and Linux, a box whose design sets
-`AccentColor` keeps that colour inside an `accent-color`, while the surface takes the nearest
-`accent-color`.
+blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
+and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
+the surface takes the nearest `accent-color`.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its

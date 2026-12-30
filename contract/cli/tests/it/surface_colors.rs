@@ -210,7 +210,8 @@ fn a_refusal_names_the_file_of_the_canvas() {
         "component Board:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     std::fs::write(app.0.join("board.contract"), board).unwrap();
     let (plan, map) = app.compile();
-    let errors = contract::check_plan_target(&plan, "windows", Some(&map), &app.entry()).unwrap_err();
+    let errors =
+        contract::check_plan_target(&plan, "windows", Some(&map), &app.entry()).unwrap_err();
     let error = errors
         .iter()
         .find(|e| e.message.contains("`a=color(…)`"))
