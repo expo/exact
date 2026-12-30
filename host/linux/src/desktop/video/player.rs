@@ -47,6 +47,8 @@ pub(in crate::desktop) struct Picture {
     pub stride: usize,
     /// Four bytes a pixel, the last of which says nothing.
     pub rgbx: glib::Bytes,
+    /// The video has neither played nor moved yet.
+    pub opens: bool,
 }
 
 pub(in crate::desktop) enum Said {
@@ -77,7 +79,7 @@ impl Player {
         let (tx, rx) = channel();
         let turns = tx.clone();
         let out: Arc<dyn Fn(Said) + Send + Sync> = Arc::new(out);
-        std::thread::spawn(move || {
+        let run = move || {
             let open = |facts| {
                 let run = Run::open(&uri, room, facts, turns.clone(), out.clone());
                 if let Err(why) = &run {
@@ -110,7 +112,9 @@ impl Player {
                     Err(RecvTimeoutError::Timeout) => {}
                 }
             }
-        });
+        };
+        let thread = std::thread::Builder::new().name("exact-video".into());
+        thread.spawn(run).expect("a thread for a video");
         Self(tx)
     }
 
@@ -161,6 +165,8 @@ struct Gate {
     begun: bool,
     /// The first segment of the stream plays as it is, without a seek that would load it again.
     first: bool,
+    /// The video has played, or the app has moved it.
+    moved: bool,
     /// The segments that may show: the one that plays, and the one behind it.
     open: [Option<Seqnum>; 2],
 }
@@ -182,6 +188,8 @@ struct Run {
     /// The part that the app set for the end of this one.
     next: Option<Span>,
     seek: Option<Seqnum>,
+    /// Where the last move goes.
+    goal: f64,
     /// The first picture after the last move has come.
     arrived: bool,
     /// The last segment that has been read to its end.
@@ -217,7 +225,7 @@ impl Run {
         gst::init().map_err(failed)?;
         let remote = !uri.starts_with("file:");
         let gate = Arc::new(Mutex::new(Gate {
-            first: remote && facts.time.is_none() && facts.part == WHOLE,
+            first: remote && facts.time.is_none() && facts.part == WHOLE && facts.rate == 1.,
             ..Gate::default()
         }));
         let caps = gst::Caps::builder("video/x-raw")
@@ -252,7 +260,7 @@ impl Run {
                     let _ = turns.send(Turn::Arrived(at));
                 }
                 if at.is_some() && gate.open.contains(&at) {
-                    if let Some(picture) = picture(sample) {
+                    if let Some(picture) = picture(sample, !gate.moved) {
                         out(Said::Picture(picture));
                     }
                 }
@@ -274,11 +282,14 @@ impl Run {
         // A camera can record on its side and say so in the file.
         let turned = gst::ElementFactory::make("videoflip").build()?;
         turned.set_property_from_str("video-direction", "auto");
+        // At another speed it keeps the pitch of the sound, as a browser does.
+        let tempo = gst::ElementFactory::make("scaletempo").build()?;
         // Only the third version follows the renditions of a stream.
         let playbin = if remote { "playbin3" } else { "playbin" };
         let pipe = gst::ElementFactory::make(playbin)
             .property("uri", uri)
             .property("video-filter", &turned)
+            .property("audio-filter", &tempo)
             .property("video-sink", &sink)
             .property("volume", facts.volume)
             .build()?;
@@ -309,6 +320,7 @@ impl Run {
             span: Span { start: 0., end: 0. },
             next: None,
             seek: None,
+            goal: 0.,
             arrived: false,
             done: None,
             queued: None,
@@ -391,7 +403,11 @@ impl Run {
                 }
                 self.span = Span::of(self.facts.part, length);
                 let time = self.early.take().or(self.facts.time);
-                let first = self.gate.lock().unwrap().open[0];
+                let first = {
+                    let mut gate = self.gate.lock().unwrap();
+                    gate.moved = time.is_some();
+                    gate.open[0]
+                };
                 match first {
                     Some(first) => (self.seek, self.arrived) = (Some(first), true),
                     None => self.jump(self.within(time.unwrap_or(self.span.start))),
@@ -454,7 +470,7 @@ impl Run {
             }
             let left = match self.still.1.elapsed() > STILL {
                 true => 0.,
-                false => self.span.end - 2. * ROUNDING - at,
+                false => (self.span.end - 2. * ROUNDING - at) / self.facts.rate,
             };
             let left = left - if next.is_some() { LEAD } else { 0. };
             if left > 0. {
@@ -488,7 +504,7 @@ impl Run {
             self.pipe.set_property("volume", self.facts.volume);
         }
         let Some(length) = self.length else {
-            if self.facts.part != WHOLE || self.facts.time.is_some() {
+            if self.facts.part != WHOLE || self.facts.time.is_some() || self.facts.rate != 1. {
                 self.skip();
             }
             return;
@@ -498,6 +514,7 @@ impl Run {
         let mut starts = self.facts.repeats && !old.repeats && self.rests && !self.facts.paused;
         if asked != self.next.unwrap_or(self.span) {
             self.next = (asked != self.span).then_some(asked);
+            self.gate.lock().unwrap().moved = true;
             if !self.plays {
                 if let Some(next) = self.next.take() {
                     self.span = next;
@@ -512,6 +529,13 @@ impl Run {
             self.go(time);
             // A video that starts with a move plays from there, also at the end of its part.
             self.rests &= !starts;
+        } else if old.rate != self.facts.rate && !self.rests {
+            let at = if self.arrived {
+                self.position()
+            } else {
+                self.goal
+            };
+            self.jump(self.within(at));
         }
         if self.facts.paused && self.plays {
             let _ = self.pipe.set_state(gst::State::Paused);
@@ -528,6 +552,7 @@ impl Run {
         if self.rests {
             self.jump(self.span.start);
         }
+        self.gate.lock().unwrap().moved = true;
         self.plays = true;
         self.told = Instant::now();
         self.still.1 = self.told;
@@ -553,6 +578,7 @@ impl Run {
 
     /// Moves to a time that the app names. One in the next part starts that part.
     fn go(&mut self, second: f64) {
+        self.gate.lock().unwrap().moved = true;
         if let Some(next) = self
             .next
             .take_if(|next| (next.start..next.end).contains(&second))
@@ -593,7 +619,7 @@ impl Run {
             false => gst::SeekFlags::SEGMENT,
         };
         let seek = self.segment(gst::SeekFlags::FLUSH | kind, second, self.span.end);
-        self.seek = Some(seek.seqnum());
+        (self.seek, self.goal) = (Some(seek.seqnum()), second);
         (self.arrived, self.rests, self.queued) = (false, false, None);
         self.told = Instant::now();
         self.still.1 = self.told;
@@ -609,7 +635,7 @@ impl Run {
             false => gst::ClockTime::NONE,
         };
         gst::event::Seek::new(
-            1.,
+            self.facts.rate,
             flags | gst::SeekFlags::ACCURATE,
             gst::SeekType::Set,
             time(start + ROUNDING),
@@ -663,7 +689,7 @@ impl AsRef<[u8]> for Plane {
     }
 }
 
-pub(super) fn picture(sample: gst::Sample) -> Option<Picture> {
+pub(super) fn picture(sample: gst::Sample, opens: bool) -> Option<Picture> {
     let info = VideoInfo::from_caps(sample.caps()?).ok()?;
     let frame = VideoFrame::from_buffer_readable(sample.buffer_owned()?, &info).ok()?;
     let (width, height) = (frame.width(), frame.height());
@@ -675,5 +701,6 @@ pub(super) fn picture(sample: gst::Sample) -> Option<Picture> {
         size: (width as i32, height as i32),
         stride,
         rgbx: glib::Bytes::from_owned(Plane(frame)),
+        opens,
     })
 }

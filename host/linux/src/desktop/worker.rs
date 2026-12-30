@@ -343,6 +343,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut asks = Vec::new();
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
+        #[cfg(feature = "videos")]
+        let videos = api::videos::Sources::read(host.surface().engine.plan());
         // The last visit of the screens that expired.
         #[cfg(all(feature = "videos", feature = "account"))]
         let mut retired = 0;
@@ -763,6 +765,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         nests,
                         drawings,
                         photos,
+                        #[cfg(feature = "videos")]
+                        videos: Some(&videos),
                         images: rows,
                     },
                     #[cfg(feature = "world-trial")]

@@ -26,9 +26,11 @@ pub(super) const NUMBERS: &str = concat!(
 pub(super) fn part(start: f64, end: f64) -> VideoFacts {
     VideoFacts {
         source: "assets/numbers.mp4".into(),
+        poster: None,
         paused: false,
         repeats: false,
         volume: 0.,
+        rate: 1.,
         time: None,
         part: [start, end],
         best: false,
@@ -343,6 +345,74 @@ fn seeded_a_part_and_a_time_that_come_together_after_an_end_show_that_time() {
     assert_eq!(window.heard(Play), 1);
 }
 
+#[test]
+fn seeded_a_speed_sets_how_long_a_video_takes() {
+    let at = |rate| VideoFacts {
+        rate,
+        ..part(0., 4.)
+    };
+    let mut window = Window::open(at(2.));
+    window.until("start", |w| w.heard(Playing) > 0);
+    let start = Instant::now();
+    window.until("end", |w| w.heard(Ended) > 0);
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(3500), "{took:?}");
+    let runs = window.runs();
+    assert_eq!((runs[0].0, runs.last().unwrap().1), (0, 119));
+    assert_eq!(window.story(), [Play, Playing, Pause, Ended]);
+
+    // At the slowest speed, the clip would take 16 seconds. A pause keeps its picture.
+    let mut window = Window::open(at(0.25));
+    window.past(5);
+    window.player.follow(VideoFacts {
+        paused: true,
+        ..at(0.25)
+    });
+    window.until("pause", |w| w.heard(Pause) > 0);
+    while window.next(Duration::from_millis(300)) {}
+    let rested = window.frames.last().unwrap().1;
+    window.player.follow(VideoFacts {
+        paused: true,
+        ..at(2.)
+    });
+    while window.next(Duration::from_millis(600)) {}
+    let moved = window.frames.last().unwrap().1;
+    assert!((rested..=rested + 1).contains(&moved), "{rested} {moved}");
+    window.player.follow(at(2.));
+    window.past(moved + 10);
+    window.player.follow(at(4.));
+    let start = Instant::now();
+    window.until("end", |w| w.heard(Ended) > 0);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+    let numbers: Vec<_> = window.frames.iter().map(|frame| frame.1).collect();
+    assert!(numbers.is_sorted(), "{numbers:?}");
+    assert_eq!(numbers.last(), Some(&119));
+    assert_eq!(window.heard(Ended), 1);
+}
+
+/// A repeat is queued by the time that is left at the speed.
+#[test]
+fn seeded_a_repeat_at_double_speed_stays_in_its_part() {
+    let mut window = Window::open(VideoFacts {
+        repeats: true,
+        rate: 2.,
+        ..part(1., 2.)
+    });
+    window.until("third round", |w| {
+        w.frames
+            .windows(2)
+            .filter(|pair| pair[1].1 < pair[0].1)
+            .count()
+            > 2
+    });
+    assert!(window.frames.iter().all(|(_, n)| (30..60).contains(n)));
+    assert_eq!(window.story(), [Play, Playing]);
+}
+
 /// The rows of a picture can be longer than its width, and a decoder can hand over too few bytes.
 #[test]
 fn seeded_a_picture_reads_the_length_of_its_rows() {
@@ -357,17 +427,17 @@ fn seeded_a_picture_reads_the_length_of_its_rows() {
         sample.caps(&caps.unwrap()).build()
     };
     for (stride, bytes) in [(12, 24), (16, 32), (64, 128)] {
-        let shown = picture(sample(stride, bytes)).unwrap();
+        let shown = picture(sample(stride, bytes), false).unwrap();
         assert_eq!((shown.size, shown.stride), ((3, 2), stride));
         assert!(shown.rgbx.len() >= stride * 2);
     }
     for (stride, bytes) in [(12, 20), (16, 24)] {
-        assert!(picture(sample(stride, bytes)).is_none(), "{bytes}");
+        assert!(picture(sample(stride, bytes), false).is_none(), "{bytes}");
     }
 }
 
 /// Plays a file that GStreamer writes from `streams` into `mux` to its end.
-fn made(streams: &str) -> Window {
+fn made(streams: &str, rate: f64) -> Window {
     gst::init().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("made.webm");
@@ -380,7 +450,11 @@ fn made(streams: &str) -> Window {
     let end = pipe.bus().unwrap().timed_pop_filtered(limit, &ends);
     assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
     pipe.set_state(gst::State::Null).unwrap();
-    let mut window = Window::file(file, part(0., f64::INFINITY), |_, _| false);
+    let facts = VideoFacts {
+        rate,
+        ..part(0., f64::INFINITY)
+    };
+    let mut window = Window::file(file, facts, |_, _| false);
     window.until("end", |w| w.heard(Ended) > 0);
     window
 }
@@ -389,7 +463,7 @@ fn made(streams: &str) -> Window {
 fn seeded_a_video_of_an_odd_width_shows_each_pixel_in_its_row() {
     // The colour bars begin with a light grey one and end with a blue one.
     let bars = "videotestsrc num-buffers=5 ! video/x-raw,width=33,height=19 ! vp8enc ! mux.";
-    let picture = made(bars).last.unwrap();
+    let picture = made(bars, 1.).last.unwrap();
     assert_eq!(picture.size, (33, 19));
     for row in 0..10 {
         let red = |x: usize| picture.rgbx[row * picture.stride + x * 4];
@@ -400,11 +474,14 @@ fn seeded_a_video_of_an_odd_width_shows_each_pixel_in_its_row() {
 /// The sound of a file is often longer than its pictures, and a decoder can keep the last one back.
 #[test]
 fn seeded_a_file_whose_pictures_stop_early_still_ends() {
-    let window = made(
-        "videotestsrc num-buffers=15 ! video/x-raw,width=32,height=16 ! vp8enc ! queue ! mux. \
-         audiotestsrc num-buffers=40 ! audio/x-raw,rate=44100 ! audioconvert ! vorbisenc ! queue ! mux.",
-    );
-    assert_eq!(window.story(), [Play, Playing, Pause, Ended]);
+    for rate in [1., 2.] {
+        let window = made(
+            "videotestsrc num-buffers=15 ! video/x-raw,width=32,height=16 ! vp8enc ! queue ! mux. \
+             audiotestsrc num-buffers=40 ! audio/x-raw,rate=44100 ! audioconvert ! vorbisenc ! queue ! mux.",
+            rate,
+        );
+        assert_eq!(window.story(), [Play, Playing, Pause, Ended], "{rate}");
+    }
 }
 
 /// OpenH264 keeps the last picture of a part back. A process of its own chooses that decoder.
