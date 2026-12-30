@@ -182,6 +182,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| Linux | `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -1063,8 +1064,8 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On iOS, macOS,
-Android and the web, you can also `await` it in `app.ts`. A file error
+On Windows, call `writeImage` from a Contract action. On the other hosts,
+you can also `await` it in `app.ts`. A file error
 leaves the clipboard unchanged and reports one of these codes.
 
 | Code | Reason |
