@@ -119,7 +119,8 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
                         .iter()
                         .any(|f| f.message.contains("frame_health")
                             && f.message.contains("standalone iOS")
-                            && f.message.contains("off")),
+                            && f.message.contains("off")
+                            && f.message.contains("--sign-identity")),
                     "{args:?}: {:?}",
                     out.findings
                 );
@@ -823,7 +824,7 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
     }
 }
 
-/// Without Xcode the link itself stops, so the test compiles nothing.
+/// A missing profile stops signing. A missing SDK stops the other links before compilation.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
@@ -833,34 +834,54 @@ fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
     fs::write(app.path().join("assets/a.m4a"), "sound").unwrap();
     let source = "component App:\n  view:\n    audio \"assets/a.m4a\" paused=true\n";
     fs::write(app.path().join("app.contract"), source).unwrap();
-    for (args, stamps) in [
-        (&["--sdk", "simulator"][..], false),
-        (&["--sdk", "device", "--unsigned"], false),
-        (
-            &[
-                "--sdk",
-                "device",
-                "--sign-identity",
-                "me",
-                "--provisioning-profile",
-                "missing",
-            ],
-            false,
-        ),
-        (&["--profile", "app-drop", "--unsigned"], true),
-        (&["--sdk", "simulator", "--host-pack", "missing"], true),
-    ] {
-        let output = Command::new(exact_bin())
+    let run = |args: &[&str]| {
+        let mut command = Command::new(exact_bin());
+        if !args.contains(&"--sign-identity") {
+            command.env("DEVELOPER_DIR", app.path());
+        }
+        let output = command
             .current_dir(app.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
-            .env("DEVELOPER_DIR", app.path())
             .args(["build", "ios", "--json"])
             .args(args)
             .output()
             .unwrap();
         let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let id = envelope["findings"][0]["id"].as_str().unwrap();
-        assert_eq!(id == "build.stamp-refused", stamps, "{args:?}: {envelope}");
+        envelope["findings"][0].clone()
+    };
+    for sdk in [&["--sdk", "device"][..], &[]] {
+        let unsigned = run(&[sdk, &["--unsigned"]].concat());
+        assert!(
+            unsigned["message"]
+                .as_str()
+                .unwrap()
+                .contains("--sdk iphoneos"),
+            "{sdk:?}: {unsigned}"
+        );
+        let signed = run(&[
+            sdk,
+            &["--sign-identity", "me", "--provisioning-profile", "missing"],
+        ]
+        .concat());
+        assert!(
+            signed["message"].as_str().unwrap().contains("profile file"),
+            "{sdk:?}: {signed}"
+        );
+    }
+    let sim = run(&["--sdk", "simulator"]);
+    assert!(
+        sim["message"]
+            .as_str()
+            .unwrap()
+            .contains("--sdk iphonesimulator"),
+        "{sim}"
+    );
+    for args in [
+        &["--profile", "app-drop", "--unsigned"][..],
+        &["--sdk", "simulator", "--host-pack", "missing"],
+    ] {
+        let finding = run(args);
+        assert_eq!(finding["id"], "build.stamp-refused", "{args:?}: {finding}");
     }
 }
 

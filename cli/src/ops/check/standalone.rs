@@ -108,7 +108,10 @@ pub(super) fn check_standalone(
             .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
         {
             if host == "ios" && !source_ios {
-                return Err(exact_apple_tool::build::queries::IOS_STANDALONE.into());
+                return Err(format!(
+                    "{} {STANDALONE_BUILD}",
+                    exact_apple_tool::build::queries::IOS_STANDALONE
+                ));
             }
             if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
                 return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());
@@ -216,7 +219,9 @@ pub(super) fn check_standalone(
         }
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
-    manifest.admit_frame_health_host(host == "ios" && source_ios)?;
+    manifest
+        .admit_frame_health_host(host == "ios" && source_ios)
+        .map_err(|why| format!("{why} {STANDALONE_BUILD}"))?;
     if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
         if !windows_build && !release {

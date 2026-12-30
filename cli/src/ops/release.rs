@@ -564,14 +564,19 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let mut outcome = build_admitted(request);
+    let mut input = std::borrow::Cow::Borrowed(request);
+    let mut outcome = build_admitted(&mut input);
+    let request = input.as_ref();
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
     if !refused {
         return outcome;
     }
-    let out = if request.host == Some("ios") && request.string("sign-identity").is_some() {
-        sign::ios_output(request, SdkTarget::Device)
+    let out = if request.host == Some("ios") {
+        let Ok(sdk) = ios_sdk(request) else {
+            return outcome;
+        };
+        sign::ios_output(request, sdk)
     } else {
         let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
         request.cwd.join(request.string("out").unwrap_or(&default))
@@ -638,7 +643,8 @@ fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
         && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
 }
 
-fn build_admitted(request: &Request) -> Outcome {
+fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
+    let request = input.as_ref();
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -692,9 +698,6 @@ fn build_admitted(request: &Request) -> Outcome {
         .as_ref()
         .ok()
         .filter(|_| request.string("store-input").is_none());
-    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
-        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
-    }
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
@@ -703,6 +706,18 @@ fn build_admitted(request: &Request) -> Outcome {
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
+    // A fallback link and the earlier-build warning must keep the original SDK.
+    if host_str == "ios" && request.string("sdk").is_none() {
+        let sdk = if standalone { "simulator" } else { "device" };
+        input
+            .to_mut()
+            .args
+            .insert("sdk", Some(exact_op::Arg::String(sdk.into())));
+    }
+    let request = input.as_ref();
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     // A command to correct comes before anything about the app.
     if let Some(refusal) = refused_options(request, host_str, standalone) {
         return refusal;

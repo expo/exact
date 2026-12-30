@@ -409,19 +409,29 @@ fn a_log_without_a_compiler_error_keeps_its_last_lines() {
 
 #[test]
 fn a_refused_build_names_the_app_of_an_earlier_one() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("app.contract"),
-        "component App\n  view\n    text missing\n",
-    )
-    .unwrap();
     for (command, path) in [
         ("build android", "android/app.apk"),
+        ("build ios --sdk simulator", "ios/simulator/Voice.app"),
+        ("build ios --unsigned", "ios/device/Voice.app"),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile app",
             "ios/device-signed/Voice.app",
         ),
+        ("build ios", "ios/simulator/Health.app"),
     ] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.contract"),
+            "component App\n  view\n    text missing\n",
+        )
+        .unwrap();
+        if command == "build ios" {
+            std::fs::write(
+                root.path().join("app.json"),
+                r#"{"app":{"id":"org.example.health","name":"Health"},"frame_health":{"mode":"core"}}"#,
+            )
+            .unwrap();
+        }
         let args = command
             .split_whitespace()
             .map(String::from)
