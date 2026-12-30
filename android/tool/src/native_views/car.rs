@@ -157,14 +157,15 @@ pub(super) fn metadata(
 
 /// The component digest covers the builder's preview. Check the signed APK against the
 /// current app.json too. Without an app directory the APK must still have all the parts or none.
-/// Return whether the DEX must contain the messaging service.
+/// For messaging, return the tree without the two verified host declarations. An app
+/// with no linked module has no library digest to cover them.
 pub(crate) fn verify(
     tree: &str,
     file: bool,
     library_resources: bool,
     manifest: Option<&contract::Manifest>,
     read: impl FnOnce() -> Result<(String, String)>,
-) -> Result<bool> {
+) -> Result<Option<String>> {
     use crate::verify::{attribute, quoted};
     const SERVICE: &str = "          E: service ";
     const META: &str = "          E: meta-data ";
@@ -175,10 +176,11 @@ pub(crate) fn verify(
     let browser = manifest.and_then(catalog::name);
     let event = format!(":{NAME}=\"{}\"", catalog::ACTION);
     let message_event = format!(":{NAME}=\"{MESSAGE_ACTION}\"");
-    let mut messages = false;
+    let mut messages = None;
     let mut media = None;
     let mut service = None;
     let mut resource = None;
+    let mut descriptor = String::new();
     let mut level = None;
     let mut permissions = Vec::new();
     let mut lines = tree.split_inclusive('\n').peekable();
@@ -216,7 +218,7 @@ pub(crate) fn verify(
                     catalog::ACTION
                 };
                 if name.is_empty()
-                    || (marker && messages)
+                    || (marker && messages.is_some())
                     || (!marker && media.is_some())
                     || block.lines().count() != 6
                     || !block.contains("              E: intent-filter ")
@@ -226,7 +228,7 @@ pub(crate) fn verify(
                     return Err(ERROR.into());
                 }
                 if marker {
-                    messages = true;
+                    messages = Some(block);
                 } else {
                     media = Some(name.to_owned());
                 }
@@ -254,6 +256,7 @@ pub(crate) fn verify(
             }
             META if name == APPLICATION && resource.is_none() => {
                 resource = Some(value(META, "resource(0x01010025)").ok_or(ERROR)?.to_owned());
+                descriptor = block;
             }
             META if name == LEVEL && level.is_none() => {
                 level = Some(
@@ -275,8 +278,9 @@ pub(crate) fn verify(
             "The APK disagrees with host.android.mediaBrowserService. Rebuild the APK.".into(),
         );
     }
-    if manifest.is_some_and(|m| messaging(m) != messages || expected.is_some() != service.is_some())
-    {
+    if manifest.is_some_and(|m| {
+        messaging(m) != messages.is_some() || expected.is_some() != service.is_some()
+    }) {
         return Err(ERROR.into());
     }
     if let Some((name, category)) = &service {
@@ -292,10 +296,10 @@ pub(crate) fn verify(
     } else if level.is_some() || !permissions.is_empty() {
         return Err(ERROR.into());
     }
-    if service.is_none() && media.is_none() && !messages {
+    if service.is_none() && media.is_none() && messages.is_none() {
         return match resource {
-            Some(_) if library_resources => Ok(false),
-            None if !file => Ok(false),
+            Some(_) if library_resources => Ok(None),
+            None if !file => Ok(None),
             _ => Err(ERROR.into()),
         };
     }
@@ -308,7 +312,7 @@ pub(crate) fn verify(
     let root = lines
         .next()
         .is_some_and(|line| line.starts_with("E: automotiveApp "));
-    let uses = capabilities(service.is_some(), media.is_some(), messages).all(|name| {
+    let uses = capabilities(service.is_some(), media.is_some(), messages.is_some()).all(|name| {
         lines
             .next()
             .is_some_and(|line| line.starts_with("    E: uses "))
@@ -325,5 +329,5 @@ pub(crate) fn verify(
     {
         return Err(format!("The capabilities in {FILE} must match carAppService, carMessagingService and mediaBrowserService. Rebuild the APK."));
     }
-    Ok(messages)
+    Ok(messages.map(|service| tree.replacen(&service, "", 1).replacen(&descriptor, "", 1)))
 }

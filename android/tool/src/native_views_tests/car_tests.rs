@@ -843,13 +843,21 @@ fn car_messaging_needs_no_module() {
         .unwrap()
         .contains(class));
     assert!(xml.contains("\"notification\""));
-    assert!(verify(&tree, &xml).unwrap());
+    let host = verify(&tree, &xml).unwrap().unwrap();
+    assert!(crate::hybrid_verify::component_tree(&host).0.is_none());
+    assert!(!host.contains(action));
     let start = tree.find("          E: service ").unwrap();
     let service = tree[start..]
         .split_inclusive('\n')
         .take(6)
         .collect::<String>();
     assert!(verify(&tree.replace(&service, &service.repeat(2)), &xml).is_err());
+    let extra = service
+        .replace(class, "other.Service")
+        .replace(action, "other.action");
+    let with_extra = tree.replace(&service, &format!("{service}{extra}"));
+    let host = verify(&with_extra, &xml).unwrap().unwrap();
+    assert!(crate::hybrid_verify::component_tree(&host).0.is_some());
     for (from, to) in [
         (class, "other.Service"),
         (action, "other.action"),
