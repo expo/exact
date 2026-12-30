@@ -1130,3 +1130,32 @@ fn a_sheet_follows_the_stops_that_are_left() -> exact_apple_tool::Result<()> {
     device.delete()?;
     outcome
 }
+
+#[test]
+#[ignore = "asks to leave as a UIKit sheet dismisses without a coordinator"]
+fn departure_waits_for_dismissal() -> exact_apple_tool::Result<()> {
+    let tmp = tempfile::tempdir().unwrap();
+    let helpers = tmp.path().join("Helpers.swift");
+    fs::write(
+        &helpers,
+        super::applier_helpers::extract_applier_animation_helpers(include_str!(
+            "../../../swift/Applier.swift"
+        )),
+    )
+    .unwrap();
+    let apple = repo_root().join("apple");
+    let product = build_probe_app(
+        tmp.path(),
+        "departure",
+        &[
+            &helpers,
+            &apple.join("departure/Departure.swift"),
+            &apple.join("tool/tests/navigation/departure/Dismissal.swift"),
+        ],
+    )?;
+    let mut device = ModalBoundsSim::acquire("f3-confirm-leave-native")?;
+    let failures = run_probe(&mut device, &product, &[]);
+    device.delete()?;
+    assert_eq!(failures?, Vec::<String>::new());
+    Ok(())
+}

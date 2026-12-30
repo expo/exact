@@ -1,4 +1,4 @@
-//! A device generation uploads small immutable images and geometry with its
+//! A device generation uploads small images and geometry with its
 //! first draw. Larger sets share one cursor and a fixed staging budget per
 //! submission.
 use super::*;
@@ -19,6 +19,7 @@ pub(crate) struct Image {
     pub size: [u32; 2],
     pub pixels: Pixels,
     pub levels: u32,
+    pub dirty: bool,
     pub texture: Option<Handle<Texture>>,
     pub write: WriteImage,
 }
@@ -50,7 +51,7 @@ impl Image {
         offset.checked_add(length).is_some_and(|end| end <= limit)
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.pixels {
             Pixels::Bytes(bytes) => bytes.len(),
             Pixels::Rows(_) => (self.size[0] * 4 * self.size[1]) as usize,
@@ -89,7 +90,8 @@ impl Image {
             if rows == 0 {
                 return false;
             }
-            if at.offset == 0 {
+            if at.offset == 0 && self.texture.is_none() {
+                self.dirty = false;
                 let desc = TextureDesc {
                     size: extent(self.size),
                     format,
@@ -232,6 +234,19 @@ impl Gpu {
             }
         }
         self.images = Some(at);
+    }
+
+    pub(super) fn refresh_image(
+        &mut self,
+        w: &mut Writer,
+        image: &mut Image,
+        texture: Handle<Texture>,
+    ) {
+        image.texture = Some(texture);
+        let limit = w.bytes.len().saturating_add(image.len());
+        (image.write)(image, self, w, &mut Cursor::default(), limit);
+        image.texture = None;
+        image.dirty = false;
     }
 
     /// A view exposes every mip, so it must follow the last write on Metal.
