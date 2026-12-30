@@ -223,15 +223,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         host.pointer_leave();
     }
     #[cfg(feature = "motion")]
-    let mut seen = view.as_deref_mut().and_then(|v| {
-        let press = matches!(input, Input::Down(..) | Input::Up(..) | Input::MouseUp(..));
-        #[cfg(feature = "pointers")]
-        let press = press || matches!(input, Input::MouseDown(..));
-        let motion = v.motion.as_mut().filter(|m| press && m.behind)?;
-        motion.earlier.take()
-    });
+    let press = matches!(input, Input::Down(..) | Input::Up(..) | Input::MouseUp(..));
+    #[cfg(all(feature = "motion", feature = "pointers"))]
+    let press = press || matches!(input, Input::MouseDown(..));
     #[cfg(feature = "motion")]
-    if let Some(seen) = &mut seen {
+    if let Some(seen) = seen(press, view.as_deref_mut()) {
         host.swap_presented(seen);
     }
     match input {
@@ -358,12 +354,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Expose | Input::Tick => (),
     }
     #[cfg(feature = "motion")]
-    if let Some(mut seen) = seen {
-        host.swap_presented(&mut seen);
-        // The release of the button can wait in the queue too.
-        if let Some(motion) = view.as_deref_mut().and_then(|v| v.motion.as_mut()) {
-            motion.earlier = Some(seen);
-        }
+    if let Some(seen) = seen(press, view.as_deref_mut()) {
+        host.swap_presented(seen);
     }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
@@ -650,7 +642,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let (frame, quads) = show(painted.frame, commands, dest, text.clone())?;
         painted.frame = frame;
         #[cfg(feature = "motion")]
-        let mut glided = false;
+        let (mut glided, mut replaced) = (false, false);
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
@@ -682,6 +674,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     .collect();
                 std::mem::replace(&mut v.generations, live) != v.generations || moved
             };
+            #[cfg(feature = "motion")]
+            {
+                replaced = moved;
+            }
             // Rows can move under the cursor while the list itself stays put.
             let same_port = std::mem::take(&mut v.sampled)
                 && host.presented().is_some_and(|old| {
@@ -724,8 +720,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 .map(|old| std::mem::take(&mut old.frame.pixels));
             if let Some(v) = view.as_deref_mut() {
                 if let Some(motion) = &mut v.motion {
-                    motion.earlier = old.filter(|_| glided);
-                    v.targets.frame.fetch_add(1, Ordering::Release);
+                    let last = v.targets.frame.fetch_add(1, Ordering::Release);
+                    if replaced {
+                        motion.forget();
+                    } else if let Some(old) = old.filter(|_| glided) {
+                        motion.keep(last, old);
+                    }
                 }
             }
             pixels.unwrap_or_default()
@@ -751,6 +751,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         a.projected = revision;
     }
     Ok(true)
+}
+
+/// The frame that a person saw when they pressed, if its targets have moved since.
+#[cfg(feature = "motion")]
+fn seen(press: bool, view: Option<&mut Viewport>) -> Option<&mut display::Painted> {
+    view.filter(|_| press)?.motion.as_mut()?.seen()
 }
 
 /// Whether only motion moved the targets from one frame to the next.

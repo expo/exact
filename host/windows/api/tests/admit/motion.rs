@@ -107,6 +107,32 @@ fn a_motion_that_a_window_does_not_play_names_what_it_does() {
 }
 
 #[test]
+fn a_dialog_moves_only_a_card_of_its_own() {
+    let dialog = |style: &str| {
+        refused(&plan(&format!(
+            "keyframes k:\n  from opacity=0 background-color=\"red\"\nstyle Card:\n  background-color=\"Canvas\"\ncomponent App:\n  state on = true\n  action go:\n    on = !on\n  view:\n    column:\n      button \"a\" press=go\n      dialog id=\"d\" {style}:\n        text \"a\"\n"
+        )))
+    };
+    for style in [
+        r#"opacity=(on ? 1 : 0) transition="opacity 1s""#,
+        r#"animation="k 1s""#,
+        r#"animation="k 1s" background-color="transparent""#,
+        r#"animation=(on ? "none" : "k 1s") background-color=(on ? "red" : "transparent")"#,
+    ] {
+        let why = dialog(style);
+        assert!(why.contains("the card of a `dialog`"), "{style}: {why}");
+    }
+    for style in [
+        r#"opacity=(on ? 1 : 0) transition="opacity 1s" background-color="red""#,
+        r#"animation="k 1s" class=Card"#,
+        r##"transition="background-color 1s" background-color=(on ? "red" : "#0000ff80")"##,
+        r#"opacity=0.5 transition="none" animation="none""#,
+    ] {
+        assert_eq!(dialog(style), "", "{style}");
+    }
+}
+
+#[test]
 fn a_choice_with_no_animation_first_still_moves_its_box() {
     for style in [
         "animation=(on ? none : some(\"grow 1s\"))",
@@ -316,4 +342,19 @@ fn every_origin_in_a_saved_choice_must_parse() {
     let i = p.strings.iter().position(|s| s == "10% 0").unwrap();
     p.strings.set(i, "0 0 5px");
     assert!(refused(&p).contains("transform-origin"));
+}
+
+#[test]
+fn a_rule_for_less_motion_brings_the_program_that_hears_it() {
+    let page = |rule: &str| {
+        plan(&format!(
+            "style Calm:\n  opacity=1\n{rule}component App:\n  view:\n    column class=Calm:\n      text \"a\"\n"
+        ))
+    };
+    let runner = |rule: &str| admit(&page(rule), &App::default()).unwrap();
+    assert_eq!(runner(""), Runner::Plain);
+    assert_eq!(
+        runner("  when env.reducedMotion:\n    opacity=0.5\n"),
+        Runner::Standard
+    );
 }

@@ -574,6 +574,11 @@ impl Report<'_> {
                 self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."), Some(site));
             }
         }
+        if literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
+            && styles::fades_card(self.plan, node)
+        {
+            self.refuse("Windows draws the card of a `dialog` without a `background-color`, and does not animate it. Give the `dialog` a literal `background-color` that is not transparent, or move `transition` and `animation` to a box inside it.".into(), Some(site));
+        }
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);

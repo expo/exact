@@ -654,3 +654,126 @@ fn a_chosen_transition_plays_only_while_the_app_asks_for_it() {
     window.click("turn");
     assert_eq!((at(&window), window.due()), (100, None));
 }
+
+/// "Below" under "Above", which moves away in `ms` while a box beside them fades for a second.
+fn stack(ms: u32) -> String {
+    let source = r##"component App:
+  state on = false
+  state log = ""
+  action turn:
+    on = !on
+  action above:
+    log = `${log}above `
+  action below:
+    log = `${log}below `
+  view:
+    column width=400 height=400 background-color="white":
+      button aria-label="Below" press=below position="absolute" left=100 top=50 width=40 height=20 background-color="#0000ff"
+      button aria-label="Above" press=above position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" translate=(on ? "200px 0px" : "0px 0px") transition="translate MSms linear"
+      box position="absolute" left=20 top=200 width=40 height=40 background-color="black" opacity=(on ? 0 : 1) transition="opacity 1s linear"
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##;
+    source.replace("MS", &ms.to_string())
+}
+
+#[test]
+fn a_press_that_waited_for_several_frames_goes_to_what_the_person_saw() {
+    // Once the move of 40 ms is over, each frame only fades the other box. A press that waited
+    // for more moves than the window remembers goes nowhere.
+    for (ms, frames, wanted) in [
+        (40, 2, true),
+        (40, 7, true),
+        (400, 15, true),
+        (400, 30, false),
+    ] {
+        let mut window = Window::open(&stack(ms));
+        window.click("turn");
+        let targets = window.display.targets();
+        let queued = [MouseDown(105, 60, NONE), MouseUp(105, 60, NONE)].map(|i| targets.capture(i));
+        for _ in 0..frames {
+            window.wait(FRAME);
+        }
+        assert_eq!(pixel(&window.display, 105, 60), 0xff);
+        for message in queued {
+            let shown = window.display.deliver(message, |frame, _| Ok(frame));
+            assert!(shown.unwrap());
+        }
+        let wanted = if wanted { "above " } else { "" };
+        assert_eq!(window.text("log"), wanted, "{ms} ms after {frames} frames");
+        window.press(105, 60);
+        assert_eq!(window.text("log"), format!("{wanted}below "));
+    }
+}
+
+#[test]
+fn a_color_that_comes_over_a_field_covers_its_editor() {
+    let source = r##"keyframes flash:
+  from background-color="#ff0000"
+  to background-color="#0000ff"
+component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    column width=400 height=400 background-color="white":
+      input aria-label="Name" testId="field" position="absolute" left=100 top=50 width=200 height=30
+      box position="absolute" left=150 top=40 width=40 height=60 animation=(on ? "flash 1s linear" : "none")
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+"##;
+    let mut window = Window::open(source);
+    let covers = |window: &Window| window.display.forms().active.expect("the field").covers;
+    window.click("field");
+    assert_eq!(covers(&window), []);
+    window.click("turn");
+    window.click("field");
+    window.wait(500.);
+    assert_ne!(pixel(&window.display, 170, 60), 0xffffff);
+    assert_eq!(covers(&window).len(), 1);
+    window.wait(600.);
+    assert_eq!(covers(&window), []);
+}
+
+#[test]
+fn a_color_comes_to_a_run_of_text_that_has_none() {
+    let source = r##"keyframes flash:
+  from background-color="#ff0000"
+  to background-color="#ff0000"
+component App:
+  view:
+    column width=400 height=400 background-color="white":
+      text position="absolute" left=100 top=50:
+        text "Plain "
+        text "Marked" animation="flash 1s linear"
+"##;
+    let window = Window::open(source);
+    assert!((50..70).any(|y| window.row(y, |c| c == RED).is_some()));
+}
+
+#[test]
+fn a_dialog_with_a_color_fades_whole() {
+    let source = r##"component App:
+  state on = false
+  action show:
+    showModal("d")
+  action turn:
+    on = !on
+  view:
+    column width=400 height=400 background-color="white":
+      button press=show testId="show":
+        text "x"
+      dialog id="d" aria-label="D" width=200 height=100 background-color="#ff0000" opacity=(on ? 0 : 1) transition="opacity 1s linear":
+        button press=turn testId="turn" width=40 height=20:
+          text "x"
+"##;
+    let mut window = Window::open(source);
+    window.click("show");
+    let behind = pixel(&window.display, 5, 390) & 0xff;
+    assert_eq!(pixel(&window.display, 200, 230), RED);
+    window.click("turn");
+    window.wait(500.);
+    let blue = pixel(&window.display, 200, 230) & 0xff;
+    assert!(blue.abs_diff(behind / 2) <= 1, "{blue} over {behind}");
+}

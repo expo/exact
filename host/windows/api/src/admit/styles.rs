@@ -3,6 +3,7 @@ use exact_core_plan::{
     binding_closed_values, literal_value, named_animations, node_bindings,
     presentation::transition_text, result_literals, AdmissionSite, BindingKey,
 };
+use exact_kernel_style::Color;
 use exact_motion::{Property, Transitions};
 use exact_plan::{BindingsRow, NodesRow, Plan, Value};
 use exact_schema::{NodeType, StyleId};
@@ -438,6 +439,28 @@ fn unplayed(style: &str, uniform: bool) -> String {
     } else {
         format!("Windows plays no `{style}` on a text field. Put `{style}` and the styles that it changes on a box around the field.")
     }
+}
+
+/// Whether something plays on a dialog while its card can be the one that the window draws.
+pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
+    let (mut plays, mut colors) = (false, Vec::new());
+    for b in node_bindings(plan, dialog) {
+        match b.style_id() {
+            Some(StyleId::Transition | StyleId::Animation) => {
+                let still = |v: Value| (transition_text(&v)? == "none").then_some(());
+                plays |= binding_closed_values(plan, &b, still).is_none();
+            }
+            Some(StyleId::BackgroundColor) => colors.push(result_literals(plan, b.expr)),
+            _ => (),
+        }
+    }
+    let shows = |v: &Value| match v.as_str() {
+        // The name of a system colour is no value that `Color` reads.
+        Some(text) => Color::parse(text).is_none_or(|c| c.0 & 255 != 0),
+        None => false,
+    };
+    let shown = |all: &Option<Vec<Value>>| all.as_ref().is_some_and(|all| all.iter().all(shows));
+    plays && !(!colors.is_empty() && colors.iter().all(shown))
 }
 
 /// Whether the keyframes of an element can move it, turn it or change its size.

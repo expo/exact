@@ -172,10 +172,8 @@ impl Paragraph {
             let (change, paint) = sample(id);
             #[cfg(feature = "motion")]
             let alpha = change.alpha(palette, alpha, from.alpha, &node, meta);
-            if let Some(p) = paint {
-                let color = change
-                    .background
-                    .unwrap_or_else(|| palette.resolve(view.snapshot, id, *p).background_light);
+            let resting = || Some(palette.resolve(view.snapshot, id, *paint?).background_light);
+            if let Some(color) = change.background.or_else(resting) {
                 let fill = faded(color, alpha);
                 if fill & 255 != 0 {
                     self.backgrounds.push(fill);

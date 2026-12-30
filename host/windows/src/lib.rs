@@ -1253,7 +1253,7 @@ impl<C: Sources> Display<C> {
         let input = self.view.accept_for::<C>(&message);
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
-            motion.behind = message.frame != self.view.targets.frame.load(Ordering::Acquire);
+            motion.seen = message.frame;
         }
         #[cfg(feature = "web")]
         let input = {

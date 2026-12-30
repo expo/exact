@@ -6,7 +6,13 @@ use display::{
 };
 use exact_core_plan::{literal_value, presentation::transition_text, BindingKey};
 use exact_schema::StyleId;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+/// How many earlier places of the targets a queued press can still reach.
+const EARLIER: usize = 16;
 
 pub(crate) struct Player {
     motion: Motion,
@@ -19,10 +25,13 @@ pub(crate) struct Player {
     /// An action that ran at the end of a motion started one that is over already. Its answer goes
     /// with the next sample, so that a chain of them leaves time for input.
     answered: bool,
-    /// The frame before the one that shows, without its pixels, if only motion moved its targets.
-    pub earlier: Option<Painted>,
-    /// The person saw `earlier` when they sent the message that the window reads now.
-    pub behind: bool,
+    /// Frames without their pixels whose targets only motion has moved since, oldest first. Each
+    /// has the number of the last frame with its targets in these places.
+    earlier: VecDeque<(u64, Painted)>,
+    /// The first frame whose targets are still known.
+    pub known_since: u64,
+    /// The frame that the person saw when they sent the message that the window reads now.
+    pub seen: u64,
     /// How long the display shows a frame, in milliseconds.
     frame: f64,
     still: bool,
@@ -46,8 +55,9 @@ impl Player {
             at: 0.,
             change: None,
             answered: false,
-            earlier: None,
-            behind: false,
+            earlier: VecDeque::new(),
+            known_since: 0,
+            seen: 0,
             frame: 1000. / 60.,
             still: false,
         };
@@ -56,6 +66,28 @@ impl Player {
 
     pub fn effect(&self, node: u32) -> Effect {
         self.motion.effect(node)
+    }
+
+    /// What the person saw, if the targets have moved since.
+    pub fn seen(&mut self) -> Option<&mut Painted> {
+        let seen = self.seen;
+        let (_, painted) = self.earlier.iter_mut().find(|(last, _)| *last >= seen)?;
+        Some(painted)
+    }
+
+    /// Keep the targets of `frame`, which motion has moved.
+    pub fn keep(&mut self, frame: u64, painted: Painted) {
+        if self.earlier.len() == EARLIER {
+            if let Some((last, _)) = self.earlier.pop_front() {
+                self.known_since = last + 1;
+            }
+        }
+        self.earlier.push_back((frame, painted));
+    }
+
+    /// The page itself moved its targets, so no earlier press counts.
+    pub fn forget(&mut self) {
+        self.earlier.clear();
     }
 
     fn still(&mut self, still: bool) {

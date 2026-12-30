@@ -870,7 +870,11 @@ fn node<'scene, const HARDWARE: bool>(
         && (source.is_some()
             || kind.drawn_by_role()
             || matches!(kind, Kind::Text | Kind::Svg)
-            || fill.is_some_and(|p| shows(&palette.resolve(snapshot, id, *p))))
+            || fill.is_some_and(|p| {
+                let mut paint = palette.resolve(snapshot, id, *p);
+                paint.background_light = change.background.unwrap_or(paint.background_light);
+                shows(&paint)
+            }))
     {
         let drawn = rect.intersect(from.clip.rect);
         #[cfg(feature = "native-fields")]
