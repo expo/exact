@@ -503,6 +503,63 @@ fn a_kept_session_and_a_fresh_one_agree_on_a_moved_first_line() {
     assert_eq!([line(&kept, id), line(&fresh, fresh_id)], [Some(8 * 64); 2]);
 }
 
+/// A large word that joins the first line of a wide text lowers that line's baseline. A trial at a
+/// wide size leaves the narrow text its own.
+#[test]
+fn a_trial_at_another_width_keeps_the_first_line_of_a_text() {
+    struct Mixed;
+    impl GridMeasure for Mixed {
+        fn measure(
+            &self,
+            _: &str,
+            _: MeasureFont<'_>,
+            width: i32,
+        ) -> Result<Measurement, CoreFault> {
+            Ok(Measurement {
+                width: width.min(500 * 64),
+                height: 40 * 64,
+                baseline: if width > 300 * 64 { 30 * 64 } else { 12 * 64 },
+            })
+        }
+    }
+    let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Mixed)));
+    s.set_layout_factory(Some(driver_all_without_inline));
+    let space = |width| Constraints::new(width * 64, 200 * 64);
+    let (root, post, text) = s
+        .turn(|t| {
+            let root = t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                space(200),
+                StyleSite::default(),
+            )?;
+            let row = site(&[
+                (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                (StylePropId::ALIGN, StyleValue::Align(Align::Baseline)),
+            ]);
+            let row = t.layout_node("", Some(root), LayoutKind::Container, NONE, row)?;
+            let column = t.layout_node("", Some(row), LayoutKind::Container, NONE, site(&[]))?;
+            let post = t.layout_node("", Some(column), LayoutKind::Container, NONE, site(&[]))?;
+            let text = t.layout_node("a", Some(column), LayoutKind::Text, NONE, site(&[]))?;
+            Ok((root, post, text))
+        })
+        .unwrap();
+    let line = |s: &CoreSession| s.layout_driver().unwrap().text_baseline(text);
+    assert_eq!(line(&s), Some(12 * 64));
+    let width = s.trial(|t| {
+        t.constrain_root(root, space(400))?;
+        t.outer_size(root, 0, exact_core_layout::root_margins)
+    });
+    assert_eq!(width, Ok([400 * 64, 40 * 64]));
+    // The text moves in its next turn and is published again without another measurement.
+    let height = StyleOperand::Value(px(20));
+    s.turn(|t| t.set_style_value(post, StylePropId::HEIGHT, Some(height)))
+        .unwrap();
+    assert_eq!(rect(&s, text), in_px(0, 20, 200, 40));
+    assert_eq!(line(&s), Some(12 * 64));
+}
+
 fn refused(verdict: Result<SlotId, CoreVerdict>) -> Option<&'static str> {
     match verdict {
         Err(CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key)))) => {

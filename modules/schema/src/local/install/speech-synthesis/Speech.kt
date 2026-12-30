@@ -21,8 +21,12 @@ import kotlin.coroutines.suspendCoroutine
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
 suspend fun speak(
-    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?, voice: String? = null
+    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?,
+    voice: String? = null, audioSession: SpeechAudioSession? = null
 ): SpeechUtteranceInfo {
+    if (audioSession != null) {
+        throw ExactCallFailure("invalidArgument", "Omit audioSession outside iOS.")
+    }
     val reader = context.reader()
     return suspendCoroutine { reply ->
         reader.main.post { suspend { reader.speak(context, text, lang, rate, queue == true, voice.orEmpty()) }.startCoroutine(reply) }

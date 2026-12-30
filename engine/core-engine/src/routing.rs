@@ -1271,6 +1271,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
     /// The stored image can hold some that this window never had.
     pub(super) fn drop_kept(&mut self) {
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
         if exact_core_plan::kept::has_kept_declared(&self.plan) {
             let store = self.kept.get_or_insert_with(Default::default);
             store.dirty = true;
