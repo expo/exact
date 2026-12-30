@@ -437,7 +437,6 @@ pub(super) fn name_node(widget: &Widget, target: Target) {
 }
 
 /// The widget of an element, in or below `widget`.
-#[cfg(feature = "commands")]
 pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
     // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
     let node = unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) };

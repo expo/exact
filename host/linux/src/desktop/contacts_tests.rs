@@ -1,6 +1,9 @@
 use super::super::layers::tests::{in_window, labelled, Hand};
 use super::*;
 
+#[path = "contacts_tests/areas.rs"]
+mod areas;
+
 const PAGE: &str = r#"component App:
   state log = ""
   state overs = 0
@@ -723,6 +726,8 @@ async fn use_holds() {
     at(&hand, 0., [x, y], press).await;
     logs(&hand, "move:knob; down:knob; ").await;
     at(&hand, 0., [x + 20., y], &[]).await;
+    // GTK joins the moves of one frame.
+    logs(&hand, "move:knob; down:knob; move:knob; ").await;
     at(&hand, 0., [x + 25., y], &[]).await;
     at(&hand, 0., [x + 25., y], lift).await;
     logs(
@@ -809,8 +814,8 @@ async fn use_lifted() {
         hand.click("3", "Inside").await;
         log += "card:menu; ";
         logs(&hand, &log).await;
-        hand.click("1", "Close").await;
-        log += "card:down 31,57 card; card:up; out; ";
+        hand.key("Escape").await;
+        log += "out; ";
         logs(&hand, &log).await;
     }
     // One dialog that replaces another ends the press.

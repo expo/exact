@@ -28,13 +28,15 @@ impl Control {
     }
 }
 
-/// The nearest elements that a fixed box is written in and that hear of the pointer over it. GTK
-/// tells only those whose widgets hold the box.
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
 #[cfg(feature = "context-menus")]
 pub(super) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
     pub context: Option<Target>,
+    /// From the innermost outward.
+    pub hovers: Vec<Target>,
 }
 
 #[cfg(feature = "context-menus")]
@@ -44,7 +46,7 @@ impl Around {
         if self.pointer.is_some() {
             return true;
         }
-        self.context.is_some()
+        self.context.is_some() || !self.hovers.is_empty()
     }
 }
 

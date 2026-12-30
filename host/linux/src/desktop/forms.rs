@@ -356,7 +356,7 @@ impl Kept {
 
 /// The pointer that holds a thumb.
 #[derive(PartialEq)]
-enum Holder {
+pub(super) enum Holder {
     Button(u32),
     Touch(gdk::EventSequence),
 }
@@ -542,10 +542,7 @@ impl Slide {
         let mut drag = self.drag.borrow_mut();
         let Some(drag) = drag.as_mut() else { return };
         // A motion names no button. Another finger on the slider moves no thumb.
-        let follows = match holder(event) {
-            Some(holder) => holder == drag.holder,
-            None => matches!(drag.holder, Holder::Button(_)),
-        };
+        let follows = drag.holder.moves(event);
         if let Some(at) = drag.contact.as_mut().filter(|_| follows) {
             let before = at.at.client;
             *at = contact(self.widget.upcast_ref(), event).unwrap_or(*at);
@@ -594,7 +591,17 @@ impl Slide {
     }
 }
 
-fn holder(event: &gdk::Event) -> Option<Holder> {
+impl Holder {
+    /// Whether an event is a move of this button or finger.
+    pub fn moves(&self, event: &gdk::Event) -> bool {
+        match holder(event) {
+            Some(holder) => holder == *self,
+            None => matches!(self, Holder::Button(_)),
+        }
+    }
+}
+
+pub(super) fn holder(event: &gdk::Event) -> Option<Holder> {
     match event.downcast_ref::<gdk::ButtonEvent>() {
         Some(button) => Some(Holder::Button(button.button())),
         None => event

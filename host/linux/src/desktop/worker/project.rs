@@ -356,21 +356,27 @@ pub(super) fn project<const MOTION: bool>(
             let past = f.path.len() - usize::from(!f.pinned);
             let path = f.path[..past].iter().copied();
             let path = path.take_while(|&id| Some(id) != card);
-            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
-                let node = (!hears(&meta)).then_some(path.clone())?;
-                let node = { node }.find(|&id| companion.node(id).is_some_and(hears))?;
-                let generation = scene.item(node)?.node.generation;
+            let named = |node| {
                 Some(Target {
                     node,
-                    generation,
+                    generation: scene.item(node)?.node.generation,
                     ..target
                 })
+            };
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
             };
             let around = Around {
                 #[cfg(feature = "commands")]
                 pointer: nearest(layers::hears_pointer)
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
                 context: nearest(layers::asks_context),
+                hovers: path
+                    .clone()
+                    .filter(|&id| companion.node(id).is_some_and(|m| m.has_hover))
+                    .filter_map(named)
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });
