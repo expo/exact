@@ -13,5 +13,5 @@ component App:
     column padding=24:
       text line testId="plain" decorations=paint
       text "The **qui**ck brown fox" testId="reader" user-select="text" markup="markdown" decorations=paint
-      text spaced testId="spaces" decorations=TextDecorations(value=spaced, spans=showing ? [matchSpan] : [])
+      text spaced testId="spaces" text-transform="uppercase" decorations=TextDecorations(value=spaced, spans=showing ? [matchSpan] : [])
       button "Clear" testId="clear" press=clear

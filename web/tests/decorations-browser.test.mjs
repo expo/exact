@@ -589,7 +589,7 @@ component App:
     showing = false
   view:
     column:
-      text line decorations=paint
+      text line text-transform="uppercase" decorations=paint
       text "🌊 The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
       button "Clear" press=clear
 `,async page=>{

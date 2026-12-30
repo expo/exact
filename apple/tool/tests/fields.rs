@@ -549,7 +549,9 @@ fn decorations_follow_live_edits_and_assignments() -> Result<()> {
     );
     let source = format!(
         r#"{source}
-      text shown decorations=paint
+      column user-select="text" testId="group":
+        text shown decorations=paint testId="plain"
+      text "The **qui**ck brown fox" markup="markdown" text-transform="uppercase" decorations=paint testId="styled"
       text "The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
 "#
     );

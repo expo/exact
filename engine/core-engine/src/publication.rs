@@ -1266,6 +1266,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let is_markdown =
             !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
+        #[cfg(all(exact_native, exact_field_decorations))]
+        let mut before_transform = None;
         let displayed = if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
@@ -1274,11 +1276,24 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
                 // The Markdown reader transforms the words it shows, never the source.
                 if transform != 0 && !is_markdown {
-                    text =
+                    let shown =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    {
+                        before_transform = Some((text, transform));
+                    }
+                    text = shown;
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    if transform != 0
+                        && carried_ref
+                            .and_then(|set| carried::column_text(set, PropId::Decorations))
+                            .is_some()
+                    {
+                        before_transform = Some((carried::markdown_text(&text, 0), transform));
+                    }
                     #[cfg(not(exact_inline_atoms))]
                     let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
@@ -1339,6 +1354,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &row.properties,
                 self.columns,
                 displayed.as_ref().map_or("", |(_, text)| text),
+                before_transform,
             )?;
         }
         if let Some((record, text)) = displayed {

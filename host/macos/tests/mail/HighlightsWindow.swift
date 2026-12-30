@@ -21,7 +21,6 @@ extension ExactMacAppDelegate {
     let selection = NSRange(location: 4, length: 5)
     func check(_ showing: Bool) {
       plain.updateLayer(allowDefer: false)
-      rich.updateLayer(allowDefer: false)
       let image = NSBitmapImageRep(cgImage: plain.layer!.contents as! CGImage)
       let yellow = (0..<image.pixelsWide).filter { x in
         (0..<image.pixelsHigh).contains { y in
@@ -31,10 +30,12 @@ extension ExactMacAppDelegate {
         }
       }
       precondition(yellow.isEmpty != showing)
-      for text in [
-        plain.readerText(plain.label!), reader.attributedString(), spaced.readerText(spaced.label!),
+      let line = "The quick brown fox"
+      for (text, expected) in [
+        (plain.readerText(plain.label!), line), (reader.attributedString(), line),
+        (spaced.readerText(spaced.label!), line.uppercased()),
       ] {
-        precondition(text.string == "The quick brown fox")
+        precondition(text.string == expected)
         var range = NSRange()
         let color =
           text.attribute(

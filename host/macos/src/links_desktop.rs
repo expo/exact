@@ -604,6 +604,7 @@ extension SceneLinkTextView {
         } else {
             "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
+        &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {

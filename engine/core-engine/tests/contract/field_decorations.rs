@@ -32,6 +32,34 @@ component App:
             decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
             ..exact_core_plan::COLUMNS
         });
+        for (mode, text, shown, start, end) in [
+            ("uppercase", "The quick", "THE QUICK", 4u32, 9u32),
+            ("uppercase", "aß quick", "ASS QUICK", 4, 9),
+            ("lowercase", "İ QUICK", "i\u{307} quick", 3, 8),
+            ("capitalize", "ß quick", "SS Quick", 3, 8),
+        ] {
+            let at = text.encode_utf16().count() - 5;
+            let label = format!(
+                r##"decoration mention color="#d52052"
+component App:
+  view:
+    text "{text}" text-transform="{mode}" decorations=TextDecorations(value="{text}", spans=[TextDecorationSpan(name="mention", start={at}, end={})])
+"##,
+                at + 5
+            );
+            let mut engine = open(&label, links).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            received(&mut engine, &mut scene);
+            let id = scene.roots()[0];
+            assert_eq!(scene.row::<Text>(id).unwrap().1, shown);
+            let bytes = [start, end, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
+            assert_eq!(
+                scene.row::<FieldDecorations>(id).unwrap().1,
+                exact_scene::exgl::encode_base64(&bytes),
+                "{mode} on {text}"
+            );
+        }
         let published = |value: &str, start: &str| {
             let source = source.replace("🌊 @sam", value);
             let mut engine =

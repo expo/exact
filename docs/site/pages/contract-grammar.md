@@ -397,7 +397,7 @@ color-profile = "color-profile" "--" NAME row ;
 
 ### decorations
 
-On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. With `markup="markdown"`, use the displayed string for `value` and count offsets in that string. Here the highlight covers “quick”. The four asterisks take no space in the count.
+On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. Use the string after Markdown formatting and before `text-transform` for both `value` and the offsets. Here the highlight covers “quick”. The four asterisks take no space in the count.
 
 ```contract
 decoration found background-color="#ffe08a"
@@ -406,7 +406,7 @@ component App:
   derive line = "The quick brown fox"
   derive matchSpan = TextDecorationSpan(name="found", start=4, end=9)
   view:
-    text "The **qui**ck brown fox" markup="markdown" user-select="text" decorations=TextDecorations(value=line, spans=[matchSpan])
+    text "The **qui**ck brown fox" markup="markdown" decorations=TextDecorations(value=line, spans=[matchSpan])
 ```
 
 On iOS and macOS, use horizontal text with the default text renderer. Vertical text and the Tier-2 glyph renderer refuse highlights.

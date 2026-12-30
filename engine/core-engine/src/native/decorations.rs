@@ -12,6 +12,7 @@ pub(crate) fn publish(
     props: &Properties,
     columns: Option<&ColumnLink>,
     displayed: &str,
+    before_transform: Option<(String, u8)>,
 ) -> Result<(), String> {
     let Some(columns) = columns else {
         return Ok(());
@@ -29,7 +30,14 @@ pub(crate) fn publish(
             range: Range { start, end },
         })
         .collect();
-    let resolved = Decorations { value, spans }.resolve(displayed);
+    let record = Decorations { value, spans };
+    let resolved = if let Some((source, transform)) = before_transform {
+        let mut resolved = record.resolve(&source);
+        map_case(&source, displayed, transform, &mut resolved.spans);
+        resolved
+    } else {
+        record.resolve(displayed)
+    };
     let mut wire = Vec::new();
     let mut paints = BTreeMap::new();
     for span in resolved.spans {
@@ -59,4 +67,36 @@ pub(crate) fn publish(
         exact_scene::exgl::encode_base64(&wire),
     );
     Ok(())
+}
+
+/// Like a DOM range, the record counts the text before CSS changes its case.
+/// Map UTF-16 boundaries only when a letter expands, as in ß → SS.
+fn map_case(source: &str, shown: &str, transform: u8, spans: &mut [Span]) {
+    if spans.is_empty() || source.encode_utf16().count() == shown.encode_utf16().count() {
+        return;
+    }
+    let mut boundaries = vec![0];
+    let mut output = shown.chars().peekable();
+    let mut at = 0;
+    for ch in source.chars() {
+        // For capitalize, the displayed letter tells us whether it started a word.
+        let count = if output.peek() == Some(&ch) {
+            1
+        } else if transform == 2 {
+            ch.to_lowercase().count()
+        } else {
+            ch.to_uppercase().count()
+        };
+        if ch.len_utf16() == 2 {
+            boundaries.push(at + 1);
+        }
+        for next in output.by_ref().take(count) {
+            at += next.len_utf16() as u32;
+        }
+        boundaries.push(at);
+    }
+    for span in spans {
+        span.range.start = boundaries[span.range.start as usize];
+        span.range.end = boundaries[span.range.end as usize];
+    }
 }
