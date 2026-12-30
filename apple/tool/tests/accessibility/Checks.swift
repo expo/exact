@@ -22,6 +22,7 @@ import UIKit
 final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
+  var heldDelete: UIAccessibilityCustomAction?
   var readerBeforePress: AnyObject?
   var failures: [String] = [], records: [[String: Any]] = []
   var step = 0, attempts = 0, waitingFor: UInt64 = 0
@@ -85,6 +86,9 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--list-menu") {
+      return MainActor.assumeIsolated { checkListActions(self, host, snapshot) }
+    }
     if CommandLine.arguments.contains("--keyboard-focus") {
       return checkKeyboardFocus(host, snapshot)
     }
@@ -1335,6 +1339,10 @@ final class AccessibilityChecks {
           .appendingPathComponent("accessibility.json"), options: .atomic)
     } catch { NSLog("accessibility report refused: %@", String(describing: error)) }
   }
+}
+
+private func checkListActions(_: AccessibilityChecks, _: some UIView, _: Snapshot) {
+  preconditionFailure("The list menu fixture must link its checks")
 }
 
 private func watchAccessFocus(_: some UIView) {}

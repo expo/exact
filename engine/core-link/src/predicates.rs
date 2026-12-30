@@ -92,6 +92,19 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
     })
 }
 
+/// Only pages with a keyboard group need to remember a former row of controls.
+pub fn plan_uses_focus_groups(p: &Plan) -> bool {
+    exact_core_plan::has_focus_stops(p)
+        && p.bindings.iter().any(|b| {
+            b.is_prop(PropId::AccessibilityRole)
+                && any_word(p, &b, |words| {
+                    words.split_ascii_whitespace().any(|role| {
+                        role.eq_ignore_ascii_case("toolbar") || role.eq_ignore_ascii_case("grid")
+                    })
+                })
+        })
+}
+
 fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
         node_bindings(p, &n)

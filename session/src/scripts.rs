@@ -14,9 +14,9 @@ use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::actor::{ActorRead, ActorTicket};
-use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::HostlessCarrier;
-use exact_js_ibex::upload;
+use exact_js_ibex::{upload as js_upload, JsHttpTransport};
+use exact_service_http::{upload, CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use sockets::Sockets;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -71,10 +71,6 @@ impl HttpTransport for Transport {
         })
     }
 
-    fn file_bodies(&self) -> Result<upload::Read, &'static str> {
-        Ok(upload::read)
-    }
-
     fn open_file(&self, path: &str) -> Result<upload::AppFile, String> {
         let (reply, answer) = sync_channel(1);
         let _ = self.0.send(Step::Opens(path.into(), reply));
@@ -112,6 +108,12 @@ impl HttpTransport for Transport {
             Ok(_) => unreachable!("a request gets a response or a failure"),
             Err(_) => Err(CarrierError::Transport("the request was cancelled".into())),
         }
+    }
+}
+
+impl JsHttpTransport for Transport {
+    fn file_bodies(&self) -> Result<js_upload::Read, &'static str> {
+        Ok(js_upload::read)
     }
 }
 

@@ -66,7 +66,12 @@ impl GridFrame {
             }
         }
         let mut edges = [[None; 2]; 2];
-        if establishes && inherited.is_none_or(|entry| entry.containing_block.is_none()) {
+        // A table is no grid container, for which alone `grid-row` and `grid-column` give the
+        // containing block (CSS Position 3 §2.1.1).
+        if establishes
+            && ctx.tree.style(ctx.node).display != Display::Table
+            && inherited.is_none_or(|entry| entry.containing_block.is_none())
+        {
             edges = core::array::from_fn(|axis| {
                 if self.stack_axis() == Some(axis) {
                     return [None; 2];
@@ -203,10 +208,13 @@ impl GridFrame {
             }
         }
         let flow = physical_offset(writing, self.logical_size(), size, offset);
-        let mut relative = LayoutPoint::default();
-        if style.position == Position::Relative {
-            relative = relative_offset(style.inset, area, writing, ctx.tree.calc_table())?;
-        }
+        let relative = if self.placement.as_ref().unwrap().has_table_parts {
+            self.part_shift(ctx, item)?
+        } else if style.position == Position::Relative {
+            relative_offset(style.inset, area, writing, ctx.tree.calc_table())?
+        } else {
+            LayoutPoint::default()
+        };
         let offset = LayoutPoint {
             x: flow.x + relative.x,
             y: flow.y + relative.y,

@@ -292,7 +292,7 @@ extension SessionView {
   }
 
   override func keyDown(with event: NSEvent) {
-    if dispatchMacKeyEvent(event) { return }
+    if dispatchMacKeyEvent(event) || openPageMenuOnDown(self, event) { return }
     super.keyDown(with: event)
   }
 
