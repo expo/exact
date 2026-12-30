@@ -112,13 +112,22 @@ fn checked_dir(root: &Path, host: &HostPackManifest) -> Result<(PathBuf, Index)>
 
 /// Whether every file of a pack is the one that its index and manifest name.
 pub(super) fn verify(root: &Path) -> Result<()> {
+    checked_dir(root, &manifest(root)?)?;
+    verify_hosts(root)
+}
+
+fn manifest(root: &Path) -> Result<HostPackManifest> {
     let path = root.join(exact_apple_stamp::host_manifest::HOST_MANIFEST_REL_PATH);
-    let manifest: HostPackManifest = serde_json::from_slice(&fs::read(path)?)?;
-    checked_dir(root, &manifest)?;
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+/// The same for a pack without a module SDK.
+pub(super) fn verify_hosts(root: &Path) -> Result<()> {
+    let manifest = manifest(root)?;
     for host in &manifest.hosts {
         let executable = root.join(&host.bundle_dir).join(&host.executable_name);
         reject_if!(sha256_hex(&fs::read(executable)?) != host.executable_sha256 =>
-            "the executable of the module SDK's host has changed");
+            "the executable of a kept host has changed");
     }
     Ok(())
 }

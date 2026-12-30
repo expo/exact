@@ -1207,7 +1207,7 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
 fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
-    inputs.watch_data(live::inputs);
+    inputs.watch_data(super::providers::query_files);
     inputs
 }
 

@@ -54,8 +54,7 @@ struct Source<'a> {
     stride: usize,
 }
 
-fn view<'a>(json: &Json, bin: &'a [u8], i: usize) -> Result<(&'a [u8], usize)> {
-    let v = json.get("bufferViews").at(i)?;
+pub(crate) fn view(v: &Json, bin: &[u8]) -> Result<(std::ops::Range<usize>, usize)> {
     if v.get("buffer").index()? != 0 {
         return Err("buffer view names another buffer");
     }
@@ -66,7 +65,10 @@ fn view<'a>(json: &Json, bin: &'a [u8], i: usize) -> Result<(&'a [u8], usize)> {
     if stride != 0 && (!(4..=252).contains(&stride) || !stride.is_multiple_of(4)) {
         return Err("invalid byte stride");
     }
-    Ok((bin.get(at..end).ok_or("buffer view past buffer")?, stride))
+    if end > bin.len() {
+        return Err("buffer view past buffer");
+    }
+    Ok((at..end, stride))
 }
 
 fn source<'a>(
@@ -78,7 +80,11 @@ fn source<'a>(
     width: usize,
     packed: bool,
 ) -> Result<Source<'a>> {
-    let (bytes, declared) = view(json, bin, item.get("bufferView").index()?)?;
+    let v = json
+        .get("bufferViews")
+        .at(item.get("bufferView").index()?)?;
+    let (range, declared) = view(v, bin)?;
+    let bytes = &bin[range];
     if packed && declared != 0 {
         return Err("sparse data cannot be interleaved");
     }
