@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import photos from '../../modules/registry/declarations/photos.json' with {type: 'json'};
+import vision from '../../modules/registry/declarations/vision.json' with {type: 'json'};
 import { webPublisher, withBrowserApp } from './support/browser.mjs';
 
 test('signing out fences pending file reads and upload responses', async () => {
@@ -115,12 +117,12 @@ test.each(['picker', 'saved'])('the visitor upload sends only the selected uprig
     const site = join(app, 'site');
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: {id: 'org.exact.fixture.crop', name: 'Crop'}, modules: ['app-sources'],
-      packages: ['@exact/photos', '@exact/vision'],
+      packages: [photos.name, vision.name],
       grants: ['fs.read app:/data/photo'],
       dataActor: source === 'saved' ? {scope: 'session-reset', sources: ['sendPhoto']} : undefined,
     }));
-    writeFileSync(join(app, 'app.contract'), `use pickMedia, PhotoAsset from "@exact/photos"
-use cropImage, VisionBox from "@exact/vision"
+    writeFileSync(join(app, 'app.contract'), `use pickMedia, PhotoAsset from "${photos.name}"
+use cropImage, VisionBox from "${vision.name}"
 
 component App:
   state photo = ""

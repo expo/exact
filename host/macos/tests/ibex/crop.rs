@@ -1,5 +1,6 @@
 use super::server::Server;
 use exact_apple_tool::{build, simulator::Simulator, Result};
+use exact_module_schema::local::vision::PACKAGE_ID;
 use std::{fs, io::Cursor, path::Path, time::Duration};
 
 const PHOTO: &[u8] = include_bytes!("../../../../modules/packages/vision/tests/corners.png");
@@ -7,15 +8,16 @@ const PHOTO: &[u8] = include_bytes!("../../../../modules/packages/vision/tests/c
 fn app(dir: &Path, server: &Server, id: &str) -> Result<()> {
     fs::write(
         dir.join("app.json"),
-        r#"{
-        "app":{"id":"dev.exact.crop","name":"Crop"},
-        "packages":["@exact/vision"], "grants":["fs.read app:/tmp/corners.png"]
-    }"#
-        .replace("dev.exact.crop", id),
+        serde_json::json!({
+            "app": {"id": id, "name": "Crop"},
+            "packages": [PACKAGE_ID],
+            "grants": ["fs.read app:/tmp/corners.png"],
+        })
+        .to_string(),
     )?;
     fs::write(
         dir.join("app.contract"),
-        r#"use cropImage, VisionBox from "@exact/vision"
+        r#"use cropImage, VisionBox from "VISION"
 
 component App:
   mutation invalid as shape string on failed(e):
@@ -31,7 +33,7 @@ component App:
     after(1, prepare)
   view:
     text `${status ?? 0}`
-"#,
+"#.replace("VISION", PACKAGE_ID),
     )?;
     fs::write(
         dir.join("app.ts"),
