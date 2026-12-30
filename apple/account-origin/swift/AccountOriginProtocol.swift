@@ -5,7 +5,7 @@ extension AccountOriginTasks {
   func urlSession(
     _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
   ) {
-    let id = task.taskIdentifier
+    let id = ObjectIdentifier(task)
     flight.withLock {
       let named = $0.pending[id]?.response?.named(by: metrics)
       $0.pending[id]?.response = named

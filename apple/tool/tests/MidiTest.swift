@@ -14,7 +14,13 @@ struct MidiInput { let id: String, name: String, connected: Bool }
 struct MidiNote: Equatable {
   let input: String, channel: Int64, note: Int64, velocity: Int64, down: Bool, clockMs: Double
 }
-struct MidiRead { let inputs: [MidiInput], notes: [MidiNote], missed: Int64 }
+struct MidiControl {
+  let input: String, channel: Int64, controller: Int64, value: Int64, clockMs: Double,
+    notesBefore: Int64
+}
+struct MidiRead {
+  let inputs: [MidiInput], notes: [MidiNote], controls: [MidiControl], missed: Int64
+}
 
 /// A virtual keyboard that the system lists beside real ones.
 struct Keyboard {
@@ -42,7 +48,7 @@ extension MidiModule {
   var arrived: Int { inbox.arrived }
 }
 extension MidiInbox {
-  var arrived: Int { lock.withLock { notes.count + Int(missed) } }
+  var arrived: Int { lock.withLock { notes.count + controls.count + Int(missed) } }
 }
 
 @MainActor struct Session {
@@ -109,6 +115,19 @@ extension MidiInbox {
     precondition(joined == [true, true, true])
     let unknown = try await session.connect("0")
     precondition(!unknown)
+    organ.send([0x20B5_407F, 0x2095_3C50], at: tick(10.25))
+    organ.send([0x20C5_0500, 0x2085_3C00], at: tick(12))
+    organ.send([0x20B5_4000], at: tick(12.5))
+    arrive(4)
+    let pedal = try await session.read()
+    precondition(pedal.notes.map(\.down) == [true, false])
+    precondition(
+      pedal.controls.allSatisfy { $0.input == b && $0.channel == 6 && $0.controller == 64 })
+    precondition(pedal.controls.map(\.value) == [127, 0])
+    precondition(pedal.controls.map(\.notesBefore) == [0, 2])
+    let times = pedal.controls.map { $0.clockMs - Ticks.ms(zero) } + pedal.notes.map(ms)
+    precondition(zip(times, [10.25, 12.5, 10.25, 12]).allSatisfy { abs($0 - $1) < 0.0001 })
+
     // Control change, a two-word system exclusive message whose data looks like a note, then notes.
     piano.send([0x20B0_407F, 0x3006_2090, 0x2090_3C40, 0x2095_3C40], at: tick(1000.25))
     organ.send([0x2090_3C00], at: tick(900))
