@@ -117,6 +117,20 @@ fn seeded_a_menu_shows_its_rows_and_a_choice_acts_once() {
         ("pinned 1", None)
     );
 
+    // The answer of an earlier menu, and a row whose element is another one now.
+    let earlier = menu;
+    let menu = press_open(&mut display);
+    close(&mut display, &earlier, Some(0));
+    assert_eq!(display.popover().as_ref(), Some(&menu));
+    let row = menu.menu.rows[0].as_ref().unwrap();
+    let replaced = Some((row.node, row.generation + 1));
+    display.host.close_menu(menu.menu.serial, replaced).unwrap();
+    show(&mut display);
+    assert_eq!(
+        (said(&display).as_str(), display.popover()),
+        ("pinned 1", None)
+    );
+
     // A row that a state disabled after the menu opened.
     let menu = press_open(&mut display);
     display
