@@ -204,7 +204,7 @@ pub struct Mirror {
     pub leaving: Vec<(Node, String)>,
     pub entries: Vec<Entry>,
     pub reveals: Vec<[u32; 6]>,
-    /// The command and argument of each `format`, whose row names the bytes.
+    /// Each toolbar row names its text in the tail.
     pub formats: Vec<String>,
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
@@ -1025,7 +1025,7 @@ impl Mirror {
             for _ in 0..count {
                 self.reveals.push(std::array::from_fn(|_| r.u32()));
             }
-            for row in self.reveals.iter().filter(|row| row[1] == 7) {
+            for row in self.reveals.iter().filter(|row| (7..=11).contains(&row[1])) {
                 assert_eq!(row[2] as usize, r.at - rows);
                 let text = String::from_utf8(r.take(row[3] as usize).to_vec());
                 self.formats.push(text.unwrap());
