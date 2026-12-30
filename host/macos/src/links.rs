@@ -1347,6 +1347,8 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.scrolled(node, view: view)";
         @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.over, node, on, scales: scales)";
+        @MainActor "turnMacUniform(_ host: SessionView, keyed node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.keyed, node, on, scales: scales)";
         @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";

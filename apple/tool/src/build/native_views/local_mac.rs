@@ -1,7 +1,23 @@
-//! A Mac app can declare its widgets in Contract or supply a Swift bundle (LLP 1126.001 WP16).
-use super::{Packages, Path, Plan, WidgetFiles};
+//! Mac launch handlers for Finder files and widget links (LLP 1115.002, LLP 1126.001 WP16).
+use super::{check_macos, local, messages, Packages, Path, Plan, WidgetFiles};
 use serde_json::Value;
 use std::fs;
+
+pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
+    macos_mapped(plan, app, None)
+}
+
+pub fn macos_mapped(
+    plan: &Plan,
+    app: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<Packages, String> {
+    let mut packages = check_macos(plan, app, map).map_err(messages)?;
+    packages.documents = contract::Manifest::read(app)?
+        .host("macos")
+        .contains_key("document");
+    Ok(packages)
+}
 
 #[derive(Debug)]
 pub enum MacWidgets {
@@ -9,17 +25,14 @@ pub enum MacWidgets {
     Declared(crate::mac_widgets::MacWidgets),
 }
 
-pub(super) fn package(
+fn widget_package(
     app: &Path,
     plan: &Plan,
     map: Option<&contract::SourceMap>,
+    json: &Value,
 ) -> Result<Option<Box<MacWidgets>>, String> {
     // The host also accepts app.json without an app section. Only parse a
     // Contract manifest when the app declares widgets.
-    let json = fs::read(app.join("app.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    let Some(json) = json else { return Ok(None) };
     let declared = if json.get("widgets").is_some() {
         crate::mac_widgets::select_mapped(app, plan, map)?
     } else {
@@ -41,6 +54,21 @@ pub(super) fn package(
 }
 
 impl Packages {
+    pub(super) fn select_mac_handlers(
+        &mut self,
+        app: &Path,
+        plan: &Plan,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<(), String> {
+        let json = fs::read(app.join("app.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(json) = json else { return Ok(()) };
+        self.mac_viewers = local::permits_launch_file(&json);
+        self.mac_widgets = widget_package(app, plan, map, &json)?;
+        self.check_widget_scheme("protocol_handlers", self.routes.keys())
+    }
+
     pub(super) fn check_widget_scheme<'a>(
         &self,
         field: &str,

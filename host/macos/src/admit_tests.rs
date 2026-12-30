@@ -441,22 +441,22 @@ fn spotlight_needs_a_standalone_mac_app() {
 }
 
 #[test]
-fn development_refuses_view_timelines() {
-    let plan = contract::compile(
-        r#"keyframes fade:
+fn development_accepts_view_timelines_and_guides_anonymous_scroll() {
+    let source = r#"keyframes fade:
   from opacity=0
   to opacity=1
 component App:
   view:
-    text "Good" animation="fade 1s linear both" animation-timeline="view()"
-"#,
-    )
-    .unwrap();
+    scroll height=100:
+      text "Good" animation="fade 1s linear both" animation-timeline="view()"
+"#;
+    development(&contract::compile(source).unwrap()).unwrap();
+    let plan = contract::compile(&source.replace("view()", "scroll()")).unwrap();
     let errors = development(&plan).unwrap_err();
     assert!(errors.iter().any(|r| {
         r.key.as_deref() == Some("value.style.animation_timeline")
             && r.guidance
                 .as_deref()
-                .is_some_and(|s| s.contains("-exact-drag-timeline"))
+                .is_some_and(|s| s.contains("scroll-timeline"))
     }));
 }
