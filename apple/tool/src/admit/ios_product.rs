@@ -110,9 +110,10 @@ pub fn check_ios_bundles(
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
     let gpu = build::draws_with_gpu(&manifest, plan);
-    let standalone_drawing = build::standalone_drawing(&manifest.json, gpu);
+    let standalone_drawing = build::standalone_drawing(&manifest.json);
     let canvas = !gpu && selection::app_drawers_requested(plan, app_dir, false);
-    if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, canvas) {
+    let draws = canvas || gpu;
+    if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, draws) {
         let key = build::app_code::file_name_in(app_dir).to_owned();
         refusals.push(app_error(Some(key), message, None));
     }
@@ -521,6 +522,48 @@ pub fn check_ios_bundles(
         };
         refusals.push(app_error(key, message, guidance));
     }
+    if gpu && refusals.is_empty() {
+        refusals = unlinked_drawing(plan, DRAWING_LINKS);
+    }
 
     refusals.is_empty().then_some(advice).ok_or(refusals)
+}
+
+/// The archive of an app that draws with the GPU, with the readers that the build selects for each
+/// plan. The checks above answer for those.
+pub(crate) const DRAWING_LINKS: exact_core_plan::Links =
+    link::drawing_window(exact_core_plan::StyleColumn::Ios, true)
+        .with_clipboard_writer(true)
+        .with_wakelock(true)
+        .with_orientationlock(true);
+
+/// What a GPU session cannot open. Every app with a GPU canvas has the same links, so the links
+/// that Exact generates for the plan do not answer for it.
+pub(crate) fn unlinked_drawing(
+    plan: &Plan,
+    links: exact_core_plan::Links,
+) -> Vec<IosAdmissionRefusal> {
+    let refusal = |key: Option<&str>, message, site| IosAdmissionRefusal {
+        guidance: key
+            .and_then(|key| format_refusal_guidance(key).1)
+            .or_else(|| Some("Remove its use or the canvas.".into())),
+        key: key.map(Into::into),
+        message,
+        site,
+        ..Default::default()
+    };
+    let mut sites = BTreeMap::<String, AdmissionSite>::new();
+    let host = exact_core_plan::AdmissionHost::UIKit;
+    let admission = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_insert(site);
+    });
+    match admission {
+        Ok(admission) => (admission.missing.keys())
+            .map(|key| {
+                let message = format!("An iOS app with a GPU canvas does not support `{key}`.");
+                refusal(Some(key), message, sites.get(key).copied())
+            })
+            .collect(),
+        Err(message) => vec![refusal(None, message, None)],
+    }
 }

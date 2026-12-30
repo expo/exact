@@ -102,7 +102,9 @@ const fn drawing_links(
     orientationlock: bool,
     columns: Option<&'static exact_core_plan::ColumnLink>,
 ) -> exact_core_plan::Links {
-    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+    // The engine has vertical text only when the app's generated links select it.
+    let vertical = exact_core_engine::vertical_text_bit(1) != 0;
+    let mut links = exact_core_link::drawing_window(COLUMN, vertical)
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(any(exact_wakelock, test)))
         .with_orientationlock(orientationlock);

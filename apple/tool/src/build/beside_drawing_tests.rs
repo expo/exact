@@ -19,6 +19,10 @@ fn compiled(
     if canvas {
         source.push_str("      canvas surface=rectangle() width=9 height=9\n");
     }
+    compile(app, &source)
+}
+
+fn compile(app: &Path, source: &str) -> exact_plan::Plan {
     let entry = app.join("app.contract");
     fs::write(&entry, source).unwrap();
     match contract::compile_path_ported_for_target(&entry, "ios").unwrap() {
@@ -293,4 +297,136 @@ fn a_surface_selects_the_apps_text_and_orientation_readers() {
     ] {
         assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
     }
+}
+
+/// Whether the GPU session of an iOS app can run what its check accepts.
+#[test]
+fn a_surface_links_a_session_restart_and_vertical_text() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.meter", "name": "Meter"},
+        "surfaces": {"rectangle": "meter_view::Meter"}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let archive = |go: &str, leaf: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state done = false
+  action go:
+    {go}
+  view:
+    column navigationKey="home":
+      button "Go" press=go
+      {leaf}
+      canvas surface=rectangle() width=9 height=9
+"#
+        );
+        let plan = compile(app, &source);
+        crate::admit_ios_plan(&plan, app, false).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.set_worlds(true);
+        own.select_plan_providers(&plan, &manifest, app, (false, false, false))
+            .unwrap();
+        let commands = sharing::select(&plan, false, false, false).unwrap();
+        commands.configure_archive(&mut own.config);
+        let links = own
+            .config
+            .emit_links(&plan, false, None, &mut Default::default())
+            .unwrap();
+        let recipe = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &recipe, Some("links.rs")).unwrap();
+        // The session takes vertical text from the generated links.
+        let vertical = links.contains(".with_vertical_text()");
+        let session = exact_core_link::drawing_window(exact_core_plan::StyleColumn::Ios, vertical);
+        let host = exact_core_plan::AdmissionHost::UIKit;
+        let missing = session.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        assert!(missing.is_empty(), "{missing:?}");
+        (args, vertical)
+    };
+    let restarts = |args: &[String]| args.iter().any(|arg| arg.contains("exact_restart_session"));
+    let plain = r#"text "今日""#;
+    let columns = r#"text "今日" height=130 writing-mode="vertical-rl""#;
+    let (args, vertical) = archive("done = true", plain);
+    assert!(!restarts(&args) && !vertical);
+    assert_eq!(archive("done = true", columns), (args, true));
+    let (args, vertical) = archive(r#"restartSession(path("home"))"#, plain);
+    assert!(restarts(&args) && !vertical);
+}
+
+#[test]
+fn a_shader_canvas_keeps_the_apps_uikit_commands() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    fs::create_dir(app.join("assets")).unwrap();
+    let shader = "@fragment fn fog() -> @location(0) vec4f { return vec4f(1); }\n";
+    fs::write(app.join("assets/fog.wgsl"), shader).unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": ["@exact/shader"],
+        "grants": ["clipboard.write"]
+    });
+    let write =
+        |value: &serde_json::Value| fs::write(app.join("app.json"), value.to_string()).unwrap();
+    write(&manifest);
+    let entry = app.join("app.contract");
+    let source = r#"use shader from "@exact/shader"
+component App:
+  action copy:
+    copyText("hello")
+  view:
+    column:
+      button "Copy" press=copy
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#;
+    let plan = compile(app, source);
+    crate::admit_ios_plan(&plan, app, false).unwrap();
+    let build = || {
+        super::super::prebuilt_reader_tests::Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &entry,
+            &Default::default(),
+        )
+    };
+    let built = build().unwrap();
+    let links = fs::read_to_string(built.out.path().join("Links.swift")).unwrap();
+    assert!(links.contains("takeClipboardWrites"));
+    assert!(links.contains("SurfaceView.self"));
+
+    // The check and the build give compiled app code the same answer.
+    fs::write(app.join("app.c"), "int unused;\n").unwrap();
+    manifest["host"] = serde_json::json!({"ios": {"minimumOS": "17.0"}});
+    write(&manifest);
+    let refused = app_code::no_canvas("app.c");
+    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message == refused),
+        "expected {refused}: {errors:?}"
+    );
+    let error = build().err().expect("a canvas refuses app.c");
+    assert!(error.to_string().contains(&refused), "{error}");
+}
+
+#[test]
+fn a_construct_outside_the_gpu_session_is_refused_at_its_line() {
+    let app = tempfile::tempdir().unwrap();
+    let source =
+        "component App:\n  view:\n    text \"今日\" height=130 writing-mode=\"vertical-rl\"\n";
+    let entry = app.path().join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+    assert_eq!(crate::admit::unlinked_drawing(&plan, crate::admit::DRAWING_LINKS), []);
+    // Links without the reader are the seeded failure.
+    let links = exact_core_link::drawing_window(exact_core_plan::StyleColumn::Ios, false);
+    let refusals = crate::admit::unlinked_drawing(&plan, links);
+    let [refusal] = &refusals[..] else {
+        panic!("{refusals:?}");
+    };
+    let key = refusal.key.as_deref().unwrap();
+    assert_eq!(key, "style.writing_mode");
+    let ranges = map.admission_key_ranges(&plan, "ios", key);
+    assert_eq!(ranges[0].line, 3, "{ranges:?}");
 }
