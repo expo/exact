@@ -43,7 +43,7 @@ pub(super) fn link_and_finalize(
     package_build: &native_views::local::Build<'_>,
     names: &publication::ProductNames,
     mut args: Vec<String>,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     incremental: Option<std::ops::Range<usize>>,
     exported_hooks: &[String],
 ) -> Result<Option<Product>> {
@@ -52,29 +52,16 @@ pub(super) fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
-    let entitlements = ctx.own.packages.ios_entitlements(
+    let entitlements = actor::entitlements(
+        ctx.own,
         ctx.manifest,
         ctx.identifier,
-        if simulator {
-            exact_apple_stamp::SdkTarget::Simulator
-        } else {
-            exact_apple_stamp::SdkTarget::Device
-        },
-        development,
-        // Kept secrets live in the app's private Keychain group, as account records do.
-        ctx.origin.is_some_and(|origin| origin.account.is_some())
-            || ctx.own.config.app_secrets
-            || (ctx.own.config.queries.as_deref()).is_some_and(queries::Selection::keeps_secrets),
+        ctx.options,
+        ctx.origin,
     );
     let reads = ctx
         .share_code
         .is_some_and(share_target::ShareCode::reads_secrets);
-    let signer = if let BuildAction::SignPath { prepare, .. } = &action {
-        let extensions = publication::declared_extensions(&entitlements, ctx.manifest, reads);
-        Some(prepare(&entitlements, extensions)?)
-    } else {
-        None
-    };
     let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
@@ -225,8 +212,8 @@ pub(super) fn link_and_finalize(
     if let Some(staged) = staged_order_file {
         staged.verify_link_map(&ctx.out.join("link.map"))?;
     }
-    if let BuildAction::RecordSwift { selection, .. } = action {
-        *selection = prebuilt::swift_flag_selection(&args);
+    if let BuildAction::RecordSwift { selection, .. } = &mut action {
+        **selection = prebuilt::swift_flag_selection(&args);
     }
     let symbols = run(
         "xcrun",
@@ -388,10 +375,10 @@ pub(super) fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        match signer {
-            Some(sign) => publication::Signing::Development(sign),
-            None if simulator => publication::Signing::Simulator,
-            None => publication::Signing::External((entitlements, ctx.manifest, reads)),
+        match action {
+            BuildAction::LinkSigned { signer, .. } => publication::Signing::Development(signer),
+            _ if simulator => publication::Signing::Simulator,
+            _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
         },
         exported_hooks,
         linked_app_code

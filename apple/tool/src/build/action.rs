@@ -21,6 +21,10 @@ pub(super) enum BuildAction<'a> {
         out: &'a Path,
         prepare: &'a actor::Prepare<'a>,
     },
+    LinkSigned {
+        out: &'a Path,
+        signer: Box<exact_apple_stamp::stamp::SignBundle>,
+    },
     LinkSimulatorApp,
     /// Whether it is for this machine alone, after the directory that takes it.
     ModuleHost(&'a Path, bool),

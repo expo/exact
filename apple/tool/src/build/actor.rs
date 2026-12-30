@@ -1,10 +1,14 @@
 //! Standalone products link the selected source into a private archive.
 use super::{app_bytecode, publication, BuildAction, Failure, Options, Product};
 use crate::sign::Extensions;
-use exact_apple_stamp::{plist::Entitlements, stamp::SignBundle, SdkTarget, StampError};
+use exact_apple_stamp::{
+    plist::Entitlements,
+    stamp::{SignBundle, Staged},
+    SdkTarget, StampError,
+};
 use exact_op::{Outcome, Request};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn check(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<(), String> {
     check_module(plan, map, false)
@@ -84,74 +88,97 @@ pub fn link(
         Options::development(simulator)
     };
     let source = request.cwd.join("app.contract");
-    let bundle = if signing {
-        let signer =
-            |app: &Entitlements, extensions| prepare(&out, app, extensions).map_err(signing_error);
-        signed_product(options, &source, &out, &signer)?
+    let signer =
+        |app: &Entitlements, extensions| prepare(&out, app, extensions).map_err(signing_error);
+    let action = if signing {
+        BuildAction::SignPath {
+            out: &out,
+            prepare: &signer,
+        }
     } else {
-        let action = BuildAction::LinkPath {
+        BuildAction::LinkPath {
             core: true,
             out: Some(&out),
-        };
-        let product = options.link_standalone("actor", &source, action)?;
-        if !simulator {
-            publication::signing_artifacts(&mut outcome, &product)?;
         }
-        product.bundle
     };
+    let product = options.link_standalone("actor", &source, action)?;
+    if !simulator && !signing {
+        publication::signing_artifacts(&mut outcome, &product)?;
+    }
+    let bundle = product.bundle;
     outcome.result["bundle"] = json!(bundle);
     outcome.result["signed"] = json!(simulator || signing);
     outcome.text = format!("Linked {}", bundle.display());
     Ok(outcome)
 }
 
-/// Keep all intermediates private. Publish only the verified bundle and its final byte counts.
-fn signed_product(
+pub(super) fn entitlements(
+    own: &super::core_product::Selected,
+    manifest: &contract::Manifest,
+    identifier: &str,
     options: Options,
-    source: &Path,
+    origin: Option<&super::origin::Origin>,
+) -> Entitlements {
+    // Kept secrets live in the app's private Keychain group, as account records do.
+    let account = origin.is_some_and(|origin| origin.account.is_some())
+        || own.config.app_secrets
+        || own
+            .config
+            .queries
+            .as_deref()
+            .is_some_and(super::queries::Selection::keeps_secrets);
+    let sdk = if options.simulator {
+        SdkTarget::Simulator
+    } else {
+        SdkTarget::Device
+    };
+    own.packages
+        .ios_entitlements(manifest, identifier, sdk, options.development, account)
+}
+
+/// Only the verified app and its receipt leave the private build directory.
+pub(super) fn signed_product(
+    inputs: super::BuildInputs<'_>,
     out: &Path,
     prepare: &Prepare<'_>,
-) -> super::Result<PathBuf> {
-    let parent = out
-        .parent()
-        .ok_or_else(|| Failure::check("Choose an output directory."))?;
-    std::fs::create_dir_all(parent)?;
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
+) -> super::Result<Product> {
+    let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
+    let mut app = entitlements(
+        &inputs.own,
+        &inputs.manifest,
+        identifier,
+        inputs.options,
+        inputs.admitted.origin.as_ref(),
+    );
+    // The selected activities are known before the link emits their push registry.
+    if inputs.manifest.takes_activity_pushes() {
+        app.enable_push(true);
     }
-    let stage = builder.prefix(".exact-ios-stage-").tempdir_in(parent)?;
-    let action = BuildAction::SignPath {
-        out: stage.path(),
-        prepare,
+    let reads = inputs
+        .admitted
+        .share_handler
+        .as_ref()
+        .is_some_and(|h| !h.secrets.is_empty());
+    let extensions = publication::declared_extensions(&app, &inputs.manifest, reads);
+    let signer = prepare(&app, extensions)?;
+    let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;
+    let work = tempfile::tempdir_in(stage.path())?;
+    let action = BuildAction::LinkSigned {
+        out: work.path(),
+        signer,
     };
-    let mut signed = options.link_standalone("actor", source, action)?;
+    let mut signed =
+        super::product_build::link(inputs, action)?.ok_or("signed build ended before linking")?;
     let bundle = signed.bundle;
-    signed.bundle = out.join(bundle.file_name().unwrap());
+    let name = bundle.file_name().unwrap();
+    std::fs::rename(&bundle, stage.path().join(name))?;
+    work.close()?;
+    signed.bundle = out.join(name);
     signed.executable = signed.bundle.join(signed.executable.file_name().unwrap());
-    let record = stage.path().join("product.json");
     let mut receipt = json!(signed);
     receipt["signed"] = true.into();
     receipt["distributable"] = false.into();
-    publication::write_pretty(&record, &receipt)?;
-    reject_if!(out.is_symlink() => Failure::check("Choose an output directory without a symbolic link."));
-    let _lock = publication::Output::claim(out)?;
-    let previous = signed.bundle.join("embedded.mobileprovision").is_file();
-    for entry in std::fs::read_dir(out)? {
-        let path = entry?.path();
-        if !previous || (path != out.join("product.json") && path != signed.bundle) {
-            return Err(Failure::check(
-                "Choose an empty --out or the previous signed build of this app.",
-            ));
-        }
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o700))?;
-    }
-    exact_native_cache::publish(stage, &[(&bundle, out), (&record, out)], None, |_| Ok(()))?;
-    Ok(signed.bundle)
+    publication::write_pretty(stage.path().join("product.json"), &receipt)?;
+    stage.publish().map_err(|e| Failure::check(e.message))?;
+    Ok(signed)
 }

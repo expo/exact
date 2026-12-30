@@ -129,18 +129,23 @@ class MacHandoff(Identity):
             dev.main()
 
 
+def device_pack(root):
+    manifest = json.loads(input())
+    host = manifest["hosts"][0]
+    pack = root / "pack"
+    template = pack / host["bundle_dir"]
+    template.mkdir(parents=True)
+    binary = template / host["executable_name"]
+    compile_ios(binary)
+    host.update(executable_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                host_bytes=binary.stat().st_size)
+    (pack / "apple/manifest.json").write_text(json.dumps(manifest))
+    return pack, template
+
+
 class Publication(Identity):
     def test_publish(self):
-        manifest = json.loads(input())
-        host = manifest["hosts"][0]
-        pack = self.root / "pack"
-        template = pack / host["bundle_dir"]
-        template.mkdir(parents=True)
-        binary = template / host["executable_name"]
-        compile_ios(binary)
-        host.update(executable_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-                    host_bytes=binary.stat().st_size)
-        (pack / "apple/manifest.json").write_text(json.dumps(manifest))
+        pack, template = device_pack(self.root)
         (self.root / "app.contract").write_text('component Test\n  view\n    text "Test"\n')
         shared = "org.example.signin"
         (self.root / "app.json").write_text(json.dumps({
@@ -217,8 +222,24 @@ class Publication(Identity):
 
 class LinkedExtensions(Identity):
     def test_signed_link(self):
-        input()
         app = self.root
+        pack, _ = device_pack(app)
+        out = app / ".exact/build/ios/device-signed"
+        (app / "app.contract").write_text('component Test\n  view\n    text "Test"\n')
+        (app / "app.json").write_text(json.dumps({"app": {"id": ID, "name": "Old"}}))
+        command = ["build", "ios", "--sdk", "device", "--profile", "direct",
+                   "--sign-identity", self.pin, "--device", PHONE, "--json"]
+
+        def build(*args):
+            print(json.dumps([str(app), [*command, *args]]), flush=True)
+            reply = input()
+            for item in [PHONE, self.pin, "widgets.mobileprovision", "share.mobileprovision"]:
+                self.assertNotIn(item, reply)
+            return json.loads(reply)
+
+        prior = build("--host-pack", str(pack), "--provisioning-profile", str(self.path))
+        self.assertTrue(prior["result"]["signed"], prior["findings"])
+        self.assertTrue((out / "Old.app/embedded.mobileprovision").is_file())
         (app / "app.contract").write_text("""routes nav:
   home "/"
   share "/share"
@@ -236,8 +257,6 @@ component App:
         folder.mkdir()
         sample = source.parents[1] / "tests/fixtures/widget-bundle/ios/Widgets/Streak.swift"
         (folder / "Streak.swift").write_text(sample.read_text().replace("struct Streak:", "@main struct Streak:"))
-        command = ["build", "ios", "--sdk", "device", "--profile", "direct",
-                   "--sign-identity", self.pin, "--device", PHONE, "--json"]
         group = "group." + ID + ".share"
         profiles = {}
         for name in ["app", "widgets", "share"]:
@@ -250,16 +269,9 @@ component App:
             path.write_bytes(self.cms(plistlib.dumps(profiles[name])))
             command.extend(["--provisioning-profile", path.name])
 
-        def build():
-            print(json.dumps([str(app), command]), flush=True)
-            reply = input()
-            for item in [PHONE, self.pin, "widgets.mobileprovision", "share.mobileprovision"]:
-                self.assertNotIn(item, reply)
-            return json.loads(reply)
-
         result = build()
         self.assertEqual(result["verdict"], "pass", result["findings"])
-        out = app / ".exact/build/ios/device-signed"
+        self.assertEqual({p.name for p in out.iterdir()}, {"Test.app", "product.json"})
         bundle = out / "Test.app"
         record = json.loads((out / "product.json").read_bytes())
         for data in [result["result"], record]:
