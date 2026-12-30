@@ -57,6 +57,9 @@ impl Scope {
         Ok((self.visible_frames().len() - frames.len()) as u32)
     }
     pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if let Some(row) = self.frame_region(depth) {
+            plan.facts.index_reads.borrow_mut().insert(row);
+        }
         if self.uses_route_frames(plan) {
             Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))
         } else {

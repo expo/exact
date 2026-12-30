@@ -241,8 +241,12 @@ internal class UniformPage {
 
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
-        if (view == 0L) return false
-        if (host === page && screen?.covers(canvas) == true) return true
+        val screen = screen?.takeIf { host === page }
+        if (screen?.covers(canvas) == true) return true
+        if (view == 0L) {
+            screen?.fill(canvas)
+            return false
+        }
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
@@ -273,7 +277,7 @@ internal class UniformPage {
         val shown = shows.getOrPut(top) { HashMap() }
         frame++
         if (collect(top, shown) < shown.size) shown.values.removeAll { it.frame != frame }
-        if (ground != 0) canvas.drawColor(ground)
+        if (ground != 0) canvas.drawColor(ground) else screen?.fill(canvas)
         direct = canvas
         paint(host, canvas, shown.getValue(top))
         if (EXIT_MOTION) scene.exits.drawOver(host, canvas)
