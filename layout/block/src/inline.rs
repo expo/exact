@@ -490,7 +490,11 @@ impl Paragraph {
                     let parent_writing = parent.writing;
                     let m = sides(s.margin, f.inline_basis(), ctx.tree.calc_table())?;
                     let lm = logical::LogicalMargins::from_physical(parent_writing, m);
-                    let (frag_size, baselines) = ctx.arena.with(id, |a| (a.size, a.baselines));
+                    let (frag_size, baselines) = ctx.arena.with(id, |a| {
+                        let mut baselines = a.baselines;
+                        crate::button::add_baseline(s, a, &mut baselines);
+                        (a.size, baselines)
+                    });
                     let [width, height] = logical::logical_size(parent_writing, frag_size);
                     f.hold(ctx, id);
                     self.fragments.insert(n, id);

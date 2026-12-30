@@ -248,6 +248,10 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
     let bodies = plan.facts.bodies.take();
     let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
     result.codes = walked.map(|(code, _)| *code).collect();
+    // The names and the order of shared code follow this list, so a page must not depend on the map.
+    result
+        .codes
+        .sort_unstable_by_key(|code| (code.offset, code.len));
     plan.facts.bodies.set(bodies);
     // The view also prints the arm that a literal condition never shows. That arm needs its slots
     // and adds nothing to what the page reads or moves.
