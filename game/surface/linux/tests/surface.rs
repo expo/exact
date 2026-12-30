@@ -236,6 +236,10 @@ impl Drop for Falls {
 fn a_panic_ends_the_surface_and_gives_its_reason() {
     use exact_linux_surface::ffi::*;
     use std::ffi::c_void;
+    #[cfg(windows)]
+    extern "C" fn refuse(_: *mut c_void, _: *const u8, _: usize) -> *mut c_void {
+        std::ptr::null_mut()
+    }
     extern "C" fn signal(_: *mut c_void) {}
     extern "C" fn release(count: *mut c_void) {
         // SAFETY: The context is the counter below.
@@ -248,6 +252,8 @@ fn a_panic_ends_the_surface_and_gives_its_reason() {
         let host = Host {
             context,
             signal,
+            #[cfg(windows)]
+            open_file: refuse,
             release,
         };
         let mut told = Vec::new();
