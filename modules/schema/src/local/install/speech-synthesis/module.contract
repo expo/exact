@@ -11,6 +11,6 @@ module:
   async pauseSpeech(id: string) -> boolean
   async resumeSpeech(id: string) -> boolean
   async speechSynthesisEnd(utterance: string) -> SpeechSynthesisEnd
-  async cancelSpeech() -> unit
+  async cancelSpeech(id: option<string>) -> unit
   stream speechSynthesisVoices: SpeechSynthesisVoice[] latest-value
   stream speechSynthesisState: SpeechSynthesisState latest-value

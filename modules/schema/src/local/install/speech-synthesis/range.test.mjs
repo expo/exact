@@ -95,6 +95,7 @@ async function endEach(seed) {
   first.u.onend();
   const both = Promise.all([end(second), end(second)]);
   second.u.onstart();
+  reader.cancelSpeech({id: first.id});
   second.u.onend();
   second.u.onerror({error: "synthesis-failed"});
   const finished = {utterance: second.id, error: null};
@@ -150,14 +151,24 @@ test("queued speech changes the mark only on start and ends independently", asyn
   a.u.onend();
   assert.equal((await a.end).error, null);
   assert.equal((await reader.speechSynthesisState().next()).value.utterance, a.id);
+  reader.cancelSpeech({id: a.id});
   b.u.onstart();
   assert.equal(await current(), b.id);
   const c = say(true);
+  reader.cancelSpeech({id: c.id});
+  assert.equal((await reader.speechSynthesisState().next()).value.utterance, b.id);
   say();
   c.u.onstart();
   assert.equal(await current(), "");
   assert.equal((await b.end).error, "interrupted");
   assert.equal((await c.end).error, "canceled");
+
+  const active = say();
+  active.u.onstart();
+  const queued = say(true);
+  reader.cancelSpeech({id: active.id});
+  assert.equal((await active.end).error, "interrupted");
+  assert.equal((await queued.end).error, "canceled");
   reader.destroy();
 });
 

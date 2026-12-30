@@ -101,8 +101,11 @@ fun main() {
     check(replies.last().isFailure && voice.id == previous)
     expect()
     readTea()
-    val stop = suspend { cancelSpeech(call()) }
-    stop.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    fun stop(id: String? = null) {
+        val request = suspend { cancelSpeech(call(), id) }
+        request.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    }
+    stop()
     events.onRangeStart(voice.id, 2, 3, 0)
     expect()
 
@@ -140,11 +143,14 @@ fun main() {
     events.onDone(a)
     expect(aEnd, a, null)
     expect(a)
+    stop(a)
     events.onStart(b)
     expect(b)
     readTea(queue = true)
     val c = voice.id
-    stop.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    stop(c)
+    expect(b)
+    stop(b)
     events.onStart(c)
     expect()
     expect(bEnd, b, "interrupted")
@@ -163,6 +169,7 @@ fun main() {
     val both = listOf(ask(whole), ask(whole))
     events.onStop(slow, true)
     events.onStart(whole)
+    stop(slow)
     events.onDone(whole)
     events.onError(whole, TextToSpeech.ERROR_NETWORK)
     both.forEach { expect(it, whole, null) }

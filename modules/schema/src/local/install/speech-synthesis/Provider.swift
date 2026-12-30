@@ -50,7 +50,7 @@ final class SpeechSynthesisModule: ExactModule {
 
   func cancelSpeech(context: CallContext, args: LocalSpeechSynthesis_CancelSpeechArgs) async throws
   {
-    reader.stop()
+    reader.stop(id: args.id)
   }
 
   func speechSynthesisState(context: CallContext) -> AsyncStream<SpeechSynthesisState> {
@@ -284,12 +284,17 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     return await withCheckedContinuation { request.waiting.append($0) }
   }
 
+  private func isCurrent(_ id: String) -> Bool {
+    state.utterance == id && submitted.first?.id == id
+  }
+
   func control(_ id: String, pause: Bool) -> Bool {
-    guard state.utterance == id, submitted.first?.id == id else { return false }
+    guard isCurrent(id) else { return false }
     return pause ? voice.pauseSpeaking(at: .immediate) : voice.continueSpeaking()
   }
 
-  func stop() {
+  func stop(id: String? = nil) {
+    if let id, !isCurrent(id) { return }
     cancelLookups()
     stopSubmitted()
     clearIfIdle()

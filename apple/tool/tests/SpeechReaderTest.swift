@@ -20,7 +20,7 @@ struct LocalSpeechSynthesis_EnqueueSpeechArgs {
 struct LocalSpeechSynthesis_PauseSpeechArgs { let id: String }
 struct LocalSpeechSynthesis_ResumeSpeechArgs { let id: String }
 struct LocalSpeechSynthesis_SpeechSynthesisEndArgs { let utterance: String }
-struct LocalSpeechSynthesis_CancelSpeechArgs {}
+struct LocalSpeechSynthesis_CancelSpeechArgs { let id: String? }
 
 struct SpeechUtteranceInfo: Sendable {
   let id: String
@@ -188,6 +188,7 @@ struct ReadAlong {
     range(old, 0, 2)
     reader.speechSynthesizer(voice, didFinish: old)
     reader.speechSynthesizer(voice, didCancel: old)
+    reader.stop(id: first.id)
     await check(next.id, 3, 1)
     reader.speechSynthesizer(voice, didFinish: current)
     range(current, 1, 1)
@@ -237,11 +238,14 @@ struct ReadAlong {
     let finished = try await reader.end(of: a.id)
     precondition(finished.error == nil)
     await check(a.id, 0, 1)
+    reader.stop(id: a.id)
     reader.speechSynthesizer(voice, didStart: two)
     await check(b.id)
     let c = try await reader.speak("C", lang: "en", queue: true)
     let three = voice.spoken.last!
-    reader.stop()
+    reader.stop(id: c.id)
+    await check(b.id)
+    reader.stop(id: b.id)
     reader.speechSynthesizer(voice, didStart: three)
     reader.speechSynthesizer(voice, didFinish: two)
     await check()
