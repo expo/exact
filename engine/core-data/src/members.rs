@@ -104,6 +104,30 @@ struct Member {
     asked: Asked,
     value: Value,
     failure: Option<Failure>,
+    /// The number of values so far while the call's iterator is open.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    stream: Option<u64>,
+}
+
+impl Member {
+    fn stream(&self) -> Option<u64> {
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        return self.stream;
+        #[cfg(not(any(exact_data_actor, not(exact_core_product))))]
+        None
+    }
+
+    fn set_stream(&mut self, _values: Option<u64>) {
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        {
+            self.stream = _values;
+        }
+    }
+
+    /// An open iterator that has given a value keeps its ticket but is not pending.
+    fn waits(&self) -> bool {
+        self.asked.active.is_some() && self.stream().is_none_or(|values| values == 0)
+    }
 }
 
 impl ResourceRows<'_> {
@@ -115,7 +139,7 @@ impl ResourceRows<'_> {
             .keys
             .get(&MemberKey::Number((visit as f64).to_bits()))?;
         let member = live.by_id.get(*id)?.as_ref()?;
-        if let Some(cap) = member.asked.active {
+        if let Some(cap) = member.asked.active.filter(|_| member.waits()) {
             Some(VisitLookup::Pending(cap))
         } else if member.failure.is_some() {
             Some(VisitLookup::Failed)
@@ -184,6 +208,8 @@ struct Update {
     value: Option<Value>,
     failure: Option<Failure>,
     answered: bool,
+    /// The value of an open iterator does not spend its ticket.
+    open: bool,
     #[cfg(exact_rereads)]
     next: Option<Capability>,
 }
@@ -206,6 +232,10 @@ fn apply_question(
     }
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
+    }
+    if member.stream().is_some() {
+        member.set_stream(None);
+        member.asked.answered = None;
     }
     member.asked.http = match &question {
         Question::Ask {
@@ -271,6 +301,32 @@ impl Live {
     pub(super) fn failed(&self) -> bool {
         !self.failed.is_empty()
     }
+    fn holder(&self, id: usize, cap: Capability) -> Option<&Member> {
+        let member = self.by_id.get(id)?.as_deref()?;
+        (member.asked.active == Some(cap)).then_some(member)
+    }
+    /// The number of values from the iterator that `cap` keeps open.
+    pub(super) fn stream(&self, id: usize, cap: Capability) -> Option<u64> {
+        self.holder(id, cap)?.stream()
+    }
+    pub(super) fn streams(&self) -> bool {
+        (self.by_id.iter().flatten()).any(|member| member.stream().is_some())
+    }
+    pub(super) fn open_stream(&mut self, id: usize, cap: Capability) -> bool {
+        let opens = (self.holder(id, cap)).is_some_and(|member| member.stream().is_none());
+        if opens {
+            self.member_mut(id).set_stream(Some(0));
+        }
+        opens
+    }
+    /// The iterator ended. Its last value stays.
+    pub(super) fn end_stream(&mut self, id: usize, cap: Capability) {
+        if self.stream(id, cap).is_some() {
+            let member = self.member_mut(id);
+            member.set_stream(None);
+            member.asked.active = None;
+        }
+    }
     pub(super) fn current(&self) -> bool {
         self.stale == 0
     }
@@ -299,9 +355,13 @@ impl Live {
                     member.asked.asked.as_deref().map(encode_list).as_deref(),
                 );
             }
-            out.push(u8::from(member.asked.active.is_some()));
+            let stream = member.stream();
+            out.push(u8::from(member.asked.active.is_some()) + u8::from(stream.is_some()));
             if let Some(cap) = member.asked.active {
                 push_ticket(ticket_map, cap.ticket(), out);
+            }
+            if let Some(values) = stream {
+                out.extend_from_slice(&values.to_le_bytes());
             }
         }
     }
@@ -341,6 +401,15 @@ impl Live {
                 }
             }
             member.failure = update.failure;
+            if update.open {
+                member.set_stream(member.stream().map(|values| values + 1));
+                continue;
+            }
+            if member.stream().is_some() {
+                // A failed iterator leaves its last value, which is no longer current.
+                member.set_stream(None);
+                member.asked.answered = None;
+            }
             #[cfg(exact_rereads)]
             if let Some(next) = update.next {
                 member.asked.active = Some(next);
@@ -445,17 +514,20 @@ impl Family {
             return Err(Trap::Malformed { pc: 0 });
         };
         let key_pc = self.key.last().map_or(0, |step| step.pc);
-        let mut same_order = prior.is_none() && items.len() == self.live.order.len();
+        let restart = demand == Demand::Restart;
+        let mut same_order = prior.is_none() && !restart && items.len() == self.live.order.len();
         let mut cancel = Vec::new();
         let mut live = (!same_order).then(|| {
-            if items.is_empty() {
+            if items.is_empty() || restart {
                 // A settled reply no longer needs cancellation. Preserve ordinals across remounts.
                 cancel.extend(
                     self.live
                         .by_id
                         .iter()
                         .enumerate()
-                        .filter(|(id, _)| prior.is_none_or(|p| !p.updates.contains_key(id)))
+                        .filter(|(id, _)| {
+                            prior.and_then(|p| p.updates.get(id)).is_none_or(|u| u.open)
+                        })
                         .filter_map(|(_, slot)| slot.as_deref()?.asked.active),
                 );
                 return Live {
@@ -477,13 +549,14 @@ impl Family {
             draft
         });
         // Only holes from the previous turn can be reused, in ascending order.
-        let mut free = (0..self.live.by_id.len()).filter(|&i| self.live.by_id[i].is_none());
+        let held = if restart { 0 } else { self.live.by_id.len() };
+        let mut free = (0..held).filter(|&i| self.live.by_id[i].is_none());
         let (mut positions, mut order) = (Vec::new(), Vec::new());
         if let Some(draft) = &live {
             positions.resize(draft.by_id.len(), Positions::Empty);
             order.reserve(items.len());
         }
-        let (mut calls, mut changed, mut dropped) = (BTreeMap::new(), false, false);
+        let (mut calls, mut changed, mut dropped) = (BTreeMap::new(), restart, restart);
         let (mut argument_reads, mut unique_seen) = (BTreeSet::new(), 0usize);
         for (i, item) in items.iter().enumerate() {
             let keyed = run(
@@ -521,6 +594,8 @@ impl Family {
                             asked: Asked::default(),
                             value: self.initial.clone(),
                             failure: None,
+                            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                            stream: None,
                         }));
                         if id == draft.by_id.len() {
                             draft.by_id.push(member);
@@ -567,7 +642,7 @@ impl Family {
                 changed = true;
                 let draft = live.get_or_insert_with(|| self.live.clone_draft());
                 let member = Rc::make_mut(draft.by_id[id].as_mut().expect("listed member"));
-                let was_pending = member.asked.active.is_some();
+                let was_pending = member.waits();
                 let was_stale = !member.asked.is_current_asked(resource.context);
                 let had_failure = member.failure.is_some();
                 if matches!(question, Question::Unmount(_))
@@ -586,7 +661,7 @@ impl Family {
                 );
                 if same_order {
                     draft.pending = draft.pending - usize::from(was_pending)
-                        + usize::from(member.asked.active.is_some() || calls.contains_key(&id));
+                        + usize::from(member.waits() || calls.contains_key(&id));
                     draft.stale = draft.stale - usize::from(was_stale)
                         + usize::from(!member.asked.is_current_asked(resource.context));
                     if let Some(cause) = &member.failure {
@@ -615,8 +690,7 @@ impl Family {
             for (pos, &id) in order.iter().enumerate() {
                 if positions[id].first() == pos {
                     let m = live.by_id[id].as_deref().expect("listed member");
-                    live.pending +=
-                        usize::from(m.asked.active.is_some() || calls.contains_key(&id));
+                    live.pending += usize::from(m.waits() || calls.contains_key(&id));
                     live.stale += usize::from(!m.asked.is_current_asked(resource.context));
                     if let Some(cause) = &m.failure {
                         live.failed.insert(pos, cause.clone());
@@ -857,6 +931,8 @@ impl Land {
         let member = live.member(id);
         let was_stale = !member.asked.is_current_asked(context);
         let reread = member.asked.owes_read();
+        let streams = member.stream().is_some();
+        let open = streams && answer.is_ok();
         let (value, failure, answered) = match answer {
             Ok(value) => (
                 (!exact_core_eval::equivalent(&member.value, &value)).then_some(value),
@@ -868,9 +944,9 @@ impl Land {
         let now_stale = if answered {
             member.asked.closed || member.asked.asked.is_none()
         } else {
-            was_stale
+            was_stale || streams
         };
-        self.pending -= usize::from(member.asked.active.is_some() && !reread);
+        self.pending -= usize::from(member.waits() && !reread);
         self.stale = self.stale - usize::from(was_stale) + usize::from(now_stale);
         self.failed =
             self.failed - usize::from(member.failure.is_some()) + usize::from(failure.is_some());
@@ -881,6 +957,7 @@ impl Land {
                 value,
                 failure,
                 answered,
+                open,
                 #[cfg(exact_rereads)]
                 next: None,
             },
