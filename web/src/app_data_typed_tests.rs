@@ -193,12 +193,15 @@ export function scoreViaTs(): number {
     assert_eq!(env.verdict, Verdict::Pass, "{env:?}");
 
     let assets = out.join("assets");
+    // The module that joins `app.ts` and `app.rs`, and not `app.ts` alone.
     let entry = fs::read_dir(&assets)
         .unwrap()
         .map(|e| e.unwrap().path())
         .find(|p| {
             let n = p.file_name().unwrap().to_string_lossy();
-            n.starts_with("app.") && n.ends_with(".mjs") && n.split('.').count() == 3
+            n.starts_with("app.")
+                && n.ends_with(".mjs")
+                && fs::read_to_string(p).unwrap().contains("./app-rs.")
         })
         .unwrap();
     let wasm = fs::read_dir(&assets)
