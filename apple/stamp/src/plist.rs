@@ -159,7 +159,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-fn apfs_fold(s: &str) -> String {
+/// Compare bundle paths under canonical decomposition and case folding.
+pub fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }

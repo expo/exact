@@ -468,7 +468,7 @@ pub struct Host<
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
     /// The web addresses that presses asked the GTK window to open.
-    #[cfg(feature = "reader")]
+    #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
@@ -1243,12 +1243,7 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(
-                feature = "native-fields",
-                feature = "loopback",
-                feature = "web-links"
-            ));
-            self.settle_from(press)?;
+            self.settle_from(true)?;
         }
         Ok(())
     }

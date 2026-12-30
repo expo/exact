@@ -1,6 +1,294 @@
 use super::*;
 
 #[test]
+fn an_authored_clock_needs_a_literal_grant_and_a_connected_input() {
+    let dir = Dir::fresh().unwrap();
+    let write = |file: &str, text: &str| std::fs::write(dir.0.join(file), text).unwrap();
+    write(
+        "app.contract",
+        r#"type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+type Position = { state: string, reason: string, bpm: number, anchorAt: number }
+component App:
+  state playing = false
+  state tracks: Track[] = []
+  resource position = exactTransport() as shape Position
+  action start:
+    playing = true
+  sequence click when playing:
+    play(tracks, bpm=120, clock="keys")
+  view:
+    column:
+      text position.state testId="phase"
+      button "Start" press=start testId="start"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "clock"
+  prefer midi.state granted midi.inputs "keys"
+  tap "start"
+  expect text "phase" == "waiting"
+  tap midi "keys" clock 100 500
+  expect state position.bpm == 100
+  tap midi "keys" fa
+  expect state position.anchorAt == 525
+  tap midi "keys" fc
+  expect state position.reason == "clock"
+"#,
+    );
+    let run = || exact_test(&dir.0, "app.test.contract");
+    let refused = run();
+    assert!(
+        failures(&refused)
+            .iter()
+            .any(|(_, errors)| errors.iter().any(|e| e.contains("device.midi"))),
+        "{refused:?}"
+    );
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write("strings/en.json", r#"{"purpose.midi":"Play with a clock"}"#);
+    write(
+        "app.ts",
+        r#"export const grants = "device.midi purpose.midi";"#,
+    );
+    let passed = run();
+    assert_eq!(passed.text, "1 tests, 0 failed", "{passed:?}");
+    write(
+        "app.test.contract",
+        r#"test "not connected"
+  prefer midi.state granted midi.inputs "other"
+  tap "start"
+"#,
+    );
+    let missing = run();
+    assert!(
+        failures(&missing)
+            .iter()
+            .any(|(_, errors)| !errors.is_empty()),
+        "{missing:?}"
+    );
+}
+
+const NOTES: &str = r#"type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+component App:
+  state playing = false
+  derive tracks = [Track(beats=4, loops=0, offset=0, output="synth", steps=[Step(beat=0, src="", gain=1, group="", note=60, velocity=100, channel=0, duration=0.5, haptic="")])]
+  action toggle:
+    playing = !playing
+  sequence notes when playing:
+    play(tracks, bpm=120)
+  view:
+    button "Play" press=toggle testId="toggle"
+"#;
+
+/// `app`, whose view is one button, with a collection that its session reads.
+fn beside_a_collection(app: &str) -> String {
+    let (head, button) = app.split_once("  view:\n").unwrap();
+    format!(
+        "type Note = {{ id: string }}\ncollection notes: Note key id origin:\n  order (id)\n{head}  view:\n    column:\n  {button}      list virtualized=true height=200 estimated-item-height=40:\n        for note in notes:\n          text note.id\n"
+    )
+}
+
+fn midi_app(app: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    for (file, text) in [
+        ("app.contract", app),
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.midi","name":"MIDI"}}"#,
+        ),
+        ("strings/en.json", r#"{"purpose.midi":"Play a synth"}"#),
+        (
+            "app.ts",
+            r#"export const grants = "device.midi purpose.midi";"#,
+        ),
+    ] {
+        std::fs::write(dir.0.join(file), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn midi_assertions_compare_the_output_bytes_and_time_and_let_the_case_go_on() {
+    for app in [NOTES, &beside_a_collection(NOTES)] {
+        let dir = midi_app(app);
+        std::fs::write(
+            dir.0.join("app.test.contract"),
+            r#"test "sent"
+  prefer midi.state granted midi.outputs "synth"
+  expect midi missing "synth" 90 3c 64
+  tap "toggle"
+  expect midi sent "synth" 90 3c 64 at 0
+  expect midi sent "synth" 80 3c 00 at 250
+  reload
+  expect midi missing "synth" 90 3c 64
+  tap "toggle"
+  expect midi sent "synth" 90 3c 64
+test "wrong"
+  prefer midi.state granted midi.outputs "synth, other"
+  tap "toggle"
+  expect midi sent "synth" 90 3c 65 at 0
+  expect midi sent "synth" 80 3c 00 at 251
+  expect midi sent "other" 90 3c 64
+  expect midi missing "synth" 90 3c 64 at 0
+test "denied"
+  prefer midi.state denied midi.outputs "synth"
+  tap "toggle"
+"#,
+        )
+        .unwrap();
+        let outcome = exact_test(&dir.0, "app.test.contract");
+        let cases = failures(&outcome);
+        assert_eq!(cases.len(), 3, "{outcome:?}");
+        assert!(cases[0].1.is_empty(), "{cases:?}");
+        let expected = [
+            "expected midi sent \"synth\" 90 3c 65 at 0",
+            "expected midi sent \"synth\" 80 3c 00 at 251",
+            "expected midi sent \"other\" 90 3c 64",
+            "expected midi missing \"synth\" 90 3c 64 at 0",
+        ];
+        assert_eq!(cases[1].1.len(), expected.len(), "{cases:?}");
+        for (failure, expected) in cases[1].1.iter().zip(expected) {
+            assert!(failure.contains(expected), "{failure}");
+        }
+        assert!(!cases[2].1.is_empty(), "{cases:?}");
+    }
+}
+
+#[test]
+fn a_clock_step_sends_the_tick_at_its_end() {
+    let clock = r#"type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+type Position = { anchorAt: number }
+component App:
+  state playing = false
+  state tracks: Track[] = []
+  resource position = exactTransport() as shape Position
+  derive late = position.anchorAt > 510
+  derive later = position.anchorAt > 6260
+  action start:
+    playing = true
+  sequence click when playing:
+    play(tracks, bpm=120, clock="keys")
+  view:
+    button "Start" press=start testId="start"
+"#;
+    for app in [clock, &beside_a_collection(clock)] {
+        let dir = midi_app(app);
+        // In binary floating point the last tick of each step comes after its end: thirty periods
+        // that are added up, and 323 * 2500 / 129.2.
+        std::fs::write(
+            dir.0.join("app.test.contract"),
+            r#"test "whole periods"
+  prefer midi.state granted midi.inputs "keys"
+  tap "start"
+  tap midi "keys" clock 150 500
+  tap midi "keys" fa
+  expect state late == true
+test "whole periods of a decimal tempo"
+  prefer midi.state granted midi.inputs "keys"
+  tap "start"
+  tap midi "keys" clock 129.2 6250
+  tap midi "keys" fa
+  expect state later == true
+test "too fast"
+  prefer midi.state granted midi.inputs "keys"
+  tap "start"
+  tap midi "keys" clock 2501 500
+"#,
+        )
+        .unwrap();
+        let outcome = exact_test(&dir.0, "app.test.contract");
+        let cases = failures(&outcome);
+        assert_eq!(cases.len(), 3, "{outcome:?}");
+        assert!(cases[0].1.is_empty(), "{cases:?}");
+        assert!(cases[1].1.is_empty(), "{cases:?}");
+        assert!(
+            cases[2]
+                .1
+                .iter()
+                .any(|f| f.contains("tempo from 1 to 2500")),
+            "{cases:?}"
+        );
+    }
+}
+
+/// A page that plays as it opens needs its ports by then.
+#[test]
+fn a_reload_connects_the_ports_before_the_page_opens() {
+    let dir = midi_app(&NOTES.replace("state playing = false", "state playing = false persist"));
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "plays on"
+  prefer midi.state granted
+  prefer midi.outputs "synth"
+  tap "toggle"
+  reload
+  expect state playing == true
+  expect midi sent "synth" 90 3c 64
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(
+        outcome.text,
+        "1 tests, 0 failed",
+        "{:?}",
+        failures(&outcome)
+    );
+}
+
+/// A handler that runs as the page opens reads the ports, too.
+#[test]
+fn a_reload_shows_the_ports_to_a_handler_of_the_opening_page() {
+    let app = NOTES
+        .replace(
+            "component App:",
+            "type Port = { id: string }\ntype Ports = { state: string, outputs: Port[] }\ncomponent App:\n  resource midi = exactMIDI() as shape Ports\n  state seen = \"\"\n  action look(width: number, height: number):\n    if seen == \"\":\n      seen = `${midi.state} ${midi.outputs.length}`",
+        )
+        .replace("  view:\n", "  view:\n    column resize=look:\n  ");
+    let dir = midi_app(&app);
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "opens with its ports"
+  prefer midi.state granted midi.outputs "synth"
+  reload
+  expect state seen == "granted 1"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{outcome:?}");
+}
+
+#[test]
+fn a_clock_step_of_no_length_needs_its_input() {
+    let dir = midi_app(NOTES);
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        "test \"no input\"\n  tap midi \"keys\" clock 100 0\n",
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    let cases = failures(&outcome);
+    assert!(
+        cases[0].1.iter().any(|f| f.contains("not connected")),
+        "{cases:?}"
+    );
+}
+
+#[test]
 fn a_sequence_publishes_its_anchor_and_retracts_pending_hits() {
     let dir = Dir::fresh().unwrap();
     let assets = dir.0.join("assets");

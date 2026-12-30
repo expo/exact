@@ -334,6 +334,10 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays() },
         )
+        if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
+            val canvas = canvasOf(node)
+            canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id
+        }
         if (LIST_PLACEMENT) scene.placements.attach({ report ->
             owner.post {
                 val h = sessionHandle

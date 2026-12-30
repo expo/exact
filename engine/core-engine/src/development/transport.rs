@@ -2,6 +2,7 @@
 //! test, records each hit (LLP 1125 D5).
 use super::*;
 use crate::refusal::Reason;
+use crate::sounds::midi::{Midi, BATCH, PACKETS};
 use crate::sounds::{Notes, Op, Voices, STALLED};
 use exact_core_plan::host_facts::Transport;
 
@@ -10,6 +11,8 @@ const HITS: usize = 65536;
 
 /// How often one turn can move the sequence through what its position mounts.
 const ROUNDS: usize = 16;
+
+const NO_MIDI: &str = "MIDI needs a sequence and a literal `device.midi` in the grants of `app.ts`";
 
 #[derive(Clone, Default)]
 pub(super) struct Recorder {
@@ -20,19 +23,22 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
-    pub(super) fn new(manifest: &Json) -> Self {
+    /// `midi` gives the session virtual ports.
+    pub(super) fn new(manifest: &Json, midi: bool) -> Self {
         let session = manifest["audio_session"].as_str();
         let modes = manifest["host"]["ios"]["backgroundModes"].as_array();
         Self {
+            voices: Voices::with_midi(midi.then(Box::default)),
             background_audio: matches!(session, Some("playback" | "playback-mix"))
                 && modes.is_some_and(|modes| modes.iter().any(|mode| mode == "audio")),
             ..Self::default()
         }
     }
 
-    /// Forgets a session that has closed.
+    /// Forgets a session that has closed. Its MIDI ports stay connected.
     pub(super) fn clear(&mut self) {
-        self.voices = Voices::default();
+        let midi = self.voices.midi.take();
+        self.voices = Voices::with_midi(midi.map(|midi| Box::new(midi.reopened())));
         self.history.clear();
     }
 }
@@ -61,6 +67,8 @@ impl Hit {
         let waiting = self.at >= at;
         self.by = if notes.edited.contains(&self.id) {
             "edit"
+        } else if notes.clocked.contains(&self.id) {
+            "clock"
         } else if notes.cut.contains(&(self.id, at)) {
             ["group", "cut"][usize::from(waiting)]
         } else {
@@ -76,6 +84,74 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The sounds of an authored test whose app declares a sequence, in the order issued.
     pub fn sequence_hits(&self) -> Option<&[Hit]> {
         Some(&self.inspect.dev.as_ref()?.transport.as_ref()?.history)
+    }
+
+    fn midi(&self) -> Result<&Midi, String> {
+        let dev = self.inspect.dev.as_ref();
+        let recorder = dev.and_then(|dev| dev.transport.as_ref());
+        let midi = recorder.and_then(|recorder| recorder.voices.midi.as_deref());
+        midi.ok_or_else(|| NO_MIDI.into())
+    }
+
+    fn midi_mut(&mut self) -> Result<&mut Midi, String> {
+        let dev = self.inspect.dev.as_mut();
+        let recorder = dev.and_then(|dev| dev.transport.as_mut());
+        let midi = recorder.and_then(|recorder| recorder.voices.midi.as_deref_mut());
+        midi.ok_or_else(|| NO_MIDI.into())
+    }
+
+    /// Sets the MIDI access, now and as the answer of `requestMIDIAccess()`, and which ports are
+    /// connected, for an authored test.
+    pub fn prefer_midi(
+        &mut self,
+        state: Option<&str>,
+        inputs: Option<&[String]>,
+        outputs: Option<&[String]>,
+    ) -> Result<(), String> {
+        let midi = self.midi_mut()?;
+        midi.prefer(state, inputs, outputs)?;
+        let ports = Box::new(midi.ports.clone());
+        if self.session.is_none() {
+            // The page that opens next reads them.
+            self.try_update_host_facts(|facts| {
+                facts.midi = Some(ports);
+                Ok(())
+            })?;
+        }
+        self.publish_midi()
+    }
+
+    /// Delivers clock messages from `input` in an authored test, each with its time from now in
+    /// ms: 0, or up to 50 before.
+    pub fn deliver_midi(&mut self, input: &str, packets: &[(f64, Vec<u8>)]) -> Result<(), String> {
+        let now = self.session.as_ref().ok_or("No open session")?.now();
+        if packets.len() > PACKETS || packets.iter().any(|(ms, _)| !(-BATCH..=0.).contains(ms)) {
+            return Err("One MIDI delivery has at most 64 messages of the last 50 ms".into());
+        }
+        let packets: Vec<_> = packets
+            .iter()
+            .map(|(ms, bytes)| (now + ms, bytes.clone()))
+            .collect();
+        self.midi_mut()?.receive(input, now, &packets)?;
+        self.publish_midi()
+    }
+
+    /// Whether the sequence of an authored test sent `bytes` to `output`, at the session's time
+    /// `at` if that is given.
+    pub fn sent_midi(&self, output: &str, bytes: &[u8], at: Option<f64>) -> Result<bool, String> {
+        Ok(self.midi()?.sent(output, bytes, at))
+    }
+
+    /// Runs the sequence outside a turn, with the reason if that is refused.
+    fn publish_midi(&mut self) -> Result<(), String> {
+        let refused = self.log.refused.len();
+        let verdict = self.record_sequence(Verdict::Accepted, &mut Vec::new());
+        // The reason answers this call, not the turn that comes next.
+        match self.log.refused.drain(refused..).next() {
+            Some((_, Reason::Named(reason))) => Err(reason.into()),
+            _ if verdict == Verdict::Accepted => Ok(()),
+            _ => Err(format!("The MIDI change was refused: {verdict:?}")),
+        }
     }
 
     /// The next instant in `(now, until)` at which the sequence needs a turn.
@@ -137,10 +213,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         refusal: &mut Option<&'static str>,
     ) -> Result<bool, &'static str> {
         let session = self.session.as_mut().unwrap();
-        let refused =
-            session.drain_matching_commands(|name| matches!(name, "share" | "requestMIDIAccess"));
-        if !refused.is_empty() {
-            *refusal = Some("share and requestMIDIAccess need a device; run them on one");
+        let asks = session.drain_named_commands("requestMIDIAccess");
+        let midi = recorder.voices.midi.as_mut();
+        let answered = midi.filter(|_| !asks.is_empty()).map(|midi| midi.request());
+        let refused = session.drain_matching_commands(|name| matches!(name, "share" | "sendMIDI"));
+        if !refused.is_empty() || !asks.is_empty() && answered.is_none() {
+            *refusal = Some("share, sendMIDI and requestMIDIAccess need a device; run them on one");
         }
         let now = session.now();
         let facts = self.host.facts.as_ref();
@@ -201,32 +279,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
-        let before = self
-            .host
-            .facts
-            .as_ref()
-            .and_then(|f| f.transport.as_deref());
-        let position = match recorder.voices.position(now) {
+        let facts = self.host.facts.as_deref();
+        let before = facts.and_then(|f| f.transport.as_deref());
+        let position = match recorder.voices.position(now, before) {
             Some(position) => {
                 if position.counting {
                     let end = recorder.voices.count_in_end();
                     let wake = &mut self.timing.arm.sequence_at;
-                    *wake = wake.zip(end).map(|(refill, end)| refill.min(end));
+                    *wake = [*wake, end].into_iter().flatten().reduce(f64::min);
                 }
                 Some(position)
             }
             None => before.map(|last| Transport {
                 playing: false,
                 counting: false,
-                background: last.background || last.playing && hidden,
+                background: last.background || (last.playing || last.waiting) && hidden,
+                external: false,
+                waiting: false,
+                clock_stopped: false,
                 ..last.clone()
             }),
         };
-        if position.as_ref() == before {
+        let ports = recorder.voices.midi.as_ref().map(|midi| &midi.ports);
+        if position.as_ref() == before && ports == facts.and_then(|f| f.midi.as_deref()) {
             return Ok(false);
         }
+        let ports = ports.cloned().map(Box::new);
         self.try_update_host_facts(|facts| {
             facts.transport = position.map(Box::new);
+            facts.midi = ports;
             Ok(())
         })
     }
