@@ -427,7 +427,7 @@ pub fn build_artifacts(
 /// Resolve environment credentials after admission, recording only the credentials actually used.
 pub fn build_with_notary_defaults(
     app_dir: &Path,
-    mut options: MacosBuildOptions,
+    options: MacosBuildOptions,
     release: &mut ReleaseOptions<'_>,
     defaults: Result<Option<package::Notary>, &'static str>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
@@ -442,14 +442,13 @@ pub fn build_with_notary_defaults(
     plan::admit_helpers(&app_dir, &options, use_pack)?;
     let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(&options, &compiled.packages, compiled.account.is_some())?;
-    signing::resolve_notary(&mut options, release, defaults)?;
     build_compiled(
         &app_dir,
         config,
         &options,
         compiled,
         release,
-        Product::App,
+        Product::App(defaults),
         None,
         None,
     )
@@ -470,7 +469,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
     };
     let config = configured(&app, &options)?;
     let compiled = compile_presented_app(&app, None, true)?;
-    let release = ReleaseOptions {
+    let mut release = ReleaseOptions {
         shares_caches: true,
         ..Default::default()
     };
@@ -479,7 +478,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
         config,
         &options,
         compiled,
-        &release,
+        &mut release,
         Product::Update,
         None,
         None,
@@ -488,7 +487,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
 }
 
 enum Product {
-    App,
+    App(Result<Option<package::Notary>, &'static str>),
     Development(Option<u64>),
     Update,
 }
@@ -507,7 +506,7 @@ fn build_compiled(
     mut config: MacosAppConfig,
     options: &MacosBuildOptions,
     compiled: PresentedApp,
-    release: &ReleaseOptions<'_>,
+    release: &mut ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
     mut inputs: Option<&mut Vec<PathBuf>>,
@@ -542,7 +541,9 @@ fn build_compiled(
         .map_err(BuildError::Admission)?;
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     let groups = plan::app_groups(&manifest, widget_group.as_deref());
-    if !matches!(product, Product::Update) {
+    let is_update = matches!(product, Product::Update);
+    let development = matches!(product, Product::Development(_));
+    if !is_update {
         plan::check_groups(
             &groups,
             widget_group.as_deref(),
@@ -681,7 +682,7 @@ fn build_compiled(
         stage_root,
         options,
     )?;
-    let signer = MacSigner::prepare(
+    let mut signer = MacSigner::prepare(
         options,
         &config.bundle_id,
         &entitlements,
@@ -691,6 +692,9 @@ fn build_compiled(
             .filter(|_| options.provisioning_profiles.len() == 2),
         exact_apple_tool::sign::development_driver,
     )?;
+    if let Product::App(defaults) = product {
+        signing::resolve_notary(&mut signer, options, release, defaults)?;
+    }
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
     let delivery_json = plan::admit_updates(
@@ -983,7 +987,7 @@ fn build_compiled(
 
     let compiler_work = work_dir.clone();
     drop(layers);
-    let dsym_archive = if options.release && !matches!(product, Product::Update) {
+    let dsym_archive = if options.release && !is_update {
         Some(symbols::archive(
             &stage_root,
             &stage_exec,
@@ -996,7 +1000,7 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
-    if matches!(product, Product::Development(_))
+    if development
         && !selected.origin
         && !selected.worker_engine
         && compiled.map.preview_launch().is_none()
@@ -1014,7 +1018,7 @@ fn build_compiled(
         &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
-        matches!(product, Product::Update),
+        is_update,
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",

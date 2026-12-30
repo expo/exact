@@ -814,91 +814,9 @@ fn mac_release_checks_credentials_before_loading_the_native_archive() {
     );
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
-    use std::{path::Path, process::Command};
-    let root = tempfile::tempdir().unwrap();
-    let app = root.path().join("Notes.app");
-    let contents = app.join("Contents");
-    let profile = root.path().join("Notes.provisionprofile");
-    let plan = root.path().join("plan.plist");
-    let groups = ["group.notes"];
-    let id = "org.example.notes";
-    fs::write(
-        &plan,
-        crate::plist::module_entitlements(&Default::default(), id, false, &groups),
-    )
-    .unwrap();
-    let mut driver = Command::new("/usr/bin/python3");
-    driver
-        .args([
-            "-IB",
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../cli/tests/build_ios/development.py"
-            ),
-            "mac",
-        ])
-        .arg(&profile);
-    let options = crate::MacosBuildOptions {
-        release: true,
-        signing_identity: Some("Apple Development: José Test (ABC1234567)".into()),
-        provisioning_profiles: vec![profile.clone()],
-        ..Default::default()
-    };
-    let signer =
-        super::super::MacSigner::prepare(&options, id, &plan, &contents, None, || driver).unwrap();
-    assert_eq!(
-        fs::read(contents.join("embedded.provisionprofile")).unwrap(),
-        fs::read(&profile).unwrap()
-    );
-    let expected = fs::read_to_string(profile.with_extension("sha1")).unwrap();
-    let helper = contents.join("Helpers/speech");
-    let widget = Path::new("widget.plist");
-    let mut calls = Vec::new();
-    let mut record = |cmd: &mut Command, _: &str| {
-        let args: Vec<_> = cmd.get_args().collect();
-        if args[0] == "--force" {
-            assert_eq!(args[1], "--sign");
-            assert_eq!(args[2], expected.as_str());
-            calls.push(Path::new(args.last().unwrap()).to_owned());
-        }
-        Ok(())
-    };
-    signer
-        .sign(
-            &app,
-            id,
-            Some(&helper),
-            Some(&plan),
-            None,
-            &groups,
-            &mut record,
-        )
-        .unwrap();
-    signer
-        .sign(&app, id, None, Some(&plan), Some(widget), &[], &mut record)
-        .unwrap();
-    assert_eq!(
-        calls,
-        [
-            helper,
-            app.clone(),
-            contents.join("PlugIns/ExactWidgets.appex"),
-            app
-        ]
-    );
-}
-
-#[test]
-fn contract_widget_selects_a_dedicated_mac_session_and_shared_group() {
-    use crate::build::{compatibility::requirements, compile_presented_app, record_signing_plan};
-    use crate::{MacosAppConfig, MacosBuildOptions};
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
+fn contract_widget_fixture(dir: &std::path::Path) -> serde_json::Value {
     let file = dir.join("app.json");
-    let mut manifest = serde_json::json!({
+    let manifest = serde_json::json!({
         "app":{"name":"Shelf","id":"org.example.shelf"},
         "widgets":[{"kind":"reading","families":["systemSmall","accessoryRectangular"],
           "component":"Reading", "props":"Props", "refresh":"values","preview":{"title":"empty"}}]
@@ -921,6 +839,129 @@ component Reading:
 "#,
     )
     .unwrap();
+    manifest
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
+    use crate::build::{compile_presented_app, widgets};
+    use std::{path::Path, process::Command};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    contract_widget_fixture(dir);
+    let config = crate::MacosAppConfig::load(dir).unwrap();
+    let compiled = compile_presented_app(dir, None, true).unwrap();
+    let manifest = contract::Manifest::read(dir).unwrap();
+    let id = config.bundle_id.as_str();
+    let group = widgets::group(&manifest, &compiled.packages, id).unwrap();
+    let groups = [group.as_str()];
+    let app = dir.join("Shelf.app");
+    let contents = app.join("Contents");
+    let profile = dir.join("Shelf.provisionprofile");
+    let extension = dir.join("Widgets.provisionprofile");
+    let plan = root.path().join("plan.plist");
+    fs::write(
+        &plan,
+        crate::plist::module_entitlements(&Default::default(), id, false, &groups),
+    )
+    .unwrap();
+    let mut driver = Command::new("/usr/bin/python3");
+    driver
+        .args([
+            "-IB",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../cli/tests/build_ios/development.py"
+            ),
+            "mac",
+        ])
+        .arg(&profile)
+        .arg(&extension);
+    let options = crate::MacosBuildOptions {
+        release: true,
+        signing_identity: Some("Developer ID Application: José Test (ABC1234567)".into()),
+        provisioning_profiles: vec![extension.clone(), profile.clone()],
+        ..Default::default()
+    };
+    let widget = widgets::entitlements(
+        &compiled.packages,
+        &contents,
+        &config,
+        &groups,
+        Some(&group),
+        dir,
+        &options,
+    )
+    .unwrap()
+    .unwrap();
+    let signer =
+        super::super::MacSigner::prepare(&options, id, &plan, &contents, Some(&widget), || driver)
+            .unwrap();
+    let bundle = contents.join("PlugIns/ExactWidgets.appex");
+    assert_eq!(
+        fs::read(bundle.join("Contents/embedded.provisionprofile")).unwrap(),
+        fs::read(&extension).unwrap()
+    );
+    assert_eq!(
+        fs::read(contents.join("embedded.provisionprofile")).unwrap(),
+        fs::read(&profile).unwrap()
+    );
+    let expected = fs::read_to_string(profile.with_extension("sha1")).unwrap();
+    let helper = contents.join("Helpers/speech");
+    let mut calls = Vec::new();
+    let mut record = |cmd: &mut Command, _: &str| {
+        let args: Vec<_> = cmd.get_args().collect();
+        if args[0] == "--force" {
+            assert_eq!(args[1], "--sign");
+            assert_eq!(args[2], expected.as_str());
+            calls.push(Path::new(args.last().unwrap()).to_owned());
+        }
+        Ok(())
+    };
+    signer
+        .sign(
+            &app,
+            id,
+            Some(&helper),
+            Some(&plan),
+            Some(&widget),
+            &groups,
+            &mut record,
+        )
+        .unwrap();
+    assert_eq!(calls, [bundle.clone(), helper, app.clone()]);
+    for target in [&bundle, &app] {
+        let embedded = target.join("Contents/embedded.provisionprofile");
+        let moved = target.join("displaced");
+        fs::rename(&embedded, &moved).unwrap();
+        let error = signer
+            .sign(
+                &app,
+                id,
+                None,
+                Some(&plan),
+                Some(&widget),
+                &groups,
+                |_, _| panic!("codesign ran without a profile"),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("embedded.provisionprofile"),
+            "{error}"
+        );
+        fs::rename(moved, embedded).unwrap();
+    }
+}
+
+#[test]
+fn contract_widget_selects_a_dedicated_mac_session_and_shared_group() {
+    use crate::build::{compatibility::requirements, compile_presented_app, record_signing_plan};
+    use crate::{MacosAppConfig, MacosBuildOptions};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("app.json");
+    let mut manifest = contract_widget_fixture(dir);
     let app = compile_presented_app(dir, None, false).unwrap();
     let mut config = MacosAppConfig::load(dir).unwrap();
     let (shared, report) = requirements(&app, &config, dir, false);
@@ -975,6 +1016,22 @@ component Reading:
     };
     record_signing_plan(&mut plan, dir, &pair, false, &mut blockers).unwrap();
     assert!(blockers.is_empty(), "{blockers:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let incomplete = MacosBuildOptions {
+            signing_identity: Some("A".repeat(64)),
+            provisioning_profiles: vec![file.clone()],
+            ..pair.clone()
+        };
+        let result = crate::build::build_with_notary_defaults(
+            dir,
+            incomplete,
+            &mut Default::default(),
+            Err("invalid notary defaults"),
+        );
+        let error = result.err().unwrap();
+        assert!(error.to_string().contains("need two profiles"), "{error}");
+    }
     manifest["host"] = serde_json::json!({"macos":{"appGroups":["ABC1234567.shared"]}});
     fs::write(&file, manifest.to_string()).unwrap();
     let signed = MacosBuildOptions {

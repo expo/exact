@@ -4,6 +4,7 @@ use package::Notary;
 
 pub(super) struct MacSigner {
     pub(super) identity: Option<String>,
+    profile_count: usize,
 }
 
 impl MacSigner {
@@ -33,6 +34,7 @@ impl MacSigner {
             None
         };
         Ok(Self {
+            profile_count: options.provisioning_profiles.len(),
             identity: selector.or_else(|| identity.map(str::to_owned)),
         })
     }
@@ -48,8 +50,14 @@ impl MacSigner {
         mut run: impl FnMut(&mut std::process::Command, &str) -> Result<(), String>,
     ) -> Result<(), BuildError> {
         let identity = self.identity.as_deref();
+        let extension = bundle.join("Contents/PlugIns/ExactWidgets.appex");
+        for target in [bundle, &extension].into_iter().take(self.profile_count) {
+            let profile = target.join("Contents/embedded.provisionprofile");
+            reject_if!(!profile.is_file() => BuildError::Signing(format!(
+                "Missing {}. Rebuild the app with its provisioning profiles.", profile.display()
+            )));
+        }
         if let Some(path) = widget {
-            let extension = bundle.join("Contents/PlugIns/ExactWidgets.appex");
             package::sign_bundle(
                 &extension,
                 &format!("{identifier}.widgets"),
@@ -102,7 +110,8 @@ pub(super) fn check_inputs(
 }
 
 pub(super) fn resolve_notary(
-    options: &mut MacosBuildOptions,
+    signer: &mut MacSigner,
+    options: &MacosBuildOptions,
     release: &mut ReleaseOptions<'_>,
     defaults: Result<Option<Notary>, &'static str>,
 ) -> Result<(), BuildError> {
@@ -118,17 +127,14 @@ pub(super) fn resolve_notary(
         Ok(None)
     };
     if release.notary.is_some() || !matches!(defaults, Ok(None)) {
-        let id = options
-            .signing_identity
+        let id = signer
+            .identity
             .as_deref()
             .ok_or(BuildError::ExternalSigning)?;
-        let (selector, developer_id) = exact_apple_tool::sign::mac_identity(
-            id,
-            options.provisioning_profiles.first().map(PathBuf::as_path),
-        )
-        .map_err(BuildError::Signing)?;
+        let (selector, developer_id) =
+            exact_apple_tool::sign::mac_identity(id, None).map_err(BuildError::Signing)?;
         select_notary(&mut release.notary, defaults, developer_id)?;
-        options.signing_identity = Some(selector);
+        signer.identity = Some(selector);
     }
     Ok(())
 }

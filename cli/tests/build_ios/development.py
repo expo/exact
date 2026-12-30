@@ -60,6 +60,8 @@ def compile_ios(binary, *options):
 
 
 class Identity(unittest.TestCase):
+    name = NAME
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -73,7 +75,7 @@ distinguished_name = dn
 prompt = no
 x509_extensions = ext
 [dn]
-CN = {NAME}
+CN = {cls.name}
 OU = {TEAM}
 O = Café Test
 [ext]
@@ -120,13 +122,18 @@ extendedKeyUsage = codeSigning
 
 
 class MacHandoff(Identity):
+    name = NAME.replace("Apple Development", "Developer ID Application")
+
     def test_handoff(self):
-        allowed = {"com.apple.application-identifier": PREFIX + ".*", dev.TEAM: TEAM,
-                   dev.APP_GROUPS: ["group.notes"]}
-        profile = dict(self.profile, Platform=["OSX"], Entitlements=allowed)
-        path = Path(sys.argv[2])
-        path.write_bytes(self.cms(plistlib.dumps(profile)))
-        path.with_suffix(".sha1").write_text(self.sha1.upper())
+        identifier = "org.example.shelf"
+        app, widget = map(Path, sys.argv[2:])
+        for path, suffix in [(app, ""), (widget, ".widgets")]:
+            allowed = {"com.apple.application-identifier": PREFIX + "." + identifier + suffix,
+                       dev.TEAM: TEAM, dev.APP_GROUPS: ["group." + identifier + ".widgets"]}
+            profile = dict(self.profile, Platform=["OSX"], Entitlements=allowed)
+            del profile["ProvisionedDevices"]
+            path.write_bytes(self.cms(plistlib.dumps(profile)))
+        app.with_suffix(".sha1").write_text(self.sha1.upper())
         with patch.object(dev, "run", partial(private_tools, self.chain)):
             dev.main()
 
@@ -507,7 +514,8 @@ class Signing(Identity):
 
         def profile(suffix, groups=group, **changes):
             path = self.root / (identifier + suffix + ".provisionprofile")
-            grants = {app: PREFIX + "." + identifier + suffix, dev.TEAM: TEAM, dev.APP_GROUPS: groups}
+            team = changes.get("TeamIdentifier", [TEAM])[0]
+            grants = {app: PREFIX + "." + identifier + suffix, dev.TEAM: team, dev.APP_GROUPS: groups}
             data = dict(self.profile, Platform=["OSX"], Entitlements=grants, **changes)
             path.write_bytes(self.cms(plistlib.dumps(data)))
             return path
@@ -529,6 +537,12 @@ class Signing(Identity):
                 prepare(main, profile(".widgets", **changes))
         for root in (contents, widget):
             self.assertFalse((root / "embedded.provisionprofile").exists())
+        with patch.dict(self.profile):
+            del self.profile["ProvisionedDevices"]
+            with self.assertRaisesRegex(dev.Refusal, "certificate.CN"):
+                prepare(main, profile(".widgets"))
+        with self.assertRaisesRegex(dev.Refusal, "TeamIdentifier"):
+            prepare(main, profile(".widgets", TeamIdentifier=[PREFIX]))
         extension = profile(".widgets")
         self.assertEqual(prepare(extension, main), self.sha1.upper())
         self.sign_mac_bundle(widget, plans[1], identifier + ".widgets", "XPC!")

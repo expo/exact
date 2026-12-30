@@ -199,7 +199,7 @@ pub fn build_dev_launch(
             config,
             &options,
             compiled,
-            &ReleaseOptions::default(),
+            &mut ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
             inputs.as_deref_mut(),

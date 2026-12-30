@@ -209,6 +209,11 @@ def mac_identity(identity, profile):
     return selector, name.startswith("Developer ID Application: ")
 
 
+def developer_id_profile(profile):
+    return profile.get("ProvisionsAllDevices") is True or (
+        "ProvisionsAllDevices" not in profile and "ProvisionedDevices" not in profile)
+
+
 def select(profile, identity, team, now, mac=False, store=False):
     certs = profile.get("DeveloperCertificates")
     require(isinstance(certs, list) and all(isinstance(c, bytes) for c in certs), "DeveloperCertificates")
@@ -229,7 +234,7 @@ def select(profile, identity, team, now, mac=False, store=False):
     names = re.findall(r"^[ \t]*CN=(.*)$", info, re.M)
     if store:
         kinds = ("Apple Distribution: ", "3rd Party Mac Developer Application: ")
-    elif mac and profile.get("ProvisionsAllDevices") is True:
+    elif mac and developer_id_profile(profile):
         kinds = ("Developer ID Application: ",)
     elif mac:
         kinds = ("Apple Development: ", "Mac Developer: ")
@@ -378,6 +383,7 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
     remedy = "Supply one --provisioning-profile per bundle. Check com.apple.application-identifier for " + " and ".join(targets) + "."
     require(len(profiles) == len(targets), app, remedy)
     matched = {}
+    team = None
     for path in profiles:
         raw, profile = read_profile(path)
         platforms = profile.get("Platform")
@@ -386,14 +392,17 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
         grant = allowed.get(app)
         matches = [key for key in targets if isinstance(grant, str) and permits(grant, prefix + key)]
         require(len(matches) == 1 and matches[0] not in matched, app, remedy)
-        matched[matches[0]] = raw, profile, prefix, ids["TeamIdentifier"], allowed
+        require(team is None or team == ids["TeamIdentifier"], "TeamIdentifier",
+                "Choose profiles from the same signing team for the app and widget.")
+        team = ids["TeamIdentifier"]
+        matched[matches[0]] = raw, profile, prefix, allowed
 
     plans = {key: plistlib.loads(path.read_bytes()) for key, (path, _) in targets.items()}
     store = plans[identifier].get("com.apple.security.app-sandbox") is True
     leaf = devices = None
     checked = []
     for key, (path, root) in targets.items():
-        raw, profile, prefix, team, allowed = matched[key]
+        raw, profile, prefix, allowed = matched[key]
         required = plans[key]
         required[TEAM] = team
         try:
@@ -401,7 +410,7 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
             cert = select(profile, identity, team, now, mac=True, store=store)
             require(leaf is None or leaf == cert, "DeveloperCertificates")
             leaf = cert
-            if not store and not profile.get("ProvisionsAllDevices"):
+            if not store and not developer_id_profile(profile):
                 current = {d.lower() for d in profile["ProvisionedDevices"]}
                 require(devices is None or devices.intersection(current), "ProvisionedDevices",
                         "Choose profiles that authorize the same Mac.")
@@ -425,7 +434,7 @@ def mac_grants(profile, allowed, required, store):
         require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices")
                 and not allowed.get("com.apple.security.get-task-allow"), "store profile",
                 "Supply a Mac App Store distribution profile.")
-    elif profile.get("ProvisionsAllDevices") is True:
+    elif developer_id_profile(profile):
         require(not profile.get("ProvisionedDevices"), "ProvisionsAllDevices")
     else:
         require(profile.get("ProvisionsAllDevices", False) is False, "ProvisionsAllDevices")
