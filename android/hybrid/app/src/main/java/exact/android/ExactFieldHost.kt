@@ -1196,6 +1196,7 @@ internal class ExactFieldHost(
         } else null
         binding.suppressWatch = true
         try {
+            if (MARKDOWN_FIELD) edit.resetMarkdownHistory()
             edit.keepTallLines {
                 if (selection == null || !edit.replaceText(value, selection)) edit.setText(value)
             }
