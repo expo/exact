@@ -15,13 +15,28 @@ pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String>
     Ok(())
 }
 
-/// Report what is wrong with the `decorations` of one node, apart from their styles.
+/// Report what is wrong with the `decorations` of one node and the styles that it can name.
 pub fn check_node_decorations(
     plan: &Plan,
     node: &NodesRow,
     host: AdmissionHost,
 ) -> Result<(), String> {
-    table(plan, node, host).map(drop)
+    let Some(table) = table(plan, node, host)? else {
+        return Ok(());
+    };
+    let _profiles = style::bind_profiles(plan);
+    let _theme = style::theme_batch::bind(plan);
+    rows(plan, table, &mut String::new())
+}
+
+/// Write what each style of a table paints.
+fn rows(plan: &Plan, table: &str, rows: &mut String) -> Result<(), String> {
+    let styles = decode(plan, "decoration", table)?;
+    for name in styles.names() {
+        let paint = paint(plan, name, styles.get(name).unwrap())?;
+        writeln!(rows, "({table:?}, {name:?}) => Some({paint:?}),").unwrap();
+    }
+    Ok(())
 }
 
 const COLOUR_REPAIR: &str = "Use a literal colour or a `light-dark` pair.";
@@ -191,16 +206,12 @@ pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> 
     }
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
-    let mut rows = String::new();
+    let mut arms = String::new();
     for table in tables {
-        let styles = decode(plan, "decoration", table)?;
-        for name in styles.names() {
-            let paint = paint(plan, name, styles.get(name).unwrap())?;
-            writeln!(rows, "({table:?}, {name:?}) => Some({paint:?}),").unwrap();
-        }
+        rows(plan, table, &mut arms)?;
     }
     Ok(format!(
-        "decoration: |_, table, name| match (table, name) {{ {rows} _ => None }}, "
+        "decoration: |_, table, name| match (table, name) {{ {arms} _ => None }}, "
     ))
 }
 

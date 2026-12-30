@@ -870,13 +870,7 @@ impl Native {
                     field.insert_text(&text[..fits], at);
                 });
                 let changed = editor.changed(applying.clone());
-                let weak = Rc::downgrade(editor);
-                field.connect_changed(move |v| {
-                    if let Some(edit) = weak.upgrade() {
-                        edit.ink.borrow_mut().changed(&ink::Editor::Entry(v));
-                    }
-                    changed(v.text().into())
-                });
+                field.connect_changed(move |v| changed(v.text().into()));
                 let submit = tx.clone();
                 let weak = Rc::downgrade(editor);
                 field.connect_activate(move |entry| {
@@ -1431,7 +1425,7 @@ impl Native {
                     self.applying.set(false);
                 }
                 if let Some(mut ink) = ink {
-                    ink.show(&ink::Editor::Entry(field), c);
+                    ink.show(&ink::Editor::Entry(field), c, edit);
                     edit.ink.replace(ink);
                 }
             }
@@ -1494,7 +1488,7 @@ impl Native {
                     replace_text(field, &c.title);
                 }
                 if let Some(mut ink) = ink {
-                    ink.show(&ink::Editor::Area(&buffer), c);
+                    ink.show(&ink::Editor::Area(&buffer), c, edit);
                     edit.ink.replace(ink);
                 }
                 self.applying.set(false);

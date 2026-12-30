@@ -88,9 +88,9 @@ fn runs(text: &str, spans: &[FieldDecoration], palette: paint::Palette) -> Vec<R
     runs
 }
 
-/// What a field shows of its `decorations`. Empty until it has some.
+/// What a field shows of its `decorations`. Until it has some, nothing follows its edits.
 #[derive(Default)]
-pub(super) struct Shown(Option<Last>);
+pub(super) struct Shown(Option<Box<Last>>);
 
 struct Last {
     text: String,
@@ -98,6 +98,15 @@ struct Last {
     palette: paint::Palette,
     /// An entry holds its language in the attributes that hold the ranges.
     language: Language,
+}
+
+impl Last {
+    /// Until the app answers an edit, move the ranges as a DOM range moves.
+    fn follow(&mut self, edit: Edit) {
+        for span in &mut self.spans {
+            span.range = span.range.map(|at| edit.boundary(at));
+        }
+    }
 }
 
 impl Shown {
@@ -119,29 +128,47 @@ impl Shown {
     }
 
     /// Paint an editor that shows the text of `c`.
-    pub fn show(&mut self, editor: &Editor, c: &Control) {
-        self.0 = Some(Last {
+    pub fn show(&mut self, editor: &Editor, c: &Control, field: &Rc<fields::FieldEdit>) {
+        if self.0.is_none() {
+            editor.watch(field);
+        }
+        self.0 = Some(Box::new(Last {
             text: c.title.clone(),
             spans: spans(c).unwrap_or_default().into(),
             palette: c.palette,
             language: c.language,
-        });
+        }));
         self.paint(editor);
     }
 
-    /// Until the app answers an edit, move the ranges as a DOM range moves.
-    pub fn changed(&mut self, editor: &Editor) {
+    /// Take an edit of the characters from `start` to `end`, before or after GTK makes it. An
+    /// `end` below 0 is the end of the text.
+    fn edited(&mut self, start: i32, end: i32, new: &str) {
+        let Some(last) = &mut self.0 else { return };
+        let byte = |at: i32| last.text.char_indices().nth(at as usize);
+        let [start, end] = [start, end].map(|at| byte(at).map_or(last.text.len(), |(i, _)| i));
+        let units = |text: &str| text.encode_utf16().count() as u32;
+        let at = units(&last.text[..start]);
+        let edit = Edit {
+            start: at,
+            old_end: at + units(&last.text[start..end]),
+            new_end: at + units(new),
+        };
+        last.text.replace_range(start..end, new);
+        last.follow(edit);
+    }
+
+    fn changed(&mut self, editor: &Editor) {
         let Some(last) = &mut self.0 else { return };
         let text = match editor {
             Editor::Area(b) => b.text(&b.start_iter(), &b.end_iter(), true),
             Editor::Entry(field) => field.text(),
         };
-        let edit = Edit::between(&last.text, &text);
-        for span in &mut last.spans {
-            span.range = span.range.map(|at| edit.boundary(at));
+        // GTK can shorten what it inserts, or replace the text without a signal for each edit.
+        if last.text != text.as_str() {
+            last.follow(Edit::between(&last.text, &text));
+            last.text = text.into();
         }
-        last.text = text.into();
-        self.paint(editor);
     }
 
     fn paint(&self, editor: &Editor) {
@@ -166,6 +193,53 @@ impl Shown {
 pub(super) enum Editor<'a> {
     Area(&'a TextBuffer),
     Entry(&'a Entry),
+}
+
+impl Editor<'_> {
+    /// Follow each edit where a person makes it. Two texts alone do not tell which of two equal
+    /// letters is new.
+    fn watch(&self, field: &Rc<fields::FieldEdit>) {
+        let weak = Rc::downgrade(field);
+        let edited = move |start, end, new: &str| {
+            if let Some(field) = weak.upgrade() {
+                field.ink.borrow_mut().edited(start, end, new);
+            }
+        };
+        let weak = Rc::downgrade(field);
+        let changed = move |editor: &Editor| {
+            let Some(field) = weak.upgrade() else { return };
+            let mut ink = field.ink.borrow_mut();
+            ink.changed(editor);
+            // A step can bring paint after its text, as a paste from this field does.
+            if field.action.get().is_none() {
+                ink.paint(editor);
+            }
+        };
+        let inserted = edited.clone();
+        match self {
+            Editor::Area(buffer) => {
+                buffer.connect_insert_text(move |_, at, new| {
+                    inserted(at.offset(), at.offset(), new);
+                });
+                buffer.connect_delete_range(move |_, start, end| {
+                    edited(start.offset(), end.offset(), "");
+                });
+                buffer.connect_changed(move |buffer| changed(&Editor::Area(buffer)));
+                let weak = Rc::downgrade(field);
+                buffer.connect_end_user_action(move |buffer| {
+                    if let Some(field) = weak.upgrade() {
+                        field.ink.borrow().paint(&Editor::Area(buffer));
+                    }
+                });
+            }
+            Editor::Entry(entry) => {
+                let text = entry.delegate().expect("GTK entry needs its text delegate");
+                text.connect_insert_text(move |_, new, at| inserted(*at, *at, new));
+                text.connect_delete_text(move |_, start, end| edited(start, end, ""));
+                entry.connect_changed(move |entry| changed(&Editor::Entry(entry)));
+            }
+        }
+    }
 }
 
 fn spans(c: &Control) -> Option<&[FieldDecoration]> {

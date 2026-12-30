@@ -193,7 +193,7 @@ pub(super) struct FieldEdit {
     pub(super) settling: Cell<bool>,
     deferred: Cell<bool>,
     /// Whether the current outermost buffer action has changed the text.
-    action: Cell<Option<bool>>,
+    pub(super) action: Cell<Option<bool>>,
     clear: Rc<PendingClear>,
     /// Whether the text view leaves the primary selection alone.
     #[cfg(feature = "commands")]
@@ -332,7 +332,6 @@ impl FieldEdit {
         buffer.connect_changed(move |b| {
             keep_language(b);
             let Some(edit) = weak.upgrade() else { return };
-            edit.ink.borrow_mut().changed(&ink::Editor::Area(b));
             if applying.get() {
                 return;
             }

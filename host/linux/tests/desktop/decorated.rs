@@ -396,3 +396,83 @@ fn seeded_decorations_paint_only_what_changes() {
         field.window.close();
     }
 }
+
+/// A letter typed beside an equal one belongs to the range that the caret is in.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_repeated_letter_stays_where_it_was_typed() {
+    for kind in ["textarea", "input"] {
+        let source = app(&format!("{kind} decorations=marks"), "");
+        let mut field = Field::new(&source, "a // note");
+        let end = field.text().len() as i32;
+        for (at, typed, comment) in [
+            (end - 1, "e", "// notee"),
+            (end, "e", "// note"),
+            (2, "/", "/// note"),
+            (3, "/", "/// note"),
+        ] {
+            field.select(at, at);
+            field.commit(typed);
+            assert_eq!(field.comment().0, comment, "{kind} at {at}");
+            field.undo();
+            assert_eq!(field.text(), "a // note");
+            assert_eq!(field.comment().0, "// note", "{kind} at {at}, after Undo");
+        }
+        // The first of two equal letters is outside the range, and only it goes.
+        let mut c = answer(&source, "a // note");
+        c.title = "x/// note".into();
+        let ranges = (c.meta.preferences.as_mut().unwrap().decorations.as_mut()).unwrap();
+        ranges[0].range = [2, 9];
+        field.apply(&c, u64::MAX);
+        assert_eq!(field.comment().0, "// note");
+        field.select(1, 2);
+        field.editor.emit_by_name::<()>("backspace", &[]);
+        assert_eq!(
+            (&*field.text(), &*field.comment().0),
+            ("x// note", "// note")
+        );
+        field.window.close();
+    }
+}
+
+/// Copied text is the plain source, and a paste into another field brings no paint.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_decorations_stay_out_of_the_clipboard() {
+    for kind in ["textarea", "input"] {
+        let decorated = app(&format!("{kind} decorations=marks"), "");
+        let source = Field::new(&decorated, "a // note");
+        let plain = Field::new(&app(kind, ""), "a // note");
+        let copied = [&plain, &source].map(|field| {
+            field.window.present();
+            semantics::wait_for_focus(&field.window);
+            field.editor.grab_focus();
+            field.select(2, 9);
+            field.editor.emit_by_name::<()>("copy-clipboard", &[]);
+            let board = field.editor.clipboard();
+            let text = glib::MainContext::default().block_on(board.read_text_future());
+            (board.formats().to_string(), text.unwrap().unwrap())
+        });
+        assert_eq!(copied[1].1, "// note", "{kind}");
+        assert_eq!(copied[0], copied[1], "{kind}");
+        // The clipboard holds what the decorated field copied.
+        for (field, comment) in [(&plain, ""), (&source, "// note")] {
+            field.window.present();
+            semantics::wait_for_focus(&field.window);
+            field.editor.grab_focus();
+            field.select(0, 0);
+            field.editor.emit_by_name::<()>("paste-clipboard", &[]);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let wake = glib::timeout_add_local_once(Duration::from_secs(5), || {});
+            while field.text() != "// notea // note" {
+                assert!(std::time::Instant::now() < deadline, "{kind}: no paste");
+                glib::MainContext::default().iteration(true);
+            }
+            wake.remove();
+            assert_eq!(field.comment().0, comment, "{kind}");
+        }
+        assert_eq!(greens(&plain.pixels()), 0, "{kind}");
+        source.window.close();
+        plain.window.close();
+    }
+}

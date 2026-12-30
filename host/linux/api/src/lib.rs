@@ -353,23 +353,14 @@ use gestures::sheet_transitions;
 pub use gestures::*;
 
 fn decorations(p: &Plan) -> Result<(), Refusals> {
-    use exact_core_plan::{AdmissionHost::Gtk, BindingKey};
-    let mut decorated = Vec::new();
-    for (i, n) in p.nodes.iter().enumerate() {
-        if exact_core_plan::node_bindings(p, &n).any(|b| b.is_prop(PropId::Decorations)) {
-            decorated.push((AdmissionSite::Node(exact_plan::NodesId(i as u32)), n));
-        }
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
     }
     let mut refusals = Refusals::default();
-    for (site, n) in &decorated {
-        refusals.check(*site, exact_core_link::check_node_decorations(p, n, Gtk));
-    }
-    refusals.finish()?;
-    // A style is wrong for each field that can name it.
-    if let Err(message) = exact_core_link::check_decorations(p, Gtk) {
-        for (site, _) in decorated {
-            refusals.check(site, Err(message.clone()));
-        }
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
     }
     refusals.finish()
 }

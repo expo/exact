@@ -456,3 +456,39 @@ component App
         assert_eq!(beside.list()[0].sites.len(), 1, "{view}");
     }
 }
+
+/// Each file has its own `decoration` declarations. A style that Linux cannot draw is wrong for
+/// the fields of its file alone.
+#[test]
+fn seeded_a_decoration_style_is_refused_where_a_field_can_name_it() {
+    let field = |name: &str, style: &str| {
+        format!(
+            r##"decoration comment {style}
+component {name}:
+  state draft = "// note"
+  action edit(next: string):
+    draft = next
+  view:
+    textarea aria-label="{name}" value=draft input=edit decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=0, end=7)])
+"##
+        )
+    };
+    let root = tempfile::tempdir().unwrap();
+    let bad = r#"background-color="currentcolor""#;
+    std::fs::write(root.path().join("Bad.contract"), field("Bad", bad)).unwrap();
+    let good = field("Good", r##"color="#15803d""##);
+    std::fs::write(root.path().join("Good.contract"), good).unwrap();
+    let app = root.path().join("app.contract");
+    let source = "use Bad from \"./Bad.contract\"\nuse Good from \"./Good.contract\"\ncomponent App:\n  view:\n    column:\n      Bad()\n      Good()\n";
+    std::fs::write(&app, source).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let refused = exact_linux_api::describe(root.path(), &plan, false)
+        .map(drop)
+        .unwrap_err();
+    assert!(
+        refused.contains("needs an explicit `color`"),
+        "{}",
+        &*refused
+    );
+    assert_eq!(refused.list()[0].sites.len(), 1);
+}
