@@ -530,6 +530,15 @@ fn build_staged(
         ));
     }
     let direct_trailer = if snapshot.work.runtime_direct_app || snapshot.work.runtime_table {
+        if snapshot.work.runtime_table
+            && !snapshot.work.runtime_direct_app
+            && direct.is_none_or(|s| s.functions.is_empty())
+        {
+            return Err(BuildError::new(
+                "contract-ts-direct",
+                exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL,
+            ));
+        }
         let Some(surface) = direct else {
             return Err(BuildError::new(
                 "contract-ts-direct",

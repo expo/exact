@@ -107,6 +107,17 @@ impl CapSecResolver {
         self
     }
 
+    pub(crate) fn has_direct(&self) -> bool {
+        #[cfg(feature = "direct")]
+        {
+            self.direct_app.is_some() || self.direct_table.is_some()
+        }
+        #[cfg(not(feature = "direct"))]
+        {
+            false
+        }
+    }
+
     pub fn with_native_modules(mut self, backend: Arc<dyn NativeModuleDispatcher>) -> Self {
         self.native_modules = Some(Arc::new(ExactNativeModuleCarrier::new(
             self.session.clone(),

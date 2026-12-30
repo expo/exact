@@ -162,6 +162,7 @@ pub struct IbexEngine {
     clock: clock::Clock,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
+    has_direct: bool,
     call_gate: Option<CallGate>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
@@ -198,6 +199,7 @@ impl IbexEngine {
             clock: clock::Clock::System,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
+            has_direct: false,
             call_gate: None,
             turn_host: None,
             web_events: true,
@@ -287,6 +289,7 @@ impl IbexEngine {
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
     /// module may issue host calls at top level, so it is evaluated once in its live VM.
     pub fn set_capability_resolver(&mut self, resolver: CapSecResolver) {
+        self.has_direct = resolver.has_direct();
         self.install_resolver(resolver)
     }
 
@@ -693,7 +696,7 @@ impl IbexEngine {
                 .as_ref()
                 .is_some_and(|gate| gate.secrets.is_some());
             refuse_unkept_secrets(&verified, keeps)?;
-            refuse_unbound_direct(&verified, self.install_policy.is_some())?;
+            refuse_unbound_direct(&verified, self.has_direct)?;
             verified.grants = self.apply_grant_limit(verified.grants);
             if self.install_policy.is_none() {
                 self.ensure_module_cache(module, &verified)?;

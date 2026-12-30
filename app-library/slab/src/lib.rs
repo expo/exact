@@ -47,7 +47,7 @@ impl ColKind {
     }
 
     pub fn from_app_tag(tag: u8) -> Option<Self> {
-        Self::from_tag(tag).filter(|k| matches!(k, Self::F64 | Self::Bool | Self::Str | Self::Unit))
+        Self::from_tag(tag).filter(|k| matches!(k, Self::F64 | Self::Bool | Self::Str))
     }
 
     /// `(alignment, byte_size)` of one column slot inside a row.
@@ -93,7 +93,7 @@ pub const fn align_to(offset: usize, align: usize) -> usize {
 }
 
 #[inline]
-pub const fn align8(n: usize) -> usize {
+const fn align8(n: usize) -> usize {
     align_to(n, 8)
 }
 
@@ -204,7 +204,7 @@ impl Header {
         let rows_offset = get32(bytes, 40) as usize;
         let pool_offset = get32(bytes, 44) as usize;
         let pool_len = get32(bytes, 48) as usize;
-        let total_bytes = get64(bytes, 56) as usize;
+        let total_bytes = get64(bytes, 56);
         let exp_rows = row_count
             .checked_mul(SLAB_DIR_ENTRY_BYTES)
             .and_then(|n| SLAB_HEADER_BYTES.checked_add(n))
@@ -219,7 +219,7 @@ impl Header {
         if dir_offset != SLAB_HEADER_BYTES
             || rows_offset != exp_rows
             || pool_offset != exp_pool
-            || total_bytes != bytes.len()
+            || total_bytes != bytes.len() as u64
             || pool_end > bytes.len()
         {
             return Err("table section offsets or total length are invalid");
@@ -232,53 +232,6 @@ impl Header {
             flags,
         })
     }
-}
-
-/// Full validation where untrusted bytes first become an immutable table.
-pub fn validate_table(bytes: &[u8], layout: &RowLayout) -> Result<Header, &'static str> {
-    if bytes.len() > MAX_BYTES {
-        return Err("table exceeds 16 MiB limit");
-    }
-    let hdr = Header::open(bytes, layout.schema_id, layout.stride, layout.has_null_mask)?;
-    let pool_bytes = &bytes[hdr.pool_offset..hdr.pool_end];
-    let ascii = hdr.flags & FLAG_ASCII_ONLY != 0;
-    if ascii && !pool_bytes.is_ascii() {
-        return Err("table marked ASCII-only contains non-ASCII bytes");
-    }
-    let pool =
-        core::str::from_utf8(pool_bytes).map_err(|_| "invalid UTF-8 in table string pool")?;
-    for r in 0..hdr.row_count {
-        let row = &bytes[hdr.rows_offset + r * layout.stride..][..layout.stride];
-        let nulls = if layout.has_null_mask {
-            get64(row, 0)
-        } else {
-            0
-        };
-        for (c, col) in layout.cols.iter().enumerate() {
-            if col.nullable && (nulls & (1u64 << c)) != 0 {
-                continue;
-            }
-            match col.kind {
-                ColKind::F64 if !read_f64(row, col.offset).is_finite() => {
-                    return Err("table contains non-finite number");
-                }
-                ColKind::Bool if get32(row, col.offset) > 1 => {
-                    return Err("table contains invalid boolean");
-                }
-                ColKind::Str => {
-                    let (off, end) =
-                        read_str_range(row, col.offset).ok_or("table string span overflow")?;
-                    if end > pool.len()
-                        || (!ascii && (!pool.is_char_boundary(off) || !pool.is_char_boundary(end)))
-                    {
-                        return Err("table string span is out of bounds or not UTF-8 aligned");
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(hdr)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -493,7 +446,13 @@ mod tests {
         .unwrap();
         let bytes = words_to_bytes(&words, len);
         assert_eq!(bytes.as_slice(), &GOLDEN_ORDER_BYTES);
-        let hdr = validate_table(&bytes, &layout).unwrap();
+        let hdr = Header::open(
+            &bytes,
+            layout.schema_id,
+            layout.stride,
+            layout.has_null_mask,
+        )
+        .unwrap();
         assert_eq!(hdr.row_count, 2);
         let row0 = &bytes[hdr.rows_offset..hdr.rows_offset + layout.stride];
         assert_eq!(read_f64(row0, 0), 12.5);
@@ -503,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_every_damaged_table_at_ingest_boundary() {
+    fn header_open_rejects_every_damaged_header_and_high_total_bits() {
         let layout = order_layout();
         let base = GOLDEN_ORDER_BYTES.to_vec();
         let cases: &[(&str, fn(&mut Vec<u8>))] = &[
@@ -516,29 +475,32 @@ mod tests {
             ("unknown_flag", |b| b[32] |= 0x80),
             ("truncated", |b| b.truncate(100)),
             ("bad_total", |b| b[56] = 160),
+            ("high_total_bits", |b| b[60] = 1),
             ("bad_rows_off", |b| b[40] = 120),
             ("bad_pool_off", |b| b[44] = 168),
-            ("bad_ascii_flag", |b| b[160] = 0xc3),
-            ("bad_utf8", |b| {
-                b[32] &= !(FLAG_ASCII_ONLY as u8);
-                b[160] = 0xff;
-            }),
-            ("nan_f64", |b| {
-                b[112..120].copy_from_slice(&f64::NAN.to_le_bytes())
-            }),
-            ("inf_f64", |b| {
-                b[112..120].copy_from_slice(&f64::INFINITY.to_le_bytes())
-            }),
-            ("bad_bool", |b| b[120] = 2),
-            ("str_oob", |b| {
-                b[128..132].copy_from_slice(&99u32.to_le_bytes())
-            }),
         ];
         for (name, corrupt) in cases {
             let mut damaged = base.clone();
             corrupt(&mut damaged);
-            assert!(validate_table(&damaged, &layout).is_err(), "{name}");
+            assert!(
+                Header::open(
+                    &damaged,
+                    layout.schema_id,
+                    layout.stride,
+                    layout.has_null_mask
+                )
+                .is_err(),
+                "{name}"
+            );
         }
+        // Encoder refuses non-finite numbers and writes UTF-8 flag accurately.
+        assert!(encode_words(&layout, 1, |_, c| match c {
+            0 => Some(Cell::F64(f64::NAN)),
+            1 => Some(Cell::Bool(true)),
+            2 => Some(Cell::Str("x")),
+            _ => None,
+        })
+        .is_none());
         let (words, len) = encode_words(&layout, 1, |_, c| match c {
             0 => Some(Cell::F64(1.0)),
             1 => Some(Cell::Bool(true)),
@@ -546,10 +508,14 @@ mod tests {
             _ => None,
         })
         .unwrap();
-        let mut non_ascii = words_to_bytes(&words, len);
-        assert!(validate_table(&non_ascii, &layout).is_ok());
-        let row_at = get32(&non_ascii, 40) as usize;
-        non_ascii[row_at + 16..row_at + 20].copy_from_slice(&1u32.to_le_bytes());
-        assert!(validate_table(&non_ascii, &layout).is_err());
+        let non_ascii = words_to_bytes(&words, len);
+        let hdr = Header::open(
+            &non_ascii,
+            layout.schema_id,
+            layout.stride,
+            layout.has_null_mask,
+        )
+        .unwrap();
+        assert_eq!(hdr.flags & FLAG_ASCII_ONLY, 0);
     }
 }

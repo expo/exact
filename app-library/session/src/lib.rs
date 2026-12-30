@@ -100,6 +100,23 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
+    /// Opens the static library descriptors in `app` without starting worker threads.
+    ///
+    /// # Safety
+    /// `app` is what the build linked or packed for this app, and `platform` remains valid until
+    /// the process ends.
+    pub unsafe fn open_libraries(
+        app: &AppLibraries,
+        platform: &abi::Platform,
+    ) -> Result<Vec<Library>, String> {
+        let mut out = Vec::with_capacity(app.count);
+        for at in 0..app.count {
+            let entry = *app.entries.add(at);
+            out.push(Library::new(entry(platform))?);
+        }
+        Ok(out)
+    }
+
     /// Opens the libraries of `app` with `platform`, refusing duplicate source names. `services`
     /// gives what a library asks for, and a value whose drop ends that.
     ///

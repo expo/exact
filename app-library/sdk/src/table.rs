@@ -49,7 +49,10 @@ impl Table {
     /// As `read` does.
     pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
         self.read(|bytes| {
-            let rows = Rows::<R>::open(bytes).map_err(|why| Error::code("E_TABLE", why))?;
+            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
+            // validates UTF-8 when sealing the table.
+            let rows =
+                unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
             Ok(read(rows))
         })
     }
@@ -128,7 +131,10 @@ impl Kept {
     /// Validates this kept table as typed `R` rows and reads them in place.
     pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
         self.read(|bytes| {
-            let rows = Rows::<R>::open(bytes).map_err(|why| Error::code("E_TABLE", why))?;
+            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
+            // validates UTF-8 when sealing the table.
+            let rows =
+                unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
             Ok(read(rows))
         })
     }

@@ -13,7 +13,11 @@ pub const ERR_TABLE: i32 = -3;
 pub const ERR_UTF8: i32 = -4;
 
 /// Generated for every flat Contract record type in `exact_types`.
-pub trait Row: Sized {
+///
+/// # Safety
+/// Implementors must ensure `ROW_STRIDE`, `SCHEMA_ID`, `HAS_NULL_MASK`, and `row` match the
+/// IBSL v1 layout produced by Exact for this record type.
+pub unsafe trait Row: Sized {
     const NAME: &'static str;
     const SCHEMA_ID: u64;
     const ROW_STRIDE: usize;
@@ -21,7 +25,10 @@ pub trait Row: Sized {
 
     type Ref<'a>;
 
-    fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a>;
+    /// # Safety
+    /// `row_bytes` must be `Self::ROW_STRIDE` bytes from a valid IBSL v1 table whose string `pool`
+    /// is valid UTF-8 and whose string spans lie on UTF-8 boundaries in `pool`.
+    unsafe fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a>;
 }
 
 /// Zero-copy typed view of an IBSL v1 table borrowing its backing slice for the call or turn.
@@ -31,13 +38,13 @@ pub trait Row: Sized {
 /// use std::cell::RefCell;
 ///
 /// struct Order;
-/// impl Row for Order {
+/// unsafe impl Row for Order {
 ///     const NAME: &'static str = "Order";
 ///     const SCHEMA_ID: u64 = 1;
 ///     const ROW_STRIDE: usize = 8;
 ///     const HAS_NULL_MASK: bool = false;
 ///     type Ref<'a> = f64;
-///     fn row<'a>(row_bytes: &'a [u8], _: &'a [u8]) -> f64 {
+///     unsafe fn row<'a>(row_bytes: &'a [u8], _: &'a [u8]) -> f64 {
 ///         exact_app::slab::read_f64(row_bytes, 0)
 ///     }
 /// }
@@ -49,6 +56,26 @@ pub trait Row: Sized {
 /// fn stash(orders: Rows<'_, Order>) {
 ///     KEPT.with(|slot| *slot.borrow_mut() = Some(orders));
 /// }
+/// ```
+///
+/// Safe code cannot construct `&str` from unchecked bytes via `Rows::open` or `read_str`:
+///
+/// ```compile_fail
+/// let _ = exact_app::slab::read_str(&[0, 0, 0, 0, 2, 0, 0, 0], &[0xff, 0xfe], 0);
+/// ```
+///
+/// ```compile_fail
+/// use exact_app::slab::{Row, Rows};
+/// struct S;
+/// unsafe impl Row for S {
+///     const NAME: &'static str = "S";
+///     const SCHEMA_ID: u64 = 1;
+///     const ROW_STRIDE: usize = 8;
+///     const HAS_NULL_MASK: bool = false;
+///     type Ref<'a> = ();
+///     unsafe fn row<'a>(_: &'a [u8], _: &'a [u8]) {}
+/// }
+/// let _ = Rows::<S>::open(&[]);
 /// ```
 pub struct Rows<'a, R: Row> {
     rows: &'a [u8],
@@ -66,7 +93,10 @@ impl<R: Row> Clone for Rows<'_, R> {
 impl<R: Row> Copy for Rows<'_, R> {}
 
 impl<'a, R: Row> Rows<'a, R> {
-    pub fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
+    /// # Safety
+    /// `bytes` must have been produced by Exact's IBSL v1 encoder so its string pool is valid
+    /// UTF-8 and every non-null string column span lies on UTF-8 boundaries in the pool.
+    pub unsafe fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
         let h = exact_slab::Header::open(bytes, R::SCHEMA_ID, R::ROW_STRIDE, R::HAS_NULL_MASK)?;
         Ok(Self {
             rows: &bytes[h.rows_offset..h.pool_offset],
@@ -77,14 +107,15 @@ impl<'a, R: Row> Rows<'a, R> {
     }
 
     /// # Safety
-    /// `view.bytes` must reference readable immutable IBSL v1 bytes for lifetime `'a`.
+    /// `view.bytes` must reference readable immutable IBSL v1 bytes produced by Exact's encoder
+    /// for lifetime `'a`.
     #[inline]
     pub unsafe fn open_direct(view: &'a abi::View) -> Result<Self, i32> {
         if view.bytes.length < exact_slab::SLAB_HEADER_BYTES || view.bytes.data.is_null() {
             return Err(ERR_TABLE);
         }
         let slice = unsafe { core::slice::from_raw_parts(view.bytes.data, view.bytes.length) };
-        Self::open(slice).map_err(|_| ERR_TABLE)
+        unsafe { Self::open(slice) }.map_err(|_| ERR_TABLE)
     }
 
     #[inline]
@@ -103,7 +134,8 @@ impl<'a, R: Row> Rows<'a, R> {
             return None;
         }
         let start = index * R::ROW_STRIDE;
-        Some(R::row(&self.rows[start..start + R::ROW_STRIDE], self.pool))
+        // SAFETY: `self` was opened from a host-encoded IBSL table with verified row bounds.
+        Some(unsafe { R::row(&self.rows[start..start + R::ROW_STRIDE], self.pool) })
     }
 
     #[inline]
@@ -169,14 +201,17 @@ pub unsafe fn read_str_arg<'a>(bytes: &'a abi::Bytes) -> Result<&'a str, i32> {
     core::str::from_utf8(slice).map_err(|_| ERR_UTF8)
 }
 
+/// # Safety
+/// `pool` must be valid UTF-8 and the `(start, len)` span at `row[offset..offset + 8]` must lie
+/// on UTF-8 character boundaries in `pool`.
 #[inline]
-pub fn read_str<'a>(row: &[u8], pool: &'a [u8], offset: usize) -> &'a str {
+pub unsafe fn read_str<'a>(row: &[u8], pool: &'a [u8], offset: usize) -> &'a str {
     let (start, end) =
         exact_slab::read_str_range(row, offset).expect("table string range overflow");
     let slice = pool
         .get(start..end)
         .expect("table string range out of bounds");
-    // SAFETY: Exact's encoder writes valid UTF-8 strings into the pool before sealing the table.
+    // SAFETY: caller guarantees `pool` is valid UTF-8 and `(start, end)` are char boundaries.
     unsafe { core::str::from_utf8_unchecked(slice) }
 }
 

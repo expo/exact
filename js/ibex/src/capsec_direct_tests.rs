@@ -15,6 +15,7 @@ fn col(name: &str, kind: TableScalar) -> TableColumn {
         name: name.into(),
         kind,
         nullable: false,
+        variants: Vec::new(),
     }
 }
 
@@ -696,5 +697,134 @@ export function loopEmpty(iters) { let acc = 0; for (let i = 0; i < iters; i++) 
         "BENCH make_table_4096: median={make_4096_median_us:.1}us (min={:.1}us max={:.1}us)",
         make_us.iter().copied().fold(f64::INFINITY, f64::min),
         make_us.iter().copied().fold(0.0f64, f64::max),
+    );
+}
+
+#[test]
+fn enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct() {
+    let item_schema = TableSchema {
+        name: "Item".into(),
+        columns: vec![col("x", TableScalar::F64)],
+    };
+    let take_one = DirectFunction {
+        name: "takeOne".into(),
+        params: vec![DirectParam::Table(item_schema.clone()), DirectParam::Number],
+        ret: DirectReturn::Number,
+    };
+    unsafe extern "C" fn take_one_fn(args: *const abi::DirectArg, out: *mut c_void) -> i32 {
+        let view = &(*args).view;
+        let bytes = core::slice::from_raw_parts(view.bytes.data, view.bytes.length);
+        let rows_off = exact_slab::get32(bytes, 40) as usize;
+        let count = exact_slab::get32(bytes, 24) as usize;
+        let mut sum = (*args.add(1)).number;
+        for i in 0..count {
+            sum += exact_slab::read_f64(&bytes[rows_off + i * 8..], 0);
+        }
+        out.cast::<f64>().write(sum);
+        0
+    }
+    let trailer = DirectTrailer {
+        tables: vec![item_schema],
+        functions: vec![take_one.clone()],
+    };
+    let lib = make_library(vec![(
+        "takeOne".into(),
+        take_one.digest(),
+        take_one_fn as *const c_void,
+    )]);
+
+    // 1.6 oversized Proxy array rejected before iterating a single element; 2.5 non-array rejected,
+    // own accessor and prototype-filled hole read as JS reads them; 2.7 extra arg rejected.
+    let js = r#"
+import { takeOne } from "exact:app";
+import { table } from "exact:table";
+function run() {
+  // 2.5: array-like non-Array rejected
+  let nonArrOk = false;
+  try { table.Item({ length: 1, 0: { x: 1 } }); } catch (e) { nonArrOk = /array/.test(String(e)); }
+
+  // 1.6: oversized Proxy around Array fails before touching element 0
+  let hits = 0;
+  let oversizedOk = false;
+  const huge = new Proxy([], {
+    get(_t, k) {
+      if (k === "length") return 600000;
+      hits++;
+      return { x: 1 };
+    }
+  });
+  try { table.Item(huge); } catch (e) { oversizedOk = /16 MiB/.test(String(e)); }
+
+  // 2.5: real Array with own accessor at index 0
+  const withGetter = [{ x: 10 }];
+  Object.defineProperty(withGetter, 0, { get() { return { x: 7 }; }, enumerable: true, configurable: true });
+  const fromGetter = takeOne(table.Item(withGetter), 0);
+
+  // 2.5: sparse Array with hole inheriting from Array.prototype
+  const proto = Object.create(Array.prototype);
+  proto[0] = { x: 4 };
+  const sparse = new Array(2);
+  sparse[1] = { x: 5 };
+  Object.setPrototypeOf(sparse, proto);
+  const fromHole = takeOne(table.Item(sparse), 0);
+
+  // 2.7: extra argument rejected
+  let extraArgOk = false;
+  try { takeOne(table.Item([{ x: 1 }]), 2, 999); } catch (e) { extraArgOk = /expects 2 arguments, got 3/.test(String(e)); }
+
+  return JSON.stringify({ nonArrOk, oversizedOk, hits, fromGetter, fromHole, extraArgOk });
+}
+"#;
+    let ibc = compile_direct_ibc(js, &trailer);
+    let mut plan = PlanBuilder::new(0, 0);
+    let str_ty = plan.primitive(exact_plan::TypeKind::String);
+    plan.source("run", &[], str_ty);
+    let plan = plan.finish().unwrap();
+
+    let mut carrier = IbexAppCarrier::from_plan(plan.clone(), ibc.clone(), EngineConfig::default())
+        .unwrap()
+        .with_direct_libraries(vec![lib])
+        .unwrap();
+    let empty_args = Value::list(vec![]).to_bytes();
+    let Reply::Called(Ok(bytes)) = carrier.reply(None, "run", &empty_args) else {
+        panic!("expected text result");
+    };
+    let val = Value::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        val.as_str().unwrap(),
+        r#"{"nonArrOk":true,"oversizedOk":true,"hits":0,"fromGetter":7,"fromHole":9,"extraArgOk":true}"#
+    );
+
+    // 3.3: HTTP transport installed without direct libraries still triggers refuse_unbound_direct.
+    struct NoopTransport;
+    impl crate::capsec_carriers::HttpTransport for NoopTransport {
+        fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+            Err("unused".into())
+        }
+        fn send_hop(
+            &self,
+            _: &crate::capsec_carriers::HttpRequest,
+            _: std::net::IpAddr,
+            _: &mut dyn FnMut(usize) -> Result<(), crate::capsec_carriers::CarrierError>,
+        ) -> Result<
+            crate::capsec_carriers::HttpResponse<Box<dyn std::io::Read>>,
+            crate::capsec_carriers::CarrierError,
+        > {
+            Err(crate::capsec_carriers::CarrierError::Transport(
+                "unused".into(),
+            ))
+        }
+    }
+    let mut http_only = IbexAppCarrier::from_plan(plan, ibc, EngineConfig::default())
+        .unwrap()
+        .with_http_transport(Arc::new(NoopTransport))
+        .unwrap();
+    let Reply::Called(Err(fail)) = http_only.reply(None, "run", &empty_args) else {
+        panic!("expected unbound direct refusal");
+    };
+    assert!(
+        fail.message.contains("exact:app") && !fail.message.contains("Gate 1 refusal"),
+        "expected refuse_unbound_direct message, got: {}",
+        fail.message
     );
 }

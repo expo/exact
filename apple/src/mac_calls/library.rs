@@ -67,11 +67,6 @@ impl Libraries {
         self.inner.take(calls, |cap| Interim::info(cap).ticket);
     }
 
-    #[cfg(exact_app_direct)]
-    pub fn libraries(&self) -> Vec<exact_library_session::Library> {
-        self.inner.libraries()
-    }
-
     /// The answers that came since the last time, without those that the session dropped.
     pub fn answers(&mut self) -> Answers {
         self.inner.answers()

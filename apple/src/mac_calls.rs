@@ -796,20 +796,43 @@ pub unsafe extern "C" fn exact_app_libraries_install(
     let (Some(worker), libraries) = (raw.cast::<Worker>().as_mut(), libraries.as_ref()) else {
         return false;
     };
+    #[cfg(exact_app_direct)]
+    let direct_libs = {
+        let bytecode = std::mem::take(&mut worker.bytecode);
+        if bytecode.is_empty() {
+            None
+        } else {
+            let opened = match libraries {
+                Some(app) => {
+                    match exact_library_session::Libraries::<()>::open_libraries(
+                        app,
+                        &exact_library_session::abi::Platform::NONE,
+                    ) {
+                        Ok(libs) => libs,
+                        Err(why) => {
+                            eprintln!("exact: this app's compiled code did not open: {why}");
+                            return false;
+                        }
+                    }
+                }
+                None => Vec::new(),
+            };
+            if let Err(why) =
+                exact_js_ibex::capsec_direct::check_direct_libraries(&bytecode, &opened)
+            {
+                eprintln!("exact: this app's compiled code did not open: {why}");
+                return false;
+            }
+            Some(opened)
+        }
+    };
     let installed = libraries.map_or(Ok(()), |libraries| worker.libraries.install(libraries));
     if let Err(why) = installed {
         eprintln!("exact: this app's compiled code did not open: {why}");
         return false;
     }
     #[cfg(exact_app_direct)]
-    if !worker.bytecode.is_empty() {
-        let libs = worker.libraries.libraries();
-        if let Err(why) =
-            exact_js_ibex::capsec_direct::check_direct_libraries(&worker.bytecode, &libs)
-        {
-            eprintln!("exact: this app's compiled code did not open: {why}");
-            return false;
-        }
+    if let Some(libs) = direct_libs {
         if worker
             .requests
             .send(Request::DirectLibraries(libs))

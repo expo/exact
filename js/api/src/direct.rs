@@ -7,11 +7,18 @@ use std::fmt::Write as _;
 
 pub const MAX_DIRECT_PARAMS: usize = 16;
 
+/// Shared build-time refusal across all hosts when `app.ts` imports `exact:table` without any
+/// direct function in `app.rs`.
+pub const NO_DIRECT_TABLE_REFUSAL: &str =
+    "Importing `exact:table` requires at least one direct function in app.rs.";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TableColumn {
     pub name: String,
     pub kind: TableScalar,
     pub nullable: bool,
+    /// Non-empty when the Contract field is a string `enum<...>` vocabulary.
+    pub variants: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -40,18 +47,27 @@ impl TableSchema {
     }
 
     pub fn write_canonical(&self, out: &mut String) {
-        out.push_str("table{");
+        let _ = write!(out, "table {}{{", self.name);
         for (i, c) in self.columns.iter().enumerate() {
             if i != 0 {
                 out.push(',');
             }
-            let _ = write!(
-                out,
-                "{}:{}{}",
-                c.name,
-                c.kind.canonical_name(),
-                if c.nullable { "?" } else { "" }
-            );
+            let _ = write!(out, "{}:", c.name);
+            if c.variants.is_empty() {
+                out.push_str(c.kind.canonical_name());
+            } else {
+                out.push_str("enum(");
+                for (j, v) in c.variants.iter().enumerate() {
+                    if j != 0 {
+                        out.push('|');
+                    }
+                    let _ = write!(out, "{v:?}");
+                }
+                out.push(')');
+            }
+            if c.nullable {
+                out.push('?');
+            }
         }
         out.push('}');
     }
@@ -154,8 +170,8 @@ impl DirectFunction {
         match &self.ret {
             DirectReturn::Number => out.push_str("number"),
             DirectReturn::Bool => out.push_str("bool"),
-            DirectReturn::Record { fields, .. } => {
-                out.push('{');
+            DirectReturn::Record { name, fields } => {
+                let _ = write!(out, "{name}{{");
                 for (i, f) in fields.iter().enumerate() {
                     if i != 0 {
                         out.push(',');
@@ -301,6 +317,10 @@ fn encode_table(out: &mut Vec<u8>, t: &TableSchema) {
     for c in &t.columns {
         put_str(out, &c.name);
         out.extend_from_slice(&[c.kind as u8, u8::from(c.nullable)]);
+        out.extend_from_slice(&(c.variants.len() as u32).to_le_bytes());
+        for v in &c.variants {
+            put_str(out, v);
+        }
     }
 }
 
@@ -348,13 +368,15 @@ impl<'a> Reader<'a> {
                 1 => true,
                 _ => return None,
             };
+            let variants = r.list(256, Reader::string)?;
             Some(TableColumn {
                 name,
                 kind,
                 nullable,
+                variants,
             })
         })?;
-        Some(TableSchema { name, columns })
+        (!columns.is_empty()).then_some(TableSchema { name, columns })
     }
 }
 
@@ -363,30 +385,23 @@ mod tests {
     use super::*;
     use exact_js_value::slab::{ColumnKind, SlabLayout};
 
+    fn col(name: &str, kind: TableScalar, nullable: bool) -> TableColumn {
+        TableColumn {
+            name: name.into(),
+            kind,
+            nullable,
+            variants: Vec::new(),
+        }
+    }
+
     fn order_schema() -> TableSchema {
         TableSchema {
             name: "Order".into(),
             columns: vec![
-                TableColumn {
-                    name: "price".into(),
-                    kind: TableScalar::F64,
-                    nullable: false,
-                },
-                TableColumn {
-                    name: "quantity".into(),
-                    kind: TableScalar::F64,
-                    nullable: false,
-                },
-                TableColumn {
-                    name: "active".into(),
-                    kind: TableScalar::Bool,
-                    nullable: false,
-                },
-                TableColumn {
-                    name: "name".into(),
-                    kind: TableScalar::Str,
-                    nullable: false,
-                },
+                col("price", TableScalar::F64, false),
+                col("quantity", TableScalar::F64, false),
+                col("active", TableScalar::Bool, false),
+                col("name", TableScalar::Str, false),
             ],
         }
     }
@@ -495,5 +510,69 @@ mod tests {
         assert!(check_direct_exports(&req, &[("best".into(), f2.digest())])
             .unwrap_err()
             .contains("other types"));
+
+        // Distinct nominal record names and enum variant sets change the digest while keeping
+        // the runtime schema_id structural.
+        let point = TableSchema {
+            name: "Point".into(),
+            columns: vec![col("x", TableScalar::F64, false)],
+        };
+        let velocity = TableSchema {
+            name: "Velocity".into(),
+            ..point.clone()
+        };
+        assert_eq!(point.schema_id(), velocity.schema_id());
+        let fn_point = DirectFunction {
+            name: "f".into(),
+            params: vec![DirectParam::Table(point)],
+            ret: DirectReturn::Number,
+        };
+        let fn_vel = DirectFunction {
+            name: "f".into(),
+            params: vec![DirectParam::Table(velocity)],
+            ret: DirectReturn::Number,
+        };
+        assert_ne!(fn_point.digest(), fn_vel.digest());
+
+        let enum_a = TableSchema {
+            name: "Tag".into(),
+            columns: vec![TableColumn {
+                name: "k".into(),
+                kind: TableScalar::Str,
+                nullable: false,
+                variants: vec!["open".into(), "closed".into()],
+            }],
+        };
+        let enum_b = TableSchema {
+            name: "Tag".into(),
+            columns: vec![TableColumn {
+                name: "k".into(),
+                kind: TableScalar::Str,
+                nullable: false,
+                variants: vec!["draft".into(), "live".into()],
+            }],
+        };
+        assert_eq!(enum_a.schema_id(), enum_b.schema_id());
+        let fn_a = DirectFunction {
+            name: "g".into(),
+            params: vec![DirectParam::Table(enum_a)],
+            ret: DirectReturn::Number,
+        };
+        let fn_b = DirectFunction {
+            name: "g".into(),
+            params: vec![DirectParam::Table(enum_b)],
+            ret: DirectReturn::Number,
+        };
+        assert_ne!(fn_a.digest(), fn_b.digest());
+
+        // Zero-column tables are rejected by DirectTrailer::decode.
+        let bad = DirectTrailer {
+            tables: vec![TableSchema {
+                name: "Empty".into(),
+                columns: Vec::new(),
+            }],
+            functions: Vec::new(),
+        };
+        assert!(DirectTrailer::decode(&bad.encode()).is_none());
     }
 }

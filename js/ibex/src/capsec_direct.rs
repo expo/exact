@@ -8,8 +8,8 @@ use exact_js_api::direct::{
 };
 use exact_library_abi as abi;
 use exact_library_carrier::Library;
-use exact_slab::MAX_BYTES;
-use ibex_heap::{CellHeader, CellKind};
+use exact_slab::{MAX_BYTES, SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES};
+use ibex_heap::{ArrayCell, CellHeader, CellKind, ProxyCell};
 use ibex_seam::slab::{
     RegisteredSlabShape, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabBuilder,
     TypedSlabSchema,
@@ -163,10 +163,12 @@ fn range_err(vm: &mut Vm, msg: impl Display) -> JsValue {
     vm.make_range_error(&msg.to_string())
 }
 
+const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
+
 fn non_neg_int(v: JsValue) -> Option<usize> {
     v.as_f64()
-        .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
-        .map(|n| n as usize)
+        .filter(|n| n.is_finite() && *n >= 0.0 && *n <= MAX_SAFE_INT && n.fract() == 0.0)
+        .and_then(|n| usize::try_from(n as u64).ok())
 }
 
 fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, JsValue> {
@@ -206,7 +208,13 @@ fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, J
     let mut ctors = Vec::with_capacity(schemas.len());
     for schema in schemas {
         let Some(slab_schema) = to_ibex_schema(schema) else {
-            continue;
+            return Err(type_err(
+                scope.vm(),
+                format!(
+                    "Record `{}` has a field type that flat tables do not support.",
+                    schema.name
+                ),
+            ));
         };
         let reg = Rc::new(
             slab_schema
@@ -287,12 +295,40 @@ fn to_ibex_schema(schema: &TableSchema) -> Option<TypedSlabSchema> {
     TypedSlabSchema::new(schema.schema_id(), fields).ok()
 }
 
+fn is_js_array(vm: &mut Vm, mut val: JsValue) -> Result<bool, JsValue> {
+    for _ in 0..64 {
+        let Some((ptr, hdr)) = cell_hdr(vm, val) else {
+            return Ok(false);
+        };
+        match hdr.kind() {
+            Some(CellKind::Array) => return Ok(true),
+            Some(CellKind::Object) if ptr == vm.roots.intrinsics.array_proto => return Ok(true),
+            Some(CellKind::Proxy) => {
+                // SAFETY: `hdr.kind()` verified `CellKind::Proxy`.
+                let (revoked, target) = unsafe {
+                    let c = &*(vm.heap.ptr_to_raw(ptr) as *const ProxyCell);
+                    (c.header.extra != 0, c.target)
+                };
+                if revoked || target.is_null() {
+                    return Err(type_err(
+                        vm,
+                        "Cannot perform 'IsArray' on a proxy that has been revoked",
+                    ));
+                }
+                val = JsValue::from_object(target);
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 fn encode_js_array_to_slab(
     vm: &mut Vm,
     reg: &RegisteredSlabShape,
     arr_val: JsValue,
 ) -> Result<TypedSlab, JsValue> {
-    if !arr_val.is_object() {
+    if !is_js_array(vm, arr_val)? {
         return Err(type_err(
             vm,
             "table constructor requires an array of records",
@@ -300,9 +336,9 @@ fn encode_js_array_to_slab(
     }
     let mut scope = vm.root_scope();
     let h_arr = scope.root(arr_val);
-    let is_fast =
+    let is_direct_array =
         cell_hdr(scope.vm(), arr_val).is_some_and(|(_, h)| h.kind() == Some(CellKind::Array));
-    let len = if is_fast {
+    let len = if is_direct_array {
         array_len(scope.vm(), arr_val.as_ptr().unwrap())
     } else {
         let len_atom = scope.vm().wk.length;
@@ -314,12 +350,25 @@ fn encode_js_array_to_slab(
             )
         })?
     };
+    let per_row = SLAB_DIR_ENTRY_BYTES.saturating_add(reg.schema.row_stride as usize);
+    let min_bytes = len
+        .checked_mul(per_row)
+        .and_then(|n| SLAB_HEADER_BYTES.checked_add(n));
+    if min_bytes.is_none_or(|b| b > MAX_BYTES) {
+        return Err(range_err(scope.vm(), "table exceeds 16 MiB limit"));
+    }
     let mut builder =
         TypedSlabBuilder::new(&reg.schema, 1, len, StringOffsetMode::Utf8Bytes, MAX_BYTES);
     for i in 0..len {
         let live_arr = scope.get(h_arr);
-        let row_val = if is_fast {
-            array_get(scope.vm(), live_arr.as_ptr().unwrap(), i)
+        let row_val = if is_direct_array && array_has_no_own_props(scope.vm(), live_arr) {
+            let direct = array_get(scope.vm(), live_arr.as_ptr().unwrap(), i);
+            if direct.is_object() {
+                direct
+            } else {
+                let key = scope.vm().roots.atoms.intern(&i.to_string());
+                get_prop_result(scope.vm(), live_arr, key, None)?
+            }
         } else {
             let key = scope.vm().roots.atoms.intern(&i.to_string());
             get_prop_result(scope.vm(), live_arr, key, None)?
@@ -337,6 +386,19 @@ fn encode_js_array_to_slab(
         return Err(range_err(scope.vm(), "table exceeds 16 MiB limit"));
     }
     Ok(slab)
+}
+
+#[inline]
+fn array_has_no_own_props(vm: &Vm, arr_val: JsValue) -> bool {
+    let Some(ptr) = arr_val.as_ptr().filter(|p| !p.is_null()) else {
+        return false;
+    };
+    // SAFETY: caller checked `CellKind::Array` for `arr_val`.
+    unsafe {
+        (*(vm.heap.ptr_to_raw(ptr) as *const ArrayCell))
+            .props
+            .is_null()
+    }
 }
 
 fn encode_js_row(
@@ -455,7 +517,7 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
             .mint_host_cap(
                 "exact:app.call",
                 Box::new(move |vm, _cap, args| {
-                    if args.len() < params.len() {
+                    if args.len() != params.len() {
                         return Err(type_err(
                             vm,
                             format!(
@@ -479,7 +541,7 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
                         )?;
                     }
                     // 64 words = 512 bytes: covers the maximum 64-field `f64` return struct.
-                    let mut out_words = [0u64; 64];
+                    let mut out_words = [core::mem::MaybeUninit::<u64>::uninit(); 64];
                     // SAFETY: `raw_args` views/strings stay live until after the call and
                     // `out_words` is 8-byte-aligned with at least `ret_layout.size` bytes.
                     let status =
@@ -488,7 +550,16 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
                     if status != 0 {
                         return Err(direct_call_error(vm, &name, status));
                     }
-                    decode_direct_return(vm, &ret, &ret_layout, ret_shape.as_deref(), &out_words)
+                    // SAFETY: `fn_ptr` returned 0 and initialized every field of `ret` in `out_words`.
+                    unsafe {
+                        decode_direct_return(
+                            vm,
+                            &ret,
+                            &ret_layout,
+                            ret_shape.as_deref(),
+                            out_words.as_ptr().cast(),
+                        )
+                    }
                 }),
             )
             .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
@@ -563,33 +634,42 @@ fn marshal_arg(
 }
 
 #[inline]
-fn decode_direct_return(
+unsafe fn decode_direct_return(
     vm: &mut Vm,
     ret: &DirectReturn,
     layout: &ReturnLayout,
     shape: Option<&RegisteredRecordShape>,
-    out_words: &[u64],
+    out_ptr: *const u8,
 ) -> Result<JsValue, JsValue> {
-    // SAFETY: `out_words` is initialized `[u64]`.
-    let out = unsafe {
-        core::slice::from_raw_parts(out_words.as_ptr().cast::<u8>(), out_words.len() * 8)
-    };
     match ret {
-        DirectReturn::Number => Ok(JsValue::from_f64(f64::from_bits(out_words[0]))),
-        DirectReturn::Bool => Ok(JsValue::from_bool(out[0] != 0)),
+        DirectReturn::Number => {
+            // SAFETY: `fn_ptr` wrote an `f64` at offset 0 of the 8-byte-aligned buffer.
+            let v = unsafe { out_ptr.cast::<f64>().read() };
+            Ok(JsValue::from_f64(v))
+        }
+        DirectReturn::Bool => {
+            // SAFETY: `fn_ptr` wrote a `bool` byte at offset 0.
+            let b = unsafe { *out_ptr != 0 };
+            Ok(JsValue::from_bool(b))
+        }
         DirectReturn::Record { fields, .. } => {
             if let Ok(mut writer) = RowWriter::new(vm, shape.expect("record shape")) {
                 let mut ok = true;
                 for (i, (field, &off)) in fields.iter().zip(&layout.field_offsets).enumerate() {
                     match field.kind {
                         ReturnScalar::Number => {
-                            let v = f64::from_le_bytes(out[off..off + 8].try_into().unwrap());
+                            // SAFETY: `fn_ptr` initialized this `f64` field at `off` (skipping padding).
+                            let v = unsafe { out_ptr.add(off).cast::<f64>().read_unaligned() };
                             if writer.set_f64(i, v).is_err() {
                                 ok = false;
                                 break;
                             }
                         }
-                        ReturnScalar::Bool => writer.set_bool(i, out[off] != 0),
+                        ReturnScalar::Bool => {
+                            // SAFETY: `fn_ptr` initialized this `bool` field at `off`.
+                            let b = unsafe { *out_ptr.add(off) != 0 };
+                            writer.set_bool(i, b);
+                        }
                     }
                 }
                 if ok {

@@ -6,7 +6,7 @@ use exact_js_api::direct::{
     DirectFunction, DirectParam, DirectReturn, ReturnField, ReturnScalar, TableColumn, TableScalar,
     TableSchema, MAX_DIRECT_PARAMS, MAX_FIELDS,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -96,60 +96,167 @@ fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn contract_tables(app: &Path) -> Result<Vec<TableSchema>, String> {
-    let path = app.join("app.contract");
-    if !path.is_file() {
-        return Ok(Vec::new());
-    }
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_contract_tables(&text)
+#[derive(Clone, Debug, Default)]
+struct ContractShapes {
+    tables: Vec<TableSchema>,
+    unit_fields: BTreeMap<String, String>,
 }
 
+fn contract_shapes(app: &Path) -> Result<ContractShapes, String> {
+    let path = app.join("app.contract");
+    if !path.is_file() {
+        return Ok(ContractShapes::default());
+    }
+    let root = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+    let mut visited = BTreeSet::new();
+    let shapes = collect_contract_shapes(&root, &path, &mut visited)?;
+    classify_shapes(&shapes)
+}
+
+fn collect_contract_shapes(
+    root: &Path,
+    path: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<ShapeDecl>, String> {
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !canon.starts_with(root) || !visited.insert(canon.clone()) {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&canon).map_err(|e| format!("{}: {e}", canon.display()))?;
+    let file =
+        contract_syntax::parse(&text).map_err(|e| format!("{}: {}", canon.display(), e.message))?;
+    let mut shapes = file.shapes;
+    let mut seen: BTreeSet<String> = shapes.iter().map(|s| s.name.clone()).collect();
+    let parent = canon.parent().unwrap_or(root);
+    for u in &file.uses {
+        if !(u.path.starts_with("./") || u.path.starts_with("../")) {
+            continue;
+        }
+        let target = resolve_contract_use(parent, &u.path);
+        let Some(target) = target else { continue };
+        let imported = collect_contract_shapes(root, &target, visited)?;
+        if u.namespace.is_some() && u.names.is_empty() {
+            for shape in imported {
+                if seen.insert(shape.name.clone()) {
+                    shapes.push(shape);
+                }
+            }
+        } else {
+            for name in &u.names {
+                if let Some(shape) = imported.iter().find(|s| s.name == name.name) {
+                    let local = name.local().to_owned();
+                    if seen.insert(local.clone()) {
+                        let mut aliased = shape.clone();
+                        aliased.name = local;
+                        shapes.push(aliased);
+                    }
+                }
+            }
+        }
+    }
+    Ok(shapes)
+}
+
+fn resolve_contract_use(parent: &Path, spec: &str) -> Option<PathBuf> {
+    let direct = parent.join(spec);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if direct.extension().is_none() {
+        let with_ext = direct.with_extension("contract");
+        if with_ext.is_file() {
+            return Some(with_ext);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
 fn parse_contract_tables(contract_text: &str) -> Result<Vec<TableSchema>, String> {
     let file = contract_syntax::parse(contract_text)
         .map_err(|e| format!("app.contract: {}", e.message))?;
-    Ok(file.shapes.iter().filter_map(flat_table_schema).collect())
+    Ok(classify_shapes(&file.shapes)?.tables)
 }
 
-fn flat_table_schema(shape: &ShapeDecl) -> Option<TableSchema> {
-    if shape.fields.is_empty() || shape.fields.len() > MAX_FIELDS {
-        return None;
-    }
-    let columns = shape
-        .fields
-        .iter()
-        .map(|f| {
-            let (kind, nullable) = scalar_of(&f.ty)?;
-            Some(TableColumn {
-                name: f.name.clone(),
-                kind,
-                nullable,
+fn classify_shapes(shapes: &[ShapeDecl]) -> Result<ContractShapes, String> {
+    let mut out = ContractShapes::default();
+    for shape in shapes {
+        if shape.fields.is_empty() || shape.fields.len() > MAX_FIELDS {
+            continue;
+        }
+        if let Some(field) = shape.fields.iter().find(|f| has_unit_type(&f.ty)) {
+            out.unit_fields
+                .insert(shape.name.clone(), field.name.clone());
+            continue;
+        }
+        let Some(columns) = shape
+            .fields
+            .iter()
+            .map(|f| {
+                let (kind, nullable, variants) = scalar_of(&f.ty)?;
+                Some(TableColumn {
+                    name: f.name.clone(),
+                    kind,
+                    nullable,
+                    variants,
+                })
             })
-        })
-        .collect::<Option<_>>()?;
-    Some(TableSchema {
-        name: shape.name.clone(),
-        columns,
-    })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        for col in &columns {
+            if is_non_raw_rust_keyword(&col.name) {
+                return Err(format!(
+                    "Record `{}` has field `{}`, which is a reserved Rust keyword; rename `{}` in app.contract.",
+                    shape.name, col.name, col.name
+                ));
+            }
+        }
+        out.tables.push(TableSchema {
+            name: shape.name.clone(),
+            columns,
+        });
+    }
+    Ok(out)
 }
 
-fn scalar_of(ty: &TypeExpr) -> Option<(TableScalar, bool)> {
+fn has_unit_type(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Option(inner, _) => has_unit_type(inner),
+        TypeExpr::Named(n, _) => n == "unit",
+        _ => false,
+    }
+}
+
+fn is_non_raw_rust_keyword(name: &str) -> bool {
+    matches!(name, "self" | "Self" | "super" | "crate")
+}
+
+fn is_reserved_direct_fn_name(name: &str) -> bool {
+    const RESERVED: &str = " table openDirect break case catch class const continue debugger \
+        default delete do else enum export extends false finally for function if import in \
+        instanceof new null return super switch this throw true try typeof var void while with \
+        yield let static await implements interface package private protected public arguments \
+        eval ";
+    RESERVED.contains(&format!(" {name} "))
+}
+
+fn scalar_of(ty: &TypeExpr) -> Option<(TableScalar, bool, Vec<String>)> {
     match ty {
         TypeExpr::Option(inner, _) => {
-            let (kind, nested) = scalar_of(inner)?;
-            (!nested).then_some((kind, true))
+            let (kind, nested, variants) = scalar_of(inner)?;
+            (!nested).then_some((kind, true, variants))
         }
         TypeExpr::Named(n, _) => match n.as_str() {
-            "number" => Some((TableScalar::F64, false)),
-            "bool" => Some((TableScalar::Bool, false)),
-            "string" => Some((TableScalar::Str, false)),
-            "unit" => Some((TableScalar::Unit, false)),
+            "number" => Some((TableScalar::F64, false, Vec::new())),
+            "bool" => Some((TableScalar::Bool, false, Vec::new())),
+            "string" => Some((TableScalar::Str, false, Vec::new())),
             _ => None,
         },
-        TypeExpr::Enum(..) | TypeExpr::Id(_, IdCarrier::String, _) => {
-            Some((TableScalar::Str, false))
-        }
-        TypeExpr::Id(_, IdCarrier::Number, _) => Some((TableScalar::F64, false)),
+        TypeExpr::Enum(variants, _) => Some((TableScalar::Str, false, variants.clone())),
+        TypeExpr::Id(_, IdCarrier::String, _) => Some((TableScalar::Str, false, Vec::new())),
+        TypeExpr::Id(_, IdCarrier::Number, _) => Some((TableScalar::F64, false, Vec::new())),
         _ => None,
     }
 }
@@ -181,26 +288,40 @@ pub fn has_direct_functions(app: &Path) -> Result<bool, String> {
 }
 
 pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
-    let tables = contract_tables(app)?;
+    let shapes = contract_shapes(app)?;
     let Some(file) = crate::file(app) else {
         return Ok(AppDirectSurface {
-            tables,
+            tables: shapes.tables,
             ..Default::default()
         });
     };
     let rs_text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    inspect_sources(&tables, &rs_text)
+    inspect_sources_with_shapes(&shapes, &rs_text)
 }
 
 fn sig_err(name: &str, detail: &str) -> String {
     format!("Direct function `{name}` {detail}")
 }
 
+#[cfg(test)]
 fn inspect_sources(tables: &[TableSchema], rs_text: &str) -> Result<AppDirectSurface, String> {
+    inspect_sources_with_shapes(
+        &ContractShapes {
+            tables: tables.to_vec(),
+            unit_fields: BTreeMap::new(),
+        },
+        rs_text,
+    )
+}
+
+fn inspect_sources_with_shapes(
+    shapes: &ContractShapes,
+    rs_text: &str,
+) -> Result<AppDirectSurface, String> {
     let decl = parse_export_header(rs_text)?;
     if decl.direct.is_empty() {
         return Ok(AppDirectSurface {
-            tables: tables.to_vec(),
+            tables: shapes.tables.clone(),
             ..Default::default()
         });
     }
@@ -213,10 +334,16 @@ fn inspect_sources(tables: &[TableSchema], rs_text: &str) -> Result<AppDirectSur
             _ => None,
         })
         .collect();
-    let table_map: BTreeMap<_, _> = tables.iter().map(|t| (t.name.as_str(), t)).collect();
+    let table_map: BTreeMap<_, _> = shapes.tables.iter().map(|t| (t.name.as_str(), t)).collect();
     let (mut functions, mut fallible) = (Vec::new(), Vec::new());
 
     for name in &decl.direct {
+        if is_reserved_direct_fn_name(name) {
+            return Err(sig_err(
+                name,
+                "uses a name reserved in JavaScript or `exact:app`; rename it in app.rs.",
+            ));
+        }
         let f = fns.get(name).ok_or_else(|| {
             format!("app.rs exports direct function `{name}`, but defines no `fn {name}(...)`.")
         })?;
@@ -240,9 +367,15 @@ fn inspect_sources(tables: &[TableSchema], rs_text: &str) -> Result<AppDirectSur
             let syn::FnArg::Typed(pat_ty) = input else {
                 return Err(sig_err(name, "in app.rs cannot take `self`."));
             };
-            params.push(parse_param(name, &pat_ty.ty, &table_map)?);
+            params.push(parse_param(
+                name,
+                &pat_ty.ty,
+                &table_map,
+                &shapes.unit_fields,
+            )?);
         }
-        let (ret, is_fallible) = parse_return(name, &f.sig.output, &table_map)?;
+        let (ret, is_fallible) =
+            parse_return(name, &f.sig.output, &table_map, &shapes.unit_fields)?;
         functions.push(DirectFunction {
             name: name.clone(),
             params,
@@ -251,7 +384,7 @@ fn inspect_sources(tables: &[TableSchema], rs_text: &str) -> Result<AppDirectSur
         fallible.push(is_fallible);
     }
     Ok(AppDirectSurface {
-        tables: tables.to_vec(),
+        tables: shapes.tables.clone(),
         functions,
         fallible,
     })
@@ -261,6 +394,7 @@ fn parse_param(
     fn_name: &str,
     ty: &syn::Type,
     tables: &BTreeMap<&str, &TableSchema>,
+    unit_fields: &BTreeMap<String, String>,
 ) -> Result<DirectParam, String> {
     match ty {
         syn::Type::Path(p) => {
@@ -275,6 +409,11 @@ fn parse_param(
                 "Rows" => {
                     let row = rows_row_ident(&seg.arguments)
                         .ok_or_else(|| sig_err(fn_name, "must write table parameters as `Rows<'_, RecordName>`."))?;
+                    if let Some(field) = unit_fields.get(row.as_str()) {
+                        return Err(format!(
+                            "Record `{row}` has `unit` field `{field}`, which flat tables do not support."
+                        ));
+                    }
                     let schema = tables.get(row.as_str()).ok_or_else(|| {
                         sig_err(fn_name, &format!("takes `Rows<'_, {row}>`, which is not a flat record type in app.contract."))
                     })?;
@@ -298,6 +437,7 @@ fn parse_return(
     fn_name: &str,
     output: &syn::ReturnType,
     tables: &BTreeMap<&str, &TableSchema>,
+    unit_fields: &BTreeMap<String, String>,
 ) -> Result<(DirectReturn, bool), String> {
     let syn::ReturnType::Type(_, ty) = output else {
         return Err(sig_err(fn_name, "must return `f64`, `bool`, a flat record of numbers and booleans, or `Result<T, i32>`."));
@@ -344,6 +484,11 @@ fn parse_return(
         "f64" => DirectReturn::Number,
         "bool" => DirectReturn::Bool,
         name => {
+            if let Some(field) = unit_fields.get(name) {
+                return Err(format!(
+                    "Record `{name}` has `unit` field `{field}`, which flat tables do not support."
+                ));
+            }
             let schema = tables.get(name).ok_or_else(|| {
                 sig_err(
                     fn_name,
@@ -389,7 +534,7 @@ pub(crate) fn generate_for_package(
     let rs_text = fs::read_to_string(app.join(crate::FILE))
         .map_err(|e| format!("{}: {e}", app.join(crate::FILE).display()))?;
     let decl = parse_export_header(&rs_text)?;
-    let surface = inspect_sources(&contract_tables(app)?, &rs_text)?;
+    let surface = inspect_sources_with_shapes(&contract_shapes(app)?, &rs_text)?;
     let mut out = GeneratedPackage::default();
 
     if app.join("app.contract").is_file() {
@@ -419,8 +564,8 @@ pub(crate) fn generate_for_package(
 }
 
 fn rust_ident(name: &str) -> String {
-    const KEYWORDS: &str = " as break const continue crate else enum extern false fn for if impl \
-        in let loop match mod move mut pub ref return self Self static struct super trait true \
+    const KEYWORDS: &str = " as break const continue else enum extern false fn for if impl \
+        in let loop match mod move mut pub ref return static struct trait true \
         type unsafe use where while async await dyn abstract become box do final macro override \
         priv typeof unsized virtual yield try ";
     if KEYWORDS.contains(&format!(" {name} ")) {
@@ -433,8 +578,7 @@ fn rust_ident(name: &str) -> String {
 fn render_types_crate(tables: &[TableSchema]) -> String {
     let mut out = String::from(
         "// @generated from app.contract; do not edit.\n\
-         #![allow(dead_code, non_snake_case, unused_imports)]\n\
-         use exact_app::slab::{self, Row};\n\n",
+         #![allow(dead_code, non_snake_case, unused_imports)]\n\n",
     );
     for schema in tables {
         let (name, row_name, layout) = (
@@ -455,9 +599,9 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
                         "    pub {}: {},\n",
                         rust_ident(&f.name),
                         if f.kind == ReturnScalar::Number {
-                            "f64"
+                            "::core::primitive::f64"
                         } else {
-                            "bool"
+                            "::core::primitive::bool"
                         }
                     )
                 })
@@ -467,7 +611,7 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
                 .zip(&c.field_offsets)
                 .map(|(f, off)| {
                     format!(
-                        "    assert!(core::mem::offset_of!({name}, {}) == {off});\n",
+                        "    assert!(::core::mem::offset_of!({name}, {}) == {off});\n",
                         rust_ident(&f.name)
                     )
                 })
@@ -475,7 +619,7 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
             let _ = write!(
                 out,
                 "#[repr(C)]\n#[derive(Clone, Copy, Debug, Default, PartialEq)]\npub struct {name} {{\n{body}}}\n\
-                 const _: () = {{\n    assert!(core::mem::size_of::<{name}>() == {});\n    assert!(core::mem::align_of::<{name}>() == {});\n{asserts}}};\n\n",
+                 const _: () = {{\n    assert!(::core::mem::size_of::<{name}>() == {});\n    assert!(::core::mem::align_of::<{name}>() == {});\n{asserts}}};\n\n",
                 c.size, c.align
             );
         } else {
@@ -489,13 +633,22 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
             .map(|(idx, (col, laid))| {
                 let (m, off) = (rust_ident(&col.name), laid.offset);
                 let (ty, read) = match col.kind {
-                    TableScalar::F64 => ("f64", format!("slab::read_f64(self.bytes, {off})")),
-                    TableScalar::Bool => ("bool", format!("slab::read_bool(self.bytes, {off})")),
-                    TableScalar::Str => ("&'a str", format!("slab::read_str(self.bytes, self.pool, {off})")),
-                    _ => ("()", "()".to_owned()),
+                    TableScalar::F64 => (
+                        "::core::primitive::f64",
+                        format!("::exact_app::slab::read_f64(self.bytes, {off})"),
+                    ),
+                    TableScalar::Bool => (
+                        "::core::primitive::bool",
+                        format!("::exact_app::slab::read_bool(self.bytes, {off})"),
+                    ),
+                    TableScalar::Str => (
+                        "&'a ::core::primitive::str",
+                        format!("unsafe {{ ::exact_app::slab::read_str(self.bytes, self.pool, {off}) }}"),
+                    ),
+                    _ => unreachable!("non-app table scalar filtered by classify_shapes"),
                 };
                 if col.nullable {
-                    format!("    #[inline] pub fn {m}(&self) -> Option<{ty}> {{ if slab::is_null(self.bytes, {idx}) {{ None }} else {{ Some({read}) }} }}\n")
+                    format!("    #[inline] pub fn {m}(&self) -> ::core::option::Option<{ty}> {{ if ::exact_app::slab::is_null(self.bytes, {idx}) {{ ::core::option::Option::None }} else {{ ::core::option::Option::Some({read}) }} }}\n")
                 } else {
                     format!("    #[inline] pub fn {m}(&self) -> {ty} {{ {read} }}\n")
                 }
@@ -503,15 +656,15 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
             .collect();
         let _ = write!(
             out,
-            "#[derive(Clone, Copy)]\npub struct {row_name}<'a> {{ bytes: &'a [u8], pool: &'a [u8] }}\n\
+            "#[derive(Clone, Copy)]\npub struct {row_name}<'a> {{ bytes: &'a [::core::primitive::u8], pool: &'a [::core::primitive::u8] }}\n\
              impl<'a> {row_name}<'a> {{\n{methods}}}\n\
-             impl Row for {name} {{\n\
-             \x20   const NAME: &'static str = {name:?};\n\
-             \x20   const SCHEMA_ID: u64 = 0x{:016x};\n\
-             \x20   const ROW_STRIDE: usize = {};\n\
-             \x20   const HAS_NULL_MASK: bool = {};\n\
+             unsafe impl ::exact_app::slab::Row for {name} {{\n\
+             \x20   const NAME: &'static ::core::primitive::str = {name:?};\n\
+             \x20   const SCHEMA_ID: ::core::primitive::u64 = 0x{:016x};\n\
+             \x20   const ROW_STRIDE: ::core::primitive::usize = {};\n\
+             \x20   const HAS_NULL_MASK: ::core::primitive::bool = {};\n\
              \x20   type Ref<'a> = {row_name}<'a>;\n\
-             \x20   #[inline] fn row<'a>(bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {{ {row_name} {{ bytes, pool }} }}\n\
+             \x20   #[inline] unsafe fn row<'a>(bytes: &'a [::core::primitive::u8], pool: &'a [::core::primitive::u8]) -> Self::Ref<'a> {{ {row_name} {{ bytes, pool }} }}\n\
              }}\n\n",
             layout.schema_id, layout.stride, layout.has_null_mask
         );
@@ -521,17 +674,20 @@ fn render_types_crate(tables: &[TableSchema]) -> String {
 
 fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
     let mut out = String::from("// @generated direct function exports; do not edit.\n");
-    let app_ty = decl.app_type.as_deref().unwrap_or("exact_app::DirectOnly");
+    let app_ty = decl
+        .app_type
+        .as_deref()
+        .unwrap_or("::exact_app::DirectOnly");
 
     for (func, &is_fallible) in surface.functions.iter().zip(&surface.fallible) {
         let name = &func.name;
         let ret_ty = match &func.ret {
-            DirectReturn::Number => "f64".to_owned(),
-            DirectReturn::Bool => "bool".to_owned(),
-            DirectReturn::Record { name, .. } => format!("exact_types::{name}"),
+            DirectReturn::Number => "::core::primitive::f64".to_owned(),
+            DirectReturn::Bool => "::core::primitive::bool".to_owned(),
+            DirectReturn::Record { name, .. } => format!("::exact_types::{name}"),
         };
         let fn_ret = if is_fallible {
-            format!("Result<{ret_ty}, i32>")
+            format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
         } else {
             ret_ty.clone()
         };
@@ -540,19 +696,22 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
             match p {
                 DirectParam::Table(s) => {
                     let lt = format!("'a{}", lts.len());
-                    param_tys.push(format!("exact_app::Rows<{lt}, exact_types::{}>", s.name));
+                    param_tys.push(format!(
+                        "::exact_app::Rows<{lt}, ::exact_types::{}>",
+                        s.name
+                    ));
                     lts.push(lt);
-                    let _ = writeln!(reads, "        let a{i} = unsafe {{ exact_app::Rows::<exact_types::{}>::open_direct(&(*args.add({i})).view) }}?;", s.name);
+                    let _ = writeln!(reads, "        let a{i} = unsafe {{ ::exact_app::Rows::<::exact_types::{}>::open_direct(&(*args.add({i})).view) }}?;", s.name);
                 }
                 DirectParam::Number => {
-                    param_tys.push("f64".into());
+                    param_tys.push("::core::primitive::f64".into());
                     let _ = writeln!(
                         reads,
                         "        let a{i} = unsafe {{ (*args.add({i})).number }};"
                     );
                 }
                 DirectParam::Bool => {
-                    param_tys.push("bool".into());
+                    param_tys.push("::core::primitive::bool".into());
                     let _ = writeln!(
                         reads,
                         "        let a{i} = unsafe {{ (*args.add({i})).boolean != 0 }};"
@@ -560,9 +719,9 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
                 }
                 DirectParam::String => {
                     let lt = format!("'a{}", lts.len());
-                    param_tys.push(format!("&{lt} str"));
+                    param_tys.push(format!("&{lt} ::core::primitive::str"));
                     lts.push(lt);
-                    let _ = writeln!(reads, "        let a{i} = unsafe {{ exact_app::slab::read_str_arg(&(*args.add({i})).bytes) }}?;");
+                    let _ = writeln!(reads, "        let a{i} = unsafe {{ ::exact_app::slab::read_str_arg(&(*args.add({i})).bytes) }}?;");
                 }
             }
         }
@@ -583,21 +742,21 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
         let call = if is_fallible {
             format!("{name}({call_args})")
         } else {
-            format!("Ok({name}({call_args}))")
+            format!("::core::result::Result::Ok({name}({call_args}))")
         };
         let _ = write!(
             out,
-            "unsafe extern \"C\" fn __exact_direct_{name}(args: *const exact_app::abi::DirectArg, out: *mut core::ffi::c_void) -> i32 {{\n\
+            "unsafe extern \"C\" fn __exact_direct_{name}(args: *const ::exact_app::abi::DirectArg, out: *mut ::core::ffi::c_void) -> ::core::primitive::i32 {{\n\
              \x20   let _sig: {for_lt}fn({}) -> {fn_ret} = {name};\n\
-             \x20   if {null_check} {{ return exact_app::slab::ERR_INVALID; }}\n\
-             \x20   match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<{ret_ty}, i32> {{\n{reads}        {call}\n    }})) {{\n\
-             \x20       Ok(Ok(v)) => {{ unsafe {{ *out.cast::<{ret_ty}>() = v }}; 0 }}\n\
-             \x20       Ok(Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n\
-             \x20       Err(_) => exact_app::slab::ERR_PANIC,\n\
+             \x20   if {null_check} {{ return ::exact_app::slab::ERR_INVALID; }}\n\
+             \x20   match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| -> ::core::result::Result<{ret_ty}, ::core::primitive::i32> {{\n{reads}        {call}\n    }})) {{\n\
+             \x20       ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ unsafe {{ out.cast::<{ret_ty}>().write(v) }}; 0 }}\n\
+             \x20       ::core::result::Result::Ok(::core::result::Result::Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n\
+             \x20       ::core::result::Result::Err(payload) => {{ ::core::mem::forget(payload); ::exact_app::slab::ERR_PANIC }}\n\
              \x20   }}\n}}\n\
              #[cfg(target_arch = \"wasm32\")]\n\
              #[no_mangle]\n\
-             pub unsafe extern \"C\" fn exact_function_{name}(args: *const exact_app::abi::DirectArg, out: *mut core::ffi::c_void) -> i32 {{\n\
+             pub unsafe extern \"C\" fn exact_function_{name}(args: *const ::exact_app::abi::DirectArg, out: *mut ::core::ffi::c_void) -> ::core::primitive::i32 {{\n\
              \x20   unsafe {{ __exact_direct_{name}(args, out) }}\n\
              }}\n\n",
             param_tys.join(", ")
@@ -607,7 +766,7 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
     let fn_ptrs: String = surface
         .functions
         .iter()
-        .map(|f| format!("    exact_app::Function(__exact_direct_{} as exact_app::abi::DirectFn as *const core::ffi::c_void),\n", f.name))
+        .map(|f| format!("    ::exact_app::Function(__exact_direct_{} as ::exact_app::abi::DirectFn as *const ::core::ffi::c_void),\n", f.name))
         .collect();
     let srcs: String = decl.sources.iter().map(|s| format!("{s:?}, ")).collect();
     let digests: String = surface
@@ -617,16 +776,16 @@ fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> String {
         .collect();
     let _ = write!(
         out,
-        "static __EXACT_DIRECT_FUNCTIONS: [exact_app::Function; {}] = [\n{fn_ptrs}];\n\n\
-         fn exact_app_library() -> *const exact_app::abi::Library {{\n\
-         \x20   static LIBRARY: std::sync::OnceLock<exact_app::abi::Library> = std::sync::OnceLock::new();\n\
-         \x20   LIBRARY.get_or_init(|| exact_app::library::<{app_ty}>(exact_app::exports_with_functions(&[{srcs}], &[{digests}]), &__EXACT_DIRECT_FUNCTIONS))\n\
+        "static __EXACT_DIRECT_FUNCTIONS: [::exact_app::Function; {}] = [\n{fn_ptrs}];\n\n\
+         fn exact_app_library() -> *const ::exact_app::abi::Library {{\n\
+         \x20   static LIBRARY: ::std::sync::OnceLock<::exact_app::abi::Library> = ::std::sync::OnceLock::new();\n\
+         \x20   LIBRARY.get_or_init(|| ::exact_app::library::<{app_ty}>(::exact_app::exports_with_functions(&[{srcs}], &[{digests}]), &__EXACT_DIRECT_FUNCTIONS))\n\
          }}\n\n\
          #[cfg(not(target_arch = \"wasm32\"))]\n\
          #[no_mangle]\n\
-         pub extern \"C\" fn exact_library_app(_: *const exact_app::abi::Platform) -> *const exact_app::abi::Library {{ exact_app_library() }}\n\n\
+         pub extern \"C\" fn exact_library_app(_: *const ::exact_app::abi::Platform) -> *const ::exact_app::abi::Library {{ exact_app_library() }}\n\n\
          #[cfg(target_arch = \"wasm32\")]\n\
-         exact_app::export_wasm!({app_ty}, exact_app_library);\n",
+         ::exact_app::export_wasm!({app_ty}, exact_app_library);\n",
         surface.functions.len()
     );
     out
@@ -755,5 +914,115 @@ fn keep(orders: Rows<'_, Order>) -> f64 {
             .err()
             .expect("stashing Rows must fail to compile");
         assert!(err.contains("lifetime") || err.contains("E0521"), "{err}");
+
+        // Shadowing `exact_types` in `app.rs` cannot bypass the ABI check (1.4 / 3.1).
+        fs::write(
+            app.path().join("app.rs"),
+            r#"mod exact_types {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Best { pub evil: [u64; 100] }
+}
+exact_app::export!(direct: sneaky);
+fn sneaky() -> exact_types::Best {
+    exact_types::Best { evil: [0; 100] }
+}
+"#,
+        )
+        .unwrap();
+        let shadow_err = pkg
+            .build(false)
+            .err()
+            .expect("shadowed exact_types must fail to compile");
+        assert!(
+            shadow_err.contains("mismatched types") || shadow_err.contains("E0308"),
+            "{shadow_err}"
+        );
+    }
+
+    #[test]
+    fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
+        // 2.2 unit column refused with one sentence.
+        let app = tempfile::tempdir().unwrap();
+        fs::write(
+            app.path().join("app.contract"),
+            "type Event = { id: number, tag: unit }\ncomponent App:\n  view:\n    text \"ok\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.path().join("app.rs"),
+            "exact_app::export!(direct: count);\nfn count(e: Rows<'_, Event>) -> f64 { let _ = e; 0.0 }\n",
+        )
+        .unwrap();
+        let err = inspect(app.path()).unwrap_err();
+        assert!(err.contains("unit") && err.contains("Event"), "{err}");
+
+        // 2.9 reserved JS / exact:app direct function names refused naming the function.
+        fs::write(app.path().join("app.contract"), CONTRACT).unwrap();
+        for bad in ["table", "openDirect", "new", "default"] {
+            fs::write(
+                app.path().join("app.rs"),
+                format!("exact_app::export!(direct: {bad});\nfn {bad}() -> f64 {{ 0.0 }}\n"),
+            )
+            .unwrap();
+            let err = inspect(app.path()).unwrap_err();
+            assert!(err.contains(bad) && err.contains("reserved"), "{err}");
+        }
+
+        // 2.10 non-raw Rust keyword record field refused naming the field.
+        fs::write(
+            app.path().join("app.contract"),
+            "type Bad = { self: number }\ncomponent App:\n  view:\n    text \"ok\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.path().join("app.rs"),
+            "exact_app::export!(direct: ok);\nfn ok() -> f64 { 0.0 }\n",
+        )
+        .unwrap();
+        let err = inspect(app.path()).unwrap_err();
+        assert!(
+            err.contains("self") && err.contains("reserved Rust keyword"),
+            "{err}"
+        );
+
+        // 2.8 records from `use`d sibling Contract files + 3.2 enum variants in digest.
+        let used_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            used_dir.path().join("types.contract"),
+            "type Order = { price: number, state: enum<\"open\", \"closed\"> }\n",
+        )
+        .unwrap();
+        fs::write(
+            used_dir.path().join("app.contract"),
+            "use Order from \"./types.contract\"\ncomponent App:\n  view:\n    text \"ok\"\n",
+        )
+        .unwrap();
+        fs::write(
+            used_dir.path().join("app.rs"),
+            "exact_app::export!(direct: score);\nfn score(o: Rows<'_, Order>) -> f64 { let _ = o; 0.0 }\n",
+        )
+        .unwrap();
+        let surface1 = inspect(used_dir.path()).unwrap();
+        assert_eq!(surface1.tables.len(), 1);
+        assert_eq!(surface1.tables[0].name, "Order");
+        assert_eq!(
+            surface1.tables[0].columns[1].variants,
+            vec!["open", "closed"]
+        );
+        let d1 = surface1.functions[0].digest();
+
+        // Changing enum variants changes the digest even though the runtime layout is identical.
+        fs::write(
+            used_dir.path().join("types.contract"),
+            "type Order = { price: number, state: enum<\"draft\", \"live\"> }\n",
+        )
+        .unwrap();
+        let surface2 = inspect(used_dir.path()).unwrap();
+        assert_eq!(
+            surface1.tables[0].schema_id(),
+            surface2.tables[0].schema_id()
+        );
+        assert_ne!(d1, surface2.functions[0].digest());
     }
 }

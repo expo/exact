@@ -40,6 +40,9 @@ pub(crate) fn build_trailer(
     imported_fns: &BTreeSet<String>,
     uses_table: bool,
 ) -> Result<DirectTrailer, String> {
+    if uses_table && surface.functions.is_empty() {
+        return Err(exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL.to_owned());
+    }
     let mut functions = Vec::with_capacity(imported_fns.len());
     for name in imported_fns {
         let Some(func) = surface.functions.iter().find(|f| f.name == *name) else {
@@ -142,12 +145,19 @@ fn ts_row_type(schema: &TableSchema) -> String {
     let mut out = String::from("{ ");
     for col in &schema.columns {
         let name = serde_json::to_string(&col.name).unwrap();
-        let base = match col.kind {
-            TableScalar::F64 => "number",
-            TableScalar::Bool => "boolean",
-            TableScalar::Str => "string",
-            TableScalar::Unit => "null",
-            TableScalar::I64 | TableScalar::U32 => "number",
+        let base = if !col.variants.is_empty() {
+            col.variants
+                .iter()
+                .map(|v| serde_json::to_string(v).unwrap())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        } else {
+            match col.kind {
+                TableScalar::F64 => "number".into(),
+                TableScalar::Bool => "boolean".into(),
+                TableScalar::Str => "string".into(),
+                TableScalar::Unit | TableScalar::I64 | TableScalar::U32 => "number".into(),
+            }
         };
         if col.nullable {
             write!(out, "{name}: {base} | null; ").unwrap();
@@ -167,34 +177,27 @@ mod tests {
     use exact_js_api::direct::{ReturnField, TableColumn};
     use exact_js_api::StatelessGrants;
 
+    fn col(name: &str, kind: TableScalar) -> TableColumn {
+        TableColumn {
+            name: name.into(),
+            kind,
+            nullable: false,
+            variants: Vec::new(),
+        }
+    }
+
     fn sample_surface() -> DirectSurface {
         let order = TableSchema {
             name: "Order".into(),
             columns: vec![
-                TableColumn {
-                    name: "price".into(),
-                    kind: TableScalar::F64,
-                    nullable: false,
-                },
-                TableColumn {
-                    name: "active".into(),
-                    kind: TableScalar::Bool,
-                    nullable: false,
-                },
-                TableColumn {
-                    name: "name".into(),
-                    kind: TableScalar::Str,
-                    nullable: false,
-                },
+                col("price", TableScalar::F64),
+                col("active", TableScalar::Bool),
+                col("name", TableScalar::Str),
             ],
         };
         let other = TableSchema {
             name: "Other".into(),
-            columns: vec![TableColumn {
-                name: "x".into(),
-                kind: TableScalar::F64,
-                nullable: false,
-            }],
+            columns: vec![col("x", TableScalar::F64)],
         };
         DirectSurface {
             tables: vec![order.clone(), other],
@@ -375,5 +378,13 @@ export function score(): number {
             "plain app must emit no XD01 trailer"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_exact_table_without_direct_functions() {
+        let mut surface = sample_surface();
+        surface.functions.clear();
+        let err = build_trailer(&surface, &BTreeSet::new(), true).unwrap_err();
+        assert_eq!(err, exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL);
     }
 }

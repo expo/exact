@@ -17,17 +17,18 @@ impl<'a> OrderRow<'a> {
         read_bool(self.bytes, 8)
     }
     fn name(&self) -> &'a str {
-        read_str(self.bytes, self.pool, 12)
+        // SAFETY: `OrderRow` is only created by `Order::row` from an Exact-encoded table.
+        unsafe { read_str(self.bytes, self.pool, 12) }
     }
 }
 
-impl Row for Order {
+unsafe impl Row for Order {
     const NAME: &'static str = "Order";
     const SCHEMA_ID: u64 = exact_slab::GOLDEN_ORDER_SCHEMA_ID;
     const ROW_STRIDE: usize = 24;
     const HAS_NULL_MASK: bool = false;
     type Ref<'a> = OrderRow<'a>;
-    fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
+    unsafe fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
         OrderRow {
             bytes: row_bytes,
             pool,
@@ -73,7 +74,7 @@ fn direct_open_reads_golden_table_and_refuses_damaged_inputs() {
     .unwrap();
     let utf8_bytes: Vec<u8> = (0..len).map(|i| exact_slab::word_byte(&words, i)).collect();
     assert_eq!(
-        Rows::<Order>::open(&utf8_bytes)
+        unsafe { Rows::<Order>::open(&utf8_bytes) }
             .unwrap()
             .get(0)
             .unwrap()
@@ -81,35 +82,13 @@ fn direct_open_reads_golden_table_and_refuses_damaged_inputs() {
         "café"
     );
 
-    // Wrong schema, bad magic, wrong stride, UTF-16 flag, cutoff lengths, and null pointer.
-    for mut bad in [
-        {
-            let mut b = good.to_vec();
-            b[8] ^= 1;
-            b
-        },
-        {
-            let mut b = good.to_vec();
-            b[0] = b'X';
-            b
-        },
-        {
-            let mut b = good.to_vec();
-            b[28..32].copy_from_slice(&32u32.to_le_bytes());
-            b
-        },
-        {
-            let mut b = good.to_vec();
-            b[32..36].copy_from_slice(&exact_slab::FLAG_STR_OFFS_UTF16.to_le_bytes());
-            b
-        },
-    ] {
-        assert_eq!(
-            unsafe { Rows::<Order>::open_direct(&view_of(&bad)) }.err(),
-            Some(ERR_TABLE)
-        );
-        bad.truncate(0);
-    }
+    // Wrong schema, cutoffs, and null pointer are rejected by `open_direct` with `ERR_TABLE`.
+    let mut wrong_schema = good.to_vec();
+    wrong_schema[8] ^= 1;
+    assert_eq!(
+        unsafe { Rows::<Order>::open_direct(&view_of(&wrong_schema)) }.err(),
+        Some(ERR_TABLE)
+    );
     for cut in [0, 32, good.len() - 1] {
         assert_eq!(
             unsafe { Rows::<Order>::open_direct(&view_of(&good[..cut])) }.err(),
@@ -132,7 +111,7 @@ fn direct_open_reads_golden_table_and_refuses_damaged_inputs() {
     let mut oob = good.to_vec();
     let rows_off = exact_slab::get32(&oob, 40) as usize;
     oob[rows_off + 16..rows_off + 20].copy_from_slice(&99u32.to_le_bytes());
-    let opened = Rows::<Order>::open(&oob).unwrap();
+    let opened = unsafe { Rows::<Order>::open(&oob) }.unwrap();
     assert!(catch_unwind(|| opened.get(0).unwrap().name()).is_err());
 }
 
