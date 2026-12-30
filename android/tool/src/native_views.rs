@@ -1104,7 +1104,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
-    let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
+    let (mut contributions, package, digest) =
+        libraries.publish(dir, permissions, playback, rtl)?;
     if photo_library {
         // Android 13 replaced the permission with one for each kind of media.
         contributions.push(BundleContribution::AndroidReadExternalStorageThrough32);
@@ -1263,7 +1264,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
-        let linked = libraries.resources.link(dir, &release, package.is_some())?;
+        let linked = libraries.resources.link(dir, &release, digest)?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {

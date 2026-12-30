@@ -575,7 +575,7 @@ impl Libraries {
         permissions: BTreeSet<String>,
         playback: bool,
         rtl: bool,
-    ) -> Result<(Vec<BundleContribution>, Option<String>)> {
+    ) -> Result<(Vec<BundleContribution>, Option<String>, bool)> {
         self.approvals.selected.extend(
             permissions
                 .into_iter()
@@ -625,7 +625,8 @@ impl Libraries {
             std::mem::take(&mut self.approvals.selected)
                 .into_iter()
                 .collect(),
-            package.transpose()?.filter(|_| components),
+            package.transpose()?,
+            components,
         ))
     }
 

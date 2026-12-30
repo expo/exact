@@ -4043,10 +4043,15 @@ Its `android:exported` is `false` or left out. An activity can also specify
 `android:turnScreenOn`, `android:visibleToInstantApps` and
 `android:windowSoftInputMode`. You can leave out `android:enabled="true"`
 and an activity’s `android:fitsSystemWindows`, which change nothing.
-A task affinity is empty or starts with the app’s package name. An activity with
-an intent filter must write `android:exported`. Android 16 and later
-[ignore `android:screenOrientation`](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
-on large screens in apps that target them.
+
+Leave `android:taskAffinity` empty, use the app’s package name or add a
+dot and a suffix to that name. For example, `${applicationId}.ring`
+follows the package name even when the build overrides it.
+An activity with an intent filter must declare `android:exported`.
+For apps targeting API 36 or higher, Android 16 and later
+[ignore orientation restrictions by default](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
+on displays whose smallest width is at least 600 dp.
+
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
