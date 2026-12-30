@@ -2100,3 +2100,4 @@
 {"command":"cargo test -p exact-service-authority","seconds":0.291,"build_seconds":0.357,"evidence":"measured"}
 {"command":"cargo test -p exact-service-http","seconds":0.296,"build_seconds":0.292,"evidence":"measured"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture animated:: animation_blends:: animation_pixels:: animation_states:: joint_turns::","seconds":2.296,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-apple-tool --test origin_startup -- --ignored --nocapture --test-threads=1","seconds":377.16,"build_seconds":0.0,"evidence":"apportioned"}

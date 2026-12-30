@@ -197,6 +197,8 @@ enum Source {
     Unloaded,
     /// An SVG without a `viewBox`, 300 by 150: neither is a natural size, and it has no ratio.
     Drawing,
+    /// An SVG with a `viewBox` so many times as wide as high, which gives it that ratio and no size.
+    ViewBox(u8),
 }
 struct Node(BoxStyle, Source, Vec<Node>);
 
@@ -233,12 +235,17 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
                 let is_loaded = node.1 == Source::Loaded;
                 let size = match node.1 {
                     Source::Loaded => [40, 20],
-                    Source::Drawing => [300, 150],
+                    Source::Drawing | Source::ViewBox(_) => [300, 150],
                     _ => [0; 2],
                 };
                 let mut image = LeafMetrics::fixed(size.map(units));
                 image.has_natural_size = is_loaded;
-                image.ratio = (is_loaded && ratio_from_host).then_some(2.);
+                let ratio = match node.1 {
+                    Source::Loaded => Some(2.),
+                    Source::ViewBox(ratio) => Some(f64::from(ratio)),
+                    _ => None,
+                };
+                image.ratio = ratio.filter(|_| ratio_from_host);
                 Rc::new(image)
             }
             LeafSizing::Intrinsic => Rc::new(ShrinkingLine),

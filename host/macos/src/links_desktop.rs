@@ -751,6 +751,12 @@ struct MacFades {
         include_str!("../../../apple/transform/BoxList.swift"),
         include_str!("../swift/BoxList.swift")
     ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions => [
+        exact_apple_tool::build::appkit::LIST_TRANSITION
+    ]);
+    swift_sources!(swift; selected.archive_plan.list_transitions && selected.box_shadow => [
+        include_str!("../swift/ListShadows.swift")
+    ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
