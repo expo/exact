@@ -845,6 +845,12 @@ component Reading:
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
+    check_widget_signer("Developer ID Application: José Test (ABC1234567)", true);
+    check_widget_signer("Apple Development: José Test (ABC1234567)", false);
+}
+
+#[cfg(target_os = "macos")]
+fn check_widget_signer(identity: &str, developer_id: bool) {
     use crate::build::{compile_presented_app, widgets};
     use std::{path::Path, process::Command};
     let root = tempfile::tempdir().unwrap();
@@ -877,10 +883,11 @@ fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
             "mac",
         ])
         .arg(&profile)
-        .arg(&extension);
+        .arg(&extension)
+        .arg(identity);
     let options = crate::MacosBuildOptions {
         release: true,
-        signing_identity: Some("Developer ID Application: José Test (ABC1234567)".into()),
+        signing_identity: Some(identity.into()),
         provisioning_profiles: vec![extension.clone(), profile.clone()],
         ..Default::default()
     };
@@ -895,7 +902,7 @@ fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
     )
     .unwrap()
     .unwrap();
-    let signer =
+    let mut signer =
         super::super::MacSigner::prepare(&options, id, &plan, &contents, Some(&widget), || driver)
             .unwrap();
     let bundle = contents.join("PlugIns/ExactWidgets.appex");
@@ -908,6 +915,15 @@ fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
         fs::read(&profile).unwrap()
     );
     let expected = fs::read_to_string(profile.with_extension("sha1")).unwrap();
+    let mut release = crate::package::ReleaseOptions::default();
+    super::super::signing::resolve_notary(
+        &mut signer,
+        &options,
+        &mut release,
+        Ok(Some(crate::package::Notary::Profile("Shelf".into()))),
+    )
+    .unwrap();
+    assert_eq!(release.notary.is_some(), developer_id);
     let helper = contents.join("Helpers/speech");
     let mut calls = Vec::new();
     let mut record = |cmd: &mut Command, _: &str| {

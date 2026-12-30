@@ -122,16 +122,15 @@ extendedKeyUsage = codeSigning
 
 
 class MacHandoff(Identity):
-    name = NAME.replace("Apple Development", "Developer ID Application")
-
     def test_handoff(self):
         identifier = "org.example.shelf"
-        app, widget = map(Path, sys.argv[2:])
+        app, widget = map(Path, sys.argv[2:4])
         for path, suffix in [(app, ""), (widget, ".widgets")]:
             allowed = {"com.apple.application-identifier": PREFIX + "." + identifier + suffix,
                        dev.TEAM: TEAM, dev.APP_GROUPS: ["group." + identifier + ".widgets"]}
             profile = dict(self.profile, Platform=["OSX"], Entitlements=allowed)
-            del profile["ProvisionedDevices"]
+            if self.name != NAME:
+                del profile["ProvisionedDevices"]
             path.write_bytes(self.cms(plistlib.dumps(profile)))
         app.with_suffix(".sha1").write_text(self.sha1.upper())
         with patch.object(dev, "run", partial(private_tools, self.chain)):
@@ -512,17 +511,17 @@ class Signing(Identity):
         for path, grants in zip(plans, needs):
             path.write_bytes(plistlib.dumps(grants))
 
-        def profile(suffix, groups=group, **changes):
+        def profile(suffix, groups=group, grant=None, **changes):
             path = self.root / (identifier + suffix + ".provisionprofile")
             team = changes.get("TeamIdentifier", [TEAM])[0]
-            grants = {app: PREFIX + "." + identifier + suffix, dev.TEAM: team, dev.APP_GROUPS: groups}
+            grants = {app: grant or PREFIX + "." + identifier + suffix, dev.TEAM: team, dev.APP_GROUPS: groups}
             data = dict(self.profile, Platform=["OSX"], Entitlements=grants, **changes)
             path.write_bytes(self.cms(plistlib.dumps(data)))
             return path
 
         def prepare(*profiles):
             with patch.object(dev, "run", partial(private_tools, self.chain)):
-                return dev.mac_profile(profiles, self.pin, identifier, plans[0], contents, plans[1])
+                return dev.mac_profile(profiles, self.pin, identifier, plans[0], contents, plans[1])[0]
 
         main = profile("")
         for paths in [(main,), (main, main), (main, profile(".other"))]:
@@ -530,7 +529,7 @@ class Signing(Identity):
                 prepare(*paths)
         for field, changes in [(dev.APP_GROUPS, dict(groups=[])),
                                ("DeveloperCertificates", dict(DeveloperCertificates=[])),
-                               ("ProvisionedDevices", dict(ProvisionedDevices=[])),
+                               ("certificate.CN", dict(ProvisionedDevices=[])),
                                ("ProvisionedDevices", dict(ProvisionedDevices=["OTHER"])),
                                ("ProvisionsAllDevices", dict(ProvisionsAllDevices=True))]:
             with self.subTest(field=field), self.assertRaisesRegex(dev.Refusal, field):
@@ -543,7 +542,17 @@ class Signing(Identity):
                 prepare(main, profile(".widgets"))
         with self.assertRaisesRegex(dev.Refusal, "TeamIdentifier"):
             prepare(main, profile(".widgets", TeamIdentifier=[PREFIX]))
+        wildcard = profile("", grant=PREFIX + ".*")
+        with self.assertRaisesRegex(dev.Refusal, app):
+            prepare(wildcard, profile(".widgets", grant=PREFIX + ".org.example.*"))
         extension = profile(".widgets")
+        self.assertEqual(prepare(wildcard, extension), self.sha1.upper())
+        for root, source in [(contents, wildcard), (widget, extension)]:
+            embedded = root / "embedded.provisionprofile"
+            self.assertEqual(embedded.read_bytes(), source.read_bytes())
+            embedded.unlink()
+        main = profile("")
+        extension = profile(".widgets", grant=PREFIX + ".org.example.*")
         self.assertEqual(prepare(extension, main), self.sha1.upper())
         self.sign_mac_bundle(widget, plans[1], identifier + ".widgets", "XPC!")
         self.sign_mac_bundle(contents, plans[0], identifier, "APPL")
@@ -569,7 +578,7 @@ class Signing(Identity):
             raw = self.cms(plistlib.dumps(dict(profile, **changes)))
             profile_path.write_bytes(raw)
             with patch.object(dev, "run", mac_tools):
-                selector = dev.mac_profile([profile_path], self.pin, ID, plan, contents)
+                selector, _ = dev.mac_profile([profile_path], self.pin, ID, plan, contents)
             self.assertEqual(selector, self.sha1.upper())
             self.assertEqual(embedded.read_bytes(), raw)
             self.assertEqual(plistlib.loads(plan.read_bytes()),
@@ -619,6 +628,13 @@ class Signing(Identity):
                         return result.replace(b"Apple Development:", kind.encode() + b":")
                     return result
 
+                if kind == "Developer ID Application":
+                    with patch.dict(profile):
+                        del profile["ProvisionedDevices"]
+                        for fields in [{}, dict(ProvisionsAllDevices=False), dict(ProvisionedDevices=[])]:
+                            with self.subTest(fields=fields):
+                                prepare(certificate, **fields)
+                                embedded.unlink()
                 direct = dict(ProvisionsAllDevices=True, ProvisionedDevices=[]) if kind == "Developer ID Application" else {}
                 if kind in ("Apple Development", "Developer ID Application"):
                     prepare(certificate, **direct)
@@ -1100,6 +1116,7 @@ if __name__ == "__main__":
         sys.exit()
     if sys.argv[1] == "mac":
         suite = "MacHandoff"
+        MacHandoff.name = sys.argv[4]
     elif sys.argv[1] == "domains":
         inputs = json.loads(sys.argv[2])
         domains = inputs["manifest"]["host"]["ios"]["associatedDomains"]

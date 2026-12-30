@@ -478,7 +478,7 @@ exact build macos --release --sign-identity "$IDENTITY" \
   --provisioning-profile Widgets.provisionprofile
 ```
 
-Exact matches the profiles by application identifier in either order. It checks the groups and certificate before compiling native code, embeds each profile in its bundle and signs and verifies the widget before the app. To sign both yourself, use `exact build macos --release --unsigned` and follow [the widget signing steps](../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
+Exact matches the profiles by application identifier in either order. It checks the groups and certificate before compiling native code, embeds each profile in its bundle and signs and verifies the widget before the app. To sign both yourself, use `exact build macos --release --unsigned` and follow [the widget signing steps](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 

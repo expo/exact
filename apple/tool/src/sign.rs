@@ -191,7 +191,7 @@ pub fn mac_profile(
     identifier: &str,
     plan: &Path,
     contents: &Path,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let result = run_driver(
         driver,
         serde_json::json!({
@@ -200,10 +200,7 @@ pub fn mac_profile(
         }),
     )
     .map_err(|e| e.to_string())?;
-    result
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Missing Mac signing identity".into())
+    serde_json::from_value(result).map_err(|_| "Missing Mac signing identity".into())
 }
 
 pub fn development_driver() -> Command {

@@ -211,7 +211,7 @@ def mac_identity(identity, profile):
 
 def developer_id_profile(profile):
     return profile.get("ProvisionsAllDevices") is True or (
-        "ProvisionsAllDevices" not in profile and "ProvisionedDevices" not in profile)
+        profile.get("ProvisionsAllDevices", False) is False and profile.get("ProvisionedDevices", []) == [])
 
 
 def select(profile, identity, team, now, mac=False, store=False):
@@ -382,7 +382,7 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
         targets[identifier + ".widgets"] = (Path(widget_plan), Path(contents) / "PlugIns/ExactWidgets.appex/Contents")
     remedy = "Supply one --provisioning-profile per bundle. Check com.apple.application-identifier for " + " and ".join(targets) + "."
     require(len(profiles) == len(targets), app, remedy)
-    matched = {}
+    candidates = []
     team = None
     for path in profiles:
         raw, profile = read_profile(path)
@@ -391,11 +391,18 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
         ids, prefix, allowed = profile_fields(profile, now)
         grant = allowed.get(app)
         matches = [key for key in targets if isinstance(grant, str) and permits(grant, prefix + key)]
-        require(len(matches) == 1 and matches[0] not in matched, app, remedy)
+        candidates.append((matches, (raw, profile, prefix, allowed)))
         require(team is None or team == ids["TeamIdentifier"], "TeamIdentifier",
                 "Choose profiles from the same signing team for the app and widget.")
         team = ids["TeamIdentifier"]
-        matched[matches[0]] = raw, profile, prefix, allowed
+
+    # With at most two bundles, assigning the narrower grant first leaves
+    # exactly one choice for a wildcard or exposes an ambiguous pair.
+    matched = {}
+    for matches, data in sorted(candidates, key=lambda item: len(item[0])):
+        remaining = set(matches) - matched.keys()
+        require(len(remaining) == 1, app, remedy)
+        matched[remaining.pop()] = data
 
     plans = {key: plistlib.loads(path.read_bytes()) for key, (path, _) in targets.items()}
     store = plans[identifier].get("com.apple.security.app-sandbox") is True
@@ -425,7 +432,7 @@ def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None
         with (root / "embedded.provisionprofile").open("xb") as embedded:
             embedded.write(raw)
         path.write_bytes(plistlib.dumps(required))
-    return hashlib.sha1(leaf).hexdigest().upper()
+    return hashlib.sha1(leaf).hexdigest().upper(), not store and devices is None
 
 
 def mac_grants(profile, allowed, required, store):

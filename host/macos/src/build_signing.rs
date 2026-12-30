@@ -4,7 +4,8 @@ use package::Notary;
 
 pub(super) struct MacSigner {
     pub(super) identity: Option<String>,
-    profile_count: usize,
+    profile_developer_id: Option<bool>,
+    widget_profile: bool,
 }
 
 impl MacSigner {
@@ -34,8 +35,11 @@ impl MacSigner {
             None
         };
         Ok(Self {
-            profile_count: options.provisioning_profiles.len(),
-            identity: selector.or_else(|| identity.map(str::to_owned)),
+            profile_developer_id: selector.as_ref().map(|pair| pair.1),
+            widget_profile: widget_plan.is_some(),
+            identity: selector
+                .map(|pair| pair.0)
+                .or_else(|| identity.map(str::to_owned)),
         })
     }
 
@@ -51,7 +55,11 @@ impl MacSigner {
     ) -> Result<(), BuildError> {
         let identity = self.identity.as_deref();
         let extension = bundle.join("Contents/PlugIns/ExactWidgets.appex");
-        for target in [bundle, &extension].into_iter().take(self.profile_count) {
+        let app = self.profile_developer_id.map(|_| bundle);
+        for target in app
+            .into_iter()
+            .chain(self.widget_profile.then_some(extension.as_path()))
+        {
             let profile = target.join("Contents/embedded.provisionprofile");
             reject_if!(!profile.is_file() => BuildError::Signing(format!(
                 "Missing {}. Rebuild the app with its provisioning profiles.", profile.display()
@@ -127,6 +135,9 @@ pub(super) fn resolve_notary(
         Ok(None)
     };
     if release.notary.is_some() || !matches!(defaults, Ok(None)) {
+        if let Some(developer_id) = signer.profile_developer_id {
+            return select_notary(&mut release.notary, defaults, developer_id);
+        }
         let id = signer
             .identity
             .as_deref()
