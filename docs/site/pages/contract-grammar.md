@@ -391,13 +391,27 @@ color-profile = "color-profile" "--" NAME row ;
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`.
   - On iOS and macOS, use [`animation-timeline="view()"`](motion.md#follow-one-scroller-or-one-element) to follow the animated view through its nearest scroller. To animate a child as its card moves through the scroller, set `view-timeline="--card y"` on the card and `animation-timeline="--card"` on the child. To follow the scroller’s offset, give it a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
   - To [follow a drag](motion.md#follow-a-drag) on the web, iOS, Android, macOS and Linux, put `-exact-drag-timeline="--grade x"` on an element that its own `gesture` moves along that axis. Then set `animation-timeline="--grade"` and an `animation-range` of two lengths, such as `"0px 64px"`, on another element.
-- `decoration` [colours a range](#decorations) of the text in a field on the web, Android, iOS and macOS.
+- `decoration` [colours a range](#decorations) in a `text` or a field on the web, iOS and macOS, and in a field on Android.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a plain `textarea` or a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
 
-`decorations` colours parts of the text in a field while a person edits it. The web, Android, iOS and macOS take it on a plain `textarea` and on an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. Android, iOS and macOS need a standalone app. The field needs both `value` and an `input` handler. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the handler saves each edit so the first mention grows as you type, up to the next space.
+On the web and in standalone iOS and macOS apps, use `decorations` to highlight a match in a `text`. Give the `text` one string. It can be selectable. Use the string after Markdown formatting and before `text-transform` for both `value` and the offsets. Here the highlight covers “quick”. The four asterisks take no space in the count.
+
+```contract
+decoration found background-color="#ffe08a"
+
+component App:
+  derive line = "The quick brown fox"
+  derive matchSpan = TextDecorationSpan(name="found", start=4, end=9)
+  view:
+    text "The **qui**ck brown fox" markup="markdown" decorations=TextDecorations(value=line, spans=[matchSpan])
+```
+
+On iOS and macOS, use horizontal text with the default text renderer. Vertical text and the Tier-2 glyph renderer refuse highlights.
+
+The web, Android, iOS and macOS also take `decorations` on a plain `textarea` and on an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. Android, iOS and macOS need a standalone app. The field needs both `value` and an `input` handler. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the handler saves each edit so the first mention grows as you type, up to the next space.
 
 ```contract
 decoration mention color="light-dark(#d52052, #ff85ad)"
@@ -435,7 +449,7 @@ component App:
     textarea value=source input=typed aria-label="Source" font-family="monospace" decorations=TextDecorations(value=source, spans=[TextDecorationSpan(name="comment", start=start, end=end)])
 ```
 
-The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties. Remove them to keep the colours in a single-line field.
+The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. A `text` or an `input` refuses both font properties. Remove them from the decorations in scope to keep the colours.
 
 For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
 
@@ -443,7 +457,7 @@ The paint leaves the text, the caret, undo and the clipboard unchanged. Until yo
 
 On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.
 
-Linux and Windows refuse `decorations`. A Markdown editor and a field with `atoms` have paint of their own, so they refuse it everywhere.
+Linux and Windows refuse `decorations`. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 ### atoms
 
@@ -1740,7 +1754,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color` | All five |
+| `::placeholder` | `input`, `textarea` | `color` | All five, Windows |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -1760,7 +1774,13 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
-| `:disabled`, `:checked`, `:destructive` | All five. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
+| `:disabled`, `:checked`, `:destructive` | All five, Windows. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
+
+The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer):
+
+- **Windows** draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, on the element or a child that it names, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
+- **Linux** leaves out `scale` in `:hover`, `:focus-visible` and `:active`, also for a child that they name.
+- **Android** leaves out `:hover`, also for a child that it names.
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, list rows also accept `:has(:active)`, and native controls accept `:focus-visible` with `outline*` rows. `:hover`, `:focus-visible` and `:has(:active)` require literal rows (`lower-state-literal`), while `:active`, `:disabled`, `:checked` and `:destructive` accept expressions on an element (inside a plain `style`, all rows are literals).
 
@@ -2751,7 +2771,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five, Windows |
-| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without collections or Canvas, Android, macOS without collections, Linux, Windows |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without Canvas, Android, macOS, Linux, Windows |
 | `flashScrollIndicators(id)` | Flashes the [scroll indicators](interactions.md#scrolling) of a scroller whose content does not fit, without moving it. It does nothing when those indicators are hidden. | Standalone iOS, macOS |
 
 ### Dialogs, popovers and windows

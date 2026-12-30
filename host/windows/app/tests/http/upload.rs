@@ -1,14 +1,14 @@
 //! An app file, or a part of it, as a request body (LLP 1185.002 D4).
 use super::*;
 use exact_grants::{policy::AppGrantPolicy, AppFilePart, GrantSet};
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use exact_js_ibex::upload::{Progress, RequestBody, Upload};
-use exact_js_ibex::CapSecSession;
 use exact_linux::{
     app_files::AppFiles,
     app_http::Sender,
     worker::{Owner, Requests},
 };
+use exact_service_authority::CapSecSession;
+use exact_service_http::upload::{Progress, RequestBody, Upload};
+use exact_service_http::{CarrierError, ExactHttpCarrier};
 use std::{
     fs::File,
     path::PathBuf,
