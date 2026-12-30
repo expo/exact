@@ -309,10 +309,8 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
         {
             return false;
         }
-        let mut reads = vec![row.key];
-        for arm in row.arms.iter() {
-            reads.extend(codes(plan, None, Some(arm)).0);
-        }
+        let arms = row.arms.iter();
+        let reads = arms.flat_map(|arm| codes(plan, None, Some(arm)).0);
         let mut found = false;
         crate::active::visit(plan, reads, |ops, _| {
             found |= ops.windows(2).any(|pair| {
