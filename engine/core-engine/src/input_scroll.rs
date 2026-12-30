@@ -462,8 +462,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
+        Self::scroll_axis_x(session, id, || {
+            // Quiet scrollers need no axis in the host's feedback table.
+            let listens = SELECT & exact_core_plan::SCROLL_ACTIONS != 0
+                && (session.handler(id, Scroll).is_some()
+                    || session.handler(id, Scrollend).is_some()
+                    || session.handler(id, EventKind::Scrollsnapchange).is_some()
+                    || Self::swipe_toggle(session, id).is_some());
+            listens || self.reads_offsets() || session.moves_visible_rows(id)
+        })
+    }
+
+    pub(crate) fn scroll_axis_x(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        needed: impl FnOnce() -> bool,
+    ) -> bool {
         if SELECT & exact_core_plan::WINDOWS != 0 && session.list_total_count(id).is_some() {
             return session.lists_across(id);
+        }
+        if !needed() {
+            return false;
         }
         let core = session.core();
         core.computed_style(id).is_some_and(|style| {

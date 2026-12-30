@@ -354,7 +354,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
         let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
         let style = session.core().computed_style(id)?;
-        let horizontal = self.reports_scroll_x(node);
+        let horizontal = Self::scroll_axis_x(session, id, || true);
         // Any other box scrolls by its `overflow`, once its content is larger.
         if !session.core().is_scroller(id) {
             let port = session.core().scroll_port(id)?;
@@ -632,7 +632,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(node) = reader.number(id) else {
                     break;
                 };
-                let horizontal = self.reports_scroll_x(node);
+                let horizontal = Self::scroll_axis_x(session, id, || true);
                 let [left, top] = Self::travel(session, &self.view.numbers, id);
                 let offset = if horizontal {
                     let low = x - f64::from(port.left);
