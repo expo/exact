@@ -28,13 +28,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
-        self.sample_wall_clock(now)
+        self.sample_wall_clock(now).map(drop)
     }
 
+    /// Sample at the host's elapsed reading and report whether the view needs a turn.
     #[cfg(any(exact_wall_clock, feature = "development"))]
-    pub(crate) fn sample_wall_clock(&mut self, elapsed: f64) -> Result<(), &'static str> {
+    pub fn sample_wall_clock(&mut self, elapsed: f64) -> Result<bool, &'static str> {
         let Some(sample) = self.timing.wall_clock else {
-            return Ok(());
+            return Ok(false);
         };
         self.try_update_host_facts(|facts| {
             let (epoch, offset) = sample(facts)?;
@@ -42,7 +43,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             facts.utc_offset = offset;
             Ok(())
         })
-        .map(drop)
     }
 
     /// Publish a change to the place, host resources or live time elements in one turn.

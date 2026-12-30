@@ -1,5 +1,5 @@
 use super::{optional, swift_sources, SelectedPlan};
-use exact_apple_tool::build::{carrier_bindings, link_wall_clock};
+use exact_apple_tool::build::{carrier_bindings, link_wall_clock, wall_clock};
 
 pub(super) fn emit_transport_and_clock_links(
     selected: &SelectedPlan,
@@ -63,9 +63,13 @@ public func exactMacLocale(
         );
     }
     let observer = if selected.archive_plan.wall_clock {
-        link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        if selected.account.is_some() {
+            wall_clock::account(header, swift);
+        } else {
+            link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        }
         swift.push_str(include_str!("../swift/WallClock.swift"));
-        if selected.archive_plan.localized {
+        if selected.archive_plan.localized || selected.account.is_some() {
             r#"observeWallClock(host)
   NotificationCenter.default.addObserver(
     host, selector: #selector(SessionView.wallClockChanged(_:)),

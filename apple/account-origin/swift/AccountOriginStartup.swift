@@ -167,6 +167,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   }
 
   func prepareLaunch(_ session: UISceneSession, _ options: UIScene.ConnectionOptions) {
+    observeWallClock(self)
     let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
     let target =
       options.urlContexts.first?.url.absoluteString
@@ -282,6 +283,7 @@ private final class AccountLinks {
   }
 }
 
+@MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
 
 // Without delivery these private generic fallbacks compile to nothing; an app with

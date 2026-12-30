@@ -30,11 +30,35 @@ fn activation_ignores_elapsed_time_between_device_samples() {
     let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut device.origin)) };
     let wakes = device.signal.count();
     unsafe {
-        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
-        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(exact_account_view_refresh_wall_clock(view, false), 0);
+        assert_eq!(exact_account_view_refresh_wall_clock(view, false), 0);
         exact_account_view_free(view);
     }
     assert_eq!(device.signal.count(), wakes);
+}
+
+#[test]
+fn a_clock_notification_moves_the_open_resource_a_day_in_the_same_zone() {
+    let world = World::local();
+    let mut launch = world.launching();
+    launch.product.prepare = |engine| engine.set_wall_clock(|_| Ok((1700000000000., 0.)));
+    let mut host = world.launch_with(Startup::Active, launch);
+    host.sign_in("acct-a");
+    host.type_draft("2027-01-03");
+    let clock = |epoch| Value::record(vec![Value::Number(epoch)]);
+    assert_eq!(host.engine().resource("wall"), Some(&clock(1700000000000.)));
+    host.engine().set_wall_clock(|_| Ok((1700086400000., 0.)));
+    unsafe {
+        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        assert_eq!(exact_account_view_refresh_wall_clock(view, true), 1);
+        let wakes = host.signal.count();
+        assert_eq!(exact_account_view_refresh_wall_clock(view, true), 0);
+        assert_eq!(host.signal.count(), wakes);
+        exact_account_view_free(view);
+    }
+    host.settle();
+    assert_eq!(host.engine().resource("wall"), Some(&clock(1700086400000.)));
+    assert_eq!(host.draft(), "2027-01-03");
 }
 
 #[test]
@@ -108,7 +132,7 @@ fn the_clock_and_bundle_reach_every_mount() {
             let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
             let wakes = host.signal.count();
             unsafe {
-                assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+                assert_eq!(exact_account_view_refresh_wall_clock(view, false), -1);
                 exact_account_view_free(view);
             }
             assert!(host.signal.count() > wakes);
@@ -123,9 +147,9 @@ fn activate(host: &mut Host) {
     // The view borrows this mount until freed, before the host pumps again.
     unsafe {
         let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
-        assert_eq!(exact_account_view_refresh_wall_clock(view), 1);
+        assert_eq!(exact_account_view_refresh_wall_clock(view, false), 1);
         let wakes = host.signal.count();
-        assert_eq!(exact_account_view_refresh_wall_clock(view), 0);
+        assert_eq!(exact_account_view_refresh_wall_clock(view, false), 0);
         assert_eq!(host.signal.count(), wakes);
         exact_account_view_free(view);
     }
@@ -254,19 +278,25 @@ fn the_clock_and_bundle_open_each_partition_in_the_second_language() {
     host.engine().set_wall_clock(|_| Err("clock unavailable"));
     let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin)) };
     let wakes = host.signal.count();
-    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, -1);
+    assert_eq!(
+        unsafe { exact_account_view_refresh_wall_clock(view, false) },
+        -1
+    );
     assert_eq!(host.signal.count(), wakes);
 
     // Read the device again on the signed-out mount, then retire that view at sign-in.
     host.engine()
         .set_wall_clock(exact_apple_session::wall_clock);
     host.first.clear();
-    assert_eq!(unsafe { exact_account_view_refresh_wall_clock(view) }, 1);
+    assert_eq!(
+        unsafe { exact_account_view_refresh_wall_clock(view, false) },
+        1
+    );
     host.settle();
     host.sign_in("acct-a");
     let wakes = host.signal.count();
     unsafe {
-        assert_eq!(exact_account_view_refresh_wall_clock(view), -1);
+        assert_eq!(exact_account_view_refresh_wall_clock(view, false), -1);
         exact_account_view_free(view);
     }
     assert_eq!(host.signal.count(), wakes);

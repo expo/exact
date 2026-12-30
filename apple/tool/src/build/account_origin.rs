@@ -271,11 +271,9 @@ pub(super) fn link_wall_clock(
     header: &mut String,
     swift: &mut String,
 ) {
-    if !archive.wall_clock {
-        return;
+    if archive.wall_clock {
+        wall_clock::ios_account(header, swift);
     }
-    *header += "int32_t exact_account_view_refresh_wall_clock(void *);\n";
-    *swift += include_str!("../../../account-origin/swift/WallClock.swift");
 }
 
 #[cfg(test)]
@@ -286,6 +284,7 @@ pub(super) fn assert_wall_clock_links(archive: crate::selection::OriginArchive, 
     assert_eq!(header.contains(entry), expected);
     assert_eq!(swift.contains(entry), expected);
     assert_eq!(swift.contains("sceneDidBecomeActive"), expected);
+    assert_eq!(swift.contains("observeWallClock"), expected);
 }
 
 /// The account product's scene, its view entries and its Swift host, in place of the origin

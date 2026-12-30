@@ -30,12 +30,19 @@ extension AccountOriginEntries {
 }
 
 struct UIApplication {
+  static let significantTimeChangeNotification = UIKit.UIApplication
+    .significantTimeChangeNotification
   static let shared = UIApplication()
   var delegate: Any? { nil }
   enum State { case active }
   var applicationState: State { .active }
   static let protectedDataDidBecomeAvailableNotification = Notification.Name("unlock")
   static let didBecomeActiveNotification = Notification.Name("active")
+}
+
+func exact_account_view_refresh_wall_clock(_ raw: Raw, _ changed: Bool) -> Int32 {
+  precondition(Int(bitPattern: raw) == 3)
+  return changed ? 1 : 0
 }
 
 @main struct Restore {
@@ -60,7 +67,24 @@ struct UIApplication {
       owner.mount(Raw(bitPattern: 2))
       guard owner.mounted!.restored === saved else { exit(4) }
       owner.mount(Raw(bitPattern: 3))
-      guard owner.mounted!.restored == nil else { exit(5) }
+      guard let view = owner.mounted, view.restored == nil else { exit(5) }
+      owner.sceneDidBecomeActive(scene)
+      precondition(view.updates == 0)
+      for name in [
+        UIKit.UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange,
+        NSLocale.currentLocaleDidChangeNotification,
+      ] {
+        let before = view.updates
+        NotificationCenter.default.post(name: name, object: nil)
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        while !drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
+        guard view.updates == before + 1 else {
+          print("\(name.rawValue) delivered \(view.updates - before) updates")
+          exit(6)
+        }
+      }
+      owner.mount(nil)
     }
     print("Account scene restored")
   }
