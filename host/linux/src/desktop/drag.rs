@@ -1,14 +1,16 @@
 //! Session-local GTK drag and drop (LLP 1231.000 D21).
+mod outside;
 mod preview;
 mod provider;
 mod spring;
 use super::*;
 use exact_core_engine::{
-    drag::{DragSource, DropEffect, DropReceiver, LiftStyle, LocalDrag, SpringLink},
+    drag::{DragSource, DropEffect, DropReceiver, FileDrag, LiftStyle, LocalDrag, SpringLink},
     CoreEngine,
 };
 use futures_channel::oneshot;
 use gtk4::{gdk::DragAction, graphene::Point};
+pub(super) use outside::{copy, deliver, Landing};
 pub(super) use provider::Store;
 use std::sync::{
     atomic::{AtomicU8, Ordering},
@@ -79,6 +81,17 @@ pub(super) enum Event {
     /// The flag says that another application took the public form.
     End(u64, bool),
     Close,
+    /// Files from another application are over these listeners.
+    Files {
+        id: u64,
+        frame: u64,
+        target: Target,
+        path: Vec<(DropReceiver, [f64; 4])>,
+    },
+    FilesLeft(u64),
+    Land(Landing, Vec<std::path::PathBuf>),
+    /// It reaches the session even when the target is gone, to end the preview.
+    Copied(outside::Copied),
 }
 
 impl Event {
@@ -87,15 +100,28 @@ impl Event {
             Self::Begin { frame, target, .. }
             | Self::Spring { frame, target, .. }
             | Self::Preview { frame, target, .. }
+            | Self::Files { frame, target, .. }
             | Self::Release { frame, target, .. } => *frame == receipt && live(*target),
-            Self::Exit(_) | Self::End(..) | Self::Close | Self::Revoke => true,
+            Self::Land(landing, _) => live(landing.target),
+            Self::Copied(_)
+            | Self::Exit(_)
+            | Self::FilesLeft(_)
+            | Self::End(..)
+            | Self::Close
+            | Self::Revoke => true,
         }
+    }
+
+    /// Whether the event only shows where a drag is. The page changes only if a listener acts.
+    pub fn previews(&self) -> bool {
+        matches!(self, Self::Preview { .. } | Self::Files { .. })
     }
 }
 
 #[derive(Default)]
 pub(super) struct Session {
     held: Option<(u64, LocalDrag)>,
+    files: Option<(u64, FileDrag)>,
     opened: Option<u64>,
     revoked: bool,
     lifts: Vec<(u32, LiftStyle)>,
@@ -135,6 +161,10 @@ impl Session {
             return Ok(None);
         }
         match event {
+            Event::Files { id, path, .. } => self.show_files(engine, id, &path)?,
+            Event::FilesLeft(id) => self.leave_files(engine, id)?,
+            // The worker does these itself, because it owns the copies.
+            Event::Land(..) | Event::Copied(_) => {}
             Event::Begin {
                 id, source, answer, ..
             } => {
@@ -205,7 +235,6 @@ struct Hit {
     enabled: bool,
 }
 struct Aim {
-    id: u64,
     target: Target,
     receiver: DropReceiver,
     point: [f64; 4],
@@ -237,6 +266,7 @@ struct Display {
     serial: Cell<u64>,
     sites: RefCell<Vec<Hit>>,
     held: RefCell<Option<Held>>,
+    outside: RefCell<Option<outside::Outside>>,
     tx: Sender<Action>,
     spring: RefCell<spring::Hover>,
 }
@@ -273,15 +303,27 @@ impl Display {
         }
     }
 
-    fn aim(&self, root: &Widget, drop: &gdk::Drop, x: f64, y: f64) -> Option<Aim> {
+    fn aim_local(&self, root: &Widget, drop: &gdk::Drop, x: f64, y: f64) -> Option<Aim> {
         if !self.owns(drop) {
             return None;
         }
         let held = self.held.borrow();
-        let held = held.as_ref()?;
-        if !drop.actions().contains(action(held.source.effect())) {
+        let source = &held.as_ref()?.source;
+        if !drop.actions().contains(action(source.effect())) {
             return None;
         }
+        self.aim(root, x, y, |receiver| receiver.accepts(source))
+    }
+
+    /// The nearest target at this point, if it `accepts` the drag, and the listeners around it.
+    fn aim(
+        &self,
+        root: &Widget,
+        x: f64,
+        y: f64,
+        accepts: impl FnOnce(&DropReceiver) -> bool,
+    ) -> Option<Aim> {
+        let mut accepts = Some(accepts);
         let mut path = Vec::new();
         let mut chosen = None;
         let sites = self.sites.borrow();
@@ -293,8 +335,8 @@ impl Display {
             let p = root.compute_point(&w, &Point::new(x as f32, y as f32))?;
             let point = [x, y, f64::from(p.x()), f64::from(p.y())];
             let inside = hit.enabled && w.contains(point[2], point[3]);
-            if receiver.declared() && chosen.is_none() {
-                if !inside || !receiver.accepts(&held.source) {
+            if let Some(accepts) = accepts.take_if(|_| receiver.declared()) {
+                if !inside || !accepts(receiver) {
                     return None;
                 }
                 chosen = Some((hit.target, receiver.clone(), point));
@@ -305,7 +347,6 @@ impl Display {
         }
         let (target, receiver, point) = chosen?;
         Some(Aim {
-            id: held.id,
             target,
             receiver,
             point,
@@ -314,7 +355,7 @@ impl Display {
     }
 
     fn status(&self, root: &Widget, drop: &gdk::Drop, x: f64, y: f64) -> DragAction {
-        let aim = self.aim(root, drop, x, y);
+        let aim = self.aim_local(root, drop, x, y);
         let mut held = self.held.borrow_mut();
         let Some(h) = held
             .as_mut()
@@ -511,17 +552,21 @@ impl Display {
     fn destination(self: &Rc<Self>, root: &gtk4::Overlay) {
         let target = gtk4::DropTargetAsync::new(None, DragAction::COPY | DragAction::MOVE);
         let ui = self.clone();
-        target.connect_accept(move |_, drop| ui.owns(drop));
+        target.connect_accept(move |_, drop| ui.owns(drop) || outside::offers_files(drop));
         let ui = self.clone();
         let status = move |controller: &gtk4::DropTargetAsync, drop: &gdk::Drop, x, y| {
             controller
                 .widget()
-                .map_or(DragAction::empty(), |w| ui.status(&w, drop, x, y))
+                .map_or(DragAction::empty(), |w| match ui.owns(drop) {
+                    true => ui.status(&w, drop, x, y),
+                    false => ui.files_status(&w, drop, x, y),
+                })
         };
         target.connect_drag_enter(status.clone());
         target.connect_drag_motion(status);
         let ui = self.clone();
         target.connect_drag_leave(move |_, drop| {
+            ui.leave_files(Some(drop));
             if let Some(h) = ui
                 .held
                 .borrow_mut()
@@ -540,33 +585,33 @@ impl Display {
             if let Some(drag) = drop.drag() {
                 ui.settle(&drag);
             }
+            if !ui.owns(drop) {
+                let root = controller.widget();
+                return root.is_some_and(|root| ui.drop_files(&root, drop, x, y));
+            }
             let Some(Aim {
-                id,
                 target,
                 receiver,
                 point,
                 ..
-            }) = controller.widget().and_then(|w| ui.aim(&w, drop, x, y))
+            }) = controller
+                .widget()
+                .and_then(|w| ui.aim_local(&w, drop, x, y))
             else {
                 // A stationary receiver can withdraw after X11 has already
                 // selected an action. Finish our own outstanding drop as refused.
-                if ui.owns(drop) {
-                    drop.finish(DragAction::empty());
-                    return true;
-                }
-                return false;
+                drop.finish(DragAction::empty());
+                return true;
             };
             let (answer, result) = oneshot::channel();
             let open = Arc::new(Permission::default());
-            let performed;
+            let (id, performed);
             {
                 let mut current = ui.held.borrow_mut();
-                let Some(held) = current
-                    .as_mut()
-                    .filter(|h| h.id == id && h.pending.is_none())
-                else {
+                let Some(held) = current.as_mut().filter(|h| h.pending.is_none()) else {
                     return false;
                 };
+                id = held.id;
                 held.pending = Some(open.clone());
                 performed = action(held.source.effect());
             }
@@ -611,6 +656,7 @@ impl Controller {
             serial: Cell::new(0),
             sites: RefCell::default(),
             held: RefCell::default(),
+            outside: RefCell::default(),
             tx,
             spring: RefCell::default(),
         });

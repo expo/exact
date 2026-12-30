@@ -113,6 +113,12 @@ impl DropReceiver {
         self.observes
     }
 
+    /// The `dropAccept` of a target that takes files from other applications now.
+    pub fn files(&self) -> Option<&str> {
+        let (accepted, _) = self.policy.as_ref().filter(|_| self.enabled)?;
+        exact_core_plan::file_drop_filter(accepted).then_some(accepted)
+    }
+
     pub fn accepts(&self, source: &DragSource) -> bool {
         self.accepts_cached(source, &OnceLock::new())
     }
@@ -152,8 +158,50 @@ pub struct LocalDrag {
     // The operation that a receiver of this session has performed.
     performed: DropEffect,
     destination: Option<u64>,
-    previews: Vec<(Site, [f64; 4])>,
+    previews: Previews,
+}
+
+/// The listeners that have heard an enter and no leave, each with its last point.
+#[derive(Default)]
+struct Previews {
+    shown: Vec<(Site, [f64; 4])>,
     scratch: Vec<(Site, [f64; 4])>,
+}
+
+/// Files that another application drags over this session. Their names stay with the host
+/// until it has copied them.
+pub struct FileDrag {
+    session: Owner,
+    previews: Previews,
+}
+
+/// What a listener hears of a drag.
+struct Item<'a> {
+    session: &'a Owner,
+    kind: &'a str,
+    data: &'a str,
+    effect: DropEffect,
+}
+
+impl<'a> Item<'a> {
+    fn local(source: &'a DragSource) -> Self {
+        let (kind, data) = source.item();
+        Self {
+            session: &source.mount.session,
+            kind,
+            data,
+            effect: source.effect,
+        }
+    }
+
+    fn files(session: &'a Owner) -> Self {
+        Self {
+            session,
+            kind: transfer::FILES,
+            data: "",
+            effect: DropEffect::Copy,
+        }
+    }
 }
 
 impl CoreEngine {
@@ -361,8 +409,7 @@ impl CoreEngine {
             released: false,
             performed: DropEffect::None,
             destination: None,
-            previews: Vec::new(),
-            scratch: Vec::new(),
+            previews: Previews::default(),
         }))
     }
 
@@ -415,7 +462,7 @@ impl CoreEngine {
         };
         self.companion_event(m.site.node, EventKind::Drop, Some(payload))?;
         drag.performed = effect;
-        drag.previews.retain(|&(s, _)| s != m.site);
+        drag.previews.shown.retain(|&(s, _)| s != m.site);
         Ok(true)
     }
 
@@ -430,12 +477,12 @@ impl CoreEngine {
 
     fn notify_drag(
         &mut self,
-        source: &DragSource,
+        item: &Item<'_>,
         s: Site,
         point: [f64; 4],
         event: EventKind,
     ) -> Result<(), String> {
-        let owner = &source.mount.session;
+        let owner = item.session;
         let present = if event == EventKind::Dragleave {
             self.still_shown(owner, s)
         } else {
@@ -445,15 +492,14 @@ impl CoreEngine {
             Some(session) if session.handler(s.slot, event).is_some() => session,
             _ => return Ok(()),
         };
-        let (kind, data) = source.item();
         let value = session.reader().get(s.slot).and_then(|row| {
             transfer::payload(
                 &row.properties,
-                kind,
-                data,
+                item.kind,
+                item.data,
                 point,
                 event,
-                source.effect,
+                item.effect,
                 &self.plan,
             )
         });
@@ -476,37 +522,116 @@ impl CoreEngine {
                 .iter()
                 .find(|(r, _)| r.declared())
                 .is_some_and(|(r, _)| self.live_accepts(r, drag));
-        let mut next = core::mem::take(&mut drag.scratch);
+        let path = if eligible { path } else { &[] };
+        let accepts = |r: &DropReceiver| r.accepts_cached(source, &drag.encoded);
+        self.show_previews(&mut drag.previews, &Item::local(source), path, accepts)
+    }
+
+    fn show_previews(
+        &mut self,
+        previews: &mut Previews,
+        item: &Item<'_>,
+        path: &[(DropReceiver, [f64; 4])],
+        accepts: impl Fn(&DropReceiver) -> bool,
+    ) -> Result<(), String> {
+        let mut next = core::mem::take(&mut previews.scratch);
         next.clear();
-        if eligible {
-            for (site, point) in path {
-                let m = &site.mount;
-                if site.observes
-                    && m.session == source.mount.session
-                    && point.iter().all(|n| n.is_finite())
-                    && self.matches_site(&m.session, m.site)
-                    && (!site.declared() || site.accepts_cached(source, &drag.encoded))
-                {
-                    next.push((m.site, *point));
-                }
+        for (site, point) in path {
+            let m = &site.mount;
+            if site.observes
+                && m.session == *item.session
+                && point.iter().all(|n| n.is_finite())
+                && self.matches_site(&m.session, m.site)
+                && (!site.declared() || accepts(site))
+            {
+                next.push((m.site, *point));
             }
         }
-        for &(s, point) in &drag.previews {
+        for &(s, point) in &previews.shown {
             if !next.iter().any(|&(n, _)| n == s) {
-                self.notify_drag(source, s, point, EventKind::Dragleave)?;
+                self.notify_drag(item, s, point, EventKind::Dragleave)?;
             }
         }
         for &(s, point) in next.iter().rev() {
-            let before = drag.previews.iter().find(|&&(b, _)| b == s);
+            let before = previews.shown.iter().find(|&&(b, _)| b == s);
             if before.is_none() {
-                self.notify_drag(source, s, point, EventKind::Dragenter)?;
+                self.notify_drag(item, s, point, EventKind::Dragenter)?;
             }
             if before.is_none_or(|&(_, p)| p != point) {
-                self.notify_drag(source, s, point, EventKind::Dragover)?;
+                self.notify_drag(item, s, point, EventKind::Dragover)?;
             }
         }
-        drag.scratch = core::mem::replace(&mut drag.previews, next);
+        previews.scratch = core::mem::replace(&mut previews.shown, next);
         Ok(())
+    }
+
+    pub fn begin_files(&self) -> Option<FileDrag> {
+        Some(FileDrag {
+            session: self.drag_owner.clone()?,
+            previews: Previews::default(),
+        })
+    }
+
+    /// As [`Self::preview_drag`]. The host has checked the files against the nearest target.
+    pub fn preview_files(
+        &mut self,
+        drag: &mut FileDrag,
+        path: &[(DropReceiver, [f64; 4])],
+    ) -> Result<(), String> {
+        let target = path.iter().find(|(r, _)| r.declared());
+        let eligible = target.is_some_and(|(r, _)| self.takes_files(r));
+        let path = if eligible { path } else { &[] };
+        let accepts = |r: &DropReceiver| r.files().is_some();
+        self.show_previews(
+            &mut drag.previews,
+            &Item::files(&drag.session),
+            path,
+            accepts,
+        )
+    }
+
+    fn takes_files(&self, receiver: &DropReceiver) -> bool {
+        let m = &receiver.mount;
+        receiver.files().is_some() && self.matches_site(&m.session, m.site)
+    }
+
+    /// Ends a drag of files on its target. `files` describes the copies as a file input does, and
+    /// `None` says that copying them failed. Returns whether the app has the files.
+    pub fn drop_files(
+        &mut self,
+        mut drag: FileDrag,
+        receiver: &DropReceiver,
+        point: [f64; 4],
+        files: Option<&str>,
+    ) -> Result<bool, String> {
+        let Site { node, slot, .. } = receiver.mount.site;
+        let session = self.session.as_ref();
+        let payload = files
+            .filter(|_| self.takes_files(receiver))
+            .and_then(|data| {
+                let reader = session?.reader();
+                transfer::payload(
+                    &reader.get(slot)?.properties,
+                    transfer::FILES,
+                    data,
+                    point,
+                    EventKind::Drop,
+                    DropEffect::Copy,
+                    &self.plan,
+                )
+            });
+        let taken = payload.is_some();
+        if taken {
+            self.companion_event(node, EventKind::Drop, payload)?;
+            let shown = &mut drag.previews.shown;
+            shown.retain(|&(s, _)| s != receiver.mount.site);
+        }
+        self.preview_files(&mut drag, &[])?;
+        if files.is_none() && self.takes_files(receiver) {
+            let reason = exact_plan::Value::str(crate::input::controls::COPY_FAILED);
+            self.companion_dispatch(node, EventKind::Error, None, &[reason])?;
+        }
+        Ok(taken)
     }
 
     pub fn end_drag(&mut self, drag: LocalDrag) -> Result<(), String> {

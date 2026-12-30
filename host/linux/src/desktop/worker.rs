@@ -1186,8 +1186,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "transfers")]
             if let Action::Transfer(event) = action {
                 if event.current(receipt.id, live) {
-                    changed |= !matches!(*event, drag::Event::Preview { .. });
-                    host.transfer(&mut transfers, *event)?;
+                    changed |= !event.previews();
+                    cache.transfer(*event, &mut transfers, port.as_ref(), host)?;
                 }
                 continue;
             }

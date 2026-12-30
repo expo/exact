@@ -49,7 +49,8 @@ pub(super) fn check_reads(app: &App, p: &Plan) -> Result<(), String> {
 pub(super) fn validate(p: &Plan) -> Result<(), String> {
     use PropId::*;
     let mut offer = false;
-    let mut local = false;
+    // The targets for cards, the targets for files, and the other listeners.
+    let (mut cards, mut imports, mut listens) = (false, false, false);
     for node in p.nodes.iter() {
         let kind = NodeType::from_wire(node.node_type);
         let prop = |key: PropId| {
@@ -61,8 +62,11 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
         let handles = |event| node.handlers.iter().any(|i| p.handler(i).event == event);
         for key in [TransferType, DropAccept] {
             if let Some(b) = prop(key) {
+                let admitted = |name: &str| {
+                    local_type(name) || key == DropAccept && exact_core_plan::file_drop_filter(name)
+                };
                 if !exact_core_plan::literal_value(p, &b)
-                    .is_some_and(|v| v.as_str().is_some_and(local_type))
+                    .is_some_and(|v| v.as_str().is_some_and(admitted))
                 {
                     return Err(match key {
                         DropAccept => DROP_REPAIR.into(),
@@ -128,8 +132,15 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
             }
             offer = true;
         }
-        let accepts = prop(DropAccept).is_some();
-        local |= accepts || handles(Dragenter) || handles(Dragover) || handles(Dragleave);
+        let accept = prop(DropAccept);
+        let takes_files = accept.as_ref().is_some_and(|b| {
+            exact_core_plan::literal_value(p, b)
+                .is_some_and(|v| v.as_str().is_some_and(exact_core_plan::file_drop_filter))
+        });
+        let accepts = accept.is_some();
+        imports |= takes_files;
+        cards |= accepts && !takes_files;
+        listens |= handles(Dragenter) || handles(Dragover) || handles(Dragleave);
         if accepts != handles(Drop) || (!accepts && prop(DropReject).is_some()) {
             return Err("Linux drop targets need dropAccept and a drop handler".into());
         }
@@ -142,8 +153,8 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
             return Err("Linux drop listeners need a container, link, scroll view or list".into());
         }
     }
-    if local && !offer {
-        return Err("Linux local drop targets need a drag source in the same app".into());
+    if !offer && (cards || listens && !imports) {
+        return Err("On Linux, a drop target for a type of your app needs a drag source in the same app. A target for files, such as `dropAccept=\"image/*\"`, needs none.".into());
     }
     Ok(())
 }
