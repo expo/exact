@@ -110,8 +110,10 @@ private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBack
     val sent = mutableListOf<Pair<String, List<Pair<String, String>>>>()
     val failures = mutableListOf<Int>()
     val keptStore get() = this
+    var pendingSettings = true
     var writeSettings: (() -> Unit)? = null
     fun execute(block: () -> Unit): Boolean {
+        if (!pendingSettings) return false
         writeSettings = block
         return true
     }
@@ -186,10 +188,11 @@ suspend fun main() {
     check(signIn() == "signed_in")
     request("uppercase scheme", true, url = "HTTPS://EXAMPLE.ORG:443/me")
     val headers = listOf("Authorization" to "\u0000$name")
-    fun issue(method: String = "GET", reject: Boolean = true) = ExactActivity(account, "").also {
+    fun issue(method: String = "GET", reject: Boolean = true, settings: Boolean = false) = ExactActivity(account, "").also {
+        it.pendingSettings = settings
         it.reject = reject
         it.dispatchHttp(DecodedHttpRequest(1, method, "$api/me", headers, byteArrayOf(), 0))
-        if (method == "POST") checkNotNull(it.writeSettings)()
+        if (settings) checkNotNull(it.writeSettings)()
     }
     fun rejected(case: String, host: ExactActivity = issue(), attempts: Int = 1) {
         check(host.status.get(10, TimeUnit.SECONDS) === denied && host.sent.size == attempts) { case }
@@ -222,6 +225,7 @@ suspend fun main() {
     rejected("late 401", lateRead, 2)
     check(lateRead.sent.last().second.single().second == "Bearer rotated") { "late 401" }
     rejected("retry POST", issue("POST"))
+    rejected("POST after settings", issue("POST", settings = true))
     check(provider.grants.size == 3) { "late 401" }
     check(beforeSend.value() == "Bearer rotated")
     val renewed = CompletableFuture<Unit>()
