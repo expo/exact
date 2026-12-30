@@ -312,3 +312,14 @@ fn window_commands_follow_the_inspector_and_keep_search_editing() {
         );
     }
 }
+
+#[test]
+#[ignore = "opens Customize Toolbar on two pages of an offscreen AppKit window"]
+fn the_default_set_is_the_toolbar_that_a_reset_leaves() {
+    exercise_list_fixture(
+        false,
+        "ToolbarDefaults",
+        include_str!("toolbar-defaults.contract"),
+        include_str!("ToolbarDefaultsWindow.swift"),
+    );
+}
