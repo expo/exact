@@ -93,8 +93,7 @@ theme
 /// A product has the ink of a token that only a canvas passes on, where hex cannot give it.
 #[test]
 fn a_canvas_links_the_values_of_a_token_that_varies() {
-    let page =
-        "component App:\n  view:\n    canvas surface=board(a=color(\"surface.page\")) height=1\n";
+    let page = "component App:\n  view:\n    canvas surface=board(a=color(\"surface.page\"))\n";
     let dial = "dials
   hue: number = 295  in 0..360  step=1  runtime
 
