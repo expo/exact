@@ -1321,3 +1321,38 @@ component App
         }
     }
 }
+
+#[test]
+fn unreported_dialog_and_popover_ports_are_clear_of_window_bands() {
+    let plan = compile(
+        r#"component App:
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-content":
+      scroll testId="page" height=400:
+        button "Sheet" commandfor="sheet" command="show-modal"
+        button "More" popovertarget="more"
+      dialog id="sheet" width="100%" aria-label="Numbers":
+        scroll testId="sheet-port" height=400:
+          text "One"
+      column id="more" popover="auto" width=240:
+        scroll testId="popover-port" height=300:
+          text "One"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 86.;
+    let mut engine = grouped::uikit(&plan, host(sample.viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    engine.resize_with_sample(sample);
+    sync_snapshot(&mut engine, &mut scene);
+    let tops = ["page", "sheet-port", "popover-port"].map(|port| {
+        let id = node_id(&mut engine, port);
+        engine
+            .scroll_terms(scene.header.revision, id)
+            .unwrap()
+            .overlap
+            .top
+    });
+    assert_eq!(tops, [86., 0., 0.]);
+}

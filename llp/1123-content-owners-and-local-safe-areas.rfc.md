@@ -124,6 +124,14 @@ or clip above it cannot consume the document band. If a native sheet
 or anchored popover supplies an allocation there, use that allocation
 instead. Use the same rule for descendants of the box.
 
+Until a dialog or popover reports its own allocation, its scroll
+ports start with zero window overlap. Their coordinates do not tell
+where the presentation sits in the window. Apply local safe-area
+padding as usual. Keep document readings for `env()` and
+`exactGeometry`. With an 86-point top band, a port at the top of
+the page gets 86 points and one at the top of either presentation
+gets zero.
+
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
 keep modal focus and dismissal. Place it where the document starts.
