@@ -401,7 +401,7 @@ fn admit_manifest(
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone, !release)?;
+    manifest.admit_data_actor(standalone || account, !release)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -581,7 +581,8 @@ fn build_compiled(
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http = plan::app_http(&config, &manifest, ibc.as_deref());
+    selected.archive_plan.app_http =
+        compiled.account.is_none() && plan::app_http(&config, &manifest, ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -731,9 +732,12 @@ fn build_compiled(
         && packages.shares_compiler_work()
         && (dynamic || (config.store && !packages.selected()));
     let framed = dynamic || compiled.framed();
-    let ibex = dynamic || ibc.is_some();
+    let ibex = dynamic || (compiled.account.is_none() && ibc.is_some());
     let (mut links_h, mut links_swift) =
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibex, framed);
+    if compiled.map.preview_launch().is_some() {
+        preview_links(&mut links_swift, &selected);
+    }
     links_h.push_str(&delivery_header);
     widgets::app_links(packages, widget_group.as_deref(), &mut links_swift);
 
@@ -816,6 +820,12 @@ fn build_compiled(
         work_dir,
         ibex || config.store || live || config.app_code,
     );
+    if selected.account.is_some()
+        && !selected.archive_plan.data_actor.is_empty()
+        && exact_apple_tool::build::app_http(ibc.as_deref())
+    {
+        swift_sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -961,7 +971,11 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
-    if matches!(product, Product::Development(_)) && !selected.origin && !selected.worker_engine {
+    if matches!(product, Product::Development(_))
+        && !selected.origin
+        && !selected.worker_engine
+        && compiled.map.preview_launch().is_none()
+    {
         compiled.stage_sites(&contents_dir)?;
     }
     given.omit_shader_sources(&contents_dir.join("Resources"))?;
@@ -1173,20 +1187,56 @@ pub fn build_dev_selection(
     build_dev_launch(app_dir, cache_dir, generation, inputs, preview).map(|(product, _)| product)
 }
 
-/// Return the setup from the same compilation that produced this generation.
+/// A display edit changes the source table but can leave the running program intact.
+/// Keep both in the launcher's private directory outside the signed Mac bundle.
+pub struct Preview {
+    pub launch: contract::previews::PreviewLaunch,
+    pub sites: Vec<u8>,
+}
+
+const PREVIEW: &str = concat!(
+    include_str!("../../../apple/preview/PreviewDisplay.swift"),
+    include_str!("../swift/Preview.swift")
+);
+
+fn preview_links(swift: &mut String, selected: &SelectedPlan) {
+    swift.push_str(PREVIEW);
+    if selected.system_scheme {
+        swift.push_str(
+            r#"
+@MainActor func previewPreferences(_ view: NSView, _ reading: inout SchemeReading) {
+  guard let display = (view.superview as? PreviewFrame)?.display else { return }
+  if let scheme = display.scheme { reading.dark = scheme == "dark" }
+  reading.display = display.motion(reading.display)
+}
+"#,
+        );
+    }
+}
+
+/// Return the settings from the same compilation that produced this generation.
 pub fn build_dev_launch(
     app_dir: &Path,
     cache_dir: &Path,
     generation: Option<u64>,
     mut inputs: Option<&mut Vec<PathBuf>>,
     preview: Option<&str>,
-) -> Result<(MacosProduct, Option<String>), BuildError> {
+) -> Result<(MacosProduct, Option<Preview>), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
-    let setup = compiled.map.preview_setup().map(str::to_owned);
+    let preview = if let Some(launch) = compiled.map.preview_launch() {
+        Some(Preview {
+            launch: launch.clone(),
+            sites: compiled
+                .map
+                .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?,
+        })
+    } else {
+        None
+    };
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     if config.app_code {
         if let Some(inputs) = inputs.as_deref_mut() {
@@ -1231,7 +1281,7 @@ pub fn build_dev_launch(
             Some((cache_dir, report)),
             inputs.as_deref_mut(),
         )?;
-        return Ok((product, setup));
+        return Ok((product, preview));
     }
     if let Err(refusals) = crate::admit::development(&compiled.plan) {
         return Err(presentation(compiled.plan, compiled.map, refusals));
@@ -1251,7 +1301,12 @@ pub fn build_dev_launch(
     let ws = root();
     let swift_dir = ws.join("host/macos/swift");
     let (templates, work_dir, lock) = publish::template_workspace(&ws, cache_dir)?;
-    let current = templates.join(".dynamic-template");
+    let template = if preview.is_some() {
+        ".preview-template"
+    } else {
+        ".dynamic-template"
+    };
+    let current = templates.join(template);
     let template_bundle = current.join("ExactDevHost.template.app");
     let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
     config.name = "ExactDevHost".to_owned();
@@ -1281,7 +1336,9 @@ pub fn build_dev_launch(
             fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
             fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
             compiled.stage(&app_dir, &contents, &config)?;
-            compiled.stage_sites(&contents)?;
+            if preview.is_none() {
+                compiled.stage_sites(&contents)?;
+            }
             let resources = contents.join("Resources");
             if let Some(bytes) = &ibc {
                 fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
@@ -1317,7 +1374,10 @@ pub fn build_dev_launch(
             .as_ref()
             .filter(|_| template_exec.is_file())
             .map(|_| scope.spawn(prepare));
-        let key = dev_host_cache_key(&config.minimum_os, &swift_dir)?;
+        let mut key = dev_host_cache_key(&config.minimum_os, &swift_dir)?;
+        if preview.is_some() {
+            key.push_str(&format!("{:x}", Sha256::digest(PREVIEW)));
+        }
         let cached = valid.and_then(|old| snapshot(&key).filter(|(now, _)| *now == old));
         let staged = pending
             .map(|job| job.join())
@@ -1348,11 +1408,14 @@ pub fn build_dev_launch(
         let mismatch = compatibility::mismatch(&current, &template_exec, &manifest);
         if let Some(reason) = mismatch {
             report["reason"] = reason.into();
-            let links = emit_links(&dynamic_selected);
+            let mut links = emit_links(&dynamic_selected);
+            if preview.is_some() {
+                preview_links(&mut links.1, &dynamic_selected);
+            }
             write_host_headers(&work_dir, &dynamic_selected, links, true)?;
             let (sdk, swift_triple, clock_o) = compile_clock(&work_dir, &config.minimum_os, false)?;
             let stage = package::private_stage(&templates, ".stage-dev-")?;
-            let staged = stage.path().join(".dynamic-template");
+            let staged = stage.path().join(template);
             let stage_app = staged.join("ExactDevHost.template.app");
             let stage_macos = stage_app.join("Contents/MacOS");
             fs::create_dir_all(&stage_macos).map_err(|e| e.to_string())?;
@@ -1422,7 +1485,7 @@ pub fn build_dev_launch(
             bundle_bytes,
             plan_digest: compiled.plan_digest,
         },
-        setup,
+        preview,
     ))
 }
 

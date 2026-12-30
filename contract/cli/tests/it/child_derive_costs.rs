@@ -36,7 +36,7 @@ fn source(reads: usize, uses: usize, root: bool, alias: bool) -> String {
 
 #[test]
 fn component_code_costs_count_compiled_uses_and_keep_regions_with_their_component() {
-    let app = App::new("component-code");
+    let app = App::new();
     let src = source(20, 2, false, false).replace(
         "  view\n    column\n      text",
         "  view\n    if picked.length > 0\n      text",
@@ -86,7 +86,7 @@ fn shared_timer_gates_leave_a_childs_code_with_the_child() {
             ),
             1,
         );
-        let app = App::new("shared-gate-costs");
+        let app = App::new();
         app.write("app.contract", &src);
         contract::compile_path_mapped(&app.0.join("app.contract")).unwrap()
     };

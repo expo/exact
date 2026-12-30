@@ -300,7 +300,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
             match (host, role) {
-                ("web" | "macos" | "linux", _) | ("ios", "grid") => {
+                ("web" | "macos" | "linux" | "android", _) | ("ios", "grid") => {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     assert!(warned.is_none(), "{host} {role}: {warned:?}");
                 }
@@ -311,9 +311,9 @@ fn toolbar_and_grid_keys_follow_the_host() {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
                     let hosts = if role == "grid" {
-                        "the web, macOS, Linux and iOS"
+                        "the web, macOS, Linux, Android and iOS"
                     } else {
-                        "the web, macOS and Linux"
+                        "the web, macOS, Linux and Android"
                     };
                     let named = format!("Only {hosts} give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
@@ -340,7 +340,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &app(names, &typed));
             assert_eq!(
                 finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "linux" | "ios"),
+                !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -349,7 +349,7 @@ fn toolbar_and_grid_keys_follow_the_host() {
             let out = run_app(&format!("exact check {host}"), &placed);
             assert_eq!(
                 finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "ios"),
+                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );

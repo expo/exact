@@ -498,9 +498,7 @@ impl Site {
                 && node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Compositionend),
             #[cfg(exact_native)]
-            paste: crate::PASTES
-                && node.node_type == NodeType::TextInput as u8
-                && handles(p, &node, EventKind::Paste),
+            paste: crate::PASTES && handles(p, &node, EventKind::Paste),
             placeholder_colour: node_bindings(p, &node)
                 .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()

@@ -39,6 +39,7 @@ pub mod regions;
 pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
+pub mod videos;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -206,7 +207,7 @@ pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
     DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -305,6 +306,7 @@ fn describe_inner(
         profile.validate(&app, plan)?;
     }
     admit::<true, true>(&mut app, plan)?;
+    videos::held(root, plan)?;
     Ok(app)
 }
 
@@ -548,8 +550,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(unsupported(p, &missing).into());
+        return Err(unsupported(&missing).into());
     }
+    videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
         transfers::validate(p)?;
@@ -798,7 +801,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
         }
-        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
+        let ignored = |id: &exact_plan::BindingsId| {
+            let b = p.binding(*id);
+            surfaces::ignores(app, kind, &b) || videos::takes(p, &n, &b)
+        };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
             && !control
@@ -855,7 +861,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 && kind == NodeType::Canvas)
         {
             if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
-                return Err(VIDEO_REFUSAL.into());
+                return Ok(());
             }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }

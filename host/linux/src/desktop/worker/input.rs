@@ -184,6 +184,8 @@ pub(in crate::desktop) enum Action {
     Message(Box<reader::Message>),
     #[cfg(feature = "surfaces")]
     Drawn(Box<surface::Event>),
+    #[cfg(feature = "videos")]
+    Played(Box<video::Event>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
