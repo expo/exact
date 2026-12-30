@@ -1,4 +1,4 @@
-//! Unsigned development host packers (`dev-sim` and `dev-device`, LLP 1242 D1–D2).
+//! Unsigned development host packers (LLP 1242 D1–D2).
 use super::*;
 use exact_apple_stamp::{
     host_manifest::{sha256_hex, HostPackManifest, SdkMetadata, HOST_MANIFEST_REL_PATH},
@@ -77,7 +77,32 @@ fn emit_pack(
     let commit = validate_commit(commit)?;
     let simulator = target == SdkTarget::Simulator;
     let mut manifest = HostPackManifest::default_for(target);
-    let host = &mut manifest.hosts[0];
+    manifest.sdk = stage_template(
+        out,
+        &commit,
+        simulator,
+        bundle,
+        link_map,
+        &mut manifest.hosts[0],
+    )?;
+    if !simulator {
+        add_phone(out, &commit, &mut manifest, false)?;
+    }
+    manifest.commit = commit;
+    module_pack::pack(out, &manifest, simulator, quick)?;
+    let manifest_path = out.join(HOST_MANIFEST_REL_PATH);
+    write_pretty(&manifest_path, &manifest)?;
+    Ok(manifest_path)
+}
+
+fn stage_template(
+    out: &Path,
+    commit: &str,
+    simulator: bool,
+    bundle: &Path,
+    link_map: &Path,
+    host: &mut exact_apple_stamp::host_manifest::HostTemplate,
+) -> Result<SdkMetadata> {
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
         fs::remove_dir_all(&bundle_dst)?;
@@ -121,12 +146,7 @@ fn emit_pack(
     write_pretty(out.join(&ledger_rel), &base_ledger)?;
     host.ledger_path = Some(ledger_rel);
     host.symbols_id = Some(format!("exact-symbols-{}-{commit}.tar.zst", host.id));
-    manifest.commit = commit;
-    manifest.sdk = detect_sdk_metadata(simulator, &executable)?;
-    module_pack::pack(out, &manifest, simulator, quick)?;
-    let manifest_path = out.join(HOST_MANIFEST_REL_PATH);
-    write_pretty(&manifest_path, &manifest)?;
-    Ok(manifest_path)
+    detect_sdk_metadata(simulator, &executable)
 }
 
 /// Packs an unsigned `dev-sim` (`ios-sim-host`, `PLATFORM_IOSSIMULATOR = 7`) directory
@@ -183,4 +203,43 @@ pub fn pack_dev_device(out: &Path, commit: &str) -> Result<PathBuf> {
         &host_dir.join("link.map"),
         false,
     )
+}
+
+fn add_phone(
+    out: &Path,
+    commit: &str,
+    manifest: &mut HostPackManifest,
+    simulator: bool,
+) -> Result<()> {
+    let product = Options::development(simulator).link_standalone(
+        "hello",
+        &products::app_source("hello"),
+        BuildAction::PhoneHost,
+    )?;
+    let map = product.bundle.parent().unwrap().join("link.map");
+    let mut host = HostPackManifest::default_for(SdkTarget::Device)
+        .hosts
+        .remove(0);
+    host.id = exact_apple_stamp::host_manifest::PHONE.into();
+    host.surface_set.artifact_id = host.id.clone();
+    host.bundle_dir = format!("apple/{}/Hello.app", host.id);
+    manifest.sdk = stage_template(out, commit, simulator, &product.bundle, &map, &mut host)?;
+    manifest.hosts.push(host);
+    Ok(())
+}
+
+/// A checkout needs only the phone template. Its Simulator build exercises the same standalone link.
+pub fn pack_phone(out: &Path, simulator: bool) -> Result<()> {
+    let sdk = if simulator {
+        SdkTarget::Simulator
+    } else {
+        SdkTarget::Device
+    };
+    let mut manifest = HostPackManifest::default_for(sdk);
+    manifest.hosts.clear();
+    let commit = run("git", &strings(&["rev-parse", "HEAD"]))?;
+    manifest.commit = validate_commit(&commit)?;
+    add_phone(out, &commit, &mut manifest, simulator)?;
+    write_pretty(out.join(HOST_MANIFEST_REL_PATH), &manifest)?;
+    Ok(())
 }

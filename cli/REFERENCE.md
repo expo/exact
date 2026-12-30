@@ -1191,26 +1191,29 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
 
-w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
-Linux and Windows restart on valid edits with separate data.
-For show, inspect, requests, press and type, name ios or macos if both
-are shared. Press a to toggle input for the last Apple app opened.
-iOS also supports scroll, back, style, lookup and wait.
+w web, i Simulator, I pick, m Mac, r rebuild, l logs, a toggle input, q quit.
+Linux and Windows restart on valid edits.
+Name ios or macos if both apps are shared.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
-  --data-dir <string>  optional. Existing folder for Mac Swift providers.
-  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
-  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
+  --port <integer>  optional. Web port, 0 for any.
+  --data-dir <string>  optional. Mac provider folder.
+  --preview <string>  optional. Mac or Simulator preview.
+  --sim <string>  optional. Simulator UDID or name.
+  --device <string>  optional. iPhone UDID.
+  --sign-identity <string>  optional. Certificate fingerprint.
+  --provisioning-profile <string>  optional. Profile path.
+  --bundle-id <string>  optional. iOS app ID.
 Flags:
-  --pick            Pick an iOS Simulator.
-  --no-interactive  Disable keys and pickers.
-  --once            Build without launching (default web).
-  --agent-input     Allow input on ios or macos.
+  --pick            Pick Simulator.
+  --phone           Install and save to iPhone.
+  --no-interactive  No keys or picker.
+  --once            Build only.
+  --agent-input     Allow Apple app input.
   --lan             Share web on a trusted IPv4 LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.

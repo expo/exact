@@ -81,6 +81,12 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     {
         return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
     }
+    check_development(request)
+}
+
+pub fn check_development(request: &Request) -> Result<(), &'static str> {
+    let identity = request.string("sign-identity");
+    let profile = request.string("provisioning-profile");
     return_if!(identity.is_none_or(|id| matches!(id.trim(), "" | "-")) =>
         Err("Supply --sign-identity with the development certificate fingerprint."));
     return_if!(profile.is_none_or(str::is_empty) =>

@@ -152,7 +152,7 @@ impl Modules {
 
 /// The executable is signed again for every plan. Compare the host build key
 /// and every resource outside the publication and its signature.
-fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     for path in exact_engine_carrier::contents(bundle) {
         let name = path.strip_prefix(bundle).unwrap();
@@ -165,6 +165,8 @@ fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
                         | "hello.sites"
                         | "hello.selections"
                         | "_CodeSignature/CodeResources"
+                        | "exact-cohort.json"
+                        | "embedded.mobileprovision"
                 )
             )
         {
@@ -293,18 +295,29 @@ pub(super) fn publish(
         return Err("The host or its resources changed.".into());
     }
     // The running app reads source positions and styles from the tables of its own plan.
+    let save = edit(next.path, true)?;
+    send_edit(dir, &save)?;
+    *running = built;
+    Ok(())
+}
+
+pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
     let mut save = Vec::new();
-    for name in ["hello.plan", "hello.sites", "hello.selections"] {
-        let part = std::fs::read(next.path.join(name))?;
+    for name in ["hello.plan", "hello.sites"]
+        .into_iter()
+        .chain(selections.then_some("hello.selections"))
+    {
+        let part = std::fs::read(bundle.join(name))?;
         if name == "hello.plan" && part.len() > 2_097_152 {
             return Err("The plan exceeds the 2 MiB live edit limit.".into());
+        }
+        if save.len() + part.len() + 4 >= 1 << 24 {
+            return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
         }
         save.extend((part.len() as u32).to_be_bytes());
         save.extend(part);
     }
-    send_edit(dir, &save)?;
-    *running = built;
-    Ok(())
+    Ok(save)
 }
 
 #[cfg(unix)]
@@ -314,10 +327,6 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
         os::unix::net::UnixStream,
         time::Duration,
     };
-    // The app tells a save from a command by its first byte, which is zero below this size.
-    if bytes.len() >= 1 << 24 {
-        return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
-    }
     // simctl returns a PID before UIKit has opened the first scene.
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let mut socket = loop {
@@ -342,7 +351,11 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
     if !reply.ends_with('\n') {
         return Err("The simulator closed the connection before completing its reply.".into());
     }
-    let result: serde_json::Value = serde_json::from_str(&reply)?;
+    applied(reply.as_bytes())
+}
+
+pub(super) fn applied(reply: &[u8]) -> Result<()> {
+    let result: serde_json::Value = serde_json::from_slice(reply)?;
     if result["applied"] != true {
         let reason = result["reason"]
             .as_str()

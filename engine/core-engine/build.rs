@@ -168,6 +168,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    println!("cargo:rustc-check-cfg=cfg(exact_phone_saves)");
     product::selected("../../plan");
     product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);

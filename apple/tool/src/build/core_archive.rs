@@ -332,6 +332,7 @@ pub(super) fn ios_dynamic_recipe(
     flags.extend(cfgs([
         (true, SELECTS),
         (true, DYNAMIC),
+        (host.phone, "exact_phone_saves"),
         (true, "exact_layout_pan"),
         (true, "exact_pinch"),
         (true, "exact_selection_events"),

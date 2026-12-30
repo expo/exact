@@ -218,8 +218,10 @@ than the beta still needs that reason answered.
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
   profile. Shop’s native modules are the beta consumer. Physical iPhone
-  verification is pending. Account access, automatic provisioning, device
-  registration and installation remain outside this waiver.
+  verification is pending. The owner waiver of 2026-12-23 releases
+  installation, launch and live Contract saves for `exact dev ios --phone`
+  on a registered development device (LLP 1199 D3). Account access,
+  automatic provisioning and device registration remain outside this waiver.
 
 - **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
   2026-12-23 covers moving a string-keyed row within one grouped section

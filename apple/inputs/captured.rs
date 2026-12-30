@@ -1037,3 +1037,27 @@ pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     session.finish_reading_turns();
     true
 }
+
+/// # Safety
+/// The caller owns the direct clock and shown-input session exclusively.
+/// Both buffers are readable for the given lengths outside the session.
+#[cfg(exact_phone_saves)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_phone_save(
+    raw: *mut c_void,
+    plan: *const u8,
+    len: usize,
+    sites: *const u8,
+    count: usize,
+) -> bool {
+    let host = &mut *raw.cast::<ShownSession>();
+    let result = drain(host, &mut false).and_then(|()| {
+        let engine = &mut host.engine()?.engine;
+        engine.replace_presentation(slice::from_raw_parts(plan, len))?;
+        if let Err(why) = engine.development_sites(slice::from_raw_parts(sites, count)) {
+            eprintln!("the save has no source table: {why}");
+        }
+        Ok(())
+    });
+    host.record(result)
+}

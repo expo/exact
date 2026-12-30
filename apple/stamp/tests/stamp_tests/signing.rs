@@ -1212,3 +1212,46 @@ fn only_the_mac_widget_reload_library_joins_the_frameworks() {
         );
     }
 }
+
+#[test]
+fn phone_saves_never_cross_into_an_ordinary_device_build() {
+    use exact_apple_stamp::stamp::{assemble_for_launch, Tools};
+    with_template(SdkTarget::Device, |req, mut manifest| {
+        let ordinary = stamp(req, |_| {}).unwrap();
+        let paired = || assemble_for_launch(req, |_| {}, Tools::default(), Some(b"pairing"));
+        assert!(paired().unwrap_err().message.contains("phone saves"));
+        let mut phone = manifest.hosts[0].clone();
+        phone.id = "dev-phone".into();
+        phone.bundle_dir = "apple/dev-phone/Hello.app".into();
+        fs::create_dir_all(req.host_pack_dir.join(&phone.bundle_dir)).unwrap();
+        manifest.hosts.insert(0, phone);
+        replace_host(
+            req,
+            &mut manifest,
+            &executable(req.sdk, &["__text", "__const"], false),
+        );
+        let launched = paired().unwrap();
+        assert_eq!(launched.cohort.host_id, "dev-phone");
+        let config = "ExactPhone.json";
+        assert_eq!(
+            fs::read(launched.bundle_path.join(config)).unwrap(),
+            b"pairing"
+        );
+        let purpose = "NSLocalNetworkUsageDescription";
+        let plist = |bundle: &Path| fs::read_to_string(bundle.join("Info.plist")).unwrap();
+        assert!(plist(&launched.bundle_path).contains(purpose));
+
+        let again = stamp(req, |_| {}).unwrap();
+        assert_eq!(again.product.bundle_bytes, ordinary.product.bundle_bytes);
+        assert_eq!(again.cohort, ordinary.cohort);
+        assert!(!plist(&again.bundle_path).contains(purpose));
+        assert!(!again.bundle_path.join(config).exists());
+        manifest.hosts.pop();
+        fs::write(
+            req.host_pack_dir.join(HOST_MANIFEST_REL_PATH),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(stamp(req, |_| {}).is_err());
+    });
+}

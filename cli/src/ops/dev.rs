@@ -5,6 +5,7 @@ mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
+mod phone;
 mod server;
 mod sharing;
 mod simulators;
@@ -50,6 +51,9 @@ pub fn run(request: &Request) -> Outcome {
         .fix(super::help::step("dev", "See `exact dev` usage"))]);
     }
 
+    if let Err(why) = phone::check(request) {
+        return Outcome::refused(vec![refused(why.to_string(), None)]);
+    }
     let host = request.host;
     let (ios_share, mac_share) = match Sharing::pair(request) {
         Ok(sharing) => sharing,
@@ -112,8 +116,9 @@ pub fn run(request: &Request) -> Outcome {
 
     let mut ios = IosRunner::new(app.clone());
 
+    let mut phone = None;
     let mut ios_host = None;
-    if host == Some("ios") {
+    if host == Some("ios") && !request.flag("phone") {
         ios.preview = preview.map(str::to_owned);
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
@@ -184,8 +189,17 @@ pub fn run(request: &Request) -> Outcome {
     let launch = match host {
         Some("ios") => {
             ios::observe(&mut inputs, &ios);
-            ios.stamp_and_launch(ios_host)
-                .map_err(|err| ios_refusals(request, err))
+            if request.flag("phone") {
+                phone::Phone::launch(request)
+                    .map(|running| {
+                        phone = Some(running);
+                        ios.generation += 1;
+                    })
+                    .map_err(|why| vec![refused(why.to_string(), None)])
+            } else {
+                ios.stamp_and_launch(ios_host)
+                    .map_err(|err| ios_refusals(request, err))
+            }
         }
         Some("macos") => macos
             .launch(&mut inputs)
@@ -288,8 +302,14 @@ pub fn run(request: &Request) -> Outcome {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
                 }
-                if ios.active_sim.is_some() {
+                if ios.active_sim.is_some() || phone.is_some() {
                     ios::observe(inputs, &ios);
+                }
+                if let Some(phone) = &mut phone {
+                    ios.generation += 1;
+                    if let Err(error) = phone.reload(request, manual) {
+                        eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
+                    }
                 }
                 if manual {
                     (ios.running, macos.running) = (None, None);
@@ -309,6 +329,7 @@ pub fn run(request: &Request) -> Outcome {
             interval = poll_interval(
                 macos.active
                     || android.active
+                    || phone.is_some()
                     || ios.active_sim.is_some()
                     || (server.is_some() && app_code::file(&app).is_some()),
                 scan.elapsed(),

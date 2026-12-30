@@ -174,6 +174,12 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
 - **PID-scoped simulator log streaming:**
   - Pressing `l` spawns `xcrun simctl spawn <udid> log stream --style compact --predicate 'processID == <pid> OR eventMessage BEGINSWITH "Exact refused"'` using the exact PID returned by `simctl launch` (never filtering on the shared resident executable name `"Hello"` or `#if OBSERVATION`-gated `org.exact.skeleton`), and automatically restarts the stream with the new PID after each edit-triggered relaunch.
 
+**Saves on a development iPhone.** On macOS, `exact dev ios --phone` takes a device UDID, development certificate fingerprint and provisioning profile. Stamp the standalone `dev-phone` template (LLP 1242 D2), check and sign as for a direct development build, then install and launch with `devicectl`. Each explicit launch binds a new listener on the Mac's LAN interface and embeds its address, port, random 16-byte launch identity and random 32-byte key before signing. Keep them in the private build directory and out of receipts.
+
+The app initiates each TCP connection. It sends the identity and a fresh 32-byte nonce. The Mac checks the identity and returns its own fresh 32-byte nonce and proof. Each proof is HMAC-SHA256 under the launch key over a UTF-8 role followed by the identity and both nonces in wire order. The phone verifies `mac` before returning the `phone` proof. The Mac verifies that proof before sending any publication. A connection carries at most one save and one reply. Use the same derivation with `save` and `reply` for two separate AES-256-GCM keys. Each record has a big-endian 32-bit length followed by a 12-byte nonce, ciphertext and 16-byte tag.
+
+Send the Simulator save's plan and source table. Only the Simulator needs the style selection table for inspection. Check the host, resources, permissions and size before sending. Drain input and run the same presentation edit, then acknowledge after UIKit settles. A refusal leaves the current session open. Reconnect after a lost connection. Only an explicit rebuild installs another app. Run `cargo test -p exact-cli --lib phone_saves_on_the_standalone_host -- --ignored` with `EXACT_PHONE_SIMULATOR` set to a booted disposable Simulator's UDID. A signed iPhone run remains unmeasured.
+
 ### D4 — Local web dev server, input watching, and zero-overhead reload
 
 Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpListener` (no new external Cargo crates, no process-wide mutable state per P12).
