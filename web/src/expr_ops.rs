@@ -830,8 +830,8 @@ pub(super) fn lower_ops(
                             .push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements
-                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
+                        let args = crate::commands::ordered_send(plan, name, format!("[{args}]"));
+                        statements.push_str(&format!("send({id},{},{args}{keyed});", quote(name)));
                     } else {
                         let source = crate::resource::sources::fetch_index(plan, name)
                             .ok_or("mutation needs a declared source")?;

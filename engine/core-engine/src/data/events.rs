@@ -62,7 +62,6 @@ pub enum StreamInput<'a> {
     #[cfg(any(test, exact_socket_streams))]
     Message(&'a str),
     /// The connection brought what no other one can repair.
-    #[cfg(any(test, exact_socket_streams))]
     Refused(&'a str),
     /// Whether the first message still under way has left.
     #[cfg(any(test, exact_socket_streams))]
@@ -346,7 +345,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.publish(connection, StreamTurn::Event(text.into(), spec.on_event))?;
                 connection.tries = 0;
             }
-            #[cfg(any(test, exact_socket_streams))]
             StreamInput::Refused(why) => return Err(failed(why)),
             #[cfg(any(test, exact_socket_streams))]
             StreamInput::Sent(_) => {}

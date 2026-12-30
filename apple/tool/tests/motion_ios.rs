@@ -321,6 +321,7 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     for forbidden in [
         "MotionHost",
         "MotionWire",
+        "MotionList",
         "ScrollTimelines",
         "ViewTimeline",
         "MotionViewSource",
@@ -347,9 +348,15 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     // 2. Linked release Mach-O product + ld64 link.map for a motion app MUST link MotionHost & MotionWire.
     let tmp = tempfile::tempdir().expect("tempdir");
     let app_dir = tmp.path().join(MOTION_APP_NAME);
-    fs::create_dir_all(&app_dir).unwrap();
+    // A reachable hatch keeps Swift reflection metadata for the MotionList stub.
+    let playback = repo_root().join("apple/tool/tests/hatches/playback");
+    fs::create_dir_all(app_dir.join("modules/apple")).unwrap();
+    for path in ["app.json", "modules/apple/Playback.swift"] {
+        fs::copy(playback.join(path), app_dir.join(path)).unwrap();
+    }
     let motion_contract = app_dir.join("app.contract");
-    fs::write(&motion_contract, MOTION_APP_SOURCE).unwrap();
+    let source = MOTION_APP_SOURCE.replace("press=toggle", r#"press=toggle hatch="playback""#);
+    fs::write(&motion_contract, source).unwrap();
     let motion_product = build::build_app_core_from(opts, "motion-p9-linked", &motion_contract)
         .expect("link motion core product");
     let motion_syms = nm_symbols(&motion_product.executable);
@@ -384,7 +391,11 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
             .expect("read motion link.map"),
     )
     .into_owned();
-    for marker in ["MotionList", "boxListMatrix", "boxPoint"] {
+    assert!(
+        motion_map.contains("MotionList"),
+        "the release fixture must retain the MotionList stub metadata"
+    );
+    for marker in ["boxListMatrix", "boxPoint"] {
         for symbols in [&hello_syms, &hello_map, &motion_syms, &motion_map] {
             assert!(
                 !symbols.contains(marker),
