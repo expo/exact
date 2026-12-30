@@ -916,10 +916,10 @@ macro_rules! window_entries {
 
         /// # Safety
         /// The session is exclusive and node is writable.
-        #[cfg(exact_apple_world)]
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
         #[cfg_attr($export, export_name = concat!($prefix, "motion_target"))]
         pub unsafe extern "C" fn exact_session_motion_target(raw: *mut c_void, node: *mut u32) -> bool {
-            #[cfg(exact_core_product)]
+            #[cfg(any(exact_core_product, test))]
             if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
                 if let Some(target) = loaded.engine.motion_target() {
                     *node = target.unwrap_or(u32::MAX);
@@ -931,12 +931,12 @@ macro_rules! window_entries {
 
         /// # Safety
         /// The session is exclusive and still holds the request read by motion_target.
-        #[cfg(exact_apple_world)]
+        #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
         #[cfg_attr($export, export_name = concat!($prefix, "answer_motion"))]
         pub unsafe extern "C" fn exact_session_answer_motion(
             raw: *mut c_void, ready: bool, available: bool,
         ) -> bool {
-            #[cfg(exact_core_product)]
+            #[cfg(any(exact_core_product, test))]
             if let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() {
                 return loaded.engine.answer_motion(ready.then_some(available));
             }
