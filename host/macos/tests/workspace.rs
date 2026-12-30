@@ -455,6 +455,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
+                || line.contains("func pruneMacURLQueries(")
                 || line.contains("func hearMacReader(")
                 || line.contains("func macDrawsTextAlone(")
                 || line.contains("func macAudioView(")
@@ -837,6 +838,7 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+        assert_eq!(swift.contains("ExactSplit."), draggable);
     }
 }
 
@@ -880,8 +882,30 @@ component Article:
             choice,
             "{command} {read}"
         );
-        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+        for name in [
+            "func addMacSidebarCommand",
+            "func toggleSidebar",
+            "ExactSplit.",
+        ] {
             assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
+        }
+    }
+}
+
+#[test]
+fn only_a_sidebar_list_links_its_selection_and_keys() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let sidebar = include_str!("mail/sidebar-list.contract");
+    for (style, linked) in [("sidebar", true), ("inset-grouped", false)] {
+        let source = sidebar.replace("listStyle=\"sidebar\"", &format!("listStyle=\"{style}\""));
+        let plan = contract::compile(&source).unwrap();
+        let config = MacosAppConfig::defaults_for("Library");
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        for name in [
+            "class MacSidebarLists",
+            "var acceptsFirstResponder: Bool { selects }",
+        ] {
+            assert_eq!(swift.contains(name), linked, "{style}: {name}");
         }
     }
 }

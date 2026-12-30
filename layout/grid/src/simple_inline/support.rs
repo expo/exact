@@ -45,6 +45,8 @@ pub(super) struct PlacedGridItem {
     pub(super) widths: Option<(MinMaxSizes, LayoutUnit)>,
     /// The automatic column takes the room, whatever the item contains.
     pub(super) leaves_room: bool,
+    /// The most that its least width, with margins, can be for its flexible column to stay as wide.
+    pub(super) most: Option<LayoutUnit>,
 }
 
 impl PlacedGridItem {
@@ -297,9 +299,31 @@ pub(super) fn accumulate_simple_col(
     Some(read)
 }
 
-/// The content widths that an automatic column read of its item, for a record, and whether only
-/// the wider counted: an item of a given width has none. `None` if a record cannot hold them.
-pub(super) type WidthsRead = Option<(Option<MinMaxSizes>, bool)>;
+/// What the width of a column took from the widths of an item's content.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Took {
+    #[default]
+    Both,
+    Wider,
+    /// Only that they are within these.
+    Limits,
+}
+
+/// The content widths that a column read of its item, for a record: an item of a given width has
+/// none. `None` if a record cannot hold them.
+pub(super) type WidthsRead = Option<(Option<MinMaxSizes>, Took)>;
+
+/// `widths_read` of an item that leaves its flexible column as wide as the others do.
+pub(super) fn limits_read(most: LayoutUnit, style: &BoxStyle, calc: &CalcTable) -> WidthsRead {
+    if own_minimum(style, calc)?.is_some() {
+        return Some((None, Took::Both));
+    }
+    let limits = MinMaxSizes {
+        min_content: most - signed_h_margin(style, calc)?,
+        max_content: LayoutUnit::MIN,
+    };
+    Some((Some(limits), Took::Limits))
+}
 
 pub(super) fn widths_read(
     read: Option<(MinMaxSizes, LayoutUnit)>,
@@ -309,13 +333,13 @@ pub(super) fn widths_read(
 ) -> WidthsRead {
     let (sizes, enough) = read?;
     if resolve_length(style.size[0], None, calc).ok()?.is_some() {
-        return Some((None, false));
+        return Some((None, Took::Both));
     }
     let margin = signed_h_margin(style, calc)?;
     // A minimum over what was enough is exact, and the column may be as wide as it is.
     if enough == LayoutUnit::MIN || enough != LayoutUnit::MAX && sizes.min_content + margin > enough
     {
-        return Some((Some(sizes), false));
+        return Some((Some(sizes), Took::Both));
     }
     // With room for the wider, no minimum counted, and it may not be exact.
     let widest = MinMaxSizes {
@@ -326,7 +350,7 @@ pub(super) fn widths_read(
     // A percentage, which the content widths leave out, takes some of the room.
     let mut edges = style.padding.iter().chain(&style.margin);
     let whole = !edges.any(|side| side.reads_basis(calc));
-    (whole && sizes.max_content <= room).then_some((Some(widest), true))
+    (whole && sizes.max_content <= room).then_some((Some(widest), Took::Wider))
 }
 
 #[inline]
@@ -385,30 +409,25 @@ fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]
 /// the flex factors (CSS Grid 2 §12.5).
 #[cold]
 fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
-    use crate::tracks::{Breadth, Track, ONE_FR};
+    use crate::tracks::{Breadth, Track};
     let shares = || {
         let flexible =
             |col: &&Track| col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_));
         spanned.iter().filter(flexible)
     };
-    let count = shares().count() as i128;
-    let sum: i128 = shares().map(|col| col.weight()).sum();
-    // Factors that sum to less than 1 leave the rest to all columns alike.
-    let weight = |col: &Track| match sum < ONE_FR {
-        true => col.weight() * count + ONE_FR - sum,
-        false => col.weight(),
-    };
-    let total: i128 = shares().map(weight).sum();
+    let total: i128 = shares().map(|col| col.weight()).sum();
     [0, 1].map(|less| {
         let most = |col: &Track| {
             let width = i128::from(col.base.raw()) - less;
-            (weight(col) > 0).then(|| (width * total).div_euclid(weight(col)))
+            (col.weight() > 0).then(|| (width * total).div_euclid(col.weight()))
         };
         let most = shares().filter_map(most).min().unwrap_or(0);
         i64::try_from(most).unwrap_or(i64::MAX / 2)
     })
 }
 
+/// The most that the least width of an item, with its margins, can be for the columns to stay as
+/// they are, if there is such a limit. `None` if it is more.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
     ctx: &StepContext<'_>,
@@ -420,10 +439,10 @@ pub(crate) fn check_auto_min_col(
     env: EnvRevision,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
-) -> Option<()> {
+) -> Option<Option<LayoutUnit>> {
     let spanned = &cols[c0..c1];
     let Some([mut allowed, narrower]) = room_for_minimum(spanned, col_gap) else {
-        return Some(());
+        return Some(None);
     };
     let mut ask = |allowed| match spanned {
         [_] => minimum_contribution(ctx, ch, env, allowed, cold, budget),
@@ -437,7 +456,10 @@ pub(crate) fn check_auto_min_col(
         allowed = narrower;
         minimum = ask(allowed)?;
     }
-    (minimum <= allowed).then_some(())
+    if minimum <= narrower {
+        allowed = narrower;
+    }
+    (minimum <= allowed).then(|| Some(crate::unit(allowed)))
 }
 
 /// The greatest minimum of an item over `spanned` that leaves flexible tracks as wide as they
@@ -648,7 +670,7 @@ pub(super) fn record_grid_child_obs(
         && !style.leaf_sizing.is_replaced();
     let ineligible =
         widths.is_none() && (fitted || (col_auto && reads_width)) || (hides_height && !measured);
-    let (_, max_content_only) = widths.unwrap_or_default();
+    let (_, took) = widths.unwrap_or_default();
     let mut obs = ColdObs {
         ineligible,
         content_height: match measured && !ineligible {
@@ -656,7 +678,8 @@ pub(super) fn record_grid_child_obs(
             false => ContentHeight::Unread,
         },
         intrinsic_sizes: widths.and_then(|(sizes, _)| sizes).filter(|_| !ineligible),
-        max_content_only,
+        max_content_only: took == Took::Wider,
+        allows: took == Took::Limits,
         ..obs
     };
     let has_kids = !info.children.is_empty();

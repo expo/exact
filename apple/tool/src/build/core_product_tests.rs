@@ -172,6 +172,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_date_metrics",
+        "exact_button_metrics",
         "exact_multiple_dates",
         "exact_search_tokens",
         "exact_color_input",

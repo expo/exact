@@ -78,6 +78,7 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
   let paneChoice = AppPaneChoice()
+  let sidebarLists = MacSidebarLists()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -119,6 +120,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey {
+        sidebarLists.updateFocus()
         refreshSelectionColours(self)
         publishWindowPage(self)
       }
@@ -166,6 +168,7 @@ final class SessionView: SessionViewBase {
 
   private func retirePointerAndSheets() {
     windowPage.stop()
+    stopMacURLQueries(self)
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
@@ -188,7 +191,8 @@ final class SessionView: SessionViewBase {
     closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
-    callsStorage = nil
+    // An embedded provider may be in a nested take. Close it in the queued teardown.
+    retireMacCalls(self)
     let app = NSApp.delegate as? ExactMacAppDelegate
     let id = ObjectIdentifier(self)
     app?.retiringSessions[id] = self
@@ -200,6 +204,7 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    sidebarLists.clear()
     fileDrops.close()
     importedFiles.close()
     closeMacWakelock(self)
@@ -222,6 +227,7 @@ final class SessionView: SessionViewBase {
     closeMacUniform(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
+    closeMacServices(self)
     callsStorage = nil
     closeAppTransport(self)
     stopMacControlServer(self)
@@ -398,10 +404,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    publishWindowPage(self)
-    if isPrimaryWindow { startMacControlServerIfRequested(self) }
-    take()
-    readyForClicks(self)
+    sessionOpened(startControl: isPrimaryWindow)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -414,8 +417,13 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    sessionOpened(startControl: true)
+  }
+
+  private func sessionOpened(startControl: Bool) {
+    paneChoice.restore(self)
     publishWindowPage(self)
-    startMacControlServerIfRequested(self)
+    if startControl { startMacControlServerIfRequested(self) }
     take()
     readyForClicks(self)
   }
@@ -529,6 +537,7 @@ final class SessionView: SessionViewBase {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
+        reconcileMacServices(self, session)
       } else {
         presentRefusal(err)
       }
@@ -584,9 +593,10 @@ final class SessionView: SessionViewBase {
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
+          reconcileMacServices(self, session)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)

@@ -162,6 +162,10 @@ pub(super) fn select(
         editor_sources.push("apple/selection/TextReplacement.swift");
     }
     editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
+    if captured || crate::selection::markdown_format(plan) {
+        editor_sources.push("apple/selection/WaitingFormats.swift");
+        editor_sources.push("apple/swift/FormatMarkdown.swift");
+    }
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     if selection_results {
@@ -301,7 +305,7 @@ impl Commands {
         config.copy_image = self.copy_image;
         config.share_results = self.share_results;
         config.uikit.show_file = self.show_file;
-        config.uikit.url_results = self.url_results;
+        config.url_results = self.url_results;
         config.share_html = self.share_html;
         config.share_files = self.share_files;
         config.share_preview = self.share_preview;
@@ -378,6 +382,7 @@ pub(super) fn emit(
     }
     sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.open_url, "url-result/URLPolicy");
     sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");
     sources.swift(commands.show_picker, "controls/ShowPicker");

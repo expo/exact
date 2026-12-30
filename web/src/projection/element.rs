@@ -35,6 +35,7 @@ pub(super) fn open(
         split,
         split_root,
         outlet,
+        top,
         ids,
     } = context;
     let site = runner.view_site(node.id).ok_or_else(|| {
@@ -59,6 +60,12 @@ pub(super) fn open(
         return Ok(None);
     }
     let authored = plan.node(site);
+    if top.is_some()
+        && node.props.str(PropId::NavigationKey) != *top
+        && split::visit_page(plan, &authored)
+    {
+        return Ok(None);
+    }
     let at = site.0 as usize;
     if !*live && (node.props.contains(PropId::Popover) || styles::dialog(plan, at)) {
         page.note_popover(plan, at);
@@ -437,6 +444,14 @@ pub(super) fn open(
                 attrs.push_str(" inert");
             }
         }
+    }
+    // The empty panel of another tab would lie over the page.
+    if top.is_some()
+        && node.props.bool(PropId::Inert) != Some(true)
+        && crate::resource::navigation_shell(plan, site)
+        && !(node.child_nodes()).any(|page| page.props.str(PropId::NavigationKey) == *top)
+    {
+        attrs.push_str(" inert");
     }
     let implicit_role = match (node.node_type, tag) {
         (NodeType::TextInput, _) => Some("textbox"),

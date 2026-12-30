@@ -6,6 +6,7 @@ license = "MIT"
 
 [features]
 capture = []
+test-files = []
 edits = []
 
 [dependencies]

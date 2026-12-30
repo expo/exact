@@ -714,8 +714,9 @@ pub(crate) fn script(
             }
         }
     }
+    let symbols = f.live_rows.borrow().symbols;
     if routed && !adoption.is_empty() && !variable_address {
-        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+        adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
@@ -952,7 +953,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?, symbols)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));

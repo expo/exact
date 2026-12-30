@@ -66,7 +66,9 @@ fn card_worker(origin: f64) -> WorkerCore {
         requests: Default::default(),
         recovery: mac::Recovery::Ready,
         last_frame: None,
-        deadline_changed: false,
+        #[cfg(any(exact_sounds, not(exact_core_product)))]
+        voices: Default::default(),
+        wake_pending: false,
         #[cfg(exact_mac_modules)]
         modules: Default::default(),
         live_scroll_nodes: Default::default(),

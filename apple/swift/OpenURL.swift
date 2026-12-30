@@ -1,7 +1,7 @@
 import UIKit
 
 extension SessionView {
-  @inline(__always) private func answerURL<T>(_: T, _: UInt32, _: Bool, _: [String: Any]) {}
+  @inline(__always) private func answerURL<T>(_: T, _: UInt32, _: Bool) {}
 
   // The acknowledged batch must contain one complete URL (LLP 1258.001 D3).
   @MainActor func openURLCommand(_ words: ArraySlice<(UInt32, UInt32)>) {
@@ -15,12 +15,12 @@ extension SessionView {
       guard kind == 58, let scalar = Unicode.Scalar(value) else { return }
       text.unicodeScalars.append(scalar)
     }
+    let url = Self.allowedURL(text, in: info, query: query == 1)
     if let receiver = words.first?.1, receiver != 0 {
-      answerURL(text, receiver, query == 1, info)
-      return
+      return answerURL(url, receiver, query == 1)
     }
     guard query == 0 else { return }
-    guard let url = Self.allowedURL(text, in: info) else {
+    guard let url else {
       NSLog("Exact refused the URL. Check the scheme against open_url.schemes in app.json.")
       return
     }
@@ -33,20 +33,8 @@ extension SessionView {
     }
   }
 
-  @MainActor static func allowedURL(_ text: String, in info: [String: Any]) -> URL? {
-    if text == "app-settings:" { return URL(string: UIApplication.openSettingsURLString) }
-    guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return nil }
-    switch scheme {
-    case "http", "https", "mailto", "tel": return url
-    case "file", "filesystem", "javascript", "vbscript", "data", "blob", "about", "view-source",
-      "jar", "intent", "content", "app-settings":
-      return nil
-    default:
-      var declared = info["LSApplicationQueriesSchemes"] as? [String] ?? []
-      for type in info["CFBundleURLTypes"] as? [[String: Any]] ?? [] {
-        declared += type["CFBundleURLSchemes"] as? [String] ?? []
-      }
-      return declared.contains { $0.lowercased() == scheme } ? url : nil
-    }
+  static func allowedURL(_ text: String, in info: [String: Any], query: Bool = false) -> URL? {
+    if !query && text == "app-settings:" { return URL(string: UIApplication.openSettingsURLString) }
+    return appleCommandURL(text, in: info, query: query)
   }
 }

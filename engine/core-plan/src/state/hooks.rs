@@ -502,6 +502,31 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (id.0 != crate::lists::VIEW).then_some((id, ctx))
     }
 
+    /// The first sequence's tracks, tempo, first beat and count-in, or `None` while its gate is
+    /// closed.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub fn sequence_inputs(&self) -> Result<Option<[Value; 4]>, &'static str> {
+        let Some(row) = self.plan.sequences.first() else {
+            return Ok(None);
+        };
+        let read = |expr| {
+            self.evaluate_mounted(None, expr)
+                .ok_or("Sequence evaluation failed")
+        };
+        if !read(row.gate)?.as_bool().ok_or("Invalid sequence gate")? {
+            return Ok(None);
+        }
+        if read(row.clock)?.as_str() != Some("") || read(row.clock_out)?.as_str() != Some("") {
+            return Err("External sequence clocks require MIDI");
+        }
+        Ok(Some([
+            read(row.tracks)?,
+            read(row.bpm)?,
+            read(row.from)?,
+            read(row.count_in)?,
+        ]))
+    }
+
     fn evaluate_mounted(
         &self,
         ctx: Option<&Context<Value>>,
@@ -578,21 +603,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
 
-    /// Replace only the design/theme publication of the running plan while preserving all
-    /// live state, pending work, and mounted node identities. Refuses any structural change.
+    /// Apply a design edit in place, preserving state, pending work and mounted node identities.
     pub fn replace_design_plan(
         &mut self,
         plan: crate::PlanRef,
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        // Only retained programs need the previous string indices. The engine
-        // keeps the published plan for development tables and future opens.
         let plan = match self.plan.with_design(&plan) {
             Some(alloc::borrow::Cow::Borrowed(_)) => plan,
             Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
             None => return Err("the app structure changed; reload before editing a token".into()),
         };
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&self.plan, &plan)?;
         self.republish(plan, links, roots, None)
     }
 

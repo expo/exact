@@ -1,6 +1,7 @@
 pub mod account_origin;
 mod action;
 use action::BuildAction;
+pub use action::{embedded_delegate, embedded_swift, embedded_swift_for_sdk, EmbeddedSwift};
 mod admission;
 use admission::build_fix;
 mod ahap;
@@ -29,7 +30,9 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
-pub use world::{check_worlds, link_swift_product, world_surface_selector, world_table_name};
+pub use world::{
+    check_worlds, default_world, link_swift_product, world_surface_selector, world_table_name,
+};
 pub use world_target::build_target_world_archive_with_options;
 pub mod button_metrics;
 mod captured_inputs;

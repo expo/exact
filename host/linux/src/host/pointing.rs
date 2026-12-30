@@ -72,7 +72,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         let before = std::mem::replace(&mut self.pointing.over, over.clone());
         for &node in before.iter().rev().filter(|n| !over.contains(n)) {
-            self.hover(node, None)?;
+            self.hover(node, None, None)?;
         }
         for &node in over.iter().filter(|n| !before.contains(n)) {
             if let Some(control) = self
@@ -80,10 +80,23 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 .and_then(|f| f.hovers.iter().find(|c| c.node == node))
             {
                 let r = control.rect;
-                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)))?;
+                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)), None)?;
             }
         }
         Ok(())
+    }
+
+    /// The nodes under the pointer that the app or the painter asks about.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn hovered(&self) -> &[u32] {
+        &self.pointing.over
+    }
+
+    /// The control that is pressed and the nodes around it, as CSS's `:active` has them.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn active(&self) -> impl Iterator<Item = u32> + '_ {
+        let pressed = self.pressed.filter(|_| !self.click_canceled);
+        std::iter::successors(pressed, |&node| self.snapshot.parent(node))
     }
 
     pub fn cursor(&self) -> Cursor {

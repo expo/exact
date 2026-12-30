@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 pub(crate) fn emit_window_page(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     // An Origin presentation is not a Core or worker session. It has no page entry.
-    if !selected.window_page || selected.origin {
+    if selected.origin || !(selected.window_page || selected.url_queries) {
         swift.push_str(
             r#"
 struct MacWindowPage {
@@ -19,17 +19,28 @@ struct MacWindowPage {
         );
         return;
     }
+    swift.push_str(include_str!("../swift/WindowPage.swift"));
+    swift.push_str(
+        r#"
+@MainActor func publishWindowPage(_ host: SessionView) {
+  guard !host.retired else { return }
+  let page = host.windowPage.sample(host)
+"#,
+    );
+    // A hidden window cancels the refresh even when the engine has no page reader or is busy.
+    if selected.url_queries {
+        swift.push_str("  if page.hidden || host.window?.isVisible != true { host.externalLinks.queries.cancelRefresh() }\n");
+    }
+    if !selected.window_page {
+        swift.push_str("}\n");
+        return;
+    }
     let prefix = selected.mac_prefix();
     let args = "void *, bool, bool, bool, uint16_t";
     writeln!(header, "int32_t {prefix}window_page({args});").unwrap();
-    swift.push_str(include_str!("../swift/WindowPage.swift"));
     write!(
         swift,
-        r#"
-@MainActor func publishWindowPage(_ host: SessionView) {{
-  guard !host.retired else {{ return }}
-  let page = host.windowPage.sample(host)
-  guard let raw = host.session, page != host.windowPage.sent else {{ return }}
+        r#"  guard let raw = host.session, page != host.windowPage.sent else {{ return }}
   let status = {prefix}window_page(raw, page.focused, page.hidden, page.kept, page.restores)
   if status > 0 {{ host.windowPage.sent = page }}
   if status < 0 {{
@@ -307,7 +318,8 @@ struct MacPickerFocus {
             include_str!("../swift/SelectionReplacement.swift")
         } else {
             include_str!("../swift/PlainReplacement.swift")
-        }
+        },
+        optional(!selected.markdown_format, "extension SessionView {\n  @inline(__always) func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }\n}\n")
     ] else "struct MacTextReplacement {\n  init(_ host: SessionView, _ ids: @autoclosure () -> [UInt32]) {}\n  func owns(_ id: UInt32, _ generation: UInt32) -> Bool { false }\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }\n}\n");
     swift_sources!(swift; selected.archive_plan.text_ranges => [
         include_str!("../../../apple/selection/EditorText.swift"),

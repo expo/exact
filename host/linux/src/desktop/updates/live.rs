@@ -143,6 +143,7 @@ impl Owner {
         mut session: HostSession,
         content: Content,
         size: (u32, u32),
+        hours: Option<language::Hours>,
         platform: Box<dyn exact_scene::text::StyledPlatform>,
     ) -> Result<(Self, Host), String> {
         let Content {
@@ -152,6 +153,9 @@ impl Owner {
             plan,
             (1, install.entry.url(), |engine| {
                 engine.set_delivery(facts.clone());
+                if hours.is_some() {
+                    language::follow(engine, hours);
+                }
             }),
             (),
             (),
@@ -582,8 +586,9 @@ impl Installation {
                 let measure = font
                     .prepare(&content.plan)
                     .unwrap_or_else(|| font.measurer());
+                let hours = channels.seen.system.hours;
                 let (mut owner, host) =
-                    Owner::start(self, session, content, size, Box::new(measure))?;
+                    Owner::start(self, session, content, size, hours, Box::new(measure))?;
                 owner.fonts = fonts;
                 let mut boundary = Boundary {
                     #[cfg(feature = "signed-network")]

@@ -1,5 +1,6 @@
 use crate::{hourly, tests::Repo};
 use hourly::artifact_tests::fixture;
+use std::time::{Duration, Instant};
 
 #[test]
 fn declared_rustflags_displace_inherited_encoded_flags() {
@@ -388,4 +389,37 @@ fn package_globs_count_characters() {
     assert!(super::glob_matches("caf?", "café"));
     assert!(super::glob_matches("*?λ", "caféλ"));
     assert!(!super::glob_matches("caf??", "café"));
+}
+
+#[test]
+fn a_snapshot_runs_while_other_workers_start_processes() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let program = directory.path().join("program");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..25 {
+                    let snapshot =
+                        super::snapshot(&program, directory.path(), deadline).ok().unwrap();
+                    let run = std::process::Command::new(&snapshot).status();
+                    assert!(run.unwrap().success());
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_snapshot_stops_at_the_rows_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let pipe = directory.path().join("pipe");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    // Reading a pipe that nobody writes never ends.
+    let deadline = Instant::now() + Duration::from_millis(200);
+    assert!(super::snapshot(&pipe, directory.path(), deadline).is_err());
+    assert!(Instant::now() < deadline + Duration::from_secs(30));
 }

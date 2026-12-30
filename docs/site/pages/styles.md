@@ -553,14 +553,19 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
 
 ```contract
-button appearance="none" press=openCard padding=12:
-  background-color="light-dark(#e5e7eb, #1c1f24)"
-  :hover:
-    background-color="light-dark(#9ac6ff, #264160)"
-  :focus-visible:
-    background-color="light-dark(#facc15, #854d0e)"
-    scale=1.02
-  text "Open card"
+component App:
+  state opened = false
+  action openCard:
+    opened = true
+  view:
+    button appearance="none" press=openCard padding=12:
+      background-color="light-dark(#e5e7eb, #1c1f24)"
+      :hover:
+        background-color="light-dark(#9ac6ff, #264160)"
+      :focus-visible:
+        background-color="light-dark(#facc15, #854d0e)"
+        scale=1.02
+      text "Open card"
 ```
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
@@ -1363,7 +1368,7 @@ To adapt the transcript to its position, read `exactGeometry("transcript")`. Whe
 To follow a pane's size class on iOS, add `horizontalSizeClass: string?` or `verticalSizeClass: string?` to the shape of its `exactGeometry` reading. Each is `"compact"` or `"regular"`, and is absent before the pane is mounted or when UIKit leaves it unspecified. For example, after `resource pane = exactGeometry("transcript") as shape Pane`, show action labels when `(pane.horizontalSizeClass ?? "compact") == "regular"`.
 
 - An iOS app with a `canvas` that its `data/` crate draws refuses both fields.
-- The web, Android, macOS and Linux refuse both fields, and Windows refuses `exactGeometry`. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
+- The web, Android, macOS, Linux and Windows refuse both fields. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
 
 Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 
