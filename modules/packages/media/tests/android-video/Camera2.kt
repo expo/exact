@@ -133,7 +133,7 @@ class CameraCaptureSession(private val device: CameraDevice, private val outputs
     }
 }
 
-class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
+class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>, private val defaultRate: Range<Int>? = null) {
     class Key<T>
     companion object {
         val CONTROL_AE_TARGET_FPS_RANGE = Key<Range<Int>>()
@@ -141,7 +141,7 @@ class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
         val JPEG_ORIENTATION = Key<Int>()
     }
 
-    operator fun get(key: Key<Range<Int>>) = rate ?: Range(30, 30)
+    operator fun get(key: Key<Range<Int>>) = rate ?: defaultRate
     class Builder {
         private var rate: Range<Int>? = null
         private val targets = mutableListOf<Surface>()
@@ -149,6 +149,6 @@ class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
         fun set(key: Key<Int>, value: Int) { check(value == 0) }
         fun set(key: Key<Byte>, value: Byte) { check(value.toInt() == 100) }
         fun set(key: Key<Range<Int>>, value: Range<Int>) { rate = value }
-        fun build() = CaptureRequest(rate, targets)
+        fun build() = CaptureRequest(rate, targets, Range(30, 30))
     }
 }

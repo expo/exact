@@ -17,34 +17,37 @@ private fun capabilities(info: CameraCharacteristics): JSONObject {
     val formats = RecordingFormats(info)
     val sizes = info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
         ?.getOutputSizes(MediaRecorder::class.java).orEmpty()
+    val ranges = formats.ranges.distinct()
     val pairs = JSONArray()
     val rates = mutableListOf<Range<Int>>()
-    for (size in sizes) {
-        for (range in formats.ranges) {
-            if (!formats.accepts(size, range.upper)) continue
+    for (size in sizes.distinct()) {
+        for (range in ranges) {
+            if (range.lower < 0 || !formats.accepts(size, range.upper)) continue
             pairs.put(size.picture().put("frameRate", range.limits()))
             rates.add(range)
         }
     }
-    val result = JSONObject().put("formats", pairs)
-    if (rates.isNotEmpty()) {
-        result.put("frameRate", Range(rates.minOf { it.lower }, rates.maxOf { it.upper }).limits())
-    }
-    return result
+    val limits = if (rates.isEmpty()) JSONObject.NULL
+        else Range(rates.minOf { it.lower }, rates.maxOf { it.upper }).limits()
+    return JSONObject().put("formats", pairs).put("frameRate", limits)
 }
 
 internal fun Preview.watchSettings(info: CameraCharacteristics, buffer: Size): (CaptureRequest) -> Unit {
     val camera = device
     val formats = CompletableFuture.supplyAsync { capabilities(info) }
     var latest: CaptureRequest? = null
-    return { request ->
+    val target = CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE
+    return watch@{ request ->
+        val rate = request[target]?.upper?.takeIf { it > 0 }
+        // A still photo restores the same preview on this lens and buffer.
+        if (latest != null && latest?.get(target)?.upper == rate) return@watch
         latest = request
         formats.whenCompleteAsync({ supported, error ->
             if (device !== camera || latest !== request) return@whenCompleteAsync
             val settings = buffer.picture().put("facingMode", facing)
-            request[CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE]?.let { settings.put("frameRate", it.upper) }
+            settings.put("frameRate", rate ?: JSONObject.NULL)
             if (error != null) android.util.Log.e("Viewfinder", "Cannot list recording formats", error)
-            val limits = supported ?: JSONObject().put("formats", JSONArray())
+            val limits = supported ?: JSONObject().put("formats", JSONArray()).put("frameRate", JSONObject.NULL)
             report(JSONObject().put("settings", settings).put("capabilities", limits))
         }, executor)
     }

@@ -610,7 +610,7 @@ pub fn schema() -> ModuleSchema {
             }, ViewEventDecl {
                 name: "settingschange".into(),
                 payload: TypeRef::Named { name: "CameraReport".into() },
-                doc: "The preview started or its picture size changed.".into(),
+                doc: "The camera opened, the web video changed size or the Android preview rate changed.".into(),
             }],
             grants: vec![GrantSpec::Capability {
                 name: "media.camera".into(),

@@ -13,6 +13,7 @@ internal class RecordingFormats(traits: CameraCharacteristics) {
     val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
 
     fun accepts(size: Size, rate: Int): Boolean {
+        if (rate <= 0 || size.width <= 0 || size.height <= 0) return false
         val duration = map?.getOutputMinFrameDuration(MediaRecorder::class.java, size) ?: return false
         // Nominal rates include 1000/1001 timing rounded up to a whole nanosecond.
         if (duration > (1_001_000_000L + rate - 1) / rate) return false

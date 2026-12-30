@@ -2726,12 +2726,12 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, listen for `settingschange` to read the picture
-size and nominal frame rate when the preview starts, switches cameras or
-changes resolution. Android also reports the rate when recording starts
-and when the preview resumes. Resizing the box alone crops or scales the
-same picture.
-Remove the handler on iOS.
+On Android and the web, `settingschange` reports the picture size and
+nominal frame rate each time the preview opens a camera. The web sends
+another report when the video changes size. Android keeps the same
+preview buffer and reports a change of rate when recording starts or
+stops. Resizing the view alone crops or scales the same picture.
+Omit the handler on iOS.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
@@ -2754,7 +2754,9 @@ component App:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
 ```
 
-The example shows zero for an unknown rate. `settings.facingMode` is the
+The example shows zero for an unknown rate. On Android,
+`settings.frameRate` is the upper limit of the current exposure range,
+or `none` if the camera gives no range. `settings.facingMode` is the
 direction the camera reports. A browser may omit it even when the app
 requested a particular camera. On the web, `capabilities.frameRate` comes
 from the track when it supplies both limits. Browsers give separate

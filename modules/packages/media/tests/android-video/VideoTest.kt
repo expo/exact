@@ -2,7 +2,10 @@ package exact.modules.exact_media
 
 import android.app.Activity
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.os.Handler
@@ -18,7 +21,9 @@ import exact.android.ExactPermissionDenied
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_media.photo.Preview
 import exact.modules.exact_media.photo.viewfinder
+import exact.modules.exact_media.photo.watchSettings
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
@@ -162,10 +167,10 @@ private fun distanceSensor() {
     CameraManager.cameras = cameras
 }
 
-/** Waits for the sound recorder, which has a worker of its own. */
+/** The sound recorder and still photo encoder reply from their own workers. */
 private fun settled(reply: () -> Result<ByteArray>?) {
     val deadline = System.nanoTime() + 20_000_000_000
-    while (reply() == null) check(System.nanoTime() < deadline) { "the sound recorder did not answer" }
+    while (reply() == null) check(System.nanoTime() < deadline) { "the worker did not answer" }
     reply()!!.getOrThrow()
 }
 
@@ -228,6 +233,31 @@ private class Screen(private val app: App) {
         app.calls.close()
         app.context.close()
     }
+}
+
+private fun incompleteCameraReports() {
+    val buffer = Size(320, 240)
+    val sizes = arrayOf(buffer, buffer, Size(0, 240), Size(320, -1))
+    val range = Range(30, 30)
+    fun limits(vararg ranges: Range<Int>, unreadable: Boolean = false): JSONObject {
+        val info = CameraCharacteristics(mapOf(
+            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to StreamConfigurationMap(sizes, unreadable),
+            CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to ranges,
+        ))
+        val preview = Preview(Activity(), "environment") { _, reason -> error(reason) }
+        val reply = java.util.concurrent.CompletableFuture<JSONObject>()
+        preview.report = { reply.complete(it) }
+        preview.watchSettings(info, buffer)(CaptureRequest(null, emptyList()))
+        val report = reply.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        same((report["settings"] as JSONObject)["frameRate"], JSONObject.NULL, "unknown preview rate")
+        return report["capabilities"] as JSONObject
+    }
+    same(limits()["frameRate"], JSONObject.NULL, "no recording formats")
+    same(limits(unreadable = true)["frameRate"], JSONObject.NULL, "failed capability query")
+    val offered = limits(Range(0, 0), range, range)
+    val format = (offered["formats"] as JSONArray).items.single() as JSONObject
+    same(format["width"] to format["height"], 320 to 240, "one usable size with unknown duration")
+    same((format["frameRate"] as JSONObject)["max"], 30, "the valid range beside a zero rate")
 }
 
 private fun cameraReports() {
@@ -411,6 +441,9 @@ private fun behindPreview() {
     }
     fun rate() = (preview.report()["settings"] as JSONObject)["frameRate"]
     same(rate(), 30, "preview before recording")
+    listener.onSurfaceTextureSizeChanged(texture, 240, 320)
+    settled(app.call("takeStillPhoto"))
+    preview.picture()
     record()
     same(rate(), 60, "preview during recording")
     preview.picture()
@@ -512,6 +545,7 @@ suspend fun main() {
     behindPreview()
     delayedSwitch()
     cameraReports()
+    incompleteCameraReports()
     openingPreview()
     promptSwitch()
     delayedRestore(restart = false)

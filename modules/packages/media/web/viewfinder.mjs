@@ -227,7 +227,12 @@ class Viewfinder {
         const range = track.getCapabilities?.()?.frameRate;
         const complete = Number.isFinite(range?.min) && Number.isFinite(range?.max);
         this.events.emit('settingschange', {
-          settings: {width: width || videoWidth, height: height || videoHeight, frameRate, facingMode},
+          settings: {
+            width: Number.isInteger(width) && width > 0 ? width : videoWidth,
+            height: Number.isInteger(height) && height > 0 ? height : videoHeight,
+            frameRate: Number.isFinite(frameRate) && frameRate >= 0 ? frameRate : undefined,
+            facingMode,
+          },
           capabilities: {frameRate: complete ? range : undefined, formats: []},
         });
       };

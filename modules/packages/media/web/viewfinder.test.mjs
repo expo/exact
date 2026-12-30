@@ -242,7 +242,9 @@ function camera(settings) {
     const stream = canvas.captureStream(25), [track] = stream.getVideoTracks();
     track.getSettings = () => ({facingMode: camera.faces.includes(facingMode) ? facingMode : camera.faces[0]});
     if (camera.report) {
-      track.getSettings = () => ({width: 0, height: 0, facingMode: 'user', frameRate: 25});
+      track.getSettings = () => camera.report === 'invalid'
+        ? {width: -1, height: 2.5, facingMode: 'user', frameRate: NaN}
+        : {width: 0, height: 0, facingMode: 'user', frameRate: 25};
       track.getCapabilities = camera.report === 'partial' ? () => ({frameRate: {max: 30}}) : undefined;
     }
     camera.tracks.push(track);
@@ -578,12 +580,13 @@ test('the live camera reports the track settings and frame rate limits again aft
   }
 }, 60000);
 
-for (const report of ['partial', 'absent']) {
-  test.each(engines)(`%s reports the preview with ${report} track capabilities`, async engine => {
+for (const report of ['partial', 'absent', 'invalid']) {
+  test.each(engines)(`%s reports the preview with ${report} track metadata`, async engine => {
     const {page, close} = await open(engine, 'reporting', {report});
     try {
       await page.locator('video').click();
-      await page.getByText('1280/720/25/0/0/user', {exact: true}).waitFor();
+      const rate = report === 'invalid' ? 0 : 25;
+      await page.getByText(`1280/720/${rate}/0/0/user`, {exact: true}).waitFor();
       await page.getByText('formats: 0', {exact: true}).waitFor();
     } finally { await close(); }
   }, 60000);
