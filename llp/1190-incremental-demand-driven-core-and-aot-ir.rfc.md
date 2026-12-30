@@ -663,12 +663,14 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
-For each child of a fresh parent, a role can sit between two groups of
-scalar declarations. Prepare both groups at mount. The role writes
-scene metadata independently of layout, so publish it once after mounting
-and retain its place in the field history. Changing a later declaration
-must write only that property. A border or an unresolved scalar still
-leaves the whole group to the publisher
+For each child of a fresh parent, prepare scalar declarations across
+roles, host paint, image sources, labels, IDs and test IDs. These
+fields write scene metadata independently of layout. Children with
+matching declarations can share the inline block even when their
+metadata values differ. Publish each child’s own metadata once in
+source order and retain its place in the field history. Changing a later declaration must write only that
+property. A border or unresolved scalar still leaves the whole group
+to the publisher
 (`prepared_width_can_be_cleared_on_one_sibling`).
 
 On a keyed node, publish consecutive style and border bindings as one

@@ -281,10 +281,15 @@ class ImageDiskCache(
             return true
         }
 
-        internal fun noStore(headers: List<Pair<String, String>>): Boolean =
-            headers.any { (name, value) ->
-                name.equals("Cache-Control", true) && value.split(',').any { it.trim().equals("no-store", true) }
-            }
+        internal fun noStore(headers: List<Pair<String, String>>): Boolean = says(headers, "no-store")
+
+        /** Whether a server wants to be asked again before the file is used again, at once or after its time. */
+        internal fun asksAgain(headers: List<Pair<String, String>>) =
+            says(headers, "no-cache") || says(headers, "must-revalidate")
+
+        private fun says(headers: List<Pair<String, String>>, directive: String) = headers.any { (name, value) ->
+            name.equals("Cache-Control", true) && value.split(',').any { it.trim().equals(directive, true) }
+        }
 
         fun parseMeta(
             url: String,

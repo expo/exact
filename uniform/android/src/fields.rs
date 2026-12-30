@@ -19,6 +19,8 @@ struct Field {
 #[derive(Default)]
 pub struct Fields {
     all: QuickMap<u32, Option<Field>>,
+    /// The numbers of the pictures that others took the place of.
+    ended: Vec<u32>,
 }
 
 impl Fields {
@@ -31,7 +33,7 @@ impl Fields {
         self.all.retain(|node, _| {
             let stays = nodes.contains(node);
             if !stays {
-                pictures.remove(&source(*node));
+                self.ended.extend(pictures.remove(&source(*node)));
             }
             stays
         });
@@ -76,6 +78,7 @@ impl Fields {
             (field.drawn, field.pixels) = (Some(drawn), Some(pixels.into()));
             return false;
         }
+        self.ended.extend(known.take().map(|field| field.number));
         *known = Some(Field {
             number: pictures.insert(&source(node), size),
             size,
@@ -106,6 +109,7 @@ impl Fields {
             let size = own.map_or(size, |it| it.size);
             if own.is_none() {
                 let number = pictures.insert(&source(drawing.node), size);
+                self.ended.extend(field.take().map(|field| field.number));
                 *field = Some(Field {
                     number,
                     size,
@@ -171,6 +175,11 @@ impl Fields {
                 to(surface, key, pixels);
             }
         }
+    }
+
+    /// Gives the numbers of the pictures that no page shows once it is lowered again.
+    pub fn take_ended(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.ended)
     }
 
     /// Whether one of them is a node.
@@ -321,11 +330,14 @@ mod tests {
             "The surface has let go of it"
         );
         assert!(!draw(&mut fields, [300, 44], 1), "It is the same");
+        assert!(fields.take_ended().is_empty());
         assert!(draw(&mut fields, [300, 44], 2), "Its text is another");
+        assert_eq!(fields.take_ended(), [key.picture]);
         assert!(draw(&mut fields, [300, 60], 2), "It is taller");
         assert_ne!(shown(&mut fields, &mut pictures, 1., [0.; 2]), key);
         assert!(fields.set(&[], &mut pictures));
         assert!(!fields.lacks(NODE, |_, _| false));
         assert_eq!(pictures.size(&source(NODE)), None);
+        assert_eq!(fields.take_ended().len(), 2);
     }
 }

@@ -353,7 +353,7 @@ component Card:
     count = count + 1
   view:
     column:
-      for row in ["1", "2"] key=row:
+      for row in ["1", "2"] key=`["u",${row}]`:
         button `${row}:${count}` press=add
       text `${count}`
 "#;

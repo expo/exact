@@ -509,7 +509,7 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn apple_hosts_take_file_filters_on_native_drop_targets() {
+fn apple_and_android_hosts_take_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
@@ -544,11 +544,7 @@ fn apple_hosts_take_file_filters_on_native_drop_targets() {
                 accepted,
                 "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
             );
-            let expected = if host != AdmissionHost::AndroidCanvas && filter {
-                None
-            } else {
-                gap
-            };
+            let expected = if filter { None } else { gap };
             assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
         }
     }

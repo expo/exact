@@ -113,13 +113,19 @@ pub struct ColdObs {
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
     /// The parent read only that the widths allow the one it gave the child: `intrinsic_sizes`
-    /// has the most the minimum and the least the maximum can be for that.
+    /// has the most the minimum and the least the maximum can be for that. For an `ineligible`
+    /// record of a flex container, see `left_to_edit`.
     pub allows: bool,
     /// Set for a record that holds its fragment while a resize waits to be recorded.
     pub held: bool,
 }
 
 impl ColdObs {
+    /// Whether the record lacks something only because a resize left that to the run of an edit.
+    pub(crate) fn left_to_edit(&self) -> bool {
+        self.ineligible && self.allows && self.parent_solver == Solver::Flex
+    }
+
     /// Takes the record, and leaves one in its place that names no run and holds nothing.
     pub(crate) fn take_written(&mut self) -> Self {
         let rec = *self;
@@ -848,6 +854,11 @@ impl<'a> ColdContext<'a> {
     /// Record one child answer observed during a `TX` cold-inline pass.
     #[inline]
     pub fn record_obs(&mut self, obs: ColdObs) {
+        debug_assert!(
+            !obs.left_to_edit() || self.resizes(),
+            "only a resize leaves a record to an edit: {:?}",
+            obs.child
+        );
         if let Some(s) = self.obs_mut() {
             s.records.push(obs);
         }
