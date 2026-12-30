@@ -881,6 +881,13 @@ pub(super) fn check_route_location(
                     false => format!(": write `{c}`"),
                 })
                 .unwrap_or_default();
+            // A computed first segment stands where the route's name would.
+            let unnamed = matches!(&parts[..], [TemplatePart::Text(t), TemplatePart::Expr(_), ..] if t == "/");
+            let call = if call.is_empty() && unnamed {
+                params::CHOOSE
+            } else {
+                &call
+            };
             err("route-template", format!("a computed location is `path(\"route\", …)`, which encodes each parameter (a `/` or `%` in a template's would make another location){call}"), *span)
         }
         Expr::Str(url, span) if table.matches_pattern(url).is_none() => {
