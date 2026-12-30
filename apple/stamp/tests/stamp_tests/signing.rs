@@ -609,7 +609,10 @@ fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
     }
 }
 
-fn with_template(sdk: SdkTarget, check: impl FnOnce(&StampRequest<'_>, HostPackManifest)) {
+pub(super) fn with_template(
+    sdk: SdkTarget,
+    check: impl FnOnce(&StampRequest<'_>, HostPackManifest),
+) {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
     let pack = TempDir::new().unwrap();
     let out = TempDir::new().unwrap();

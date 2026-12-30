@@ -196,6 +196,9 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
+            BuildAction::ModulePreview(dir) => {
+                return Self::of(&BuildAction::ModuleHost(dir, true))
+            }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }

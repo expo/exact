@@ -733,3 +733,29 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
     }
     assert!(missing.is_empty(), "{missing:?}");
 }
+
+#[test]
+fn simulator_kits_verify_each_host_object_they_carry() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("apple/modules");
+    fs::create_dir_all(&dir).unwrap();
+    let host = HostPackManifest::default_for(SdkTarget::Simulator);
+    for file in FILES {
+        fs::write(dir.join(file), file).unwrap();
+    }
+    let preview = dir.join(PREVIEW_HOST);
+    fs::write(&preview, "preview").unwrap();
+    for published in [true, false] {
+        if !published {
+            fs::remove_file(dir.join("ExactHost.o")).unwrap();
+        }
+        let index = Index::read(&dir, &host).unwrap();
+        assert_eq!(index.files.contains_key("ExactHost.o"), published);
+        assert!(index.files.contains_key(PREVIEW_HOST));
+        fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        checked_dir(temp.path(), &host).unwrap();
+        fs::write(&preview, "changed").unwrap();
+        assert!(checked_dir(temp.path(), &host).is_err());
+        fs::write(&preview, "preview").unwrap();
+    }
+}

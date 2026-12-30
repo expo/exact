@@ -171,7 +171,7 @@ component Words:
   view:
     text value
 
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -251,12 +251,49 @@ func threeWords(_ folder: URL) throws {
         let mut three = open("Three words");
         let original = seen(&three, "2 two,three");
         assert_ne!(original, zero);
+        let launched = three.launched_pid.unwrap();
+        let settings =
+            r#", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true"#;
+        let save = |path: &str| [root.join(path)].into_iter().collect();
+        let check = |runner: &IosRunner| {
+            let dir = runner.listener.as_ref().expect("setup preview listener");
+            let display = super::super::ios::preview(dir.path(), &serde_json::json!(true)).unwrap();
+            assert_eq!(runner.launched_pid, Some(launched));
+            assert!(pid_alive(launched));
+            assert_eq!(seen(runner, "2 two,three"), original);
+            display
+        };
+        let initial = check(&three);
+        assert_eq!(initial["width"], 320);
+        assert_eq!(initial["height"], 400);
+        assert_eq!(initial["dark"], true);
+        assert_eq!(initial["font"], 24);
+        assert_eq!(initial["reducedMotion"], true);
+        let mut edit = |options: &str| {
+            write("words.contract", &source.replace(settings, options));
+            three.reload(Some(&save("words.contract"))).unwrap();
+            check(&three)
+        };
+        assert_eq!(edit(&settings.replace("320", "300"))["width"], 300);
+        assert_eq!(edit(&settings.replace("400", "500"))["height"], 500);
+        assert_eq!(edit(&settings.replace("dark", "light"))["dark"], false);
+        assert_eq!(edit(&settings.replace("1.5", "1"))["font"], 16);
+        assert_eq!(
+            edit(&settings.replace("true", "false"))["reducedMotion"],
+            false
+        );
+        let plain = edit("");
+        assert_ne!(plain["width"], 320);
+        assert_eq!(plain["font"], 17);
+        let restored = edit(settings);
+        for key in ["width", "height", "dark", "font", "reducedMotion"] {
+            assert_eq!(restored[key], initial[key], "{key}: {restored}");
+        }
         fs::remove_file(original.join("seen")).unwrap();
         write(
             "words.contract",
             &source.replace("text value", "text value padding=8"),
         );
-        let save = |path: &str| [root.join(path)].into_iter().collect();
         three.reload(Some(&save("words.contract"))).unwrap();
         assert_eq!(seen(&three, "2 two,three"), original);
         let pid = three.launched_pid.unwrap();

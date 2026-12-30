@@ -447,6 +447,9 @@ fn assemble_inner(
         "PrivacyInfo.xcprivacy",
         compiled.classification.privacy_manifest.as_bytes(),
     )?;
+    if let Some(launch) = compiled.map.preview_launch() {
+        write_json(&bundle_path.join("preview.json"), &launch.display)?;
+    }
     write("hello.plan", &compiled.plan_bytes)?;
     crate::drag_files::stage_ios_file_reads(&bundle_path, &compiled.plan, &compiled.map)
         .map_err(|e| StampError::new("stamp.drag-files", e))?;

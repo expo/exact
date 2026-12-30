@@ -195,7 +195,7 @@ impl ModuleKit {
             self.index = Some(serde_json::from_slice(bytes).map_err(|e| bad(path, e, REPACK))?);
             return Ok(());
         }
-        if !IOS_MODULE_INPUTS.contains(&name) {
+        if !IOS_MODULE_INPUTS.contains(&name) && !(simulator && name == "ExactPreviewHost.o") {
             return Err(bad(path, "unexpected module kit input", REPACK));
         }
         let policy = MachoPolicy::IosObject { simulator };
@@ -225,7 +225,11 @@ impl ModuleKit {
             let reason = "module ABI, commit or target differs from the host";
             return Err(invalid(reason));
         }
-        if self.files.len() != IOS_MODULE_INPUTS.len() || index.files != self.files {
+        if !IOS_MODULE_INPUTS
+            .iter()
+            .all(|name| self.files.contains_key(*name))
+            || index.files != self.files
+        {
             return Err(invalid("incomplete or mismatched module kit inventory"));
         }
         Ok(())

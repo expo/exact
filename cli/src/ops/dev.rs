@@ -855,10 +855,19 @@ impl IosRunner {
             }
         })?;
         self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
-        let built = bundle_digest(&bundle);
+        let built = if setup.is_some() {
+            ios::setup_digest(&bundle)
+        } else {
+            bundle_digest(&bundle)
+        };
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         if candidate.is_none() && open.is_some() && built.is_some() && built == self.running {
-            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            if let (Some(_), Some(dir)) = (&setup, &self.listener) {
+                ios::publish_display(dir.path(), &bundle)?;
+                eprintln!("exact dev (iOS): updated the open preview");
+            } else {
+                eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            }
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
@@ -917,7 +926,7 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && publication.is_some()
+                && (publication.is_some() || setup.is_some())
                 && Resident::live_server(
                     self.preview.is_some(),
                     bundle.join("canvas-drawers.json").is_file(),
@@ -926,7 +935,13 @@ impl IosRunner {
         )?;
         let socket = listener_socket(&listener);
         let (pid, accepts_edits) = if let Some(store) = store {
-            let pid = interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())?;
+            let pid = interactive::launch_preview(
+                &sim,
+                &bundle,
+                &identifier,
+                store.folder.path(),
+                socket.as_deref(),
+            )?;
             (pid, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;

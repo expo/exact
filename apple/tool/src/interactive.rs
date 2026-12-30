@@ -397,14 +397,15 @@ pub fn launch_with_edits(
     install_and_launch(sim, bundle, identifier, &interactive(url, edits)?)
 }
 
-/// Only this launch receives the fixture directory. A module host reopens on edits.
+/// Only this launch receives the fixture directory. Its socket accepts display changes.
 pub fn launch_preview(
     sim: &HumanSimulator,
     bundle: &Path,
     identifier: &str,
     folder: &Path,
+    edits: Option<&Path>,
 ) -> Result<Option<u32>> {
-    let mut arguments = interactive("exact3:///", None)?;
+    let mut arguments = interactive("exact3:///", edits)?;
     arguments.extend([
         "--preview-data",
         folder.to_str().ok_or("invalid preview folder path")?,

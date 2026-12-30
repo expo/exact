@@ -574,3 +574,57 @@ component App:
         }
     }
 }
+
+#[test]
+fn setup_preview_stamps_the_selected_display() {
+    use exact_apple_stamp::stamp::{assemble_selection, Tools};
+    super::signing::with_template(SdkTarget::Simulator, |template, _| {
+        let app = TempDir::new().unwrap();
+        let root = app.path();
+        let module = root.join("modules/words");
+        fs::create_dir_all(module.join("ios")).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read read() -> string\n",
+        )
+        .unwrap();
+        fs::write(module.join("ios/Words.swift"), "").unwrap();
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.words","name":"Words"},"packages":["local/words"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("app.contract"), r#"use read from "local/words"
+component App:
+  resource value = read() as shape string
+  view:
+    text value
+
+preview "Words"(setup="words/sample", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  App()
+"#).unwrap();
+        let req = StampRequest {
+            app_dir: root,
+            host_target: Target::MacArm64,
+            host_env: HostEnvironment {
+                has_xcode: true,
+                ..Default::default()
+            },
+            ..*template
+        };
+        let tools = Tools {
+            link: Some(&|input| {
+                fs::write(input.bundle.join(&input.plist.executable_name), b"linked").unwrap();
+                fs::write(input.bundle.join("ExactModules.json"), b"{}").unwrap();
+                Ok(())
+            }),
+            ..Tools::default()
+        };
+        let result = assemble_selection(&req, tools, Some("Words")).unwrap();
+        let display = fs::read(result.bundle_path.join("preview.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&display).unwrap(),
+            serde_json::json!({"width":320,"height":400,"scheme":"dark","text-scale":1.5,"reduced-motion":true})
+        );
+    });
+}

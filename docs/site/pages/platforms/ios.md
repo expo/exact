@@ -128,7 +128,7 @@ component Words:
       text value
       button "Archive first word" press=archiveFirst
 
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -137,7 +137,7 @@ preview "Empty"(setup="words/empty"):
 
 Put each function in the module's `previews/` folder. These functions also work [on macOS](macos.md#run-the-app).
 
-A preview with `setup` opens at the Simulator's own size, appearance and text size, whatever its options say. On macOS it follows them.
+Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords"` to return to the Simulator’s display settings.
 
 ```swift modules/words/previews/threeWords.swift
 import Foundation
