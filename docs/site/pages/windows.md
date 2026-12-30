@@ -288,7 +288,7 @@ To give Settings its own content size, add this object under `host.macos.window`
 
 Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
-A Mac app normally relaunches with one window. If the app has [`restore` state](data.md#keep-a-value-with-its-window) and uses neither Exact's sign-in nor a `collection`, macOS can instead [reopen the main window and the unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when it quit.
+A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window) and without Exact's sign-in, macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. An app with a local `collection` can restore its one window.
 
 When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
 

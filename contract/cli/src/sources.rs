@@ -59,7 +59,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
-    pub(crate) preview_setup: Option<String>,
+    pub(crate) preview_setup: Option<Box<(String, Span)>>,
     pub(crate) allow_web_options: bool,
     /// Compiled for a session that has neither a host nor a target.
     pub(crate) hostless: bool,

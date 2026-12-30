@@ -30,14 +30,14 @@ pub fn browser_provider(
 }
 
 /// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
-/// native sanitizer. Both picture calls use the PNG sanitizer.
+/// native sanitizer. Apple also asks for the sanitizer on a paste.
 pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
             && match plan.str(m.declared) {
-                clipboard::READ_IMAGE | clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
+                clipboard::WRITE_IMAGE => call == clipboard::WRITE_PNG,
                 declared => declared == call,
             }
     })
@@ -63,6 +63,7 @@ const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
             clipboard::WRITE_HTML,
             clipboard::WRITE_URL,
             clipboard::WRITE_ITEMS,
+            clipboard::WRITE_PNG,
             clipboard::WRITE_IMAGE,
         ],
     ),

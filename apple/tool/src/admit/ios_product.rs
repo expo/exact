@@ -31,6 +31,7 @@ pub fn check_ios_product(
             Some("repair app.json before checking iOS".into()),
         )]
     })?;
+    let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
