@@ -5,6 +5,8 @@
 //! - A write or removal runs only in the one-shot `send` that the HTTP gate also opens.
 //! - A write or removal of a name the call read or wrote fails with `ECHANGED` when another
 //!   writer changed the item since.
+//! - In a session actor all three run in every turn once the module has loaded, and what the
+//!   instance read or wrote takes the place of what the call did.
 //! - Every call settles a promise. A failure carries a code and never a value.
 //!
 //! An engine reaches this module only through the [`Bind`] that `with_secret_store` makes, so
@@ -63,6 +65,9 @@ pub(crate) trait Watch: Send + Sync {
     /// Forget what an earlier call read or wrote.
     fn begin(&self);
 
+    /// Forget the oldest values that the earlier turns of an actor read or wrote.
+    fn trim(&self);
+
     /// Admit operations while an export runs. Module evaluation finds the gate shut.
     fn set_open(&self, open: bool);
 
@@ -96,6 +101,10 @@ impl Watch for SecretCall {
     fn begin(&self) {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.disclosed.clear();
+    }
+
+    fn trim(&self) {
+        self.disclosed.trim();
     }
 
     fn set_open(&self, open: bool) {

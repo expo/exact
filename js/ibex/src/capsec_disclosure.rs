@@ -20,13 +20,24 @@ use crate::faults::one_line;
 use exact_js_api::RuntimeFault;
 use exact_js_value::json::{self, Json};
 use exact_plan::Value;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The shortest string the check finds, in characters.
 pub const MIN_FOUND_CHARS: usize = 8;
 
-struct Found {
+/// The values of one name that an actor's later turns look for: its current one and seven that
+/// it replaced, because an actor can renew a token for as long as the app runs.
+const KEPT_VALUES: usize = 8;
+
+/// A value and its strings that the check finds.
+struct Known {
     name: String,
+    value: String,
+    found: Vec<Found>,
+}
+
+struct Found {
     /// The string and its JSON-escaped form, each as [`one_line`] writes it.
     forms: [String; 2],
     path: String,
@@ -37,17 +48,36 @@ fn found(text: &str) -> bool {
     text.chars().count() >= MIN_FOUND_CHARS
 }
 
-/// The strings the running call read or wrote.
+/// The values that the running call or the actor read or wrote, oldest first.
 #[derive(Default)]
-pub(crate) struct Disclosure(Mutex<Vec<Found>>);
+pub(crate) struct Disclosure(Mutex<Vec<Known>>);
 
 impl Disclosure {
     pub(crate) fn clear(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// Keep the last [`KEPT_VALUES`] values of each name.
+    pub(crate) fn trim(&self) {
+        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut newer = BTreeMap::<String, usize>::new();
+        records.reverse();
+        records.retain(|known| {
+            let count = newer.entry(known.name.clone()).or_default();
+            *count += 1;
+            *count <= KEPT_VALUES
+        });
+        records.reverse();
+    }
+
     /// Record `value`, which the call read from or wrote to `name`.
     pub(crate) fn record(&self, name: &str, value: &str) {
+        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let same = |known: &Known| known.name == name && known.value == value;
+        if let Some(at) = records.iter().position(same) {
+            records[at..].rotate_left(1);
+            return;
+        }
         let mut texts = Vec::new();
         match json::parse(value.as_bytes()) {
             Ok(parsed @ (Json::Array(_) | Json::Object(_) | Json::String(_))) => {
@@ -55,15 +85,19 @@ impl Disclosure {
             }
             _ => texts.push((value.to_owned(), String::new())),
         }
-        let mut records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        for (text, path) in texts.into_iter().filter(|(text, _)| found(text)) {
+        let texts = texts.into_iter().filter(|(text, _)| found(text));
+        let found = texts.map(|(text, path)| {
             let quoted = Json::String(text.clone()).text();
-            records.push(Found {
-                name: name.to_owned(),
+            Found {
                 forms: [&text, &quoted[1..quoted.len() - 1]].map(one_line),
                 path,
-            });
-        }
+            }
+        });
+        records.push(Known {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            found: found.collect(),
+        });
     }
 
     /// Why an outcome, given as its plan bytes and console lines or its fault, must not be
@@ -73,7 +107,7 @@ impl Disclosure {
         outcome: Result<(&[u8], &[String]), &RuntimeFault>,
     ) -> Option<RuntimeFault> {
         let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if records.is_empty() {
+        if records.iter().all(|known| known.found.is_empty()) {
             return None;
         }
         match outcome {
@@ -141,16 +175,17 @@ fn strings_in<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 fn search<'a>(
-    records: &[Found],
+    records: &[Known],
     texts: impl IntoIterator<Item = &'a str>,
     boundary: &str,
 ) -> Option<RuntimeFault> {
     let mut texts = texts.into_iter().map(one_line);
-    let found = texts.find_map(|text| {
+    let (name, found) = texts.find_map(|text| {
         let holds = |f: &&Found| f.forms.iter().any(|form| text.contains(form));
-        records.iter().find(holds)
+        let mut known = records.iter();
+        known.find_map(|known| Some((&known.name, known.found.iter().find(holds)?)))
     })?;
-    Some(refusal(found, boundary))
+    Some(refusal(name, found, boundary))
 }
 
 fn detail(fault: &RuntimeFault) -> String {
@@ -172,11 +207,9 @@ fn detail(fault: &RuntimeFault) -> String {
     }
 }
 
-fn refusal(found: &Found, boundary: &str) -> RuntimeFault {
-    let mut detail = format!(
-        "{boundary} holds part of the kept secret `{}`, so it was not delivered",
-        found.name
-    );
+fn refusal(name: &str, found: &Found, boundary: &str) -> RuntimeFault {
+    let mut detail =
+        format!("{boundary} holds part of the kept secret `{name}`, so it was not delivered");
     if cfg!(debug_assertions) && !found.path.is_empty() {
         detail.push_str(&format!(" (at `{}` in the value)", found.path));
     }

@@ -104,3 +104,25 @@ fn an_answer_that_cannot_be_read_is_refused_once_a_call_used_a_secret() {
     let why = kept.refuse(Ok((b"\xff", &[]))).map(why).unwrap();
     assert!(why.contains("the answer"), "{why}");
 }
+
+/// An actor renews its token for as long as the app runs.
+#[test]
+fn an_actor_looks_for_the_last_eight_values_of_each_name() {
+    let kept = Disclosure::default();
+    kept.record("other", "another-token");
+    for n in 0..9 {
+        kept.record("session.refresh", &format!("refresh-token-{n}"));
+    }
+    // A value that is read again counts once, as the newest.
+    kept.record("session.refresh", "refresh-token-1");
+    assert!(answered(&kept, "refresh-token-0", &[]).is_some());
+    kept.trim();
+    assert_eq!(answered(&kept, "refresh-token-0", &[]), None);
+    for value in ["another-token", "refresh-token-1", "refresh-token-2"] {
+        assert!(answered(&kept, value, &[]).is_some(), "{value}");
+    }
+    kept.record("session.refresh", "refresh-token-9");
+    kept.trim();
+    assert_eq!(answered(&kept, "refresh-token-2", &[]), None);
+    assert!(answered(&kept, "refresh-token-1", &[]).is_some());
+}
