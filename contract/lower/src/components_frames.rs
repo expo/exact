@@ -853,6 +853,7 @@ pub(crate) fn prune_nested_dag(
     file: &contract_syntax::File,
     keep: &mut BTreeSet<String>,
     copied: &BTreeSet<&str>,
+    guarded_dead_props: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
@@ -885,33 +886,33 @@ pub(crate) fn prune_nested_dag(
     //    nor a self-contained stateless helper safe to inline into the def body.
     loop {
         let mut drop_list = Vec::new();
+        let mut next_guarded: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for name in keep.iter() {
             let Some(&c) = by_name.get(name.as_str()) else {
                 drop_list.push(name.clone());
                 continue;
             };
-            let bad_use = Node::walk(&c.view).any(|n| match n {
-                Node::Use {
-                    name: target, args, ..
-                } => {
-                    if keep.contains(target) {
-                        return false;
-                    }
-                    has_children_slot(c)
-                        || !inlineable_pure_child(target)
-                        || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                file, child, args,
-                            )
-                        })
-                }
-                _ => false,
-            });
+            let mut c_guards: BTreeSet<String> = BTreeSet::new();
+            let mut shadowed: Vec<&str> = Vec::new();
+            let bad_use = has_unkept_use(
+                &c.view,
+                None,
+                &mut shadowed,
+                c,
+                file,
+                keep,
+                &by_name,
+                &inlineable_pure_child,
+                &mut c_guards,
+            );
             if bad_use {
                 drop_list.push(name.clone());
+            } else if !c_guards.is_empty() {
+                next_guarded.insert(name.clone(), c_guards);
             }
         }
         if drop_list.is_empty() {
+            *guarded_dead_props = next_guarded;
             break;
         }
         for name in drop_list {
@@ -975,8 +976,158 @@ pub(crate) fn prune_nested_dag(
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep, copied);
+        prune_nested_dag(file, keep, copied, guarded_dead_props);
     }
+}
+
+/// Match `prop != ""` (`string` prop) or `prop` (`bool` prop) where `prop` is an unshadowed
+/// prop of `c` (not shadowed by a local `for`/`let`/`match` binding or a same-named `state`/`derive`).
+fn empty_guard_prop<'a>(
+    cond: &'a Expr,
+    c: &'a Component,
+    shadowed: &[&str],
+) -> Option<&'a str> {
+    let mut cur = cond;
+    while let Expr::Typed(inner, ..) = cur {
+        cur = inner;
+    }
+    let (prop_name, expected_ty) = match cur {
+        Expr::Binary(contract_syntax::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Ident(n, _), Expr::Str(s, _)) | (Expr::Str(s, _), Expr::Ident(n, _))
+                if s.is_empty() =>
+            {
+                (n.as_str(), "string")
+            }
+            _ => return None,
+        },
+        Expr::Ident(n, _) => (n.as_str(), "bool"),
+        _ => return None,
+    };
+    if shadowed.contains(&prop_name)
+        || c.states.iter().any(|s| s.name == prop_name)
+        || c.derives.iter().any(|d| d.name == prop_name)
+    {
+        return None;
+    }
+    c.props
+        .iter()
+        .find(|p| p.name == prop_name)
+        .filter(|p| {
+            matches!(
+                p.ty.as_ref(),
+                Some(contract_syntax::TypeExpr::Named(t, _)) if t == expected_ty
+            )
+        })
+        .map(|p| p.name.as_str())
+}
+
+/// Walk `nodes` checking for unkept `Node::Use`s. If an unkept `Node::Use` appears strictly
+/// inside `if prop != "":` or `if prop:`, record `prop` in `c_guards` so callers passing
+/// `""` / `false` share a frame with that dead arm pruned while other callers stay inline.
+#[allow(clippy::too_many_arguments)]
+fn has_unkept_use<'a>(
+    nodes: &'a [Node],
+    guard_prop: Option<&'a str>,
+    shadowed: &mut Vec<&'a str>,
+    c: &'a Component,
+    file: &contract_syntax::File,
+    keep: &BTreeSet<String>,
+    by_name: &BTreeMap<&str, &Component>,
+    inlineable_pure_child: &dyn Fn(&str) -> bool,
+    c_guards: &mut BTreeSet<String>,
+) -> bool {
+    for n in nodes {
+        match n {
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let then_guard = guard_prop.or_else(|| empty_guard_prop(cond, c, shadowed));
+                if has_unkept_use(
+                    then,
+                    then_guard,
+                    shadowed,
+                    c,
+                    file,
+                    keep,
+                    by_name,
+                    inlineable_pure_child,
+                    c_guards,
+                ) || has_unkept_use(
+                    otherwise,
+                    guard_prop,
+                    shadowed,
+                    c,
+                    file,
+                    keep,
+                    by_name,
+                    inlineable_pure_child,
+                    c_guards,
+                ) {
+                    return true;
+                }
+            }
+            Node::Use {
+                name: target,
+                args,
+                children,
+                ..
+            } => {
+                let unkept = !keep.contains(target)
+                    && (has_children_slot(c)
+                        || !inlineable_pure_child(target)
+                        || by_name.get(target.as_str()).is_some_and(|child| {
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                file, child, args,
+                            )
+                        }));
+                if unkept {
+                    if let Some(prop) = guard_prop {
+                        c_guards.insert(prop.to_owned());
+                    } else {
+                        return true;
+                    }
+                }
+                if has_unkept_use(
+                    children,
+                    guard_prop,
+                    shadowed,
+                    c,
+                    file,
+                    keep,
+                    by_name,
+                    inlineable_pure_child,
+                    c_guards,
+                ) {
+                    return true;
+                }
+            }
+            _ => {
+                for (list, binds) in n.scoped_child_lists() {
+                    let mark = shadowed.len();
+                    shadowed.extend(binds.iter());
+                    if has_unkept_use(
+                        list,
+                        guard_prop,
+                        shadowed,
+                        c,
+                        file,
+                        keep,
+                        by_name,
+                        inlineable_pure_child,
+                        c_guards,
+                    ) {
+                        shadowed.truncate(mark);
+                        return true;
+                    }
+                    shadowed.truncate(mark);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Resolve an action-prop argument expression (`actionName` or `actionName(arg0, arg1, ...)`)

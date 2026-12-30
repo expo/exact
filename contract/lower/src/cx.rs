@@ -50,6 +50,9 @@ pub struct LowerOptions {
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
+    /// True only when explicitly building for web with `"web_mounted_references": true` in `app.json`.
+    /// Allows plain `id`s and proved-empty `ID_REFS` inside non-`alertdialog` dialogs to stay framed.
+    pub web_mounted_references: bool,
     /// The routes to check a named path against, if a path can open another one of them.
     pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.

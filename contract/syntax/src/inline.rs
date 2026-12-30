@@ -369,6 +369,26 @@ pub fn expand_selective_sites(
     capture_callers: bool,
     checked: &Expanded,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
+    expand_selective_sites_with_guards(
+        file,
+        compiled,
+        sites,
+        capture_callers,
+        checked,
+        &BTreeMap::new(),
+    )
+}
+
+/// Same as [`expand_selective_sites`], pruning `if prop != "":` or `if prop:` arms inside
+/// shared bodies whose retained callers are all proved to pass `""` or `false`.
+pub fn expand_selective_sites_with_guards(
+    file: &File,
+    compiled: &BTreeSet<String>,
+    sites: Option<&KeepSite<'_>>,
+    capture_callers: bool,
+    checked: &Expanded,
+    dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
+) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     if checked.too_large {
@@ -382,6 +402,15 @@ pub fn expand_selective_sites(
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
         owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
+    if !dead_empty_guards.is_empty() {
+        for c in called.components.iter_mut().skip(1) {
+            if compiled.contains(&c.name) {
+                if let Some(props) = dead_empty_guards.get(&c.name) {
+                    vnext::prune_empty_guard_arms(&mut c.view, props);
+                }
+            }
+        }
+    }
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);

@@ -1031,6 +1031,7 @@ fn prepare_use<'a>(
     let mutations = ctx.extra_mutations.len();
     let mut callbacks = Vec::new();
     if !owned.is_empty() {
+        let request_owner = if panel_work { Owner::Instance } else { owner };
         callbacks = super::owned::lift(
             c,
             n,
@@ -1039,10 +1040,9 @@ fn prepare_use<'a>(
             &value_names,
             *span,
             routed,
-            state_owner,
+            request_owner,
             ctx,
         )?;
-        let request_owner = if panel_work { Owner::Instance } else { owner };
         ctx.requests.extend(
             owned
                 .values()
