@@ -147,6 +147,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "fixtures.json",
     "canvas-drawers.json",
     "ExactModules.json",
+    "ExactPhone.json",
     "app.ibc",
     "delivery.json",
     "delivery-assets.json",
@@ -287,6 +288,7 @@ pub struct PlistOptions {
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
     pub local_network_usage: Option<String>,
     pub high_refresh: bool,
     pub game_mode: bool,
@@ -386,6 +388,9 @@ impl PlistOptions {
             .as_bool()
             .unwrap_or(self.local_network_usage.is_some());
         self.allows_arbitrary_loads = ats["allowsArbitraryLoads"].as_bool().unwrap_or(false);
+        self.allows_arbitrary_loads_in_web_content = ats["allowsArbitraryLoadsInWebContent"]
+            .as_bool()
+            .unwrap_or(false);
         self.with_app_preferences(manifest)
             .with_url_schemes(manifest)
             .with_open_url_schemes(manifest)
@@ -538,17 +543,23 @@ impl XmlPlist {
 }
 
 /// Write the exceptions of `appTransportSecurity`, if the app sets any.
-pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
-    // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
-    let key = match (arbitrary, local) {
-        (true, _) => "NSAllowsArbitraryLoads",
-        (_, true) => "NSAllowsLocalNetworking",
-        _ => return,
-    };
-    let _ = write!(
-        xml,
-        "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
-    );
+pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool, web: bool) {
+    if !(local || arbitrary || web) {
+        return;
+    }
+    xml.push_str("<key>NSAppTransportSecurity</key><dict>");
+    // Apple ignores NSAllowsArbitraryLoads if either narrower key is present.
+    if arbitrary {
+        xml.push_str("<key>NSAllowsArbitraryLoads</key><true/>");
+    } else {
+        if local {
+            xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
+        }
+        if web {
+            xml.push_str("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>");
+        }
+    }
+    xml.push_str("</dict>");
 }
 
 /// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
@@ -713,6 +724,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         &mut w.0,
         opts.allows_local_networking,
         opts.allows_arbitrary_loads,
+        opts.allows_arbitrary_loads_in_web_content,
     );
     let local_network = "NSLocalNetworkUsageDescription";
     // A module's own purpose replaces the one for the app's requests.

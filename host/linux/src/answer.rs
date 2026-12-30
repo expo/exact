@@ -19,7 +19,7 @@ pub(crate) enum Mail {
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
     /// The app's data source asks for its live queries to be read again.
-    #[cfg(feature = "queries")]
+    #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
@@ -152,12 +152,22 @@ impl Answer {
         self.call
     }
 
-    #[cfg(any(test, feature = "services", feature = "queries"))]
+    #[cfg(any(
+        test,
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
         &self.mailbox
     }
 
-    #[cfg(any(test, feature = "services"))]
+    #[cfg(any(
+        test,
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
