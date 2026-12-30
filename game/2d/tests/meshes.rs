@@ -538,32 +538,75 @@ fn particles_and_meshes_share_the_blended_order() {
         "dot",
         Effect::burst(1).life(12).size(2.0, 2.0).definition(),
     )];
-    let mut centres = Vec::new();
-    for layer in [-1, 1] {
-        let mesh = quad(WHITE, [-2.0, -2.0, 2.0, 2.0]).tint([255, 0, 0, 255]);
-        let mut bench = Bench::new(
-            Sprites::without_atlas().particles(&effects).meshes(),
-            vec![
-                ([0.0; 2], Look::Burst(layer)),
-                ([0.0; 2], Look::Mesh(Mesh2d::new([mesh]))),
-            ],
-        );
-        let Some(pixels) = bench.draw("meshes and particles", unseeded) else {
-            return;
-        };
-        let at = |x: u32, y: u32| pixels[(y * SIDE + x) as usize];
-        assert_eq!(at(20, 20), [255, 0, 0, 255], "the mesh around the dot");
-        centres.push(at(SIDE / 2, SIDE / 2));
+    let either_order: [fn(&[Named]) -> Sprites; 2] = [
+        |effects| Sprites::without_atlas().particles(effects).meshes(),
+        |effects| Sprites::without_atlas().meshes().particles(effects),
+    ];
+    for install in either_order {
+        let mut centres = Vec::new();
+        for layer in [-1, 1] {
+            let mesh = quad(WHITE, [-2.0, -2.0, 2.0, 2.0]).tint([255, 0, 0, 255]);
+            let mut bench = Bench::new(
+                install(&effects),
+                vec![
+                    ([0.0; 2], Look::Burst(layer)),
+                    ([0.0; 2], Look::Mesh(Mesh2d::new([mesh]))),
+                ],
+            );
+            let Some(pixels) = bench.draw("meshes and particles", unseeded) else {
+                return;
+            };
+            let at = |x: u32, y: u32| pixels[(y * SIDE + x) as usize];
+            assert_eq!(at(20, 20), [255, 0, 0, 255], "the mesh around the dot");
+            centres.push(at(SIDE / 2, SIDE / 2));
+        }
+        assert_eq!(centres, [[255, 0, 0, 255], [255; 4]]);
     }
-    assert_eq!(centres, [[255, 0, 0, 255], [255; 4]]);
+}
+
+/// A host may run a view twice before it syncs the renderer once.
+#[test]
+fn a_mesh_changed_twice_before_a_sync_draws_its_last_points() {
+    let bent = |bend| Some(Look::Overlay(Mesh2d::new([strip(4, bend)])));
+    let mut bench = Bench::new(
+        Sprites::without_atlas().meshes(),
+        vec![([0.0; 2], bent(0.0).unwrap())],
+    );
+    #[cfg(debug_assertions)]
+    let before = bench.renderer.counters().payloads_written;
+    for bend in [0.5, 1.0] {
+        LOOKS.with(|l| l.borrow_mut()[0] = bent(bend));
+        bench.sim.view(&mut bench.view, &Settings::default());
+    }
+    bench.renderer.sync(&bench.sim, &[&bench.view]);
+    // Ten points are two units, and the first unit holds their bounds.
+    #[cfg(debug_assertions)]
+    assert_eq!(bench.renderer.counters().payloads_written - before, 3);
+    let mut painter = Painter::new();
+    painter.rect([-2.0, -1.0, 3.0, 1.0], [255; 4], MeshBlend::Alpha);
+    if let Some(pixels) = bench.draw("mesh changed twice", unseeded) {
+        painter.check(&pixels).unwrap();
+    }
 }
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "call `particles` before `meshes`")]
-fn particles_added_after_meshes_are_refused() {
-    let none: &[Named] = &[];
-    let _ = Sprites::without_atlas().meshes().particles(none);
+fn a_refused_region_leaves_the_payloads_as_they_were() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let mut bench = Bench::new(
+        Sprites::new(four()).meshes(),
+        vec![([0.0; 2], Look::Mesh(Mesh2d::new([strip(3, 0.0)])))],
+    );
+    let before = bench.renderer.counters();
+    let bad = strip(9, 0.0).region(Region::Cell(99));
+    let bad = Look::Mesh(Mesh2d::new([strip(40, 0.0), bad]));
+    let shown = catch_unwind(AssertUnwindSafe(|| bench.show(0, Some(bad))));
+    assert!(shown.is_err(), "a cell the atlas has not");
+    let after = bench.renderer.counters();
+    assert_eq!(
+        (after.payloads_live, after.payloads_written),
+        (before.payloads_live, before.payloads_written)
+    );
 }
 
 /// A picture that arrives after the mesh is shown, in a layer or kept as the atlas.

@@ -116,8 +116,9 @@ impl MeshPart {
         (head, picture, pending)
     }
 
-    /// Refuses arrays that do not describe triangles.
-    fn check(&self, part: usize, was: Option<&MeshPart>) {
+    /// Refuses a region the producer has not, and arrays that do not describe triangles.
+    fn check(&self, sprites: &SyncState<'_>, part: usize, was: Option<&MeshPart>) {
+        sprites.resolve_region(self.region, [false; 2], &mut Vec2::default());
         let (points, uvs, indices) = (self.points.len(), self.uvs.len(), self.indices.len());
         if points != uvs || points > 65_536 || !indices.is_multiple_of(3) {
             refusal::mesh_part(part, points, uvs, indices);
@@ -235,25 +236,28 @@ impl Default for MeshOptions {
 
 impl Sprites {
     /// Adds [`Mesh2d`] looks to this ordered stream. Register them with
-    /// [`mesh_list`](crate::mesh_list). Call it after `particles`.
+    /// [`mesh_list`](crate::mesh_list).
     pub fn meshes(self) -> Self {
         self.meshes_with(MeshOptions::default())
     }
 
     /// Adds [`Mesh2d`] looks with a budget of points and triangles.
     pub fn meshes_with(mut self, options: MeshOptions) -> Self {
-        self.extras = Some(Box::new(Meshes {
-            other: self
-                .extras
-                .take()
-                .unwrap_or_else(|| Box::new(KindList::default())),
-            options,
-            pipelines: None,
-            scopes: Vec::new(),
+        self.meshes = Some((options, |extras, options| {
+            *extras = Some(Box::new(Meshes {
+                other: extras
+                    .take()
+                    .unwrap_or_else(|| Box::new(KindList::default())),
+                options,
+                pipelines: None,
+                scopes: Vec::new(),
+            }));
         }));
         self
     }
 }
+
+pub(crate) type Wrap = fn(&mut Option<Box<dyn Extras>>, MeshOptions);
 
 /// How the record of a mesh's part is blended; none for any other record.
 pub(crate) fn blend_of(record: &Record) -> Option<MeshBlend> {
@@ -417,17 +421,15 @@ impl Extras for Meshes {
     fn pixel_art(&self) -> bool {
         self.other.pixel_art()
     }
-    #[cfg(debug_assertions)]
-    fn outermost(&self) -> bool {
-        true
-    }
     fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
-        let mut batch = self.other.batch(batch, blend);
-        let particles = batch.counted.take();
+        let particles = self.other.particles();
         let pipelines = self.pipelines.expect("registered meshes");
         pass.draw_counted_by(batch, |record| match blend_of(record) {
             Some(blend) => (pipelines[blend as usize - 1], 3),
-            None => particles.expect("a particle's pipeline"),
+            None => {
+                let particles = particles.expect("a particle's pipeline");
+                (particles[usize::from(blend == Blend::Add)], 6)
+            }
         });
     }
     fn until(&self, view: ViewId) -> Option<exact_game_core::Tick> {
@@ -504,13 +506,14 @@ impl Extras for Meshes {
             }
             let before = at.ok().map(|at| &rows[at].look.parts);
             for (n, part) in look.parts.iter().enumerate() {
-                part.check(n, before.and_then(|parts| parts.get(n)));
+                part.check(sprites, n, before.and_then(|parts| parts.get(n)));
             }
             let look = look.clone();
             match at {
                 Ok(at) => {
                     let was = std::mem::replace(&mut rows[at].look, look);
-                    rows[at].was = Some(was);
+                    // A row can change twice in one sync; its payloads hold the first look.
+                    rows[at].was.get_or_insert(was);
                 }
                 Err(at) => rows.insert(
                     at,

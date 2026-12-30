@@ -110,11 +110,6 @@ impl Sprites {
         payloads: Vec<[u8; 48]>,
         options: ParticleOptions,
     ) -> Self {
-        #[cfg(debug_assertions)]
-        assert!(
-            !self.extras.as_ref().is_some_and(|e| e.outermost()),
-            "particles were added after meshes: call `particles` before `meshes`"
-        );
         self.extras = Some(Box::new(Particles::<HISTORY, REGIONS, REPORT, FILES> {
             other: self
                 .extras
@@ -527,9 +522,12 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
             self.scopes.remove(scope_at);
         }
     }
-    fn batch(&self, batch: Batch, blend: Blend) -> Batch {
+    fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
         let pipelines = self.pipelines.expect("registered particles");
-        batch.counted(pipelines[usize::from(blend == Blend::Add)], 6)
+        pass.draw(batch.counted(pipelines[usize::from(blend == Blend::Add)], 6));
+    }
+    fn particles(&self) -> Option<[PipelineId; 2]> {
+        self.pipelines
     }
     fn until(&self, view: ViewId) -> Option<Tick> {
         self.scopes

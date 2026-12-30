@@ -256,16 +256,12 @@ trait Extras: 'static {
     fn pixel_art(&self) -> bool {
         false
     }
-    fn batch(&self, batch: Batch, _: Blend) -> Batch {
-        batch
+    fn draw(&self, pass: &mut Pass<'_>, batch: Batch, _: Blend) {
+        pass.draw(batch);
     }
-    fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
-        pass.draw(self.batch(batch, blend));
-    }
-    /// Whether it draws every counted record, so that none may wrap it.
-    #[cfg(debug_assertions)]
-    fn outermost(&self) -> bool {
-        false
+    /// The pipelines of its particles' records, by `Alpha` and `Add`.
+    fn particles(&self) -> Option<[PipelineId; 2]> {
+        None
     }
     fn until(&self, _: exact_game_core::ViewId) -> Option<exact_game_core::Tick> {
         None
@@ -367,6 +363,8 @@ pub struct Sprites {
     layer_kinds: Option<layers::LayerKinds>,
     drawn: Option<([PipelineId; 3], GeometryId)>,
     extras: Option<Box<dyn Extras>>,
+    /// Puts the meshes around `extras` at registration, when it is complete.
+    meshes: Option<(MeshOptions, meshes::Wrap)>,
     debug: DebugState,
 }
 
@@ -399,6 +397,7 @@ impl Sprites {
             layer_kinds: None,
             drawn: None,
             extras: None,
+            meshes: None,
             debug: DebugState::default(),
         };
         #[cfg(exact_2d_seed_module)]
@@ -597,6 +596,9 @@ impl Sprites {
         if faults != 0 || self.debug.depth_seed.is_some() {
             let depth = self.debug.depth_seed.map_or(0, |seed| seed as u32 + 1);
             r.shader_part(10, &[faults, depth]);
+        }
+        if let Some((options, wrap)) = self.meshes.take() {
+            wrap(&mut self.extras, options);
         }
         if let Some(extras) = &mut self.extras {
             extras.register(r, &mut parts, faults);
