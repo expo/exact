@@ -159,3 +159,80 @@ fn a_dropped_sound_does_not_fail_the_step_that_plays_it() {
     );
     assert_eq!(out.text, "1 tests, 0 failed", "{:#?}", out.findings);
 }
+
+/// The record reads a voice after the turn, when later commands have changed it too.
+#[test]
+fn a_change_and_an_end_in_one_turn_keep_the_reason_of_the_end() {
+    let app = r#"sound "assets/kick.wav"
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action hum:
+    playSound("assets/kick.wav", loop=true)
+  action later:
+    playSound("assets/kick.wav", at=performanceNow() + 50, group="drums")
+  action softenThenCut:
+    setSounds(gain=0.5)
+    playSound("assets/kick.wav", at=performanceNow() + 50, group="drums")
+  action fastThenCut:
+    setSounds(playbackRate=4, ramp=0)
+    playSound("assets/kick.wav", at=performanceNow() + 50, group="drums")
+  action cutThenFast:
+    playSound("assets/kick.wav", at=performanceNow() + 50, group="drums")
+    setSounds(playbackRate=4, ramp=0)
+  action slowThenStop:
+    setSounds(playbackRate=0.5, ramp=0)
+    stopSounds()
+  action slow:
+    setSounds(playbackRate=0.5, ramp=0)
+  view:
+    column:
+      button "Hit" press=hit testId="hit"
+      button "Hum" press=hum testId="hum"
+      button "Later" press=later testId="later"
+      button "Soften" press=softenThenCut testId="soften-cut"
+      button "Fast" press=fastThenCut testId="fast-cut"
+      button "Cut" press=cutThenFast testId="cut-fast"
+      button "Stop" press=slowThenStop testId="slow-stop"
+      button "Slow" press=slow testId="slow"
+"#;
+    let out = run_app(
+        app,
+        r#"test "a cut after a change":
+  tap "hit"
+  tap "soften-cut"
+  expect sound has "assets/kick.wav" at 0 gain 0.5 ends 50 by group
+test "a cut at the start of a waiting sound":
+  tap "later"
+  tap "soften-cut"
+  expect sound has "assets/kick.wav" at 50 gain 0.5 ends 50 by cut
+test "a sound that runs out before the cut":
+  tap "hit"
+  tap "fast-cut"
+  expect sound has "assets/kick.wav" at 0 ends 25 by end
+  expect sound has "assets/kick.wav" at 50 playbackRate 1 ends 150 by end
+test "a change after the cut":
+  tap "hit"
+  tap "cut-fast"
+  expect sound has "assets/kick.wav" at 0 ends 25 by end
+  expect sound has "assets/kick.wav" at 50 playbackRate 4 ends 75 by end
+test "a stop after a change":
+  tap "hit"
+  clock +20
+  tap "slow-stop"
+  expect sound has "assets/kick.wav" at 0 ends 20 by stop
+test "a slower sound is still cut":
+  tap "hit"
+  tap "later"
+  tap "slow"
+  expect sound has "assets/kick.wav" at 0 ends 50 by group
+  expect sound has "assets/kick.wav" at 50 ends 250 by end
+test "a slower loop":
+  tap "hum"
+  tap "slow"
+  expect sound has "assets/kick.wav" at 0 playbackRate 0.5
+  expect sound missing "assets/kick.wav" by end
+"#,
+    );
+    assert_eq!(out.text, "7 tests, 0 failed", "{:#?}", out.findings);
+}
