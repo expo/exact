@@ -419,6 +419,9 @@ impl NavSnapshot {
     }
 }
 
+#[cfg(exact_restoration_state)]
+type WindowWrites = Vec<(exact_plan::SlotsId, exact_plan::Value)>;
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Drop
     for crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -962,30 +965,44 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The writes that `record` asks for: none while it waits for its account.
+    /// Stage the record until the page and all its guards have passed validation.
     #[cfg(exact_restoration_state)]
-    fn read_window_record(
-        &mut self,
-        record: &str,
-    ) -> Result<Vec<(exact_plan::SlotsId, exact_plan::Value)>, String> {
+    fn read_window_record<'a>(
+        &self,
+        record: &'a str,
+    ) -> Result<(WindowWrites, Option<&'a str>), String> {
         if !self.plan.has_restoration_state() {
             return Err("window state does not apply to this launch".into());
         }
         if let Some(scope) = self.window_scope()? {
             let values = record.strip_prefix(&scope);
             let writes = values.and_then(|text| self.read_window_values(text));
-            return writes.ok_or("invalid window state or stale schema".into());
+            return Ok((writes.ok_or("invalid window state or stale schema")?, None));
         }
-        let store = self.kept.get_or_insert_with(Default::default);
-        store.waiting_window = Some(record.to_owned());
-        Ok(Vec::new())
+        Ok((Vec::new(), Some(record)))
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn wait_for_window_account(&mut self, record: &str) {
+        self.kept
+            .get_or_insert_with(Default::default)
+            .waiting_window = Some(record.to_owned());
     }
 
     /// Restore the values of a [`Self::window_record`] of any length and leave the page alone.
     #[cfg(all(exact_restoration_state, not(exact_core_product)))]
     pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
-        let writes = self.read_window_record(record)?;
-        self.apply_window_values(writes)
+        self.apply_window_record(record)
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn apply_window_record(&mut self, record: &str) -> Result<(), String> {
+        let (writes, waiting) = self.read_window_record(record)?;
+        self.apply_window_values(writes)?;
+        if let Some(record) = waiting {
+            self.wait_for_window_account(record);
+        }
+        Ok(())
     }
 
     /// Name who is signed in, or nobody with `""`, on a host that learns it after the window
@@ -1043,10 +1060,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(exact_restoration_state)]
-    fn read_window_values(
-        &self,
-        text: &str,
-    ) -> Option<Vec<(exact_plan::SlotsId, exact_plan::Value)>> {
+    fn read_window_values(&self, text: &str) -> Option<WindowWrites> {
         let mut lines = text.split_terminator('\n');
         let mut writes = Vec::new();
         for row in &self.plan.restoration_state {
@@ -1150,10 +1164,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(exact_restoration_state)]
-    fn apply_window_values(
-        &mut self,
-        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
-    ) -> Result<(), String> {
+    fn apply_window_values(&mut self, writes: WindowWrites) -> Result<(), String> {
         let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
         self.settle_window_values(writes, &choices)
     }
@@ -1162,7 +1173,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_restoration_state)]
     fn settle_window_values(
         &mut self,
-        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+        writes: WindowWrites,
         _choices: &[exact_plan::SlotsId],
     ) -> Result<(), String> {
         match self.settle_root_state(writes) {
@@ -1211,8 +1222,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !self.accepts_snapshot_epoch(epoch) {
                     return Err("stale window epoch".into());
                 }
-                let writes = self.read_window_record(record)?;
-                return self.apply_window_values(writes);
+                return self.apply_window_record(record);
             }
             (nav, Some((epoch, record)))
         } else {
@@ -1234,6 +1244,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.accepts_snapshot_epoch(snap.auth_epoch) {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
+        #[cfg(exact_restoration_state)]
+        let (mut writes, waiting) = match window {
+            Some((epoch, record)) if epoch == snap.auth_epoch => self.read_window_record(record)?,
+            Some(_) => return Err("window and navigation epochs differ".into()),
+            None => (Vec::new(), None),
+        };
         let session = self.session.as_mut().ok_or("session is not open")?;
         let (routes, _) = session.route().ok_or("missing session route table")?;
         exact_route::validate_restored(&routes.table, &snap.router).map_err(|e| e.to_string())?;
@@ -1244,14 +1260,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Err("nav snapshot rejected by route_guards".into());
             }
         };
-        #[cfg(exact_restoration_state)]
-        let mut writes = match window {
-            Some((epoch, record)) if epoch == snap.auth_epoch => self.read_window_record(record)?,
-            Some(_) => return Err("window and navigation epochs differ".into()),
-            None => Vec::new(),
-        };
-        #[cfg(exact_restoration_state)]
-        let session = self.session.as_ref().unwrap();
         // With no changed values the router still has to settle a held guard.
         #[cfg(exact_restoration_state)]
         if writes
@@ -1265,6 +1273,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));
+        }
+        #[cfg(exact_restoration_state)]
+        if let Some(record) = waiting {
+            self.wait_for_window_account(record);
         }
         #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
         if self.plan.has_restoration_state() {

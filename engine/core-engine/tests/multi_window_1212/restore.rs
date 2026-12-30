@@ -259,6 +259,13 @@ component App:
         assert_eq!(selection(&reset), Value::str(""), "sibling: {sibling}");
     }
 
+    let mut mixed = saved.clone();
+    mixed[b"EXWS1 ".len()] = b'0';
+    let mut refused = open(&later);
+    assert!(refused.restore_nav_snapshot(&mixed).is_err());
+    refused.set_window_account("ann");
+    assert_eq!(selection(&refused), Value::str(""));
+
     // A record without its page is refused before any value waits.
     let mut paged = open(&later);
     let page = saved.iter().position(|b| *b == 0).unwrap() + 1;
