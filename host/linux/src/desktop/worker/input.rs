@@ -220,6 +220,8 @@ pub(in crate::desktop) enum Action {
         futures_channel::oneshot::Sender<bool>,
     ),
     Scroll(Target, exact_engine_api::ScrollPosition),
+    /// A scroller moved for the first time, to where the engine needs no report.
+    Scrolled(Target),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
     Click(Target, exact_engine_api::MouseRelease),
