@@ -108,7 +108,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
   });
 
   for (const [lang, path, file] of [
-    ['rust', '/docs/learn/two-finger-input', 'game/guide/TWO-FINGER.md'],
+    ['rust', '/docs/learn/games-playtest', 'game/guide/PLAYTEST.md'],
     ['contract', '/docs/start-site', 'web/AUTHORING.md'],
   ]) test(`Copy preserves the ${lang} source including blank lines`, () => withPage({}, async page => {
     const markdown = await Bun.file(new URL(`../../../${file}`, import.meta.url)).text();

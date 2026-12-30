@@ -88,6 +88,8 @@ async function withPage(options, run) {
   try { await run(await context.newPage()); } finally { await context.close(); }
 }
 
+const allowHttpCache = page => page.context().unrouteAll();
+
 async function headingInView(page, testId = 'h-routes-with-parameters') {
   await page.waitForFunction(id => {
     const el = document.querySelector(`[data-testid="${id}"]`);
@@ -108,6 +110,7 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
 }));
 
 test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
+  await allowHttpCache(page);
   await visit(page, '/docs/start-site');
   const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
   await page.mouse.move(700, 500);
