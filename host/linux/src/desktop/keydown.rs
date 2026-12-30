@@ -361,6 +361,31 @@ mod tests {
 
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_dialog_that_a_menu_item_opens_takes_the_focus() {
+        let source = r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column position="relative":
+      button "More" popovertarget="menu" width=120 height=32
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Rename" press=ask role="menuitem" popovertarget="menu" popovertargetaction="hide"
+      dialog id="card" aria-label="Card" width=200:
+        input value="Draft" aria-label="Name" height=30
+"#;
+        let name = "keydown::tests::a_dialog_that_a_menu_item_opens_takes_the_focus";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("More").await;
+            hand.click("1", "More").await;
+            hand.focused("Rename").await;
+            hand.key("Return").await;
+            hand.focused("Draft").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
     fn a_menu_in_a_hidden_box_leaves_the_keys_to_the_page() {
         let source = r#"component App:
   state keys = ""

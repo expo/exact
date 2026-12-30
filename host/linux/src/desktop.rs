@@ -742,6 +742,8 @@ impl WindowState {
             stops.next()
         });
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
+        // A menu whose item opens the dialog would give the focus back to the page behind it.
+        let menu_focus = menu_focus.filter(|_| first.is_none());
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
         } else if let Some(None) = first {
