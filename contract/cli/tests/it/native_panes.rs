@@ -26,7 +26,7 @@ component Notes:
 
 /// The line that each warning about the panes shows, and its text.
 fn told(layout: &str, panes: &str, host: Option<&str>) -> Vec<(String, String)> {
-    let app = super::diagnostics::App::new(&format!("panes-{:?}", std::thread::current().id()));
+    let app = super::diagnostics::App::new();
     let manifest = r#"{"app":{"id":"org.example.panes","name":"Panes"},"host":{"ios":{},"web":{}},"hatches":{"arranged-panes":["ios"]},"data":["pane-layout"]}"#;
     app.write("app.json", manifest);
     let panes: Vec<_> = (panes.lines())

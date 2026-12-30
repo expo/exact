@@ -1,4 +1,5 @@
 //! The PNG that a host takes from `icons` as the app's icon.
+use crate::folder::Folder;
 use contract::Manifest;
 use std::fs;
 
@@ -10,8 +11,7 @@ fn png(width: u32) -> Vec<u8> {
 
 #[test]
 fn a_host_takes_the_largest_png_for_its_purpose() {
-    let dir = std::env::temp_dir().join(format!("contract-manifest-icons-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     let app = dir.join("app");
     fs::create_dir_all(app.join("assets")).unwrap();
     for width in [192, 512, 1024] {
@@ -41,13 +41,11 @@ fn a_host_takes_the_largest_png_for_its_purpose() {
         let error = pick(&format!(r#"[{{"src":"{src}"}}]"#), "any").unwrap_err();
         assert!(error.contains(src) && error.contains(reason), "{error}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_square_icon_is_taken_before_a_wider_picture() {
-    let dir = std::env::temp_dir().join(format!("contract-square-icons-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let draw = |name: &str, width, height: u32| {
         let bytes = [png(width), height.to_be_bytes().to_vec()].concat();
         fs::write(dir.join(name), bytes).unwrap();
@@ -71,13 +69,11 @@ fn a_square_icon_is_taken_before_a_wider_picture() {
         Some("mask.png")
     );
     assert_eq!(pick(&format!("[{banner}]")), None);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn an_android_check_reads_the_tv_banner() {
-    let dir = std::env::temp_dir().join(format!("contract-tv-banner-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     fs::create_dir_all(dir.join("assets")).unwrap();
     let draw = |name: &str, width: u32| {
         let mut bytes = Vec::new();
@@ -130,13 +126,11 @@ fn an_android_check_reads_the_tv_banner() {
         let error = check(&format!(r#"{{"television":{television}}}"#)).unwrap_err();
         assert!(error.contains(reason), "{television}: {error}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_car_service_names_a_class_a_category_and_a_level() {
-    let dir = std::env::temp_dir().join(format!("contract-car-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let check = |name: &str, category: &str, level: &str| {
         let text = format!(
             r#"{{"app":{{"id":"test.car","name":"Car"}},"host":{{"android":{{"carAppService":{{"name":"{name}","category":"{category}","minCarApiLevel":{level}}}}}}}}}"#
@@ -164,5 +158,4 @@ fn a_car_service_names_a_class_a_category_and_a_level() {
             "{name} {category} {level}"
         );
     }
-    fs::remove_dir_all(dir).unwrap();
 }

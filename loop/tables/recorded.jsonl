@@ -2156,3 +2156,4 @@
 {"command":"cargo test -p exact-engine-origin --test all device_graph::","seconds":0.848,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sdui-server --test all sdui_demo_e2e::","seconds":2.727,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture animated:: animation_blends:: animation_pixels:: animation_states:: joint_turns:: morphs::","seconds":3.57,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-apple-account-origin --features account-actor --test host -- --ignored","seconds":30.0,"build_seconds":0.0,"evidence":"apportioned"}
