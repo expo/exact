@@ -119,6 +119,20 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   return group
 }
 
+@MainActor func gridNavigationKey(_ key: UIKey, _ session: @autoclosure () -> SessionView?) -> Bool
+{
+  let flags = key.modifierFlags.intersection([.shift, .control, .alternate, .command])
+  switch key.keyCode {
+  case .keyboardHome, .keyboardEnd: guard flags.isEmpty || flags == .control else { return false }
+  case .keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow:
+    guard flags.isEmpty else { return false }
+  default: return false
+  }
+  guard let host = session(), let scene = host.snapshot, let stop = host.focusedControl(scene)
+  else { return false }
+  return host.views[stop.id]?.focusGroupIdentifier?.hasPrefix("exact.") == true
+}
+
 extension SessionView {
   override var keyCommands: [UIKeyCommand]? { gridCommands ?? super.keyCommands }
 

@@ -1180,8 +1180,8 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 mod access;
 use access::names_role;
 pub(crate) use access::{
-    access_disabled, accessibility_focus, disclosures, element_access, radio_segments,
-    status_announcements,
+    access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
+    radio_segments, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;

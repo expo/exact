@@ -22,6 +22,7 @@ import UIKit
 final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
+  var readerBeforePress: AnyObject?
   var failures: [String] = [], records: [[String: Any]] = []
   var step = 0, attempts = 0, waitingFor: UInt64 = 0
   private let visibilityWork = CommandLine.arguments.contains("--visibility-work")

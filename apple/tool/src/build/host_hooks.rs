@@ -9,7 +9,8 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
-        self.grid_keys = self.control_focus && (reloadable || selection::has_role(plan, &["grid"]));
+        self.grid_keys =
+            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");

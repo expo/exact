@@ -74,8 +74,10 @@ extension SessionView: ControlEnvironment {
   }
 }
 
-@MainActor func focusControlCommand(_ host: SessionView, _ id: UInt32) {
-  if let stop = host.snapshot?.controlStop(id) { host.focusControl(stop) }
+@MainActor func focusControlCommand(_ host: SessionView, _ id: UInt32) -> Bool {
+  // Editors and key surfaces handle their own explicit focus.
+  guard let stop = host.snapshot?.controlStop(id) else { return true }
+  return host.focusControl(stop)
 }
 
 private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
@@ -102,13 +104,24 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
       group = grid
     } else {
       guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return }
-      let cells = scene.children(parent).compactMap { id -> FocusGroupCell? in
-        guard let item = scene.controlStop(id), host.focusView(item, scene) != nil else {
-          return nil
-        }
-        return FocusGroupCell(stops: [item])
+      func layout(_ id: UInt32) -> Bool {
+        scene.role(id) == .none && scene.node(id)?.kind == SceneKind.box.rawValue
+          && scene.controlStop(id) == nil
       }
-      group = FocusGroup(id: parent, grid: false, rows: [cells])
+      // A group can wrap each button in its own layout column.
+      let boundary = scene.focusPath(parent).first { !layout($0) }
+      let container = boundary.flatMap { scene.role($0) == .group ? $0 : nil }
+      let root = container ?? parent
+      var cells: [FocusGroupCell] = []
+      func visit(_ id: UInt32) {
+        if let item = scene.controlStop(id), host.focusView(item, scene) != nil {
+          cells.append(FocusGroupCell(stops: [item]))
+        } else if container != nil && layout(id) {
+          for child in scene.children(id) { visit(child) }
+        }
+      }
+      for child in scene.children(root) { visit(child) }
+      group = FocusGroup(id: root, grid: false, rows: [cells])
     }
     previous = (stop, group.near(stop))
   }

@@ -4,10 +4,18 @@ component App:
   state checked = false
   state sound = false
   state day = 1
+  state missing = false
+  state heard = ""
   state hide = false
   state start = 0
   state firstWeek = true
   state stage = 0
+  action lose:
+    missing = true
+    focus("next")
+  action listen(key: string, event: KeyboardEvent):
+    heard = heard + key + event.target
+    day = 3
   action advance:
     stage = stage + 1
   action next:
@@ -35,7 +43,8 @@ component App:
     column gap=16 padding=30:
       row role="group" aria-label="Formatting":
         for tool in tools key=tool:
-          button tool disabled=(locked && tool == "Code") press=drop(tool)
+          column:
+            button tool disabled=(locked && tool == "Code") press=drop(tool)
       row gap=20:
         if start == 0:
           input id="check" type="checkbox" bind=checked aria-label="Check"
@@ -44,12 +53,19 @@ component App:
         if start < 3:
           link "Help" href="https://example.com"
         button "Next" press=next
-      column role="grid" aria-label="Days":
-        for week in [0, 1] key=week:
-          if firstWeek || week == 1:
-            row role="row":
-              for n in [1, 2, 3] key=n:
-                button `${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      row:
+        if !missing:
+          button "Lose" press=lose
+        button "Skip" id="next" disabled=missing press=next
+        button "Remain" press=next
+      column keydown=listen:
+        text heard
+        column role="grid" aria-label="Days":
+          for week in [0, 1] key=week:
+            if firstWeek || week == 1:
+              row role="row":
+                for n in [1, 2, 3] key=n:
+                  button `${week * 3 + n}` id=`day-${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
       column role="grid" aria-label="Custom" keydown=hear:
         row role="row":
           button "Today" role="gridcell" press=next

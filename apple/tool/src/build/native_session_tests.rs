@@ -1329,6 +1329,8 @@ fn embedded_host_refuses_inline_search_cancel() {
 fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
     for (view, controls, custom, grid) in [
         ("text \"Hello\"", false, false, false),
+        (r#"button "Mode" role=(text != "" ? "radio" : "button") press=go"#, true, false, false),
+        ("column role=(open ? \"group\" : \"grid\"):\n      button \"Day\" press=go", true, false, true),
         ("button \"Bold\" press=go", true, false, false),
         ("row role=\"button\" press=go:\n      text \"Bold\"", true, true, false),
         ("text \"Bold\" role=\"button\" press=go", true, true, false),

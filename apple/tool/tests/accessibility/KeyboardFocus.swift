@@ -1,5 +1,19 @@
 import UIKit
 
+private final class RightArrow: UIKey {
+  override var keyCode: UIKeyboardHIDUsage { .keyboardRightArrow }
+  override var characters: String { UIKeyCommand.inputRightArrow }
+  override var charactersIgnoringModifiers: String { characters }
+  override var modifierFlags: UIKeyModifierFlags { [] }
+}
+
+private final class GridPress: UIPress {
+  var origin: UIResponder?
+  override var phase: UIPress.Phase { .began }
+  override var key: UIKey? { RightArrow() }
+  override var responder: UIResponder? { origin }
+}
+
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
     guard let window = host.controlWindow, window.isKeyWindow else { return poll() }
@@ -18,6 +32,11 @@ extension AccessibilityChecks {
       return host.focusControl(stop) && system.focusedItem === item
     }
     func expect(_ title: String) {
+      if readerBeforePress !== UIAccessibility.focusedElement(using: .notificationVoiceOver)
+        as AnyObject?
+      {
+        failures.append("Keyboard focus moved the accessibility cursor at step \(step)")
+      }
       let focused = system.focusedItem as? UIView
       let actual = focused?.accessibilityLabel ?? "none"
       records.append(["focused": actual, "expected": title])
@@ -25,7 +44,16 @@ extension AccessibilityChecks {
         failures.append("Expected \(title), found \(actual)")
       }
     }
+    func priority(_ chosen: String, _ other: String) {
+      if control(chosen)?.focusGroupPriority != .prioritized
+        || control(other)?.focusGroupPriority != .ignored
+      {
+        failures.append("Expected only day \(chosen) to have Tab priority")
+      }
+    }
     func press(_ title: String) {
+      readerBeforePress =
+        UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
       waitingFor = scene.header.revision
       step += 1
       control(title)?.sendActions(for: .touchUpInside)
@@ -64,6 +92,39 @@ extension AccessibilityChecks {
       press("Next")
     case 7:
       expect("Next")
+      guard focus("Lose") else {
+        failures.append("Could not focus Lose")
+        return finish()
+      }
+      press("Lose")
+    case 8:
+      expect("Remain")
+      priority("1", "3")
+      guard focus("1"), let keys = window as? KeyWindow,
+        let screen = window.rootViewController as? ScreenController,
+        let right = host.keyCommands?.first(where: { $0.input == UIKeyCommand.inputRightArrow }),
+        let action = right.action
+      else {
+        failures.append("No grid command or key window")
+        return finish()
+      }
+      let arrow = GridPress()
+      arrow.origin = control("1")
+      waitingFor = scene.header.revision
+      step += 1
+      keys.sendPresses([arrow], on: screen) {
+        if !UIApplication.shared.sendAction(action, to: nil, from: right, for: nil) {
+          failures.append("No responder for Right")
+        }
+      }
+      expect("3")
+      poll()
+    case 9:
+      let heard = scene.all.map { scene.text($0) }.first { $0.hasPrefix("ArrowRight") }
+      if heard != "ArrowRightday-3" {
+        failures.append("Expected one Right on day 3, heard \(heard ?? "nothing")")
+      }
+      priority("3", "1")
       guard focus("1") else {
         failures.append("Could not focus the first grid cell")
         return finish()
@@ -95,7 +156,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputEnd, "6", .control)
       move(UIKeyCommand.inputUpArrow, "3")
       press("3")
-    case 8:
+    case 10:
       expect("6")
       if !focus("Today") || host.gridCommands != nil
         || control("Today")?.focusGroupIdentifier != nil
@@ -110,18 +171,18 @@ extension AccessibilityChecks {
         return finish()
       }
       press("Lock")
-    case 9...12:
-      let name = ["Fade", "Block", "Hide", "Ungroup"][step - 9]
+    case 11...14:
+      let name = ["Fade", "Block", "Hide", "Ungroup"][step - 11]
       expect(name)
       press(name)
-    case 13:
+    case 15:
       if control("Ungroup")?.focusGroupIdentifier != nil
         || control("Ungroup")?.focusGroupPriority == .prioritized
       {
         failures.append("Kept the Tab group after the grid became a group")
       }
       press("Sheet")
-    case 14:
+    case 16:
       guard !host.dialogues.moving, focus("Remove") else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
       press("Remove")
