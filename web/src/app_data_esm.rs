@@ -262,6 +262,13 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
+        let package = exact_js_ts_build::CONVEX;
+        if imports.contains_key(package) {
+            return Err(format!(
+                "{package} runs in the page; add \"modules\": [\"app-sources\"] to app.json"
+            )
+            .into());
+        }
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
             if specifier == "exact:app" {
@@ -286,11 +293,6 @@ pub(crate) fn prepare_with_direct(
                 }
                 direct_table = true;
                 return Ok(DIRECT_SENTINEL.to_owned());
-            }
-            if specifier == exact_js_ts_build::CONVEX {
-                return Err(format!(
-                    "{specifier} runs in the page; add \"modules\": [\"app-sources\"] to app.json"
-                ));
             }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {

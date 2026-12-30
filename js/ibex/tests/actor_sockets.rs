@@ -303,12 +303,13 @@ fn a_socket_has_limits() {
 fn the_convex_client_reconnects() {
     let bytes = std::fs::read(std::env::var_os("CONVEX_ACTOR").unwrap()).unwrap();
     assert!(bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE));
-    for answered in [false, true] {
-        replay_write(bytes.clone(), answered);
+    for (answered, shown) in [(false, true), (true, true), (true, false)] {
+        replay_write(bytes.clone(), answered, shown);
     }
 }
 
-fn replay_write(bytes: Vec<u8>, answered: bool) {
+/// `answered`: the write has its answer before the drop. `shown`: the list has one before the write.
+fn replay_write(bytes: Vec<u8>, answered: bool, shown: bool) {
     let mut plan = PlanBuilder::new(0, 0);
     let string = plan.primitive(TypeKind::String);
     plan.source("watch", &[], string);
@@ -386,12 +387,14 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             "endVersion": {"querySet":1,"ts":ts,"identity":0},
             "modifications": [{"type":"QueryUpdated","queryId":0,"value":[value],"logLines":[],"journal":null}]
         });
-        h.0.hear_socket(id, message(text(&reply.to_string())));
+        if attempt != 0 || shown {
+            h.0.hear_socket(id, message(text(&reply.to_string())));
+        }
         now += 1.;
         h.0.drive_timers(now);
         while h.0.run_timer().is_some() {}
         if attempt == 0 {
-            assert_eq!(h.call("watch"), value);
+            assert_eq!(h.call("watch"), if shown { value } else { "nothing" });
             h.start("send");
             let [write] = frames(&mut h).try_into().unwrap();
             assert_eq!(write["udfPath"], "widgets:add");
@@ -403,7 +406,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             assert!(h.0.take_replies().is_empty());
             h.0.hear_socket(id, SocketEvent::Failed("dropped".into()));
         } else {
-            assert_eq!(h.answer(), value);
+            assert_eq!(h.answer(), format!("{value},{value}"));
             assert_eq!(h.call("watch"), value);
         }
     }

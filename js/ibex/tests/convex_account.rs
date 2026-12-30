@@ -719,6 +719,15 @@ fn a_convex_sign_in_over_http_outlives_a_lost_network() {
     assert_eq!(w.kept(), None);
     assert!(w.live().is_empty());
     assert_eq!(w.actor.next_timer_ms(), None);
+
+    // A sign-out also ends the pause before the next try.
+    *w.http.ended.lock().unwrap() = false;
+    w.sign_in();
+    *w.http.offline.lock().unwrap() = true;
+    w.advance(REFRESH_MS);
+    assert!(w.actor.next_timer_ms().is_some());
+    w.start("signOut", &[]);
+    assert_eq!(w.actor.next_timer_ms(), None);
     assert_eq!(w.actor.take_diagnostics(), []);
 }
 
@@ -743,5 +752,15 @@ fn a_convex_token_is_exchanged_once_at_a_time() {
     let [next] = w.live().try_into().unwrap();
     assert!(w.connections[&next].signed_in);
     assert!(!w.saw("TOKEN_REFUSED"));
+
+    // Two screens resume the sign-in at launch.
+    w.holds_requests = true;
+    w.restart();
+    w.start("resume", &[]);
+    w.holds_requests = false;
+    w.settle();
+    assert_eq!(w.http.exchanges(), 3);
+    assert_eq!(w.live().len(), 1);
+    assert_eq!(w.seen.join(" ").matches("Ok(Bool(true))").count(), 2);
     assert_eq!(w.actor.take_diagnostics(), []);
 }

@@ -17,7 +17,8 @@ export function watch(): string {
 
 export async function send(): Promise<string> {
   await client.mutation(api.widgets.add, { body: "9" })
-  return String(await client.query(api.widgets.list, {}))
+  const shown = seen
+  return `${shown},${await client.query(api.widgets.list, {})}`
 }
 
 export async function act(): Promise<string> {

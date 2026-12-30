@@ -118,7 +118,7 @@ function calls(
   current: () => ConvexClient,
   until: <T>(answer: Promise<T>) => Promise<T | undefined>
 ) {
-  // The queries on screen that have had an answer.
+  // The queries on screen.
   const shown = new Set<{ query: Query; args: FunctionArgs<Query> }>()
 
   async function during<T>(answer: Promise<T>): Promise<T> {
@@ -141,10 +141,10 @@ function calls(
     const entry = { query, args }
     return newest<unknown>((push, fail) => {
       const stop = client.onUpdate(query, args, answer => {
-        shown.add(entry)
         try { push(show(answer)) }
         catch (error) { fail(error as Error) }
       }, fail)
+      shown.add(entry)
       return () => {
         shown.delete(entry)
         stop()
@@ -219,6 +219,7 @@ export function convexAccount<Login extends unknown[]>(
   let client: ConvexClient | undefined
   let tokens: Tokens | undefined
   let renewal: Promise<void> | undefined
+  let resuming: Promise<boolean> | undefined
 
   function until<T>(answer: Promise<T>): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
@@ -254,13 +255,22 @@ export function convexAccount<Login extends unknown[]>(
       try {
         return await apart(mutate => auth.refresh(mutate, refreshToken))
       } catch {
-        const waited = new Promise<true>(resolve => { setTimeout(() => resolve(true), wait) })
-        if (!await until(waited)) return
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const waited = new Promise<true>(resolve => {
+          timer = setTimeout(() => resolve(true), wait)
+        })
+        if (!await until(waited)) {
+          clearTimeout(timer)
+          return
+        }
       }
     }
   }
 
-  /** Two calls share an exchange, because a server can end a session whose token is used twice. */
+  /**
+   * Two calls share an exchange, because a server can end a session whose token is used twice.
+   * `resume` shares its own for the same reason.
+   */
   function renew(last: Tokens): Promise<void> {
     return renewal ??= exchange(last.refreshToken).then(next => {
       renewal = undefined
@@ -274,6 +284,7 @@ export function convexAccount<Login extends unknown[]>(
     client = undefined
     hold()
     for (const quit of waiting) quit()
+    waiting.clear()
     connection.set(CLOSED)
     account.set({ signedIn: false, refused })
   }
@@ -296,6 +307,17 @@ export function convexAccount<Login extends unknown[]>(
     return signedIn ?? false
   }
 
+  async function restore(): Promise<boolean> {
+    if (client) return true
+    // If the device cannot read the token, ask for the sign-in.
+    const refreshToken = kept && await until(kept.read().catch(() => null))
+    if (!refreshToken) return false
+    const next = await exchange(refreshToken)
+    if (next) return connect(next)
+    if (next === null) end("SESSION_ENDED")
+    return false
+  }
+
   return {
     ...calls(() => {
       if (!client) throw Error("Sign in first")
@@ -305,15 +327,8 @@ export function convexAccount<Login extends unknown[]>(
     account: account.watch,
 
     /** Signs in with the token of an earlier launch, once there is a network. */
-    async resume(): Promise<boolean> {
-      if (client) return true
-      // If the device cannot read the token, ask for the sign-in.
-      const refreshToken = kept && await until(kept.read().catch(() => null))
-      if (!refreshToken) return false
-      const next = await exchange(refreshToken)
-      if (next) return connect(next)
-      if (next === null) end("SESSION_ENDED")
-      return false
+    resume(): Promise<boolean> {
+      return resuming ??= restore().finally(() => { resuming = undefined })
     },
 
     /** Resolves to whether someone is signed in. Rejects without an answer for 15 seconds. */
